@@ -3244,20 +3244,25 @@ describe("host inventory", () => {
         "trackcli, which apps/server/src/privacyProbe.ts starts, and whose update check runs",
     };
     const starts = serverProbe(`spawn("trackcli", ["status"]);`);
-    // A quote elsewhere, as a language code or a label, doesn't count.
+    // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's or a message's.
     const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
+    const mentions = serverProbe(
+      `// spawn("trackcli")\n/** Runs \`trackcli\`. */\nconst missing = "Install \`trackcli\`.";`,
+    );
     assert.deepStrictEqual(
       checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
       [],
     );
-    assert.deepStrictEqual(
-      checkInventory(treeWith(elsewhere, withInventory({ "cli.tracker.io": reached }))).map(
-        (finding) => finding.message,
-      ),
-      [
-        `cli.tracker.io is reached by trackcli, which apps/server/src/privacyProbe.ts no longer starts: remove it from ${INVENTORY_PATH}`,
-      ],
-    );
+    for (const tree of [elsewhere, mentions]) {
+      assert.deepStrictEqual(
+        checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))).map(
+          (finding) => finding.message,
+        ),
+        [
+          `cli.tracker.io is reached by trackcli, which apps/server/src/privacyProbe.ts no longer starts: remove it from ${INVENTORY_PATH}`,
+        ],
+      );
+    }
     assert.deepStrictEqual(
       checkInventory(
         treeWith(

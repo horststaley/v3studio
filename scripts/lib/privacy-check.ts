@@ -2542,10 +2542,11 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
+  // In code, as a whole string: a comment's or a message's `az` doesn't start it.
   const quotes = (path: string, program: string) =>
     isShippedSource(path) &&
-    new RegExp(`(["'\`])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`).test(
-      tree.read(path) ?? "",
+    new RegExp(`(["'])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`).test(
+      withoutComments(path, tree.read(path) ?? ""),
     );
 
   for (const [host, list] of uses) {
