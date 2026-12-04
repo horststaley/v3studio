@@ -175,6 +175,9 @@ describe("KEPT_OUT_MENTION", () => {
       "        working-directory: ./apps/marketing",
       "        run: pnpm --dir=apps/marketing build",
       "  cd ./apps/docs && astro build",
+      "        run: cd apps/marketing; pnpm build",
+      "        run: cd apps/marketing&&pnpm build",
+      "(cd apps/docs)",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
@@ -186,6 +189,7 @@ describe("KEPT_OUT_MENTION", () => {
       '      "/.well-known/apple-app-site-association.json",',
       "apps/web/public/.well-known/assetlinks.json",
       "cp -r public/.well-known dist/",
+      "cp -r apps/web/public/.well-known;",
     ])
       assert.isTrue(mentions.test(text), text);
   });
@@ -201,6 +205,8 @@ describe("KEPT_OUT_MENTION", () => {
       '"apps/marketing-site/x.ts"',
       "packaging/aurora",
       "packaging/aur-old/PKGBUILD",
+      '"apps/web/public/.well-known-old/x.json"',
+      '"apps/docs.bak/x.ts"',
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
       "fetch(`${origin}/.well-known/t3/environment`)",
     ])
