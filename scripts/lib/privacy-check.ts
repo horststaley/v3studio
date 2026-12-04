@@ -2278,8 +2278,6 @@ const withoutComments = (path: string, text: string) =>
     .map(withoutTrailingComment)
     .join("\n");
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 function lineOf(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++;
@@ -2586,7 +2584,8 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
       });
     } else if (
       program !== undefined &&
-      (launch === undefined || !new RegExp(`(["'])${escapeRegExp(program)}\\1`).test(launch))
+      (launch === undefined ||
+        (!launch.includes(`"${program}"`) && !launch.includes(`'${program}'`)))
     ) {
       findings.push({
         audit: "inventory",
