@@ -2559,7 +2559,13 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
     });
   }
   for (const [host, entry] of Object.entries(inventory.hosts)) {
-    const reachedBy = "reachedBy" in entry ? entry.reachedBy : undefined;
+    // Present but not a string, such as null, names no program.
+    const reachedBy =
+      "reachedBy" in entry
+        ? typeof entry.reachedBy === "string"
+          ? entry.reachedBy
+          : ""
+        : undefined;
     // The program's name ends at the first space or comma; the file is a repo path in the text.
     const program = reachedBy?.trim().split(/[\s,]/)[0];
     const starter = reachedBy?.match(/\b(?:apps|packages)\/[\w./-]+\.[cm]?[jt]sx?\b/)?.[0];

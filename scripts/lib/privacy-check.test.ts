@@ -3275,6 +3275,12 @@ describe("host inventory", () => {
       ).map((finding) => finding.message),
       [`cli.tracker.io names no program in "reachedBy"`],
     );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy: null } })),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io names no program in "reachedBy"`],
+    );
   });
 
   it("fails on an audit id the audit doc lacks, and on an entry with neither field", () => {
