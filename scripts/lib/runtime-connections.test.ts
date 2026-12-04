@@ -382,7 +382,7 @@ describe("compareWithInventory", () => {
   it("leaves out the local network, reserved names and the machine's own name", () => {
     const observed = compareWithInventory({
       inventory,
-      names: new Map(),
+      names: new Map([["140.82.112.6", new Set(["api.github.com"])]]),
       machineNames: new Set(["fv-az123-456.internal.cloudapp.net"]),
       lookups: [
         { name: "localhost", process: "node" },
@@ -396,8 +396,8 @@ describe("compareWithInventory", () => {
         { address: "169.254.169.254", port: 80, protocol: "TCP", process: "node" },
         { address: "::1", port: 3773, protocol: "TCP", process: "electron" },
         { address: "10.1.0.4", port: 22, protocol: "TCP", process: "ssh" },
-        // Probes that send nothing: glibc's address sort, and Chromium's IPv6 reachability check,
-        // which fails on a runner with no IPv6 route.
+        // Probes that send nothing: glibc's address sort of an answer an app lookup got, and
+        // Chromium's IPv6 reachability check, which fails on a runner with no IPv6 route.
         { address: "140.82.112.6", port: 0, protocol: "UDP", process: "node" },
         {
           address: "2001:4860:4860::8888",
@@ -411,7 +411,7 @@ describe("compareWithInventory", () => {
     assert.deepStrictEqual(observed, []);
   });
 
-  it("fails data sent to the IPv6 probe's address, and addresses that translate to IPv4 hosts", () => {
+  it("fails data sent to a probe's address, a probe no lookup explains, and addresses that translate to IPv4 hosts", () => {
     const observed = compareWithInventory({
       inventory,
       names: new Map(),
@@ -426,6 +426,8 @@ describe("compareWithInventory", () => {
           process: "y",
           failed: false,
         },
+        // A port-0 connect to an address no app lookup returned: a write() could follow.
+        { address: "8.8.4.4", port: 0, protocol: "UDP", process: "z" },
         // NAT64 for 8.8.8.8, 6to4 for 192.0.2.1, and a Teredo address.
         { address: "64:ff9b::808:808", port: 443, protocol: "TCP", process: "x" },
         { address: "2002:c000:201::1", port: 443, protocol: "TCP", process: "x" },
@@ -439,6 +441,7 @@ describe("compareWithInventory", () => {
         ["2001:4860:4860::8888", ["UDP 443"]],
         ["2002:c000:201::1", ["TCP 443"]],
         ["64:ff9b::808:808", ["TCP 443"]],
+        ["8.8.4.4", ["UDP 0"]],
       ],
     );
     assert.isTrue(observed.every((entry) => entry.problem !== undefined));

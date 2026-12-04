@@ -3253,6 +3253,8 @@ describe("host inventory", () => {
         `/* spawn("trackcli", ["status"]); */`,
         `const help = 'Run spawn("trackcli", ["status"]) for status.';`,
         'const template = `spawn("trackcli", ["status"])`;',
+        `const former = /spawn("trackcli", ["status"])/;`,
+        `if (ok) return /spawn("trackcli", ["status"])/u.test(line);`,
         `spawn("trackcli", ["version"]);`,
         `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
       ].join("\n"),

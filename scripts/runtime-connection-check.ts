@@ -130,8 +130,9 @@ const sudo = (...args: Array<string>) =>
 
 interface LookupRecord {
   readonly time: number;
-  /** The asking port. */
+  /** The asking port, and its transport. */
   readonly port: number;
+  readonly transport: "udp" | "tcp";
   /** Every process holding a socket on the asking port (two families can share one). */
   readonly holders: ReadonlyArray<number>;
   /** Whether a socket of this user's on that port had no holder. */
@@ -255,6 +256,7 @@ async function answer(
   const record: LookupRecord = {
     time: Date.now() / 1000,
     port,
+    transport,
     ...socketHolders(port, transport),
     query,
   };
@@ -720,21 +722,24 @@ function report(): number {
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
   // The app process whose trace shows it sending to the recorder from a port, about when it asked.
-  const sender = (port: number, time: number) =>
+  // A TCP socket isn't bound yet when it connects, so its trace has no port: any app connect to the
+  // recorder over TCP about then counts.
+  const sender = (port: number, transport: "udp" | "tcp", time: number) =>
     apps
       .flatMap(({ trace }) => trace?.connects ?? [])
       .find(
         (connect) =>
-          connect.localPort === port &&
+          (transport === "tcp" ? connect.protocol === "TCP" : connect.localPort === port) &&
           connect.address === options.resolver &&
           connect.port === 53 &&
           Math.abs(connect.time - time) < 5,
       )?.pid;
-  for (const { holders, unheld, query, response, time, port } of records) {
+  for (const { holders, unheld, query, response, time, port, transport } of records) {
     // The app's lookup when an app process holds a socket on the port, or its trace shows it sending
     // from there; failing that, one of this user's that nobody holds was let go of too soon;
     // anything else is the runner's own.
-    const pid = holders.find((holder) => owner(holder) !== undefined) ?? sender(port, time);
+    const pid =
+      holders.find((holder) => owner(holder) !== undefined) ?? sender(port, transport, time);
     if (pid === undefined) {
       if (unheld)
         for (const question of query.questions)

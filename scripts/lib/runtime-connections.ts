@@ -424,18 +424,18 @@ export function lookupHost(name: string): string {
 }
 
 /**
- * UDP connects that send nothing: glibc's getaddrinfo connects to each answer on port 0 to sort
- * them by source address (RFC 6724), and Chromium's resolver connects to Google's public DNS on
- * port 443 to learn whether IPv6 is reachable (`kIPv6ProbeAddress` in host_resolver_manager.cc).
- * Only a failed probe counts as one: a connected socket could still write to it, untraced.
+ * UDP connects that send nothing: glibc's port-0 address sort (RFC 6724) of an answer an app lookup
+ * returned, whose name is checked, and Chromium's IPv6 reachability check to Google's DNS on 443
+ * (`kIPv6ProbeAddress`) when it failed. A connected socket could otherwise write, untraced.
  */
 export function isProbe(
   connection: Pick<Connection, "protocol" | "address" | "port" | "sent" | "failed">,
+  lookedUp: boolean,
 ): boolean {
   return (
     connection.protocol === "UDP" &&
     connection.sent !== true &&
-    (connection.port === 0 ||
+    ((connection.port === 0 && lookedUp) ||
       (connection.port === 443 &&
         connection.failed === true &&
         plainAddress(connection.address) === "2001:4860:4860::8888"))
@@ -483,7 +483,8 @@ export function compareWithInventory(input: {
   }
   for (const connection of input.connections) {
     const address = plainAddress(connection.address);
-    if (isLocalHost(address, machineNames) || isProbe(connection)) continue;
+    if (isLocalHost(address, machineNames) || isProbe(connection, input.names.has(address)))
+      continue;
     const names = [...(input.names.get(address) ?? [])].filter(
       (name) => !isLocalHost(name, machineNames),
     );
