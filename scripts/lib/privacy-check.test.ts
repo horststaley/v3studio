@@ -3237,22 +3237,33 @@ describe("host inventory", () => {
     );
   });
 
-  it("keeps a host only a program the app starts reaches, while shipped source names the program", () => {
+  it("keeps a host only a program the app starts reaches, while the file it names starts the program", () => {
     const reached = {
       audit: ["U3"],
       reachedBy:
         "trackcli, which apps/server/src/privacyProbe.ts starts, and whose update check runs",
     };
     const starts = serverProbe(`spawn("trackcli", ["status"]);`);
-    // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's or a message's.
+    const invocation = serverProbe(`run({ command: 'trackcli', args: ["status"] });`);
+    // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's, a
+    // message's, an error's or a type's in the file.
     const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
     const mentions = serverProbe(
-      `// spawn("trackcli")\n/** Runs \`trackcli\`. */\nconst missing = "Install \`trackcli\`.";`,
+      [
+        `// spawn("trackcli", ["status"]);`,
+        `/** Runs \`trackcli\`. */`,
+        `const missing = "Install \`trackcli\`.";`,
+        `const fields = { command: Schema.Literal("trackcli"), cwd: Schema.String };`,
+        `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
+        `interface Failure { readonly command: "trackcli"; readonly args: string[] }`,
+      ].join("\n"),
     );
-    assert.deepStrictEqual(
-      checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
-      [],
-    );
+    for (const tree of [starts, invocation]) {
+      assert.deepStrictEqual(
+        checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))),
+        [],
+      );
+    }
     for (const tree of [elsewhere, mentions]) {
       assert.deepStrictEqual(
         checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))).map(

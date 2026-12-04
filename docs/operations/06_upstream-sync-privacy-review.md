@@ -47,8 +47,8 @@ bundles for removed hosts that only a dependency would bring in. That scan runs 
 Its **Connections** job runs the built server, web client and desktop app with no sign-in, and fails on a host
 their processes, or the CLIs they start, look up or connect to that the inventory doesn't list as contacted
 (`scripts/runtime-connection-check.ts`, Fork CI only). A host that only such a CLI reaches, which no source names,
-is listed with `reachedBy` naming the program first and the shipped file that starts it; the check fails once that file
-no longer quotes the program's name.
+is listed with `reachedBy` naming the program first and the shipped file that starts it; the check fails once that file's
+code no longer launches the program by name (as a `command` beside its `args`, or as `spawn`'s or `exec`'s first argument).
 
 ## Syncing
 

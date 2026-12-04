@@ -192,12 +192,16 @@ const ADDRESS =
   /\{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)|\{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/g;
 const PEER = /->(?:\[([0-9a-fA-F:.]+)\]|([\d.]+)):(\d+)\]$/;
 
-/** Whether parseTraceLog uses a line: it skips sends that reach no address, most of a log. */
+/**
+ * Whether parseTraceLog uses a line: it skips sends that reach no address, most of a log, but keeps
+ * the first half of a send strace split that isn't on a UNIX or netlink socket, for its socket.
+ */
 export function keepTraceLine(line: string): boolean {
   return (
     !/^\d+\s+\S+\s+(?:<\.\.\. )?send(?:to|msg|mmsg)\b/.test(line) ||
     line.includes("{sa_family=AF_INET") ||
-    /<UDP(?:v6)?:\[\S*?->/.test(line)
+    /<UDP(?:v6)?:\[\S*?->/.test(line) ||
+    (line.endsWith("<unfinished ...>") && !/send\w*\(\d+<(?:UNIX|NETLINK)/.test(line))
   );
 }
 const EXECVE = /^execve\("((?:[^"\\]|\\.)*)", \[(.*?)\](?:\.\.\.)?, /;
@@ -240,6 +244,7 @@ export function parseTraceLog(text: string): TraceLog {
   const pids = new Set<number>();
   const connects: Array<Mutable<TracedConnect>> = [];
   const pendingConnect = new Map<number, Mutable<TracedConnect>>();
+  const pendingSend = new Map<number, string>();
   const sentTo = new Set<string>();
   const execs = new Map<number, Array<Image>>();
   const parents = new Map<number, { parent: number; time: number }>();
@@ -261,10 +266,16 @@ export function parseTraceLog(text: string): TraceLog {
     if (!match) continue;
     const pid = Number(match[1]);
     const time = Number(match[2]);
-    const call = match[3]!;
+    let call = match[3]!;
     pids.add(pid);
-    const resumed = RESUMED.exec(call)?.[1];
+    let resumed = RESUMED.exec(call)?.[1];
     const result = RESULT.exec(call)?.[1];
+    // A send strace split rejoins its halves, as the destinations can be in either.
+    if (resumed !== undefined && /^send(?:to|msg|mmsg)$/.test(resumed)) {
+      call = (pendingSend.get(pid) ?? `${resumed}(0, `) + call.replace(RESUMED, "").trimStart();
+      pendingSend.delete(pid);
+      resumed = undefined;
+    }
 
     if (resumed !== undefined) {
       if (resumed === "execve") {
@@ -301,6 +312,8 @@ export function parseTraceLog(text: string): TraceLog {
       const [head, name, kind, note] = socketCall;
       const protocol = kind?.replace(/v6$/, "") ?? "?";
       const sent = name !== "connect";
+      if (sent && call.endsWith("<unfinished ...>"))
+        pendingSend.set(pid, call.replace(/\s*<unfinished \.\.\.>$/, " "));
       const destinations: Array<{ address: string; port: number }> = [];
       for (const match of call.slice(head.length).matchAll(ADDRESS)) {
         destinations.push({ address: match[2] ?? match[4]!, port: Number(match[1] ?? match[3]) });

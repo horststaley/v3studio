@@ -182,6 +182,32 @@ describe("parseTraceLog", () => {
     assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
   });
 
+  it("records a send strace split, from either half", () => {
+    const lines = String.raw`40    1.000000 sendmmsg(3<UDP:[0.0.0.0:45678]>,  <unfinished ...>
+41    1.010000 sendto(4<UDP:[0.0.0.0:45679]>, "\x01", 1, MSG_NOSIGNAL,  <unfinished ...>
+42    1.020000 sendmsg(5<UNIX-STREAM:[90->91]>, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="x", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL <unfinished ...>
+40    1.100000 <... sendmmsg resumed>[{msg_hdr={msg_name={sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.40")}, msg_namelen=16, msg_iov=[{iov_base="\x01", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, 0) = 1
+41    1.110000 <... sendto resumed>{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.41")}, 16) = 1
+42    1.120000 <... sendmsg resumed>) = 1`.split("\n");
+    const kept = lines.filter(keepTraceLine);
+    assert.deepStrictEqual(
+      kept.map((line) => line.slice(0, 2)),
+      ["40", "41", "40", "41"],
+    );
+    assert.deepStrictEqual(
+      parseTraceLog(kept.join("\n")).connects.map(({ pid, protocol, address, port }) => [
+        pid,
+        protocol,
+        address,
+        port,
+      ]),
+      [
+        [40, "UDP", "192.0.2.40", 443],
+        [41, "UDP", "192.0.2.41", 9],
+      ],
+    );
+  });
+
   it("records whether each connect failed, from its result or its resumed line", () => {
     const probes =
       parseTraceLog(String.raw`30    1.000000 connect(18<UDPv6:[25955]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:4860:4860::8888", &sin6_addr), sin6_scope_id=0}, 28) = -1 ENETUNREACH (Network is unreachable)
