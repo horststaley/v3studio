@@ -483,11 +483,11 @@ export function compareWithInventory(input: {
   }
   for (const connection of input.connections) {
     const address = plainAddress(connection.address);
-    if (isLocalHost(address, machineNames) || isProbe(connection, input.names.has(address)))
-      continue;
+    // Only a name this check holds to the inventory explains a probe, not a reserved one.
     const names = [...(input.names.get(address) ?? [])].filter(
       (name) => !isLocalHost(name, machineNames),
     );
+    if (isLocalHost(address, machineNames) || isProbe(connection, names.length > 0)) continue;
     const kind = `${connection.protocol} ${connection.port}`;
     // One address can answer for several names; the connection is fine when any is listed.
     const listed = names.find((name) => {

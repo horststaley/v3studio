@@ -2287,9 +2287,9 @@ const LITERAL = new RegExp(
   [
     String.raw`\/\/[^\n]*`,
     String.raw`\/\*[\s\S]*?\*\/`,
-    String.raw`"(?:[^"\\\n]|\\.)*"`,
-    String.raw`'(?:[^'\\\n]|\\.)*'`,
-    String.raw`\x60(?:[^\x60\\]|\\.)*\x60`,
+    String.raw`"(?:[^"\\\n]|\\[\s\S])*"`,
+    String.raw`'(?:[^'\\\n]|\\[\s\S])*'`,
+    String.raw`\x60(?:[^\x60\\]|\\[\s\S])*\x60`,
     String.raw`\/(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/(?!\/)[a-z]*`,
   ].join("|"),
   "g",

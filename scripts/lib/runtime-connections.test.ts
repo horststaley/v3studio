@@ -414,9 +414,11 @@ describe("compareWithInventory", () => {
   it("fails data sent to a probe's address, a probe no lookup explains, and addresses that translate to IPv4 hosts", () => {
     const observed = compareWithInventory({
       inventory,
-      names: new Map(),
-      lookups: [],
+      // example.com is reserved, so its lookup isn't checked and explains no probe.
+      names: new Map([["23.192.228.80", new Set(["example.com"])]]),
+      lookups: [{ name: "example.com", process: "z" }],
       connections: [
+        { address: "23.192.228.80", port: 0, protocol: "UDP", process: "z" },
         { address: "2001:4860:4860::8888", port: 443, protocol: "UDP", process: "x", sent: true },
         // A probe connect that succeeds leaves a socket a write() could send on, untraced.
         {
@@ -440,6 +442,7 @@ describe("compareWithInventory", () => {
         ["2001:0:4136:e378::1", ["TCP 443"]],
         ["2001:4860:4860::8888", ["UDP 443"]],
         ["2002:c000:201::1", ["TCP 443"]],
+        ["23.192.228.80", ["UDP 0"]],
         ["64:ff9b::808:808", ["TCP 443"]],
         ["8.8.4.4", ["UDP 0"]],
       ],

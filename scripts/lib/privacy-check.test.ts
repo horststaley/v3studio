@@ -3264,6 +3264,8 @@ describe("host inventory", () => {
         `const y = a / 2; // spawn("trackcli", ["status"])`,
         `if (tracing) /spawn("trackcli", ["status"])/ + "\\n";`,
         `if (ok) /spawn("trackcli", ["status"])/ ? a : b;`,
+        `if (ok) /spawn("trackcli", ["status"])/ === former;`,
+        `const former = 'old launch:\\\nspawn("trackcli", ["status"])';`,
         `spawn("trackcli", ["version"]);`,
         `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
       ].join("\n"),
