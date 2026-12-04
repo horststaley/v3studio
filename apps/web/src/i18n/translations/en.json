@@ -11175,7 +11175,7 @@
   "5f22769ea6e0ca23": "Mobile clients",
   "e3fdf96d0915cc82": "Mobile devices that get notifications from your environments.",
   "fe4e834cd36123fe": "No mobile clients",
-  "261f44b7ab742d17": "This fork has no phone app builds yet. Build the phone app from source and sign in to T3 Connect to get push notifications and Live Activities.",
+  "a05aef7280289836": "Install the Android app from this fork's releases page, or build the phone app from source, and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Could not load mobile clients",
   "789f6d23627d33da": "T3 Connect settings",
   "095fd3460c161958": "It's no longer on your T3 Connect account.",
@@ -17093,7 +17093,8 @@
   "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
-  "a32f049c556b793f": "This fork has no phone app builds yet.",
+  "053c5ab7239b3acd": "The Android app is an APK on this fork's releases page. There is no iPhone build; build it from source.",
+  "72d72a452aed7f1d": "Releases",
   "3f2d35c74165d3fb": [
     "We do not recommend managing multiple ",
     {
@@ -20402,7 +20403,7 @@
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
-  "9fd00997254ee3c0": "phone tablet iPhone iPad iOS Android App Store Google Play QR",
+  "0a2e995ff8c24f54": "phone tablet iPhone iPad iOS Android APK download releases",
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
   "c3bdc69d53bbc007": "Privacy policy",

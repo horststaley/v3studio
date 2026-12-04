@@ -1,7 +1,7 @@
 # T3 Code Mobile
 
 > [!NOTE]
-> This fork has no mobile app builds yet; the T3 Code apps in the App Store and Google Play are upstream T3 Code's (see [Mobile app](../../docs/user/install.md#mobile-app)). This guide covers building the app from source.
+> The fork's Android app is an APK on its [GitHub releases](https://github.com/horststaley/v3studio/releases), outside Google Play, and there is no iPhone build; the T3 Code apps in the App Store and Google Play are upstream T3 Code's (see [Mobile app](../../docs/user/install.md#mobile-app)). This guide covers building the app from source. An iPhone build with your own Apple team sets `T3CODE_APPLE_TEAM_ID`; with only a Personal Team, see the Personal Team builds below.
 
 ## Quickstart
 

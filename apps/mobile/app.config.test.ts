@@ -6,9 +6,13 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
   // app.config.ts copies these into process.env, which would turn an undefined into "undefined".
   loadRepoEnv: () =>
     Object.fromEntries(
-      ["APP_VARIANT", "T3CODE_ANDROID_VERSION_CODE"].flatMap((name) =>
-        process.env[name] === undefined ? [] : [[name, process.env[name]]],
-      ),
+      [
+        "APP_VARIANT",
+        "T3CODE_ANDROID_VERSION_CODE",
+        "T3CODE_APPLE_TEAM_ID",
+        "T3CODE_IOS_PERSONAL_TEAM",
+        "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
+      ].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
     ),
 }));
 
@@ -55,6 +59,31 @@ it.each(["0", "1.5", "01", "abc", "2100000001"])(
     vi.stubEnv("T3CODE_ANDROID_VERSION_CODE", value);
     await expect(loadConfig("production")).rejects.toThrow(
       "T3CODE_ANDROID_VERSION_CODE must be a whole number from 1 to 2100000000.",
+    );
+  },
+);
+
+it("names no upstream Apple team, EAS project or owner", async () => {
+  const config = await loadConfig("production");
+  expect(config.ios?.appleTeamId).toBeUndefined();
+  expect(config.owner).toBeUndefined();
+  expect(config.extra?.eas).toBeUndefined();
+});
+
+it("uses the Apple team a build names, except in a Personal Team build", async () => {
+  vi.stubEnv("T3CODE_APPLE_TEAM_ID", "ABCDE12345");
+  expect((await loadConfig("production")).ios?.appleTeamId).toBe("ABCDE12345");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.v3studio");
+  expect((await loadConfig("production")).ios?.appleTeamId).toBeUndefined();
+});
+
+it.each(["abcde12345", "ABCDE1234", "ABCDE-1234"])(
+  "rejects T3CODE_APPLE_TEAM_ID=%j",
+  async (value) => {
+    vi.stubEnv("T3CODE_APPLE_TEAM_ID", value);
+    await expect(loadConfig("production")).rejects.toThrow(
+      "T3CODE_APPLE_TEAM_ID must be a 10-character Apple team ID such as ABCDE12345.",
     );
   },
 );

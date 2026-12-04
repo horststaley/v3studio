@@ -75,11 +75,20 @@ the PR merges. Done when the PR passes Fork CI, the Privacy job and Build's bund
 ## What the fork keeps out
 
 Besides what the fork removed earlier, which [06](06_upstream-sync-privacy-review.md)'s checks guard, the owner chose
-to leave out upstream's docs site, `apps/docs`: it builds with blume, which brings in Vercel's analytics. `KEPT_OUT`
-in `scripts/lib/upstream-sync.ts` lists it with marketing's `scripts/copy-docs.mjs`. `merge` deletes them again from
-each sync, conflicted or not, and lists any line that still names `@t3tools/docs` or `copy-docs.mjs`, or names the `apps/docs` path from the repository root: take those
-out with the build steps they're in (marketing's `vite.config.ts` build task and `dependsOn`, its `package.json`, Knip's
-and the release smoke test's entries). `report` fails while any of them is back.
+to leave out:
+
+- upstream's docs site, `apps/docs`, which builds with blume, which brings in Vercel's analytics;
+- its marketing site, `apps/marketing`, which brings in Astro's telemetry and names upstream's security address;
+- its AUR packages, `packaging/aur`, with `.github/workflows/publish-aur.yml` and `scripts/aur-release.test.ts`, which
+  install upstream's builds.
+
+`KEPT_OUT` in `scripts/lib/upstream-sync.ts` lists them. `merge` deletes them again from each sync, conflicted or not,
+and lists any line that still names `@t3tools/docs`, `@t3tools/marketing`, `copy-docs.mjs`, `publish-aur.yml` or
+`packaging/aur`, or names the `apps/docs` or `apps/marketing` path from the repository root: take those out with the
+build steps or jobs they're in (root `package.json` scripts, Knip's, Vite's and the release smoke test's entries, the
+lockfile's importer, `release.yml`'s `publish_aur` and marketing jobs). `report` fails while any of them is back.
+`AGENTS.md`, the privacy audit and the privacy check's tests name `apps/marketing` only to describe it, so the check
+skips them.
 
 ## Resolving conflicts
 

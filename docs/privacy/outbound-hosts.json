@@ -94,9 +94,6 @@
     "app.t3.codes": {
       "audit": ["C1", "O1"]
     },
-    "ark85zxq4z.com.t3tools.t3code.dev": {
-      "notContacted": "an Apple app id (team and bundle id), not a host"
-    },
     "atlassian.net": {
       "audit": ["C7"]
     },
@@ -261,9 +258,6 @@
     },
     "incubator.callstack.com": {
       "notContacted": "a page the user opens from a link or button"
-    },
-    "json-schema.org": {
-      "notContacted": "a JSON Schema id written into project files, never fetched"
     },
     "kagi.com": {
       "audit": ["C9"]

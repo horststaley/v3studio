@@ -18,6 +18,11 @@ const runtimeVersionPolicy =
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
 const androidVersionCode = parseAndroidVersionCode(repoEnv.T3CODE_ANDROID_VERSION_CODE);
+// The fork has no Apple team of its own: a build with one names it here, and without one Xcode
+// signs with the team chosen there. A Personal Team build never names one.
+const appleTeamId = isIosPersonalTeamBuild
+  ? undefined
+  : parseAppleTeamId(repoEnv.T3CODE_APPLE_TEAM_ID?.trim());
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
@@ -121,6 +126,16 @@ function parseAndroidVersionCode(value: string | undefined): number | undefined 
     throw new Error("T3CODE_ANDROID_VERSION_CODE must be a whole number from 1 to 2100000000.");
   }
   return code;
+}
+
+function parseAppleTeamId(value: string | undefined): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (!/^[A-Z0-9]{10}$/.test(value)) {
+    throw new Error(
+      "T3CODE_APPLE_TEAM_ID must be a 10-character Apple team ID such as ABCDE12345.",
+    );
+  }
+  return value;
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
@@ -265,8 +280,9 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
+    // A Personal Team can't sign App Groups, Apple sign-in or push entitlements, so a full build
+    // names a paid team; T3CODE_IOS_PERSONAL_TEAM=1 builds without them.
+    ...(appleTeamId === undefined ? {} : { appleTeamId }),
     associatedDomains: [
       `applinks:${variant.relyingParty}`,
       `webcredentials:${variant.relyingParty}`,
@@ -502,11 +518,8 @@ const config: ExpoConfig = {
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
-    eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    },
   },
-  owner: "pingdotgg",
+  // No EAS project or owner: the fork builds its apps on GitHub's runners and the owner's Mac.
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

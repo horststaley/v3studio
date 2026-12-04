@@ -64,26 +64,39 @@ export function identityLines(lines: ReadonlyArray<AddedLine>): Array<AddedLine>
 
 /**
  * Upstream code the fork leaves out at the owner's choice, beyond what the privacy check guards: every sync drops it
- * again. Upstream's docs site (apps/docs) builds with blume, which brings in Vercel's analytics.
+ * again. Upstream's docs site (apps/docs) builds with blume, which brings in Vercel's analytics. Its marketing site
+ * (apps/marketing) brings in Astro's telemetry and names upstream's security address, and the AUR packages install
+ * upstream's builds (GEN-15).
  */
 export const KEPT_OUT: ReadonlyArray<string> = [
   "apps/docs",
-  "apps/marketing/scripts/copy-docs.mjs",
+  "apps/marketing",
+  "packaging/aur",
+  ".github/workflows/publish-aur.yml",
+  "scripts/aur-release.test.ts",
 ];
 /**
  * What would build or ship the kept-out code again, as an extended regular expression for `git grep -E` that
- * JavaScript reads the same: marketing's docs build step and its package, and the app's path from the repository
- * root, quoted or bare (Knip's workspace entry, the release smoke test's file list, the lockfile's importer, a `cd`).
+ * JavaScript reads the same: marketing's docs build step and the docs and marketing packages, the AUR workflow and
+ * packaging, and the docs and marketing apps' paths from the repository root, quoted or bare (Knip's workspace entry,
+ * the release smoke test's file list, the lockfile's importer, Vite's lint exclusions, a `cd`).
  */
 export const KEPT_OUT_MENTION =
-  "@t3tools/docs\\b|copy-docs\\.mjs|(^|\\s|[\"'`])apps/docs([/:\"'`]|\\s|$)";
+  "@t3tools/(docs|marketing)\\b|copy-docs\\.mjs|publish-aur\\.yml|packaging/aur\\b|(^|\\s|[\"'`])apps/(docs|marketing)([/:\"'`]|\\s|$)";
 
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");
 
-/** Where naming the kept-out code is no sign of it: upstream sources kept for reference, and this tool and its doc. */
+/**
+ * Where naming the kept-out code is no sign of it: upstream sources kept for reference, this tool and its doc, and
+ * files that name the marketing app's path only to describe it (the agents' guide, the privacy audit, and the privacy
+ * check's tests of paths that ship nothing).
+ */
 export const KEPT_OUT_MENTION_EXEMPT: ReadonlyArray<string> = [
   ".repos",
+  "AGENTS.md",
+  "docs/privacy/outbound-connections.md",
+  "scripts/lib/privacy-check.test.ts",
   "scripts/lib/upstream-sync.ts",
   "scripts/lib/upstream-sync.test.ts",
   "docs/operations/07_upstream-sync.md",

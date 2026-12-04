@@ -117,17 +117,28 @@ describe("conflicts", () => {
 });
 
 describe("keptOut", () => {
-  it("finds the docs app and marketing's copy step, and not their namesakes", () => {
+  it("finds the docs and marketing apps and the AUR packaging, and not their namesakes", () => {
     assert.deepStrictEqual(
       keptOut([
         "apps/docs/package.json",
         "apps/docs",
         "apps/docs-old/x.ts",
         "apps/marketing/scripts/copy-docs.mjs",
-        "apps/marketing/scripts/copy-docs.mjs.bak",
+        "apps/marketing-site/x.ts",
+        "packaging/aur/t3code-bin/PKGBUILD",
+        "packaging/aurora",
+        ".github/workflows/publish-aur.yml",
+        "scripts/aur-release.test.ts",
         "",
       ]),
-      ["apps/docs/package.json", "apps/docs", "apps/marketing/scripts/copy-docs.mjs"],
+      [
+        "apps/docs/package.json",
+        "apps/docs",
+        "apps/marketing/scripts/copy-docs.mjs",
+        "packaging/aur/t3code-bin/PKGBUILD",
+        ".github/workflows/publish-aur.yml",
+        "scripts/aur-release.test.ts",
+      ],
     );
   });
 });
@@ -148,11 +159,28 @@ describe("KEPT_OUT_MENTION", () => {
       assert.isTrue(mentions.test(text), text);
   });
 
+  it("finds the marketing package and path, and the AUR workflow and packaging", () => {
+    for (const text of [
+      "          install-args: --filter=@t3tools/marketing...",
+      '"build:marketing": "vp run --filter @t3tools/marketing build",',
+      "    uses: ./.github/workflows/publish-aur.yml",
+      "        run: packaging/aur/scripts/release.sh",
+      '    "apps/marketing": {',
+      '  "apps/marketing/package.json",',
+      "  apps/marketing:",
+      '          "apps/marketing/src/lib/tweets.ts",',
+    ])
+      assert.isTrue(mentions.test(text), text);
+  });
+
   it("passes a path that only starts the same", () => {
     for (const text of [
       '["/repo/apps/docs", Atom.make(null)]',
       '"apps/docs-old/x.ts"',
       "  apps/docs-site:",
+      '"@t3tools/marketingkit"',
+      '"apps/marketing-site/x.ts"',
+      "packaging/aurora",
     ])
       assert.isFalse(mentions.test(text), text);
   });
