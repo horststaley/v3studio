@@ -738,6 +738,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerLanguages([]);")],
   },
   {
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    change: [
+      edit(
+        "apps/desktop/src/app/DesktopApp.ts",
+        'if (environment.platform !== "darwin") {\n    yield* electronApp.on("session-created"',
+        'if (environment.platform === "linux") {\n    yield* electronApp.on("session-created"',
+      ),
+    ],
+  },
+  {
     what: "the spellchecker turned on, or set from a value, in a desktop session",
     change: [
       edit(

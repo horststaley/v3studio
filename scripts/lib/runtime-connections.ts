@@ -156,6 +156,8 @@ export interface TracedConnect {
   readonly protocol: string;
   readonly address: string;
   readonly port: number;
+  /** A send, rather than a connect. */
+  readonly sent: boolean;
 }
 
 export interface TraceLog {
@@ -177,19 +179,21 @@ const SELF_EXE = "/proc/self/exe";
 const LINE = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/;
 const RESUMED = /^<\.\.\. (\w+) resumed>/;
 const RESULT = /\)\s+=\s+(-?\d+)(?:<[^>]*>)?(?:\s.*)?$/;
-// A connect, or a send that names its destination, as UDP sent on an unconnected socket does
-// (sendto's address, or sendmsg's and sendmmsg's msg_name). -yy writes a connected socket's ends
-// in the fd's note, joined by "->".
-const CONNECT_V4 =
-  /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)(?:->|[^>])*>)?, .*?\{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)/;
-const CONNECT_V6 =
-  /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)(?:->|[^>])*>)?, .*?\{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/;
+// A connect, or a send: -yy writes the socket in the fd's note, with a connected socket's two ends
+// joined by "->". A send names its destinations itself (sendto's address, or each message's
+// msg_name in sendmsg and sendmmsg) when its UDP socket isn't connected, and otherwise goes to the
+// note's far end.
+const SOCKET_CALL = /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)((?:->|[^>])*)>)?, /;
+const ADDRESS =
+  /\{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)|\{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/g;
+const PEER = /->(?:\[([0-9a-fA-F:.]+)\]|([\d.]+)):(\d+)\]$/;
 
-/** Whether parseTraceLog uses a line: it skips sends with no address, which can be most of a log. */
+/** Whether parseTraceLog uses a line: it skips sends that reach no address, most of a log. */
 export function keepTraceLine(line: string): boolean {
   return (
     !/^\d+\s+\S+\s+(?:<\.\.\. )?send(?:to|msg|mmsg)\b/.test(line) ||
-    line.includes("{sa_family=AF_INET")
+    line.includes("{sa_family=AF_INET") ||
+    /<UDP(?:v6)?:\[\S*?->/.test(line)
   );
 }
 const EXECVE = /^execve\("((?:[^"\\]|\\.)*)", \[(.*?)\](?:\.\.\.)?, /;
@@ -231,7 +235,7 @@ export function plainAddress(address: string): string {
 export function parseTraceLog(text: string): TraceLog {
   const pids = new Set<number>();
   const connects: Array<TracedConnect> = [];
-  const sent = new Set<string>();
+  const sentTo = new Set<string>();
   const execs = new Map<number, Array<Image>>();
   const parents = new Map<number, { parent: number; time: number }>();
   const pendingExec = new Map<number, Image>();
@@ -283,19 +287,29 @@ export function parseTraceLog(text: string): TraceLog {
       else if (result !== undefined && Number(result) > 0) addChild(pid, Number(result), time);
       continue;
     }
-    const connect = CONNECT_V4.exec(call) ?? CONNECT_V6.exec(call);
-    if (connect) {
-      const traced = {
-        pid,
-        time,
-        protocol: connect[2]?.replace(/v6$/, "") ?? "?",
-        port: Number(connect[3]),
-        address: plainAddress(connect[4]!),
-      };
-      // A send repeats for every datagram: keep each process's first to each destination.
-      const key = `${pid} ${traced.protocol} ${traced.address} ${traced.port}`;
-      if (connect[1] === "connect" || !sent.has(key)) connects.push(traced);
-      if (connect[1] !== "connect") sent.add(key);
+    const socketCall = SOCKET_CALL.exec(call);
+    if (socketCall) {
+      const [head, name, kind, note] = socketCall;
+      const protocol = kind?.replace(/v6$/, "") ?? "?";
+      const sent = name !== "connect";
+      const destinations: Array<{ address: string; port: number }> = [];
+      for (const match of call.slice(head.length).matchAll(ADDRESS)) {
+        destinations.push({ address: match[2] ?? match[4]!, port: Number(match[1] ?? match[3]) });
+        if (!sent) break;
+      }
+      const peer = sent && protocol === "UDP" ? PEER.exec(note ?? "") : null;
+      if (destinations.length === 0 && peer)
+        destinations.push({ address: peer[1] ?? peer[2]!, port: Number(peer[3]) });
+      for (const { address, port } of destinations) {
+        const traced = { pid, time, protocol, port, address: plainAddress(address), sent };
+        // A send repeats for every datagram: keep each process's first to each destination.
+        const key = `${pid} ${protocol} ${traced.address} ${port}`;
+        if (!sent) connects.push(traced);
+        else if (!sentTo.has(key)) {
+          sentTo.add(key);
+          connects.push(traced);
+        }
+      }
     }
   }
 
@@ -341,6 +355,8 @@ export interface Connection {
   readonly port: number;
   readonly protocol: string;
   readonly process: string;
+  /** A send, which a probe never is. */
+  readonly sent?: boolean;
 }
 
 export interface Observed {
@@ -373,19 +389,29 @@ export function lookupHost(name: string): string {
  * them by source address (RFC 6724), and Chromium's resolver connects to Google's public DNS on
  * port 443 to learn whether IPv6 is reachable (`kIPv6ProbeAddress` in net/dns/host_resolver_manager.cc).
  */
-export function isProbe(connection: Pick<Connection, "protocol" | "address" | "port">): boolean {
+export function isProbe(
+  connection: Pick<Connection, "protocol" | "address" | "port" | "sent">,
+): boolean {
   return (
     connection.protocol === "UDP" &&
+    connection.sent !== true &&
     (connection.port === 0 ||
       (connection.port === 443 && plainAddress(connection.address) === "2001:4860:4860::8888"))
   );
 }
 
+/**
+ * IPv6 addresses that carry traffic on to an IPv4 host: NAT64 (64:ff9b::/96, 64:ff9b:1::/48),
+ * 6to4 (2002::/16) and Teredo (2001::/32). The static check counts them reserved, as source naming
+ * one names no third party, but a connection to one reaches whatever host they translate to.
+ */
+const TRANSLATED = /^(?:64:ff9b:|2002:|2001:(?:0{0,4}:|:))/;
+
 /** A host that isn't a third party's: reserved names and addresses, and the machine's own names. */
 export function isLocalHost(host: string, machineNames: ReadonlySet<string>): boolean {
-  return !host.includes(".") && !host.includes(":")
-    ? true
-    : isReservedHost(host) || machineNames.has(host);
+  if (!host.includes(".") && !host.includes(":")) return true;
+  if (TRANSLATED.test(host)) return false;
+  return isReservedHost(host) || machineNames.has(host);
 }
 
 /**

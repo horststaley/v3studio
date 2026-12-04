@@ -1165,7 +1165,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
     in: "apps/desktop/src/app/DesktopApp.ts",
     pattern:
-      /electronApp\.on\("session-created",[^{]*\{\s*session\.setSpellCheckerEnabled\(false\);\s*session\.setSpellCheckerLanguages\(\[\]\);[\s\S]*?yield\* electronApp\.whenReady\b/,
+      /if \(environment\.platform !== "darwin"\) \{\s*yield\* electronApp\.on\("session-created",[^{]*\{\s*session\.setSpellCheckerEnabled\(false\);\s*session\.setSpellCheckerLanguages\(\[\]\);[\s\S]*?yield\* electronApp\.whenReady\b/,
   },
   {
     kind: "absent",

@@ -119,21 +119,23 @@ const sudo = (...args: Array<string>) =>
     stdio: ["ignore", "inherit", "inherit"],
   });
 
-// The DNS recorder: forwards each lookup to the runner's resolver, and records it with the process
-// that owns the asking socket, found through /proc while the process waits for the answer. The
-// answer waits for the search, so only a process that gives up its socket without waiting for one
-// goes unfound; the report fails on such a lookup.
+// The DNS recorder: forwards each lookup to the runner's resolver, and records the process owning
+// the asking socket, found through /proc while it waits for the answer. The app runs as this user,
+// so another user's socket is the runner's; one of ours that no process holds was let go of
+// without waiting for the answer, and the report fails on its lookup.
 
 interface LookupRecord {
   readonly time: number;
-  readonly pid: number | undefined;
+  /** The asking process, "other user" for another user's socket, or undefined when none holds it. */
+  readonly owner: number | "other user" | undefined;
   readonly query: DnsMessage;
   response?: DnsMessage;
 }
 const records: Array<LookupRecord> = [];
 
-function socketInodes(port: number, transport: "udp" | "tcp"): Set<string> {
-  const inodes = new Set<string>();
+/** The sockets bound to a local port, with the uid that owns each, from /proc/net. */
+function socketsOnPort(port: number, transport: "udp" | "tcp"): Map<string, number> {
+  const sockets = new Map<string, number>();
   for (const file of [`/proc/net/${transport}`, `/proc/net/${transport}6`]) {
     let text: string;
     try {
@@ -141,19 +143,20 @@ function socketInodes(port: number, transport: "udp" | "tcp"): Set<string> {
     } catch {
       continue;
     }
+    // sl, local address, remote address, state, queues, timer, retransmits, uid, timeout, inode.
     for (const line of text.split("\n").slice(1)) {
       const fields = line.trim().split(/\s+/);
       const local = fields[1]?.split(":").at(-1);
       if (local !== undefined && fields[9] && Number.parseInt(local, 16) === port)
-        inodes.add(fields[9]);
+        sockets.set(fields[9], Number(fields[7]));
     }
   }
-  return inodes;
+  return sockets;
 }
 
-function socketOwner(port: number, transport: "udp" | "tcp"): number | undefined {
-  const inodes = socketInodes(port, transport);
-  if (inodes.size === 0) return undefined;
+function socketOwner(port: number, transport: "udp" | "tcp"): LookupRecord["owner"] {
+  const sockets = socketsOnPort(port, transport);
+  if (sockets.size === 0) return undefined;
   for (const entry of NodeFS.readdirSync("/proc")) {
     if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
     let fds: Array<string>;
@@ -170,21 +173,11 @@ function socketOwner(port: number, transport: "udp" | "tcp"): number | undefined
         continue;
       }
       const inode = /^socket:\[(\d+)\]$/.exec(link)?.[1];
-      if (inode !== undefined && inodes.has(inode)) return Number(entry);
+      if (inode !== undefined && sockets.has(inode)) return Number(entry);
     }
   }
-  return undefined;
-}
-
-/** For a socket the runner's user can't see into, such as a root process's: ss, through sudo. */
-function socketOwnerAsRoot(port: number, transport: "udp" | "tcp"): number | undefined {
-  const result = NodeChildProcess.spawnSync(
-    "sudo",
-    ["-n", "ss", "-Hnap", transport === "udp" ? "-u" : "-t", `sport = :${port}`],
-    { encoding: "utf8", timeout: 5_000 },
-  );
-  const pid = /\bpid=(\d+)/.exec(result.stdout ?? "")?.[1];
-  return pid === undefined ? undefined : Number(pid);
+  const uid = process.getuid?.();
+  return [...sockets.values()].every((owner) => owner !== uid) ? "other user" : undefined;
 }
 
 function forwardUdp(upstream: string, message: Buffer): Promise<Buffer | undefined> {
@@ -243,7 +236,7 @@ async function answer(
   }
   const record: LookupRecord = {
     time: Date.now() / 1000,
-    pid: socketOwner(port, transport) ?? socketOwnerAsRoot(port, transport),
+    owner: socketOwner(port, transport),
     query,
   };
   records.push(record);
@@ -662,8 +655,8 @@ function report(): number {
     !records.some(
       (r) =>
         r.query.questions.some((q) => q.name === CANARY) &&
-        r.pid !== undefined &&
-        canary?.pids.has(r.pid),
+        typeof r.owner === "number" &&
+        canary?.pids.has(r.owner),
     )
   )
     problems.push(
@@ -679,25 +672,28 @@ function report(): number {
   const owner = (pid: number) => apps.find(({ trace }) => trace?.pids.has(pid))?.trace;
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
-  for (const record of records) {
-    if (record.pid === undefined) {
-      for (const question of record.query.questions)
+  for (const { owner: pid, query, response, time } of records) {
+    if (pid === undefined) {
+      for (const question of query.questions)
         problems.push(
           `${question.name}: looked up by a process that let go of its socket before its answer, so the recorder couldn't tell whose it was.`,
         );
       continue;
     }
-    const trace = owner(record.pid);
+    // Another user's lookup is the runner's own, as is one by a process of ours outside the app.
+    if (pid === "other user") continue;
+    const trace = owner(pid);
     if (!trace) continue;
-    for (const question of record.query.questions)
-      lookups.push({ name: question.name, process: trace.describe(record.pid, record.time) });
-    if (record.response) responses.push(record.response);
+    for (const question of query.questions)
+      lookups.push({ name: question.name, process: trace.describe(pid, time) });
+    if (response) responses.push(response);
   }
   const connections: Array<Connection> = apps.flatMap(({ trace }) =>
     (trace?.connects ?? []).map((connect) => ({
       address: connect.address,
       port: connect.port,
       protocol: connect.protocol,
+      sent: connect.sent,
       process: trace!.describe(connect.pid, connect.time),
     })),
   );

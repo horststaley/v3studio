@@ -144,8 +144,9 @@ describe("parseTraceLog", () => {
     );
   });
 
-  it("records UDP sent on an unconnected socket, once per destination, and skips other sends", () => {
-    // As strace 6.8 writes Node's dgram sends, a connected socket's send, and a Unix socket's.
+  it("records each destination UDP is sent to, once per process, and skips other sends", () => {
+    // As strace 6.8 writes Node's dgram sends, a two-message sendmmsg, connected sockets' sends
+    // (their far end in the fd's note), and a Unix socket's.
     const sends = String.raw`20    1.000000 sendmsg(17<UDP:[0.0.0.0:56945]>, {msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.7")}, msg_namelen=16, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = -1 ENETUNREACH (Network is unreachable)
 20    1.100000 sendmsg(17<UDP:[0.0.0.0:56945]>, {msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.7")}, msg_namelen=16, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 2
 20    1.200000 sendmsg(18<UDPv6:[[::]:45664]>, {msg_name={sa_family=AF_INET6, sin6_port=htons(9), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:db8::7", &sin6_addr), sin6_scope_id=0}, msg_namelen=28, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 2
@@ -153,20 +154,29 @@ describe("parseTraceLog", () => {
 20    1.300100 <... sendto resumed>) = 2
 20    1.400000 sendto(19<UDP:[10.1.0.4:40000->192.0.2.8:443]>, "\x01\x02", 2, MSG_NOSIGNAL, NULL, 0) = 2
 20    1.500000 sendmmsg(21<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="\xa1", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
+20    1.550000 sendmmsg(3<UDP:[55819694]>, [{msg_hdr={msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.1")}, msg_namelen=16, msg_iov=[{iov_base="a", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}}, {msg_hdr={msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.2")}, msg_namelen=16, msg_iov=[{iov_base="b", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}}], 2, 0) = 2
+20    1.560000 sendto(24<UDPv6:[[2001:db8::1]:40002->[2001:4860:4860::8888]:443]>, "\x01", 1, 0, NULL, 0) = 1
 20    1.600000 sendmsg(5<UNIX-STREAM:[1234->1235]>, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="\x00", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1
 `;
     const kept = sends.split("\n").filter(keepTraceLine);
-    assert.strictEqual(kept.length, 5);
+    // All but the Unix socket's send and the resumed line, with the empty last line.
+    assert.strictEqual(kept.length, 9);
     assert.deepStrictEqual(
-      parseTraceLog(kept.join("\n")).connects.map(({ protocol, address, port }) => [
+      parseTraceLog(kept.join("\n")).connects.map(({ protocol, address, port, sent }) => [
         protocol,
         address,
         port,
+        sent,
       ]),
       [
-        ["UDP", "192.0.2.7", 9],
-        ["UDP", "2001:db8::7", 9],
-        ["UDP", "192.0.2.9", 8125],
+        ["UDP", "192.0.2.7", 9, true],
+        ["UDP", "2001:db8::7", 9, true],
+        ["UDP", "192.0.2.9", 8125, true],
+        ["UDP", "192.0.2.8", 443, true],
+        ["UDP", "127.0.0.153", 53, true],
+        ["UDP", "192.0.2.1", 9, true],
+        ["UDP", "192.0.2.2", 9, true],
+        ["UDP", "2001:4860:4860::8888", 443, true],
       ],
     );
     assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
@@ -327,6 +337,31 @@ describe("compareWithInventory", () => {
       ],
     });
     assert.deepStrictEqual(observed, []);
+  });
+
+  it("fails data sent to the IPv6 probe's address, and addresses that translate to IPv4 hosts", () => {
+    const observed = compareWithInventory({
+      inventory,
+      names: new Map(),
+      lookups: [],
+      connections: [
+        { address: "2001:4860:4860::8888", port: 443, protocol: "UDP", process: "x", sent: true },
+        // NAT64 for 8.8.8.8, 6to4 for 192.0.2.1, and a Teredo address.
+        { address: "64:ff9b::808:808", port: 443, protocol: "TCP", process: "x" },
+        { address: "2002:c000:201::1", port: 443, protocol: "TCP", process: "x" },
+        { address: "2001:0:4136:e378::1", port: 443, protocol: "TCP", process: "x" },
+      ],
+    });
+    assert.deepStrictEqual(
+      observed.map((entry) => [entry.host, entry.kinds]),
+      [
+        ["2001:0:4136:e378::1", ["TCP 443"]],
+        ["2001:4860:4860::8888", ["UDP 443"]],
+        ["2002:c000:201::1", ["TCP 443"]],
+        ["64:ff9b::808:808", ["TCP 443"]],
+      ],
+    );
+    assert.isTrue(observed.every((entry) => entry.problem !== undefined));
   });
 
   it("uses the committed inventory as it is", () => {
