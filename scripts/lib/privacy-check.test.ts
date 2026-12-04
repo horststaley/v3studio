@@ -3238,19 +3238,36 @@ describe("host inventory", () => {
   });
 
   it("keeps a host only a program the app starts reaches, while shipped source names the program", () => {
-    const reached = { audit: ["U3"], reachedBy: "trackcli, whose own update check runs" };
+    const reached = {
+      audit: ["U3"],
+      reachedBy:
+        "trackcli, which apps/server/src/privacyProbe.ts starts, and whose update check runs",
+    };
     const starts = serverProbe(`spawn("trackcli", ["status"]);`);
+    // A quote elsewhere, as a language code or a label, doesn't count.
+    const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
     assert.deepStrictEqual(
       checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
       [],
     );
     assert.deepStrictEqual(
-      checkInventory(treeWith(withInventory({ "cli.tracker.io": reached }))).map(
+      checkInventory(treeWith(elsewhere, withInventory({ "cli.tracker.io": reached }))).map(
         (finding) => finding.message,
       ),
       [
-        `cli.tracker.io is reached by trackcli, which shipped source no longer names: remove it from ${INVENTORY_PATH}`,
+        `cli.tracker.io is reached by trackcli, which apps/server/src/privacyProbe.ts no longer starts: remove it from ${INVENTORY_PATH}`,
       ],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(
+          starts,
+          withInventory({
+            "cli.tracker.io": { ...reached, reachedBy: "trackcli, whose update check runs" },
+          }),
+        ),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io: "reachedBy" names no file that starts trackcli`],
     );
     assert.deepStrictEqual(
       checkInventory(

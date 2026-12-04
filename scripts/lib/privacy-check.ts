@@ -2501,7 +2501,7 @@ export type HostEntry =
       readonly audit: ReadonlyArray<string>;
       /**
        * For a host no shipped source names: the program the app starts that contacts it, its
-       * name first, as shipped source quotes it to run it.
+       * name first, and the shipped file that starts it, which quotes that name to run it.
        */
       readonly reachedBy?: string;
     }
@@ -2542,10 +2542,11 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
-  const quotes = (program: string) => {
-    const quoted = new RegExp(`(["'\`])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`);
-    return tree.paths.some((path) => isShippedSource(path) && quoted.test(tree.read(path) ?? ""));
-  };
+  const quotes = (path: string, program: string) =>
+    isShippedSource(path) &&
+    new RegExp(`(["'\`])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`).test(
+      tree.read(path) ?? "",
+    );
 
   for (const [host, list] of uses) {
     if (Object.hasOwn(inventory.hosts, host)) continue;
@@ -2559,18 +2560,25 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   }
   for (const [host, entry] of Object.entries(inventory.hosts)) {
     const reachedBy = "reachedBy" in entry ? entry.reachedBy : undefined;
-    // The program's name ends at the first space or comma.
+    // The program's name ends at the first space or comma; the file is a repo path in the text.
     const program = reachedBy?.trim().split(/[\s,]/)[0];
+    const starter = reachedBy?.match(/\b(?:apps|packages)\/[\w./-]+\.[cm]?[jt]sx?\b/)?.[0];
     if (program === "") {
       findings.push({
         audit: "inventory",
         message: `${host} names no program in "reachedBy"`,
         path: INVENTORY_PATH,
       });
-    } else if (program !== undefined && !quotes(program)) {
+    } else if (program !== undefined && starter === undefined) {
       findings.push({
         audit: "inventory",
-        message: `${host} is reached by ${program}, which shipped source no longer names: remove it from ${INVENTORY_PATH}`,
+        message: `${host}: "reachedBy" names no file that starts ${program}`,
+        path: INVENTORY_PATH,
+      });
+    } else if (program !== undefined && !quotes(starter!, program)) {
+      findings.push({
+        audit: "inventory",
+        message: `${host} is reached by ${program}, which ${starter} no longer starts: remove it from ${INVENTORY_PATH}`,
         path: INVENTORY_PATH,
       });
     }

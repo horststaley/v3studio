@@ -49,6 +49,10 @@ const SCREENS = [
 ];
 const CANARY = "connection-check.invalid";
 const RESOLV_CONF = "/etc/resolv.conf";
+// The recorder's resolv.conf, and a plain-file resolv.conf while it's moved aside; fork-ci.yml's
+// restore step uses both names.
+const RESOLV_OURS = "/etc/resolv.connection-check.conf";
+const RESOLV_SAVED = "/etc/resolv.connection-check.saved";
 // systemd-resolved's upstream servers. Forwarding to its stub instead would loop: it takes a
 // resolv.conf it doesn't manage as its own upstream, which while the check runs is the recorder.
 const RESOLVED_UPSTREAMS = "/run/systemd/resolve/resolv.conf";
@@ -297,12 +301,16 @@ async function startRecorder(upstream: string): Promise<() => Promise<void>> {
 // The machine's resolver settings, pointed at the recorder while the check runs.
 
 function redirectDns(upstream: string): () => void {
-  const target = NodeFS.readlinkSync(RESOLV_CONF);
+  // Most runners link resolv.conf to systemd-resolved's stub; some ship it as a plain file, which
+  // moves aside and back.
+  const target = NodeFS.lstatSync(RESOLV_CONF).isSymbolicLink()
+    ? NodeFS.readlinkSync(RESOLV_CONF)
+    : undefined;
   const ours = NodePath.join(options.work, "resolv.conf");
   NodeFS.writeFileSync(ours, `nameserver ${options.resolver}\n`);
-  const installed = "/etc/resolv.connection-check.conf";
-  sudo("install", "-m", "644", ours, installed);
-  sudo("ln", "-sfn", installed, RESOLV_CONF);
+  sudo("install", "-m", "644", ours, RESOLV_OURS);
+  if (target === undefined) sudo("cp", "-p", RESOLV_CONF, RESOLV_SAVED);
+  sudo("ln", "-sfn", RESOLV_OURS, RESOLV_CONF);
   // nss-resolve asks systemd-resolved over its own socket, past resolv.conf.
   const nsswitch = NodeFS.readFileSync(NSSWITCH_CONF, "utf8");
   const boundNsswitch = /^hosts:.*\bresolve\b/m.test(nsswitch);
@@ -312,11 +320,14 @@ function redirectDns(upstream: string): () => void {
     NodeFS.chmodSync(copy, 0o644);
     sudo("mount", "--bind", copy, NSSWITCH_CONF);
   }
-  log(`Lookups go through the recorder at ${options.resolver}, then ${upstream}.`);
+  log(
+    `Lookups go through the recorder at ${options.resolver}, then ${upstream}; ${RESOLV_CONF} was ${target === undefined ? "a plain file" : `a link to ${target}`}.`,
+  );
   return () => {
     if (boundNsswitch) sudo("umount", NSSWITCH_CONF);
-    sudo("ln", "-sfn", target, RESOLV_CONF);
-    sudo("rm", "-f", installed);
+    if (target === undefined) sudo("mv", "-f", RESOLV_SAVED, RESOLV_CONF);
+    else sudo("ln", "-sfn", target, RESOLV_CONF);
+    sudo("rm", "-f", RESOLV_OURS);
   };
 }
 

@@ -385,7 +385,11 @@ jobs:
         if: ${{ always() }}
         run: |
           if [ "$(readlink /etc/resolv.conf)" = /etc/resolv.connection-check.conf ]; then
-            sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+            if [ -e /etc/resolv.connection-check.saved ]; then
+              sudo mv -f /etc/resolv.connection-check.saved /etc/resolv.conf
+            else
+              sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+            fi
           fi
           if findmnt /etc/nsswitch.conf > /dev/null; then sudo umount /etc/nsswitch.conf; fi
 
