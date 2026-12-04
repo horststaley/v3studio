@@ -3227,15 +3227,24 @@ describe("host inventory", () => {
     );
   });
 
-  it("keeps a host only a program the app starts reaches, while it names the program", () => {
-    const reached = { audit: ["U3"], reachedBy: "a CLI's own update check" };
+  it("keeps a host only a program the app starts reaches, while shipped source names the program", () => {
+    const reached = { audit: ["U3"], reachedBy: "trackcli, whose own update check runs" };
+    const starts = serverProbe(`spawn("trackcli", ["status"]);`);
     assert.deepStrictEqual(
-      checkInventory(treeWith(withInventory({ "cli.tracker.io": reached }))),
+      checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
       [],
     );
     assert.deepStrictEqual(
+      checkInventory(treeWith(withInventory({ "cli.tracker.io": reached }))).map(
+        (finding) => finding.message,
+      ),
+      [
+        `cli.tracker.io is reached by trackcli, which shipped source no longer names: remove it from ${INVENTORY_PATH}`,
+      ],
+    );
+    assert.deepStrictEqual(
       checkInventory(
-        treeWith(withInventory({ "cli.tracker.io": { ...reached, reachedBy: " " } })),
+        treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy: " " } })),
       ).map((finding) => finding.message),
       [`cli.tracker.io names no program in "reachedBy"`],
     );

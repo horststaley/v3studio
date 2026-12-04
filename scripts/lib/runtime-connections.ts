@@ -147,7 +147,8 @@ export function namesByAddress(responses: Iterable<DnsMessage>): Map<string, Set
   return names;
 }
 
-// strace logs, written with -f -ttt -yy and execve, connect and the process-creating calls traced.
+// strace logs, written with -f -ttt -yy and execve, connect, the sends that can carry an address, and
+// the process-creating calls traced.
 
 export interface TracedConnect {
   readonly pid: number;
@@ -176,10 +177,21 @@ const SELF_EXE = "/proc/self/exe";
 const LINE = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/;
 const RESUMED = /^<\.\.\. (\w+) resumed>/;
 const RESULT = /\)\s+=\s+(-?\d+)(?:<[^>]*>)?(?:\s.*)?$/;
+// A connect, or a send that names its destination, as UDP sent on an unconnected socket does
+// (sendto's address, or sendmsg's and sendmmsg's msg_name). -yy writes a connected socket's ends
+// in the fd's note, joined by "->".
 const CONNECT_V4 =
-  /^connect\(\d+(?:<([A-Za-z0-9]+)[^>]*>)?, \{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)/;
+  /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)(?:->|[^>])*>)?, .*?\{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)/;
 const CONNECT_V6 =
-  /^connect\(\d+(?:<([A-Za-z0-9]+)[^>]*>)?, \{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/;
+  /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)(?:->|[^>])*>)?, .*?\{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/;
+
+/** Whether parseTraceLog uses a line: it skips sends with no address, which can be most of a log. */
+export function keepTraceLine(line: string): boolean {
+  return (
+    !/^\d+\s+\S+\s+(?:<\.\.\. )?send(?:to|msg|mmsg)\b/.test(line) ||
+    line.includes("{sa_family=AF_INET")
+  );
+}
 const EXECVE = /^execve\("((?:[^"\\]|\\.)*)", \[(.*?)\](?:\.\.\.)?, /;
 const STRING = /"((?:[^"\\]|\\.)*)"/g;
 
@@ -219,6 +231,7 @@ export function plainAddress(address: string): string {
 export function parseTraceLog(text: string): TraceLog {
   const pids = new Set<number>();
   const connects: Array<TracedConnect> = [];
+  const sent = new Set<string>();
   const execs = new Map<number, Array<Image>>();
   const parents = new Map<number, { parent: number; time: number }>();
   const pendingExec = new Map<number, Image>();
@@ -272,13 +285,17 @@ export function parseTraceLog(text: string): TraceLog {
     }
     const connect = CONNECT_V4.exec(call) ?? CONNECT_V6.exec(call);
     if (connect) {
-      connects.push({
+      const traced = {
         pid,
         time,
-        protocol: connect[1]?.replace(/v6$/, "") ?? "?",
-        port: Number(connect[2]),
-        address: plainAddress(connect[3]!),
-      });
+        protocol: connect[2]?.replace(/v6$/, "") ?? "?",
+        port: Number(connect[3]),
+        address: plainAddress(connect[4]!),
+      };
+      // A send repeats for every datagram: keep each process's first to each destination.
+      const key = `${pid} ${traced.protocol} ${traced.address} ${traced.port}`;
+      if (connect[1] === "connect" || !sent.has(key)) connects.push(traced);
+      if (connect[1] !== "connect") sent.add(key);
     }
   }
 

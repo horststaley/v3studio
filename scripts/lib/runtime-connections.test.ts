@@ -9,6 +9,7 @@ import {
   compareWithInventory,
   describeCommand,
   dnsErrorResponse,
+  keepTraceLine,
   lookupHost,
   namesByAddress,
   parseDnsMessage,
@@ -141,6 +142,34 @@ describe("parseTraceLog", () => {
         [13, "UDP", "142.250.80.46", 443],
       ],
     );
+  });
+
+  it("records UDP sent on an unconnected socket, once per destination, and skips other sends", () => {
+    // As strace 6.8 writes Node's dgram sends, a connected socket's send, and a Unix socket's.
+    const sends = String.raw`20    1.000000 sendmsg(17<UDP:[0.0.0.0:56945]>, {msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.7")}, msg_namelen=16, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = -1 ENETUNREACH (Network is unreachable)
+20    1.100000 sendmsg(17<UDP:[0.0.0.0:56945]>, {msg_name={sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("192.0.2.7")}, msg_namelen=16, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 2
+20    1.200000 sendmsg(18<UDPv6:[[::]:45664]>, {msg_name={sa_family=AF_INET6, sin6_port=htons(9), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:db8::7", &sin6_addr), sin6_scope_id=0}, msg_namelen=28, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 2
+20    1.300000 sendto(19<UDP:[10.1.0.4:40000->192.0.2.8:443]>, "\x01\x02", 2, 0, {sa_family=AF_INET, sin_port=htons(8125), sin_addr=inet_addr("192.0.2.9")}, 16 <unfinished ...>
+20    1.300100 <... sendto resumed>) = 2
+20    1.400000 sendto(19<UDP:[10.1.0.4:40000->192.0.2.8:443]>, "\x01\x02", 2, MSG_NOSIGNAL, NULL, 0) = 2
+20    1.500000 sendmmsg(21<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="\xa1", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
+20    1.600000 sendmsg(5<UNIX-STREAM:[1234->1235]>, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="\x00", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1
+`;
+    const kept = sends.split("\n").filter(keepTraceLine);
+    assert.strictEqual(kept.length, 5);
+    assert.deepStrictEqual(
+      parseTraceLog(kept.join("\n")).connects.map(({ protocol, address, port }) => [
+        protocol,
+        address,
+        port,
+      ]),
+      [
+        ["UDP", "192.0.2.7", 9],
+        ["UDP", "2001:db8::7", 9],
+        ["UDP", "192.0.2.9", 8125],
+      ],
+    );
+    assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
   });
 
   it("names a connection's process from its exec, its parent's, or a thread's process", () => {

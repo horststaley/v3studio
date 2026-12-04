@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off - A one-shot CI check on raw sockets, /proc and sudo, as the desktop launch check is.
 // Runs the built server with the built web client, and the built desktop app, as a new user would
 // (fresh home, no sign-ins, no forge credentials), under strace, with every DNS lookup on the machine
 // sent through a recorder here that names the process behind each. Fails on a host the app's
@@ -11,6 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -19,6 +20,7 @@ import { INVENTORY_PATH, type Inventory } from "./lib/privacy-check.ts";
 import {
   compareWithInventory,
   dnsErrorResponse,
+  keepTraceLine,
   namesByAddress,
   parseDnsMessage,
   parseTraceLog,
@@ -61,32 +63,55 @@ const STRACE_ARGS = [
   "-s",
   "256",
   "-e",
-  "trace=execve,connect,clone,clone3,fork,vfork",
+  "trace=execve,connect,sendto,sendmsg,sendmmsg,clone,clone3,fork,vfork",
   "-e",
   "signal=none",
 ];
 
-const { values } = NodeUtil.parseArgs({
-  options: {
-    // chrome-headless-shell, as Playwright installs it; the web client runs in it.
-    browser: { type: "string" },
-    // A plain Electron executable and the unpackaged app directory, as Fork CI's Build job runs it.
-    electron: { type: "string" },
-    app: { type: "string" },
-    "idle-seconds": { type: "string", default: "330" },
-    "artifacts-dir": { type: "string", default: "connection-check" },
-    resolver: { type: "string", default: "127.0.0.153" },
-  },
-});
-const usage =
-  "Usage: runtime-connection-check.ts --browser <chrome-headless-shell> [--electron <electron> --app <dir>]\n" +
-  "  [--idle-seconds <n>] [--artifacts-dir <dir>] [--resolver <127.x.y.z>]";
-if (!values.browser || Boolean(values.electron) !== Boolean(values.app)) throw new Error(usage);
-const idleMs = Number(values["idle-seconds"]) * 1000;
-const artifactsDir = NodePath.resolve(values["artifacts-dir"]);
-const resolver = values.resolver;
-NodeFS.mkdirSync(artifactsDir, { recursive: true });
-const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "connection-check-"));
+interface Options {
+  /** chrome-headless-shell, as Playwright installs it; the web client runs in it. */
+  readonly browser: string;
+  /** A plain Electron executable and the unpackaged app directory, as Fork CI's Build job runs it. */
+  readonly electron: string | undefined;
+  readonly app: string | undefined;
+  readonly idleMs: number;
+  readonly artifactsDir: string;
+  readonly resolver: string;
+  /** This run's own folder, for homes and the resolver files. */
+  readonly work: string;
+}
+
+function parseOptions(): Options {
+  const { values } = NodeUtil.parseArgs({
+    options: {
+      browser: { type: "string" },
+      electron: { type: "string" },
+      app: { type: "string" },
+      "idle-seconds": { type: "string", default: "330" },
+      "artifacts-dir": { type: "string", default: "connection-check" },
+      resolver: { type: "string", default: "127.0.0.153" },
+    },
+  });
+  if (!values.browser || Boolean(values.electron) !== Boolean(values.app))
+    throw new Error(
+      "Usage: runtime-connection-check.ts --browser <chrome-headless-shell> [--electron <electron> --app <dir>]\n" +
+        "  [--idle-seconds <n>] [--artifacts-dir <dir>] [--resolver <127.x.y.z>]",
+    );
+  const artifactsDir = NodePath.resolve(values["artifacts-dir"]);
+  NodeFS.mkdirSync(artifactsDir, { recursive: true });
+  return {
+    browser: values.browser,
+    electron: values.electron,
+    app: values.app,
+    idleMs: Number(values["idle-seconds"]) * 1000,
+    artifactsDir,
+    resolver: values.resolver,
+    work: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "connection-check-")),
+  };
+}
+
+// Set by main, before anything else runs.
+let options: Options;
 
 const log = (message: string) => console.log(`[${new Date().toISOString()}] ${message}`);
 const sudo = (...args: Array<string>) =>
@@ -95,7 +120,9 @@ const sudo = (...args: Array<string>) =>
   });
 
 // The DNS recorder: forwards each lookup to the runner's resolver, and records it with the process
-// that owns the asking socket, found through /proc while the process waits for the answer.
+// that owns the asking socket, found through /proc while the process waits for the answer. The
+// answer waits for the search, so only a process that gives up its socket without waiting for one
+// goes unfound; the report fails on such a lookup.
 
 interface LookupRecord {
   readonly time: number;
@@ -147,6 +174,17 @@ function socketOwner(port: number, transport: "udp" | "tcp"): number | undefined
     }
   }
   return undefined;
+}
+
+/** For a socket the runner's user can't see into, such as a root process's: ss, through sudo. */
+function socketOwnerAsRoot(port: number, transport: "udp" | "tcp"): number | undefined {
+  const result = NodeChildProcess.spawnSync(
+    "sudo",
+    ["-n", "ss", "-Hnap", transport === "udp" ? "-u" : "-t", `sport = :${port}`],
+    { encoding: "utf8", timeout: 5_000 },
+  );
+  const pid = /\bpid=(\d+)/.exec(result.stdout ?? "")?.[1];
+  return pid === undefined ? undefined : Number(pid);
 }
 
 function forwardUdp(upstream: string, message: Buffer): Promise<Buffer | undefined> {
@@ -205,7 +243,7 @@ async function answer(
   }
   const record: LookupRecord = {
     time: Date.now() / 1000,
-    pid: socketOwner(port, transport),
+    pid: socketOwner(port, transport) ?? socketOwnerAsRoot(port, transport),
     query,
   };
   records.push(record);
@@ -250,11 +288,11 @@ async function startRecorder(upstream: string): Promise<() => Promise<void>> {
   });
   await new Promise<void>((resolve, reject) => {
     udp.once("error", reject);
-    udp.bind(53, resolver, () => resolve());
+    udp.bind(53, options.resolver, () => resolve());
   });
   await new Promise<void>((resolve, reject) => {
     tcp.once("error", reject);
-    tcp.listen(53, resolver, () => resolve());
+    tcp.listen(53, options.resolver, () => resolve());
   });
   return async () => {
     open = false;
@@ -267,8 +305,8 @@ async function startRecorder(upstream: string): Promise<() => Promise<void>> {
 
 function redirectDns(upstream: string): () => void {
   const target = NodeFS.readlinkSync(RESOLV_CONF);
-  const ours = NodePath.join(work, "resolv.conf");
-  NodeFS.writeFileSync(ours, `nameserver ${resolver}\n`);
+  const ours = NodePath.join(options.work, "resolv.conf");
+  NodeFS.writeFileSync(ours, `nameserver ${options.resolver}\n`);
   const installed = "/etc/resolv.connection-check.conf";
   sudo("install", "-m", "644", ours, installed);
   sudo("ln", "-sfn", installed, RESOLV_CONF);
@@ -276,12 +314,12 @@ function redirectDns(upstream: string): () => void {
   const nsswitch = NodeFS.readFileSync(NSSWITCH_CONF, "utf8");
   const boundNsswitch = /^hosts:.*\bresolve\b/m.test(nsswitch);
   if (boundNsswitch) {
-    const copy = NodePath.join(work, "nsswitch.conf");
+    const copy = NodePath.join(options.work, "nsswitch.conf");
     NodeFS.writeFileSync(copy, nsswitch.replace(/^hosts:.*$/m, "hosts: files dns"));
     NodeFS.chmodSync(copy, 0o644);
     sudo("mount", "--bind", copy, NSSWITCH_CONF);
   }
-  log(`Lookups go through the recorder at ${resolver}, then ${upstream}.`);
+  log(`Lookups go through the recorder at ${options.resolver}, then ${upstream}.`);
   return () => {
     if (boundNsswitch) sudo("umount", NSSWITCH_CONF);
     sudo("ln", "-sfn", target, RESOLV_CONF);
@@ -314,14 +352,14 @@ function appEnv(home: string): Record<string, string> {
 }
 
 function seedHome(name: string): { home: string; t3Home: string } {
-  const home = NodePath.join(work, name);
+  const home = NodePath.join(options.work, name);
   const t3Home = NodePath.join(home, ".t3");
   NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
   NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
   return { home, t3Home };
 }
 
-const traceFile = (name: string) => NodePath.join(artifactsDir, `${name}.strace`);
+const traceFile = (name: string) => NodePath.join(options.artifactsDir, `${name}.strace`);
 
 function spawnTraced(
   name: string,
@@ -345,7 +383,7 @@ function saveOutput(
   name: string,
   onLine?: (line: string) => void,
 ) {
-  const file = NodeFS.createWriteStream(NodePath.join(artifactsDir, `${name}.log`));
+  const file = NodeFS.createWriteStream(NodePath.join(options.artifactsDir, `${name}.log`));
   for (const stream of [child.stdout, child.stderr]) {
     let pending = "";
     stream?.on("data", (chunk: Buffer) => {
@@ -447,7 +485,7 @@ async function openScreens(page: Page, label: string): Promise<void> {
 
 async function screenshot(page: Page | undefined, name: string) {
   await page
-    ?.screenshot({ path: NodePath.join(artifactsDir, `${name}.png`), timeout: 10_000 })
+    ?.screenshot({ path: NodePath.join(options.artifactsDir, `${name}.png`), timeout: 10_000 })
     .catch(() => {});
 }
 
@@ -475,10 +513,10 @@ async function runWeb(children: Array<NodeChildProcess.ChildProcess>): Promise<v
   const pairingUrl = await waitForLine(server, "server", /pairingUrl:\s*(\S+)/, "the pairing link");
   log("web: the server is up.");
 
-  const wrapper = NodePath.join(work, "browser.sh");
+  const wrapper = NodePath.join(options.work, "browser.sh");
   NodeFS.writeFileSync(
     wrapper,
-    `#!/bin/sh\nexec strace ${STRACE_ARGS.map(quote).join(" ")} -o ${quote(traceFile("browser"))} -- ${quote(values.browser!)} "$@"\n`,
+    `#!/bin/sh\nexec strace ${STRACE_ARGS.map(quote).join(" ")} -o ${quote(traceFile("browser"))} -- ${quote(options.browser)} "$@"\n`,
     { mode: 0o755 },
   );
   let browser: Browser | undefined;
@@ -488,8 +526,8 @@ async function runWeb(children: Array<NodeChildProcess.ChildProcess>): Promise<v
     page = await browser.newPage();
     await page.goto(pairingUrl, { timeout: STEP_TIMEOUT_MS });
     await openScreens(page, "web");
-    log(`web: idle on the seeded thread for ${idleMs / 1000}s.`);
-    await NodeTimersPromises.setTimeout(idleMs);
+    log(`web: idle on the seeded thread for ${options.idleMs / 1000}s.`);
+    await NodeTimersPromises.setTimeout(options.idleMs);
   } catch (error) {
     await screenshot(page, "web");
     throw error;
@@ -524,8 +562,8 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
   const env = { ...appEnv(home), T3CODE_HOME: t3Home };
   const app = spawnTraced(
     "desktop",
-    values.electron!,
-    [NodePath.resolve(values.app!), "--no-sandbox", "--remote-debugging-port=0"],
+    options.electron!,
+    [NodePath.resolve(options.app!), "--no-sandbox", "--remote-debugging-port=0"],
     env,
   );
   children.push(app);
@@ -543,8 +581,8 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
     if (!context) throw new Error("The desktop app exposed no browser context over DevTools.");
     page = await appWindow(context.pages.bind(context));
     await openScreens(page, "desktop");
-    log(`desktop: idle on the seeded thread for ${idleMs / 1000}s.`);
-    await NodeTimersPromises.setTimeout(idleMs);
+    log(`desktop: idle on the seeded thread for ${options.idleMs / 1000}s.`);
+    await NodeTimersPromises.setTimeout(options.idleMs);
   } catch (error) {
     await screenshot(page, "desktop");
     throw error;
@@ -558,7 +596,7 @@ async function runCanary(): Promise<void> {
     "canary",
     "getent",
     ["ahosts", CANARY],
-    appEnv(NodePath.join(work, "canary")),
+    appEnv(NodePath.join(options.work, "canary")),
   );
   saveOutput(canary, "canary");
   await new Promise((resolve) => canary.once("exit", resolve));
@@ -566,11 +604,26 @@ async function runCanary(): Promise<void> {
 
 // The report.
 
+// Read in chunks, keeping only the lines the parser uses: tracing sends logs every IPC message too.
 function readTrace(name: string): TraceLog | undefined {
+  let fd: number | undefined;
   try {
-    return parseTraceLog(NodeFS.readFileSync(traceFile(name), "utf8"));
+    fd = NodeFS.openSync(traceFile(name), "r");
+    const decoder = new NodeStringDecoder.StringDecoder("utf8");
+    const buffer = Buffer.alloc(1 << 24);
+    const kept: Array<string> = [];
+    let rest = "";
+    for (let read; (read = NodeFS.readSync(fd, buffer, 0, buffer.length, null)) > 0;) {
+      const lines = (rest + decoder.write(buffer.subarray(0, read))).split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) if (keepTraceLine(line)) kept.push(line);
+    }
+    kept.push(rest + decoder.end());
+    return parseTraceLog(kept.join("\n"));
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) NodeFS.closeSync(fd);
   }
 }
 
@@ -599,7 +652,7 @@ function report(): number {
   ) as Inventory;
   const problems: Array<string> = [];
   const canary = readTrace("canary");
-  const apps = ["server", "browser", ...(values.electron ? ["desktop"] : [])].map((name) => ({
+  const apps = ["server", "browser", ...(options.electron ? ["desktop"] : [])].map((name) => ({
     name,
     trace: readTrace(name),
   }));
@@ -626,12 +679,16 @@ function report(): number {
   const owner = (pid: number) => apps.find(({ trace }) => trace?.pids.has(pid))?.trace;
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
-  const unattributed = new Set<string>();
   for (const record of records) {
-    const trace = record.pid === undefined ? undefined : owner(record.pid);
-    if (record.pid === undefined)
-      for (const question of record.query.questions) unattributed.add(question.name);
-    if (!trace || record.pid === undefined) continue;
+    if (record.pid === undefined) {
+      for (const question of record.query.questions)
+        problems.push(
+          `${question.name}: looked up by a process that let go of its socket before its answer, so the recorder couldn't tell whose it was.`,
+        );
+      continue;
+    }
+    const trace = owner(record.pid);
+    if (!trace) continue;
     for (const question of record.query.questions)
       lookups.push({ name: question.name, process: trace.describe(record.pid, record.time) });
     if (record.response) responses.push(record.response);
@@ -658,8 +715,8 @@ function report(): number {
       );
 
   NodeFS.writeFileSync(
-    NodePath.join(artifactsDir, "report.json"),
-    JSON.stringify({ observed, problems, unattributed: [...unattributed] }, null, 2),
+    NodePath.join(options.artifactsDir, "report.json"),
+    JSON.stringify({ observed, problems }, null, 2),
   );
   console.log(
     `\nLookups by the app's processes: ${lookups.length}; connections: ${connections.length}.`,
@@ -667,8 +724,6 @@ function report(): number {
   console.log(
     `Other processes' lookups the recorder forwarded: ${records.length - lookups.length}.`,
   );
-  if (unattributed.size > 0)
-    console.log(`Lookups the recorder couldn't tie to a process: ${[...unattributed].join(", ")}.`);
   for (const entry of observed)
     console.log(
       `  ${entry.host}  [${entry.kinds.join(", ")}]  ${entry.processes.join("; ")}  ${entry.problem ?? `audit ${entry.audit?.join(", ")}`}`,
@@ -687,40 +742,45 @@ function report(): number {
   return 0;
 }
 
-let ran = false;
-const children: Array<NodeChildProcess.ChildProcess> = [];
-let restoreDns: (() => void) | undefined;
-let stopRecorder: (() => Promise<void>) | undefined;
-try {
-  const servers = NodeFS.existsSync(RESOLVED_UPSTREAMS) ? RESOLVED_UPSTREAMS : RESOLV_CONF;
-  const upstream = /^nameserver\s+(\S+)/m.exec(NodeFS.readFileSync(servers, "utf8"))?.[1];
-  if (upstream === undefined) throw new Error(`${servers} names no nameserver.`);
-  stopRecorder = await startRecorder(upstream);
-  restoreDns = redirectDns(upstream);
-  await runCanary();
-  const legs = [runWeb(children), ...(values.electron ? [runDesktop(children)] : [])];
-  const failures = (await Promise.allSettled(legs)).flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  );
-  for (const failure of failures)
-    console.log(
-      `::error::The check couldn't run the app: ${failure instanceof Error ? failure.message : failure}`,
-    );
-  ran = failures.length === 0;
-} catch (error) {
-  console.log(
-    `::error::The check couldn't start: ${error instanceof Error ? error.message : error}`,
-  );
-} finally {
-  await Promise.all(children.map(stop));
+async function main() {
+  options = parseOptions();
+  let ran = false;
+  const children: Array<NodeChildProcess.ChildProcess> = [];
+  let restoreDns: (() => void) | undefined;
+  let stopRecorder: (() => Promise<void>) | undefined;
   try {
-    restoreDns?.();
+    const servers = NodeFS.existsSync(RESOLVED_UPSTREAMS) ? RESOLVED_UPSTREAMS : RESOLV_CONF;
+    const upstream = /^nameserver\s+(\S+)/m.exec(NodeFS.readFileSync(servers, "utf8"))?.[1];
+    if (upstream === undefined) throw new Error(`${servers} names no nameserver.`);
+    stopRecorder = await startRecorder(upstream);
+    restoreDns = redirectDns(upstream);
+    await runCanary();
+    const legs = [runWeb(children), ...(options.electron ? [runDesktop(children)] : [])];
+    const failures = (await Promise.allSettled(legs)).flatMap((result) =>
+      result.status === "rejected" ? [result.reason] : [],
+    );
+    for (const failure of failures)
+      console.log(
+        `::error::The check couldn't run the app: ${failure instanceof Error ? failure.message : failure}`,
+      );
+    ran = failures.length === 0;
   } catch (error) {
-    console.log(`::error::Couldn't restore ${RESOLV_CONF}: ${error}`);
-    ran = false;
+    console.log(
+      `::error::The check couldn't start: ${error instanceof Error ? error.message : error}`,
+    );
+  } finally {
+    await Promise.all(children.map(stop));
+    try {
+      restoreDns?.();
+    } catch (error) {
+      console.log(`::error::Couldn't restore ${RESOLV_CONF}: ${error}`);
+      ran = false;
+    }
+    await stopRecorder?.();
+    // The report still shows what the app reached before a failure.
+    process.exitCode = report() === 0 && ran ? 0 : 1;
+    NodeFS.rmSync(options.work, { recursive: true, force: true, maxRetries: 5 });
   }
-  await stopRecorder?.();
-  // The report still shows what the app reached before a failure.
-  process.exitCode = report() === 0 && ran ? 0 : 1;
-  NodeFS.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }
+
+if (import.meta.main) await main();
