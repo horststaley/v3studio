@@ -3237,39 +3237,30 @@ describe("host inventory", () => {
     );
   });
 
-  it("keeps a host only a program the app starts reaches, while the file it names starts the program", () => {
+  it("keeps a host only a program the app starts reaches, while the file it names has the launch it quotes", () => {
     const reached = {
       audit: ["U3"],
       reachedBy:
-        "trackcli, which apps/server/src/privacyProbe.ts starts, and whose update check runs",
+        'trackcli, which apps/server/src/privacyProbe.ts starts (`spawn("trackcli", ["status"])`), and whose update check runs',
     };
-    const starts = serverProbe(`spawn("trackcli", ["status"]);`);
-    const invocation = serverProbe(`run({ command: 'trackcli', args: ["status"] });`);
-    const returned = serverProbe(
-      `const invocation = () =>\n  ready ? { command: "trackcli", args: [] } : fallback;`,
-    );
+    const starts = serverProbe(`const child = spawn(\n  "trackcli",\n  ["status"],\n);`);
     // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's, a
-    // message's, an error's or a type's in the file.
+    // message's, a template's or another call's in the file.
     const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
     const mentions = serverProbe(
       [
         `// spawn("trackcli", ["status"]);`,
-        `/** Runs \`trackcli\`. */`,
-        `const missing = "Install \`trackcli\`.";`,
-        `const fields = { command: Schema.Literal("trackcli"), cwd: Schema.String };`,
+        `/* spawn("trackcli", ["status"]); */`,
+        `const help = 'Run spawn("trackcli", ["status"]) for status.';`,
+        'const template = `spawn("trackcli", ["status"])`;',
+        `spawn("trackcli", ["version"]);`,
         `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
-        `interface Failure { readonly command: "trackcli"; readonly args: string[] }`,
-        `type Invocation = { command: "trackcli", args: string[] };`,
-        `const typed: { command: "trackcli", args: readonly string[] } = given;`,
-        'const help = `run({ command: "trackcli", args: [] }) or spawn("trackcli")`;',
       ].join("\n"),
     );
-    for (const tree of [starts, invocation, returned]) {
-      assert.deepStrictEqual(
-        checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))),
-        [],
-      );
-    }
+    assert.deepStrictEqual(
+      checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
+      [],
+    );
     for (const tree of [elsewhere, mentions]) {
       assert.deepStrictEqual(
         checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))).map(
@@ -3280,6 +3271,19 @@ describe("host inventory", () => {
         ],
       );
     }
+    // The launch must be quoted, and quote the program's name.
+    for (const reachedBy of [
+      "trackcli, which apps/server/src/privacyProbe.ts starts",
+      "trackcli, which apps/server/src/privacyProbe.ts starts (`spawn(command)`)",
+    ])
+      assert.deepStrictEqual(
+        checkInventory(
+          treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy } })),
+        ).map((finding) => finding.message),
+        [
+          `cli.tracker.io: "reachedBy" quotes no line of apps/server/src/privacyProbe.ts that launches trackcli, in backticks`,
+        ],
+      );
     assert.deepStrictEqual(
       checkInventory(
         treeWith(

@@ -2278,6 +2278,21 @@ const withoutComments = (path: string, text: string) =>
     .map(withoutTrailingComment)
     .join("\n");
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Code to compare by: each string's text in hex, so no string holds code that matches, templates
+ * blanked, and without the spaces and trailing commas a formatter moves.
+ */
+function codeOnly(text: string): string {
+  return text
+    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (literal) =>
+      literal[0] === "`" ? "``" : `"${Buffer.from(literal.slice(1, -1)).toString("hex")}"`,
+    )
+    .replace(/\s+/g, "")
+    .replaceAll(/,([)\]}])/g, "$1");
+}
+
 function lineOf(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++;
@@ -2501,8 +2516,8 @@ export type HostEntry =
       readonly audit: ReadonlyArray<string>;
       /**
        * For a host no shipped source names: the program the app starts that contacts it, its
-       * name first, and the shipped file that starts it: with the quoted name as a command beside its
-       * args, or as spawn's or exec's first argument.
+       * name first, the shipped file that starts it, and, in backticks, the line of that file's code
+       * that launches it, quoting its name.
        */
       readonly reachedBy?: string;
     }
@@ -2543,21 +2558,11 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
-  // A launch in code: the quoted name as spawn's or exec's first argument, or as the command of
-  // an object built with its args (returned, assigned, passed or listed, not a type's). A comment's,
-  // a template's, a message's, an error's or a type's doesn't start the program.
-  const starts = (path: string, program: string) => {
-    const name = (group: number) =>
-      `(["'])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\${group}`;
-    const built = `(?:\\breturn|(?<!\\btype\\s+[\\w$]+(?:<[^=]*>)?\\s*)=(?!>)|=>|[(,?[])\\s*\\(?\\s*\\{\\s*command:\\s*${name(1)}\\s*,\\s*args\\b`;
-    const called = `\\b(?:spawn|exec|execFile)(?:Sync)?\\(\\s*${name(2)}`;
-    return (
-      isShippedSource(path) &&
-      new RegExp(`${built}|${called}`).test(
-        withoutComments(path, tree.read(path) ?? "").replace(/`(?:[^`\\]|\\.)*`/g, "``"),
-      )
-    );
-  };
+  // The launch reachedBy quotes, found in the file's code: no comment, message, help text or
+  // template stands in for it.
+  const launches = (path: string, launch: string) =>
+    isShippedSource(path) &&
+    codeOnly(withoutComments(path, tree.read(path) ?? "")).includes(codeOnly(launch));
 
   for (const [host, list] of uses) {
     if (Object.hasOwn(inventory.hosts, host)) continue;
@@ -2580,6 +2585,8 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
     // The program's name ends at the first space or comma; the file is a repo path in the text.
     const program = reachedBy?.trim().split(/[\s,]/)[0];
     const starter = reachedBy?.match(/\b(?:apps|packages)\/[\w./-]+\.[cm]?[jt]sx?\b/)?.[0];
+    // The launch line, in backticks, quoting the program's name.
+    const launch = reachedBy?.match(/`([^`]+)`/)?.[1];
     if (program === "") {
       findings.push({
         audit: "inventory",
@@ -2592,7 +2599,16 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
         message: `${host}: "reachedBy" names no file that starts ${program}`,
         path: INVENTORY_PATH,
       });
-    } else if (program !== undefined && !starts(starter!, program)) {
+    } else if (
+      program !== undefined &&
+      (launch === undefined || !new RegExp(`(["'])${escapeRegExp(program)}\\1`).test(launch))
+    ) {
+      findings.push({
+        audit: "inventory",
+        message: `${host}: "reachedBy" quotes no line of ${starter} that launches ${program}, in backticks`,
+        path: INVENTORY_PATH,
+      });
+    } else if (program !== undefined && !launches(starter!, launch!)) {
       findings.push({
         audit: "inventory",
         message: `${host} is reached by ${program}, which ${starter} no longer starts: remove it from ${INVENTORY_PATH}`,

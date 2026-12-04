@@ -182,7 +182,7 @@ describe("parseTraceLog", () => {
     assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
   });
 
-  it("records the port each send leaves from, keeping one per port, so a lookup's port names its sender", () => {
+  it("records the port each send leaves from, and every DNS query, so a lookup's port and time name its sender", () => {
     const sends =
       parseTraceLog(String.raw`50    1.000000 sendmmsg(3<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="¡", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
 50    1.100000 sendmmsg(3<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="¡", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
@@ -193,6 +193,7 @@ describe("parseTraceLog", () => {
     assert.deepStrictEqual(
       sends.connects.map(({ address, port, localPort }) => [address, port, localPort]),
       [
+        ["127.0.0.153", 53, 40001],
         ["127.0.0.153", 53, 40001],
         ["127.0.0.153", 53, 40002],
         ["2001:db8::7", 9, 40003],

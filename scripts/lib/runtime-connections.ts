@@ -339,9 +339,9 @@ export function parseTraceLog(text: string): TraceLog {
         };
         if (!sent && call.endsWith("<unfinished ...>")) pendingConnect.set(pid, traced);
         // A send repeats for every datagram: keep each process's first to each destination from
-        // each port, as a lookup's port ties it to the process that sent it.
+        // each port, but every DNS query, as each lookup is tied to its sender by port and time.
         const key = `${pid} ${protocol} ${local} ${traced.address} ${port}`;
-        if (!sent) connects.push(traced);
+        if (!sent || port === 53) connects.push(traced);
         else if (!sentTo.has(key)) {
           sentTo.add(key);
           connects.push(traced);
