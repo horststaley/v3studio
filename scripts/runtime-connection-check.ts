@@ -123,13 +123,15 @@ const sudo = (...args: Array<string>) =>
     stdio: ["ignore", "inherit", "inherit"],
   });
 
-// The DNS recorder: forwards each lookup to the runner's resolver, and records the processes holding
-// a socket on the asking port, found through /proc while the asker waits for the answer. The app
-// runs as this user, so another user's socket is the runner's; one of ours that no process holds
-// was let go of without waiting for the answer, and the report fails on its lookup.
+// The DNS recorder: forwards each lookup to the runner's resolver, and records the asking port and
+// the processes holding a socket on it, found through /proc while the asker waits. The app runs as
+// this user, so another user's socket is the runner's; one of ours nobody holds was let go of too
+// soon, and fails. A lookup the app's trace shows it sending from that port is the app's anyway.
 
 interface LookupRecord {
   readonly time: number;
+  /** The asking port. */
+  readonly port: number;
   /** Every process holding a socket on the asking port (two families can share one). */
   readonly holders: ReadonlyArray<number>;
   /** Whether a socket of this user's on that port had no holder. */
@@ -252,6 +254,7 @@ async function answer(
   }
   const record: LookupRecord = {
     time: Date.now() / 1000,
+    port,
     ...socketHolders(port, transport),
     query,
   };
@@ -544,12 +547,31 @@ async function runWeb(children: Array<NodeChildProcess.ChildProcess>): Promise<v
     await openScreens(page, "web");
     log(`web: idle on the seeded thread for ${options.idleMs / 1000}s.`);
     await NodeTimersPromises.setTimeout(options.idleMs);
+    await stillUp("web", server, browser, page);
   } catch (error) {
     await screenshot(page, "web");
     throw error;
   } finally {
     await browser?.close().catch(() => {});
   }
+}
+
+// The idle only counts if the app ran through it: a crash would skip what it does later.
+async function stillUp(
+  leg: string,
+  child: NodeChildProcess.ChildProcess,
+  browser: Browser,
+  page: Page,
+): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null)
+    throw new Error(
+      `${leg}: the app exited during the idle (${child.exitCode ?? child.signalCode}).`,
+    );
+  const showing = await page
+    .evaluate(() => document.querySelector("#root") !== null)
+    .catch(() => false);
+  if (!browser.isConnected() || page.isClosed() || !showing)
+    throw new Error(`${leg}: the window closed or stopped showing the app during the idle.`);
 }
 
 // The desktop app's window, among the splash, the preview browser's pages and the like.
@@ -599,6 +621,7 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
     await openScreens(page, "desktop");
     log(`desktop: idle on the seeded thread for ${options.idleMs / 1000}s.`);
     await NodeTimersPromises.setTimeout(options.idleMs);
+    await stillUp("desktop", app, browser, page);
   } catch (error) {
     await screenshot(page, "desktop");
     throw error;
@@ -694,10 +717,22 @@ function report(): number {
   const owner = (pid: number) => apps.find(({ trace }) => trace?.pids.has(pid))?.trace;
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
-  for (const { holders, unheld, query, response, time } of records) {
-    // The app's lookup when an app process holds a socket on the port; failing that, one of this
-    // user's that nobody holds was let go of too soon; anything else is the runner's own.
-    const pid = holders.find((holder) => owner(holder) !== undefined);
+  // The app process whose trace shows it sending to the recorder from a port, about when it asked.
+  const sender = (port: number, time: number) =>
+    apps
+      .flatMap(({ trace }) => trace?.connects ?? [])
+      .find(
+        (connect) =>
+          connect.localPort === port &&
+          connect.address === options.resolver &&
+          connect.port === 53 &&
+          Math.abs(connect.time - time) < 5,
+      )?.pid;
+  for (const { holders, unheld, query, response, time, port } of records) {
+    // The app's lookup when an app process holds a socket on the port, or its trace shows it sending
+    // from there; failing that, one of this user's that nobody holds was let go of too soon;
+    // anything else is the runner's own.
+    const pid = holders.find((holder) => owner(holder) !== undefined) ?? sender(port, time);
     if (pid === undefined) {
       if (unheld)
         for (const question of query.questions)

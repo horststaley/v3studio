@@ -182,6 +182,26 @@ describe("parseTraceLog", () => {
     assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
   });
 
+  it("records the port each send leaves from, keeping one per port, so a lookup's port names its sender", () => {
+    const sends =
+      parseTraceLog(String.raw`50    1.000000 sendmmsg(3<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="¡", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
+50    1.100000 sendmmsg(3<UDP:[10.1.0.4:40001->127.0.0.153:53]>, [{msg_hdr={msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="¡", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, msg_len=1}], 1, MSG_NOSIGNAL) = 1
+50    1.200000 sendto(4<UDP:[0.0.0.0:40002]>, "", 1, 0, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("127.0.0.153")}, 16) = 1
+50    1.300000 sendmsg(5<UDPv6:[[::]:40003]>, {msg_name={sa_family=AF_INET6, sin6_port=htons(9), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:db8::7", &sin6_addr), sin6_scope_id=0}, msg_namelen=28, msg_iov=[{iov_base="hi", iov_len=2}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 2
+50    1.400000 connect(6<UDP:[55819694]>, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("127.0.0.153")}, 16) = 0
+`);
+    assert.deepStrictEqual(
+      sends.connects.map(({ address, port, localPort }) => [address, port, localPort]),
+      [
+        ["127.0.0.153", 53, 40001],
+        ["127.0.0.153", 53, 40002],
+        ["2001:db8::7", 9, 40003],
+        // Not bound yet: no port of its own.
+        ["127.0.0.153", 53, undefined],
+      ],
+    );
+  });
+
   it("records a send strace split, from either half", () => {
     const lines = String.raw`40    1.000000 sendmmsg(3<UDP:[0.0.0.0:45678]>,  <unfinished ...>
 41    1.010000 sendto(4<UDP:[0.0.0.0:45679]>, "\x01", 1, MSG_NOSIGNAL,  <unfinished ...>

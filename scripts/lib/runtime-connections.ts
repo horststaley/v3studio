@@ -160,6 +160,8 @@ export interface TracedConnect {
   readonly sent: boolean;
   /** A connect that returned an error; a UDP socket it leaves unconnected can't send. */
   readonly failed: boolean;
+  /** The socket's own port, when the fd's note shows one: a socket not yet bound has none. */
+  readonly localPort?: number;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -191,6 +193,7 @@ const SOCKET_CALL = /^(connect|sendto|sendmsg|sendmmsg)\(\d+(?:<([A-Za-z0-9]+)((
 const ADDRESS =
   /\{sa_family=AF_INET, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([\d.]+)"\)|\{sa_family=AF_INET6, sin6_port=htons\((\d+)\), .*?inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"/g;
 const PEER = /->(?:\[([0-9a-fA-F:.]+)\]|([\d.]+)):(\d+)\]$/;
+const LOCAL = /^:\[(?:\[[0-9a-fA-F:.]+\]|[\d.]+):(\d+)(?:->|\]$)/;
 
 /**
  * Whether parseTraceLog uses a line: it skips sends that reach no address, most of a log, but keeps
@@ -320,6 +323,7 @@ export function parseTraceLog(text: string): TraceLog {
         if (!sent) break;
       }
       const peer = sent && protocol === "UDP" ? PEER.exec(note ?? "") : null;
+      const local = LOCAL.exec(note ?? "")?.[1];
       if (destinations.length === 0 && peer)
         destinations.push({ address: peer[1] ?? peer[2]!, port: Number(peer[3]) });
       for (const { address, port } of destinations) {
@@ -331,10 +335,12 @@ export function parseTraceLog(text: string): TraceLog {
           address: plainAddress(address),
           sent,
           failed: !sent && result !== "0",
+          ...(local === undefined ? {} : { localPort: Number(local) }),
         };
         if (!sent && call.endsWith("<unfinished ...>")) pendingConnect.set(pid, traced);
-        // A send repeats for every datagram: keep each process's first to each destination.
-        const key = `${pid} ${protocol} ${traced.address} ${port}`;
+        // A send repeats for every datagram: keep each process's first to each destination from
+        // each port, as a lookup's port ties it to the process that sent it.
+        const key = `${pid} ${protocol} ${local} ${traced.address} ${port}`;
         if (!sent) connects.push(traced);
         else if (!sentTo.has(key)) {
           sentTo.add(key);
