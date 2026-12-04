@@ -2281,9 +2281,8 @@ const withoutComments = (path: string, text: string) =>
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // One left-to-right pass over comments, strings, templates and regex literals, so none hides in
-// another. A `/` opens a regex where an expression starts, or where its closing `/` is followed by
-// what no division's could be: `.` (not a number's), `;`, `,`, a closing bracket or the line's end.
-const REGEX_BODY = String.raw`\/(?![*/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*`;
+// another. Any one-line `/.../` not ending where a `//` comment starts reads as a regex, wherever it
+// stands: a division misread blanks code, which can only fail a check, never pass one.
 const LITERAL = new RegExp(
   [
     String.raw`\/\/[^\n]*`,
@@ -2291,9 +2290,7 @@ const LITERAL = new RegExp(
     String.raw`"(?:[^"\\\n]|\\.)*"`,
     String.raw`'(?:[^'\\\n]|\\.)*'`,
     String.raw`\x60(?:[^\x60\\]|\\.)*\x60`,
-    String.raw`(?<=(?:^|[=(,:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|throw|await|yield|void|delete))\s*)` +
-      REGEX_BODY,
-    REGEX_BODY + String.raw`(?=[ \t]*(?:\.(?!\d)|[;,)\]}]|\n|$))`,
+    String.raw`\/(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/(?!\/)[a-z]*`,
   ].join("|"),
   "g",
 );
