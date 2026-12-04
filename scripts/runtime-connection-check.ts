@@ -477,11 +477,13 @@ function freePort(): Promise<number> {
 // The main screens, opened the way a new user would look around, then the seeded thread, left open.
 
 async function openScreens(page: Page, label: string): Promise<void> {
+  // Locators, not an element handle, as the pairing link can navigate once more under one.
   const mounted = async () => {
-    const settled = await page.waitForSelector("#root > :not(#boot-shell), #boot-error-reload", {
-      timeout: STEP_TIMEOUT_MS,
-    });
-    if (await settled.evaluate((node) => node.id === "boot-error-reload"))
+    await page
+      .locator("#root > :not(#boot-shell), #boot-error-reload")
+      .first()
+      .waitFor({ timeout: STEP_TIMEOUT_MS });
+    if ((await page.locator("#boot-error-reload").count()) > 0)
       throw new Error(
         `The ${label} client showed its boot error at ${new URL(page.url()).pathname}.`,
       );
