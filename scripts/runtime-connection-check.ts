@@ -123,15 +123,17 @@ const sudo = (...args: Array<string>) =>
     stdio: ["ignore", "inherit", "inherit"],
   });
 
-// The DNS recorder: forwards each lookup to the runner's resolver, and records the process owning
-// the asking socket, found through /proc while it waits for the answer. The app runs as this user,
-// so another user's socket is the runner's; one of ours that no process holds was let go of
-// without waiting for the answer, and the report fails on its lookup.
+// The DNS recorder: forwards each lookup to the runner's resolver, and records the processes holding
+// a socket on the asking port, found through /proc while the asker waits for the answer. The app
+// runs as this user, so another user's socket is the runner's; one of ours that no process holds
+// was let go of without waiting for the answer, and the report fails on its lookup.
 
 interface LookupRecord {
   readonly time: number;
-  /** The asking process, "other user" for another user's socket, or undefined when none holds it. */
-  readonly owner: number | "other user" | undefined;
+  /** Every process holding a socket on the asking port (two families can share one). */
+  readonly holders: ReadonlyArray<number>;
+  /** Whether a socket of this user's on that port had no holder. */
+  readonly unheld: boolean;
   readonly query: DnsMessage;
   response?: DnsMessage;
 }
@@ -158,30 +160,40 @@ function socketsOnPort(port: number, transport: "udp" | "tcp"): Map<string, numb
   return sockets;
 }
 
-function socketOwner(port: number, transport: "udp" | "tcp"): LookupRecord["owner"] {
+function socketHolders(
+  port: number,
+  transport: "udp" | "tcp",
+): Pick<LookupRecord, "holders" | "unheld"> {
   const sockets = socketsOnPort(port, transport);
-  if (sockets.size === 0) return undefined;
-  for (const entry of NodeFS.readdirSync("/proc")) {
-    if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
-    let fds: Array<string>;
-    try {
-      fds = NodeFS.readdirSync(`/proc/${entry}/fd`);
-    } catch {
-      continue;
-    }
-    for (const fd of fds) {
-      let link: string;
+  const holders = new Set<number>();
+  const held = new Set<string>();
+  if (sockets.size > 0)
+    for (const entry of NodeFS.readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
+      let fds: Array<string>;
       try {
-        link = NodeFS.readlinkSync(`/proc/${entry}/fd/${fd}`);
+        fds = NodeFS.readdirSync(`/proc/${entry}/fd`);
       } catch {
         continue;
       }
-      const inode = /^socket:\[(\d+)\]$/.exec(link)?.[1];
-      if (inode !== undefined && sockets.has(inode)) return Number(entry);
+      for (const fd of fds) {
+        let link: string;
+        try {
+          link = NodeFS.readlinkSync(`/proc/${entry}/fd/${fd}`);
+        } catch {
+          continue;
+        }
+        const inode = /^socket:\[(\d+)\]$/.exec(link)?.[1];
+        if (inode !== undefined && sockets.has(inode)) {
+          holders.add(Number(entry));
+          held.add(inode);
+        }
+      }
     }
-  }
   const uid = process.getuid?.();
-  return [...sockets.values()].every((owner) => owner !== uid) ? "other user" : undefined;
+  const unheld =
+    sockets.size === 0 || [...sockets].some(([inode, owner]) => owner === uid && !held.has(inode));
+  return { holders: [...holders], unheld };
 }
 
 function forwardUdp(upstream: string, message: Buffer): Promise<Buffer | undefined> {
@@ -240,7 +252,7 @@ async function answer(
   }
   const record: LookupRecord = {
     time: Date.now() / 1000,
-    owner: socketOwner(port, transport),
+    ...socketHolders(port, transport),
     query,
   };
   records.push(record);
@@ -666,8 +678,7 @@ function report(): number {
     !records.some(
       (r) =>
         r.query.questions.some((q) => q.name === CANARY) &&
-        typeof r.owner === "number" &&
-        canary?.pids.has(r.owner),
+        r.holders.some((pid) => canary?.pids.has(pid)),
     )
   )
     problems.push(
@@ -683,18 +694,19 @@ function report(): number {
   const owner = (pid: number) => apps.find(({ trace }) => trace?.pids.has(pid))?.trace;
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
-  for (const { owner: pid, query, response, time } of records) {
+  for (const { holders, unheld, query, response, time } of records) {
+    // The app's lookup when an app process holds a socket on the port; failing that, one of this
+    // user's that nobody holds was let go of too soon; anything else is the runner's own.
+    const pid = holders.find((holder) => owner(holder) !== undefined);
     if (pid === undefined) {
-      for (const question of query.questions)
-        problems.push(
-          `${question.name}: looked up by a process that let go of its socket before its answer, so the recorder couldn't tell whose it was.`,
-        );
+      if (unheld)
+        for (const question of query.questions)
+          problems.push(
+            `${question.name}: looked up by a process that let go of its socket before its answer, so the recorder couldn't tell whose it was.`,
+          );
       continue;
     }
-    // Another user's lookup is the runner's own, as is one by a process of ours outside the app.
-    if (pid === "other user") continue;
-    const trace = owner(pid);
-    if (!trace) continue;
+    const trace = owner(pid)!;
     for (const question of query.questions)
       lookups.push({ name: question.name, process: trace.describe(pid, time) });
     if (response) responses.push(response);
@@ -705,6 +717,7 @@ function report(): number {
       port: connect.port,
       protocol: connect.protocol,
       sent: connect.sent,
+      failed: connect.failed,
       process: trace!.describe(connect.pid, connect.time),
     })),
   );

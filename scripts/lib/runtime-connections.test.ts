@@ -182,6 +182,24 @@ describe("parseTraceLog", () => {
     assert.isTrue(keepTraceLine(TRACE.split("\n")[0]!));
   });
 
+  it("records whether each connect failed, from its result or its resumed line", () => {
+    const probes =
+      parseTraceLog(String.raw`30    1.000000 connect(18<UDPv6:[25955]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:4860:4860::8888", &sin6_addr), sin6_scope_id=0}, 28) = -1 ENETUNREACH (Network is unreachable)
+31    1.100000 connect(25<UDPv6:[24175]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:4860:4860::8888", &sin6_addr), sin6_scope_id=0}, 28 <unfinished ...>
+32    1.150000 connect(26<UDPv6:[24176]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "2001:4860:4860::8888", &sin6_addr), sin6_scope_id=0}, 28 <unfinished ...>
+31    1.200000 <... connect resumed>) = -1 ENETUNREACH (Network is unreachable)
+32    1.250000 <... connect resumed>) = 0
+`);
+    assert.deepStrictEqual(
+      probes.connects.map(({ pid, failed }) => [pid, failed]),
+      [
+        [30, true],
+        [31, true],
+        [32, false],
+      ],
+    );
+  });
+
   it("names a connection's process from its exec, its parent's, or a thread's process", () => {
     const names = trace.connects.map((connect) => trace.describe(connect.pid, connect.time));
     assert.deepStrictEqual(names, [
@@ -331,9 +349,16 @@ describe("compareWithInventory", () => {
         { address: "169.254.169.254", port: 80, protocol: "TCP", process: "node" },
         { address: "::1", port: 3773, protocol: "TCP", process: "electron" },
         { address: "10.1.0.4", port: 22, protocol: "TCP", process: "ssh" },
-        // Probes that send nothing: glibc's address sort, and Chromium's IPv6 reachability check.
+        // Probes that send nothing: glibc's address sort, and Chromium's IPv6 reachability check,
+        // which fails on a runner with no IPv6 route.
         { address: "140.82.112.6", port: 0, protocol: "UDP", process: "node" },
-        { address: "2001:4860:4860::8888", port: 443, protocol: "UDP", process: "electron" },
+        {
+          address: "2001:4860:4860::8888",
+          port: 443,
+          protocol: "UDP",
+          process: "electron",
+          failed: true,
+        },
       ],
     });
     assert.deepStrictEqual(observed, []);
@@ -346,6 +371,14 @@ describe("compareWithInventory", () => {
       lookups: [],
       connections: [
         { address: "2001:4860:4860::8888", port: 443, protocol: "UDP", process: "x", sent: true },
+        // A probe connect that succeeds leaves a socket a write() could send on, untraced.
+        {
+          address: "2001:4860:4860::8888",
+          port: 443,
+          protocol: "UDP",
+          process: "y",
+          failed: false,
+        },
         // NAT64 for 8.8.8.8, 6to4 for 192.0.2.1, and a Teredo address.
         { address: "64:ff9b::808:808", port: 443, protocol: "TCP", process: "x" },
         { address: "2002:c000:201::1", port: 443, protocol: "TCP", process: "x" },

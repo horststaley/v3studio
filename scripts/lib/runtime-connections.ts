@@ -158,7 +158,11 @@ export interface TracedConnect {
   readonly port: number;
   /** A send, rather than a connect. */
   readonly sent: boolean;
+  /** A connect that returned an error; a UDP socket it leaves unconnected can't send. */
+  readonly failed: boolean;
 }
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export interface TraceLog {
   /** Every pid (thread or process) the log shows. */
@@ -234,7 +238,8 @@ export function plainAddress(address: string): string {
 
 export function parseTraceLog(text: string): TraceLog {
   const pids = new Set<number>();
-  const connects: Array<TracedConnect> = [];
+  const connects: Array<Mutable<TracedConnect>> = [];
+  const pendingConnect = new Map<number, Mutable<TracedConnect>>();
   const sentTo = new Set<string>();
   const execs = new Map<number, Array<Image>>();
   const parents = new Map<number, { parent: number; time: number }>();
@@ -269,6 +274,10 @@ export function parseTraceLog(text: string): TraceLog {
       } else if (/^(clone3?|v?fork)$/.test(resumed) && result !== undefined && Number(result) > 0) {
         addChild(pid, Number(result), pendingClone.get(pid) ?? time);
         pendingClone.delete(pid);
+      } else if (resumed === "connect") {
+        const pending = pendingConnect.get(pid);
+        pendingConnect.delete(pid);
+        if (pending) pending.failed = result !== "0";
       }
       continue;
     }
@@ -301,7 +310,16 @@ export function parseTraceLog(text: string): TraceLog {
       if (destinations.length === 0 && peer)
         destinations.push({ address: peer[1] ?? peer[2]!, port: Number(peer[3]) });
       for (const { address, port } of destinations) {
-        const traced = { pid, time, protocol, port, address: plainAddress(address), sent };
+        const traced = {
+          pid,
+          time,
+          protocol,
+          port,
+          address: plainAddress(address),
+          sent,
+          failed: !sent && result !== "0",
+        };
+        if (!sent && call.endsWith("<unfinished ...>")) pendingConnect.set(pid, traced);
         // A send repeats for every datagram: keep each process's first to each destination.
         const key = `${pid} ${protocol} ${traced.address} ${port}`;
         if (!sent) connects.push(traced);
@@ -357,6 +375,8 @@ export interface Connection {
   readonly process: string;
   /** A send, which a probe never is. */
   readonly sent?: boolean;
+  /** A connect that returned an error. */
+  readonly failed?: boolean;
 }
 
 export interface Observed {
@@ -387,16 +407,19 @@ export function lookupHost(name: string): string {
 /**
  * UDP connects that send nothing: glibc's getaddrinfo connects to each answer on port 0 to sort
  * them by source address (RFC 6724), and Chromium's resolver connects to Google's public DNS on
- * port 443 to learn whether IPv6 is reachable (`kIPv6ProbeAddress` in net/dns/host_resolver_manager.cc).
+ * port 443 to learn whether IPv6 is reachable (`kIPv6ProbeAddress` in host_resolver_manager.cc).
+ * Only a failed probe counts as one: a connected socket could still write to it, untraced.
  */
 export function isProbe(
-  connection: Pick<Connection, "protocol" | "address" | "port" | "sent">,
+  connection: Pick<Connection, "protocol" | "address" | "port" | "sent" | "failed">,
 ): boolean {
   return (
     connection.protocol === "UDP" &&
     connection.sent !== true &&
     (connection.port === 0 ||
-      (connection.port === 443 && plainAddress(connection.address) === "2001:4860:4860::8888"))
+      (connection.port === 443 &&
+        connection.failed === true &&
+        plainAddress(connection.address) === "2001:4860:4860::8888"))
   );
 }
 
