@@ -47,6 +47,9 @@ const SCREENS = [
 ];
 const CANARY = "connection-check.invalid";
 const RESOLV_CONF = "/etc/resolv.conf";
+// systemd-resolved's upstream servers. Forwarding to its stub instead would loop: it takes a
+// resolv.conf it doesn't manage as its own upstream, which while the check runs is the recorder.
+const RESOLVED_UPSTREAMS = "/run/systemd/resolve/resolv.conf";
 const NSSWITCH_CONF = "/etc/nsswitch.conf";
 const STEP_TIMEOUT_MS = 60_000;
 const STRACE_ARGS = [
@@ -222,9 +225,10 @@ async function answer(
 
 async function startRecorder(upstream: string): Promise<() => Promise<void>> {
   const udp = NodeDgram.createSocket("udp4");
+  let open = true;
   udp.on("message", (message, peer) => {
     void answer(upstream, message, peer.port, "udp").then((reply) => {
-      if (reply !== undefined) udp.send(reply, peer.port, peer.address);
+      if (reply !== undefined && open) udp.send(reply, peer.port, peer.address);
     });
   });
   const tcp = NodeNet.createServer((socket) => {
@@ -253,6 +257,7 @@ async function startRecorder(upstream: string): Promise<() => Promise<void>> {
     tcp.listen(53, resolver, () => resolve());
   });
   return async () => {
+    open = false;
     udp.close();
     await new Promise((resolve) => tcp.close(resolve));
   };
@@ -493,6 +498,27 @@ async function runWeb(children: Array<NodeChildProcess.ChildProcess>): Promise<v
   }
 }
 
+// The desktop app's window, among the splash, the preview browser's pages and the like.
+async function appWindow(pages: () => Array<Page>): Promise<Page> {
+  const deadline = Date.now() + STEP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    for (const page of pages()) {
+      const isApp = await page
+        .evaluate(() => document.querySelector("#root") !== null)
+        .catch(() => false);
+      if (isApp) return page;
+    }
+    await NodeTimersPromises.setTimeout(500);
+  }
+  const seen = pages().map((page) => {
+    const url = URL.parse(page.url());
+    return url ? `${url.protocol}//${url.host}${url.pathname}` : "?";
+  });
+  throw new Error(
+    `No desktop window showed the app within ${STEP_TIMEOUT_MS}ms; pages: ${seen.join(", ")}.`,
+  );
+}
+
 async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promise<void> {
   const { home, t3Home } = seedHome("desktop");
   const env = { ...appEnv(home), T3CODE_HOME: t3Home };
@@ -515,7 +541,7 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
     browser = await chromium.connectOverCDP(endpoint, { timeout: STEP_TIMEOUT_MS });
     const context = browser.contexts()[0];
     if (!context) throw new Error("The desktop app exposed no browser context over DevTools.");
-    page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
+    page = await appWindow(context.pages.bind(context));
     await openScreens(page, "desktop");
     log(`desktop: idle on the seeded thread for ${idleMs / 1000}s.`);
     await NodeTimersPromises.setTimeout(idleMs);
@@ -666,8 +692,9 @@ const children: Array<NodeChildProcess.ChildProcess> = [];
 let restoreDns: (() => void) | undefined;
 let stopRecorder: (() => Promise<void>) | undefined;
 try {
-  const upstream = /^nameserver\s+(\S+)/m.exec(NodeFS.readFileSync(RESOLV_CONF, "utf8"))?.[1];
-  if (upstream === undefined) throw new Error(`${RESOLV_CONF} names no nameserver.`);
+  const servers = NodeFS.existsSync(RESOLVED_UPSTREAMS) ? RESOLVED_UPSTREAMS : RESOLV_CONF;
+  const upstream = /^nameserver\s+(\S+)/m.exec(NodeFS.readFileSync(servers, "utf8"))?.[1];
+  if (upstream === undefined) throw new Error(`${servers} names no nameserver.`);
   stopRecorder = await startRecorder(upstream);
   restoreDns = redirectDns(upstream);
   await runCanary();

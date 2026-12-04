@@ -165,6 +165,14 @@ export interface TraceLog {
   readonly describe: (pid: number, time: number) => string;
 }
 
+interface Image {
+  readonly pid: number;
+  readonly time: number;
+  /** The program executed, then its arguments after argv[0]. */
+  readonly argv: ReadonlyArray<string>;
+}
+
+const SELF_EXE = "/proc/self/exe";
 const LINE = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/;
 const RESUMED = /^<\.\.\. (\w+) resumed>/;
 const RESULT = /\)\s+=\s+(-?\d+)(?:<[^>]*>)?(?:\s.*)?$/;
@@ -211,16 +219,16 @@ export function plainAddress(address: string): string {
 export function parseTraceLog(text: string): TraceLog {
   const pids = new Set<number>();
   const connects: Array<TracedConnect> = [];
-  const execs = new Map<number, Array<{ time: number; name: string }>>();
+  const execs = new Map<number, Array<Image>>();
   const parents = new Map<number, { parent: number; time: number }>();
-  const pendingExec = new Map<number, { time: number; name: string }>();
+  const pendingExec = new Map<number, Image>();
   const pendingClone = new Map<number, number>();
 
   const addChild = (parent: number, child: number, time: number) => {
     pids.add(child);
     if (!parents.has(child)) parents.set(child, { parent, time });
   };
-  const addExec = (pid: number, exec: { time: number; name: string }) => {
+  const addExec = (pid: number, exec: Image) => {
     const list = execs.get(pid) ?? [];
     list.push(exec);
     execs.set(pid, list);
@@ -250,10 +258,11 @@ export function parseTraceLog(text: string): TraceLog {
 
     const exec = EXECVE.exec(call);
     if (exec) {
-      const argv = Array.from(exec[2]!.matchAll(STRING), (item) => unescape(item[1]!));
-      const name = describeCommand(argv.length > 0 ? argv : [unescape(exec[1]!)]);
-      if (call.endsWith("<unfinished ...>")) pendingExec.set(pid, { time, name });
-      else if (result === "0") addExec(pid, { time, name });
+      const program = unescape(exec[1]!);
+      const args = Array.from(exec[2]!.matchAll(STRING), (item) => unescape(item[1]!)).slice(1);
+      const image = { pid, time, argv: [program, ...args] };
+      if (call.endsWith("<unfinished ...>")) pendingExec.set(pid, image);
+      else if (result === "0") addExec(pid, image);
       continue;
     }
     if (/^(clone3?|v?fork)\(/.test(call)) {
@@ -273,23 +282,31 @@ export function parseTraceLog(text: string): TraceLog {
     }
   }
 
-  const describe = (pid: number, time: number): string => {
-    for (
-      let current: number | undefined = pid, at = time, depth = 0;
-      current !== undefined;
-      depth++
-    ) {
+  // The image a pid ran at a time: its own last execve, or its parent's when it forked.
+  const imageAt = (pid: number, time: number): Image | undefined => {
+    for (let current = pid, at = time, depth = 0; depth < 256; depth++) {
       const exec = execs
         .get(current)
         ?.filter((entry) => entry.time <= at)
         .at(-1);
-      if (exec) return exec.name;
+      if (exec) return exec;
       const parent = parents.get(current);
-      if (!parent || depth > 256) break;
+      if (!parent) return undefined;
       current = parent.parent;
       at = Math.min(at, parent.time);
     }
-    return `pid ${pid}`;
+    return undefined;
+  };
+  // Chromium and Electron start their children through /proc/self/exe: name the program it was.
+  const programAt = (pid: number, time: number, depth = 0): string | undefined => {
+    const image = imageAt(pid, time);
+    if (image?.argv[0] !== SELF_EXE || depth > 16) return image?.argv[0];
+    return programAt(image.pid, image.time - 1e-6, depth + 1) ?? SELF_EXE;
+  };
+  const describe = (pid: number, time: number): string => {
+    const image = imageAt(pid, time);
+    if (!image) return `pid ${pid}`;
+    return describeCommand([programAt(pid, time) ?? image.argv[0]!, ...image.argv.slice(1)]);
   };
 
   return { pids, connects, describe };
@@ -334,6 +351,19 @@ export function lookupHost(name: string): string {
   return name;
 }
 
+/**
+ * UDP connects that send nothing: glibc's getaddrinfo connects to each answer on port 0 to sort
+ * them by source address (RFC 6724), and Chromium's resolver connects to Google's public DNS on
+ * port 443 to learn whether IPv6 is reachable (`kIPv6ProbeAddress` in net/dns/host_resolver_manager.cc).
+ */
+export function isProbe(connection: Pick<Connection, "protocol" | "address" | "port">): boolean {
+  return (
+    connection.protocol === "UDP" &&
+    (connection.port === 0 ||
+      (connection.port === 443 && plainAddress(connection.address) === "2001:4860:4860::8888"))
+  );
+}
+
 /** A host that isn't a third party's: reserved names and addresses, and the machine's own names. */
 export function isLocalHost(host: string, machineNames: ReadonlySet<string>): boolean {
   return !host.includes(".") && !host.includes(":")
@@ -368,7 +398,7 @@ export function compareWithInventory(input: {
   }
   for (const connection of input.connections) {
     const address = plainAddress(connection.address);
-    if (isLocalHost(address, machineNames)) continue;
+    if (isLocalHost(address, machineNames) || isProbe(connection)) continue;
     const names = [...(input.names.get(address) ?? [])].filter(
       (name) => !isLocalHost(name, machineNames),
     );

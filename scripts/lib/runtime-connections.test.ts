@@ -156,6 +156,23 @@ describe("parseTraceLog", () => {
     assert.deepStrictEqual([...trace.pids].toSorted(), [10, 11, 12, 13]);
     assert.strictEqual(trace.describe(99, 0), "pid 99");
   });
+
+  it("names Chromium's children, which it starts through /proc/self/exe, by the program", () => {
+    const electron =
+      parseTraceLog(String.raw`20    1.000000 execve("/opt/electron/electron", ["/opt/electron/electron", "/app"], 0x7ffc /* 3 vars */) = 0
+20    1.100000 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f00) = 21
+21    1.200000 execve("/proc/self/exe", ["/proc/self/exe", "--type=zygote", "--no-sandbox"], 0x7ffc /* 3 vars */) = 0
+21    1.300000 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f00) = 22
+22    1.400000 execve("/proc/self/exe", ["/proc/self/exe", "--type=utility", "--utility-sub-type=network.mojom.NetworkService"], 0x7ffc /* 3 vars */) = 0
+22    1.500000 connect(7<TCP:[1]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("142.250.80.46")}, 16) = -1 EINPROGRESS (Operation now in progress)
+`);
+    const [connect] = electron.connects;
+    assert.strictEqual(
+      electron.describe(connect!.pid, connect!.time),
+      "electron --type=utility --utility-sub-type=network.mojom.NetworkService",
+    );
+    assert.strictEqual(electron.describe(21, 1.25), "electron --type=zygote");
+  });
 });
 
 describe("describeCommand", () => {
@@ -275,6 +292,9 @@ describe("compareWithInventory", () => {
         { address: "169.254.169.254", port: 80, protocol: "TCP", process: "node" },
         { address: "::1", port: 3773, protocol: "TCP", process: "electron" },
         { address: "10.1.0.4", port: 22, protocol: "TCP", process: "ssh" },
+        // Probes that send nothing: glibc's address sort, and Chromium's IPv6 reachability check.
+        { address: "140.82.112.6", port: 0, protocol: "UDP", process: "node" },
+        { address: "2001:4860:4860::8888", port: 443, protocol: "UDP", process: "electron" },
       ],
     });
     assert.deepStrictEqual(observed, []);
