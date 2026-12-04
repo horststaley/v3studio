@@ -65,8 +65,8 @@ export function identityLines(lines: ReadonlyArray<AddedLine>): Array<AddedLine>
 /**
  * Upstream code the fork leaves out at the owner's choice, beyond what the privacy check guards: every sync drops it
  * again. Upstream's docs site (apps/docs) builds with blume, which brings in Vercel's analytics. Its marketing site
- * (apps/marketing) brings in Astro's telemetry and names upstream's security address, and the AUR packages install
- * upstream's builds (GEN-15).
+ * (apps/marketing) brings in Astro's telemetry and names upstream's security address, the AUR packages install
+ * upstream's builds, and the web app's app-link files name upstream's Apple team and Android signing key (GEN-15).
  */
 export const KEPT_OUT: ReadonlyArray<string> = [
   "apps/docs",
@@ -74,15 +74,18 @@ export const KEPT_OUT: ReadonlyArray<string> = [
   "packaging/aur",
   ".github/workflows/publish-aur.yml",
   "scripts/aur-release.test.ts",
+  "apps/web/public/.well-known",
 ];
 /**
  * What would build or ship the kept-out code again, as an extended regular expression for `git grep -E` that
- * JavaScript reads the same: marketing's docs build step and the docs and marketing packages, the AUR workflow and
- * packaging, and the docs and marketing apps' paths from the repository root, quoted or bare (Knip's workspace entry,
- * the release smoke test's file list, the lockfile's importer, Vite's lint exclusions, a `cd`).
+ * JavaScript reads the same: the kept-out packages, files and folders, and the docs and marketing apps' paths from
+ * the repository root, quoted, bare, or after `=` or `./`. A longer name that starts the same, such as
+ * `@t3tools/marketing-kit`, is not a mention.
  */
 export const KEPT_OUT_MENTION =
-  "@t3tools/(docs|marketing)\\b|copy-docs\\.mjs|publish-aur\\.yml|packaging/aur\\b|(^|\\s|[\"'`])apps/(docs|marketing)([/:\"'`]|\\s|$)";
+  "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_-]|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
+  "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known|" +
+  "(^|\\s|[\"'`=])(\\./)?apps/(docs|marketing)([/:\"'`]|\\s|$)";
 
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");

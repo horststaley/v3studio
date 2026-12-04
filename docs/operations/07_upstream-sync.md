@@ -80,13 +80,16 @@ to leave out:
 - upstream's docs site, `apps/docs`, which builds with blume, which brings in Vercel's analytics;
 - its marketing site, `apps/marketing`, which brings in Astro's telemetry and names upstream's security address;
 - its AUR packages, `packaging/aur`, with `.github/workflows/publish-aur.yml` and `scripts/aur-release.test.ts`, which
-  install upstream's builds.
+  install upstream's builds;
+- the web app's app-link files, `apps/web/public/.well-known` (`apple-app-site-association.json` and
+  `assetlinks.json`), which name upstream's Apple team and Android signing key.
 
 `KEPT_OUT` in `scripts/lib/upstream-sync.ts` lists them. `merge` deletes them again from each sync, conflicted or not,
-and lists any line that still names `@t3tools/docs`, `@t3tools/marketing`, `copy-docs.mjs`, `publish-aur.yml` or
-`packaging/aur`, or names the `apps/docs` or `apps/marketing` path from the repository root: take those out with the
-build steps or jobs they're in (root `package.json` scripts, Knip's, Vite's and the release smoke test's entries, the
-lockfile's importer, `release.yml`'s `publish_aur` and marketing jobs). `report` fails while any of them is back.
+and lists any line that still names `@t3tools/docs`, `@t3tools/marketing`, `copy-docs.mjs`, `publish-aur.yml`,
+`packaging/aur`, either app-link file or `public/.well-known`, or names the `apps/docs` or `apps/marketing` path from
+the repository root (also after `./` or `=`): take those out with the build steps, jobs or rewrites they're in (root
+`package.json` scripts, Knip's, Vite's and the release smoke test's entries, the lockfile's importer, `release.yml`'s
+`publish_aur` and marketing jobs, `apps/web/vercel.ts`'s rewrite). `report` fails while any of them is back.
 `AGENTS.md`, the privacy audit and the privacy check's tests name `apps/marketing` only to describe it, so the check
 skips them.
 

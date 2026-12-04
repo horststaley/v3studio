@@ -117,7 +117,7 @@ describe("conflicts", () => {
 });
 
 describe("keptOut", () => {
-  it("finds the docs and marketing apps and the AUR packaging, and not their namesakes", () => {
+  it("finds the docs and marketing apps, the AUR packaging and the app-link files, and not their namesakes", () => {
     assert.deepStrictEqual(
       keptOut([
         "apps/docs/package.json",
@@ -129,6 +129,8 @@ describe("keptOut", () => {
         "packaging/aurora",
         ".github/workflows/publish-aur.yml",
         "scripts/aur-release.test.ts",
+        "apps/web/public/.well-known/assetlinks.json",
+        "apps/web/public/.well-known-old/x.json",
         "",
       ]),
       [
@@ -138,6 +140,7 @@ describe("keptOut", () => {
         "packaging/aur/t3code-bin/PKGBUILD",
         ".github/workflows/publish-aur.yml",
         "scripts/aur-release.test.ts",
+        "apps/web/public/.well-known/assetlinks.json",
       ],
     );
   });
@@ -169,6 +172,20 @@ describe("KEPT_OUT_MENTION", () => {
       '  "apps/marketing/package.json",',
       "  apps/marketing:",
       '          "apps/marketing/src/lib/tweets.ts",',
+      "        working-directory: ./apps/marketing",
+      "        run: pnpm --dir=apps/marketing build",
+      "  cd ./apps/docs && astro build",
+      'dependsOn: ["@t3tools/marketing"],',
+      "packaging/aur",
+    ])
+      assert.isTrue(mentions.test(text), text);
+  });
+
+  it("finds the app-link files and Vercel's rewrite for them", () => {
+    for (const text of [
+      '      "/.well-known/apple-app-site-association.json",',
+      "apps/web/public/.well-known/assetlinks.json",
+      "cp -r public/.well-known dist/",
     ])
       assert.isTrue(mentions.test(text), text);
   });
@@ -179,8 +196,13 @@ describe("KEPT_OUT_MENTION", () => {
       '"apps/docs-old/x.ts"',
       "  apps/docs-site:",
       '"@t3tools/marketingkit"',
+      '"@t3tools/marketing-kit"',
+      '"@t3tools/docs_old"',
       '"apps/marketing-site/x.ts"',
       "packaging/aurora",
+      "packaging/aur-old/PKGBUILD",
+      "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
+      "fetch(`${origin}/.well-known/t3/environment`)",
     ])
       assert.isFalse(mentions.test(text), text);
   });
