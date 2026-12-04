@@ -2301,7 +2301,9 @@ const LITERAL = new RegExp(
  * formatter moves.
  */
 function codeOnly(text: string): string {
+  // A string can't hold a raw CR, so reading CRLF and CR as LF only lets a continuation read as one.
   return text
+    .replace(/\r\n?/g, "\n")
     .replace(LITERAL, (literal) =>
       literal.startsWith("//") || literal.startsWith("/*")
         ? " "

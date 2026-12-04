@@ -728,14 +728,16 @@ function report(): number {
   const lookups: Array<Lookup> = [];
   const responses: Array<DnsMessage> = [];
   // The app process whose trace shows it sending to the recorder from a port, about when it asked.
-  // A TCP socket isn't bound yet when it connects, so its trace has no port: any app connect to the
-  // recorder over TCP about then counts.
+  // A socket not yet bound has no port in its trace (a TCP one at connect, a UDP one sending its
+  // first datagram), so any such app connect over TCP, or send over UDP, about then counts.
   const sender = (port: number, transport: "udp" | "tcp", time: number) =>
     apps
       .flatMap(({ trace }) => trace?.connects ?? [])
       .find(
         (connect) =>
-          (transport === "tcp" ? connect.protocol === "TCP" : connect.localPort === port) &&
+          (transport === "tcp"
+            ? connect.protocol === "TCP"
+            : connect.localPort === port || (connect.sent && connect.localPort === undefined)) &&
           connect.address === options.resolver &&
           connect.port === 53 &&
           Math.abs(connect.time - time) < 5,
