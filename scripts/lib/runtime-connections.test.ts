@@ -1,0 +1,304 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { assert, describe, it } from "@effect/vitest";
+
+import { INVENTORY_PATH, type Inventory } from "./privacy-check.ts";
+import {
+  DNS_TYPE,
+  compareWithInventory,
+  describeCommand,
+  dnsErrorResponse,
+  lookupHost,
+  namesByAddress,
+  parseDnsMessage,
+  parseTraceLog,
+} from "./runtime-connections.ts";
+
+const root = NodePath.resolve(import.meta.dirname, "../..");
+
+const name = (host: string) =>
+  Buffer.concat([
+    ...host
+      .split(".")
+      .map((label) => Buffer.concat([Buffer.from([label.length]), Buffer.from(label)])),
+    Buffer.from([0]),
+  ]);
+const u16 = (value: number) => Buffer.from([value >> 8, value & 255]);
+const record = (owner: Buffer, type: number, data: Buffer) =>
+  Buffer.concat([owner, u16(type), u16(1), Buffer.from([0, 0, 0, 60]), u16(data.length), data]);
+// A pointer to the question's name, which starts right after the 12-byte header.
+const toQuestion = Buffer.from([0xc0, 12]);
+
+const query = (host: string, type: number = DNS_TYPE.A) =>
+  Buffer.concat([
+    u16(0x1234),
+    u16(0x0100),
+    u16(1),
+    u16(0),
+    u16(0),
+    u16(0),
+    name(host),
+    u16(type),
+    u16(1),
+  ]);
+
+describe("parseDnsMessage", () => {
+  it("reads a query's question", () => {
+    const message = parseDnsMessage(query("Api.GitHub.com", DNS_TYPE.AAAA));
+    assert.strictEqual(message.id, 0x1234);
+    assert.strictEqual(message.isResponse, false);
+    assert.deepStrictEqual(message.questions, [{ name: "api.github.com", type: DNS_TYPE.AAAA }]);
+  });
+
+  it("reads CNAME, A and AAAA answers through compression pointers", () => {
+    const cname = name("cdn.example.net");
+    const header = Buffer.concat([u16(0x1234), u16(0x8180), u16(1), u16(3), u16(0), u16(0)]);
+    const question = Buffer.concat([
+      name("objects.githubusercontent.com"),
+      u16(DNS_TYPE.A),
+      u16(1),
+    ]);
+    const cnameAt = header.length + question.length + 2 + 10;
+    const toCname = Buffer.from([0xc0, cnameAt]);
+    const response = Buffer.concat([
+      header,
+      question,
+      record(toQuestion, DNS_TYPE.CNAME, cname),
+      record(toCname, DNS_TYPE.A, Buffer.from([185, 199, 108, 133])),
+      record(
+        toCname,
+        DNS_TYPE.AAAA,
+        Buffer.from([0x26, 0x06, 0x50, 0xc0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x54]),
+      ),
+    ]);
+    const message = parseDnsMessage(response);
+    assert.strictEqual(message.isResponse, true);
+    assert.deepStrictEqual(message.answers, [
+      { name: "objects.githubusercontent.com", type: DNS_TYPE.CNAME, data: "cdn.example.net" },
+      { name: "cdn.example.net", type: DNS_TYPE.A, data: "185.199.108.133" },
+      { name: "cdn.example.net", type: DNS_TYPE.AAAA, data: "2606:50c0:8000::154" },
+    ]);
+    assert.deepStrictEqual(
+      [...namesByAddress([message]).entries()].map(([address, names]) => [address, [...names]]),
+      [
+        ["185.199.108.133", ["objects.githubusercontent.com"]],
+        ["2606:50c0:8000::154", ["objects.githubusercontent.com"]],
+      ],
+    );
+  });
+
+  it("refuses truncated messages and pointer loops", () => {
+    assert.throws(() => parseDnsMessage(query("github.com").subarray(0, 20)));
+    const loop = Buffer.concat([u16(1), u16(0x0100), u16(1), u16(0), u16(0), u16(0), toQuestion]);
+    assert.throws(() => parseDnsMessage(loop), /loop/);
+  });
+});
+
+describe("dnsErrorResponse", () => {
+  it("answers NXDOMAIN to the same question and id", () => {
+    const response = parseDnsMessage(dnsErrorResponse(query("connection-check.invalid"), 3));
+    assert.strictEqual(response.id, 0x1234);
+    assert.strictEqual(response.isResponse, true);
+    assert.strictEqual(response.rcode, 3);
+    assert.deepStrictEqual(response.questions, [
+      { name: "connection-check.invalid", type: DNS_TYPE.A },
+    ]);
+    assert.deepStrictEqual(response.answers, []);
+  });
+});
+
+// As strace 6.8 writes it with -f -ttt -yy; pids 11 and 12 are a process and one of its threads.
+const TRACE = String.raw`10    1796402938.945310 execve("/usr/bin/sh", ["sh", "-c", "node server.mjs"], 0x7ffe082c9cf0 /* 12 vars */) = 0
+10    1796402938.946341 vfork( <unfinished ...>
+11    1796402938.946458 execve("/usr/local/bin/node", ["node", "/home/runner/work/apps/server/dist/bin.mjs", "--port", "3773"], 0x5c867e83aff8 /* 12 vars */ <unfinished ...>
+10    1796402938.946555 <... vfork resumed>) = 11
+11    1796402938.946603 <... execve resumed>) = 0
+12    1796402938.949000 connect(19<TCP:[54891641]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("140.82.112.6")}, 16) = -1 EINPROGRESS (Operation now in progress)
+11    1796402938.949442 clone(child_stack=0x70e46d7fecf0, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM, parent_tid=[12], tls=0x70e46d7ff6c0, child_tidptr=0x70e46d7ff990) = 12
+11    1796402938.965519 connect(18<TCP:[54891639]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("140.82.112.6")}, 16) = -1 ENETUNREACH (Network is unreachable)
+11    1796402938.975200 connect(18<TCPv6:[54891640]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "::ffff:140.82.112.6", &sin6_addr), sin6_scope_id=0}, 28) = 0
+11    1796402938.980000 connect(20<UNIX:[54891650]>, {sa_family=AF_UNIX, sun_path="/run/dbus/system_bus_socket"}, 110) = 0
+11    1796402939.000000 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND, exit_signal=SIGCHLD, stack=0x7f0000000000, stack_size=0x9000} <unfinished ...>
+13    1796402939.000100 execve("/usr/bin/git", ["git", "fetch", "--quiet", "origin"], 0x7ffc /* 12 vars */) = 0
+11    1796402939.000200 <... clone3 resumed> => {parent_tid=[0]}, 88) = 13
+13    1796402939.100000 connect(3<UDP:[54891642]>, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("127.0.0.153")}, 16) = 0
+13    1796402939.200000 execve("/usr/bin/missing", ["missing"], 0x7ffc /* 12 vars */) = -1 ENOENT (No such file or directory)
+13    1796402939.300000 connect(4<UDP:[54891643]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("142.250.80.46")}, 16) = 0
+`;
+
+describe("parseTraceLog", () => {
+  const trace = parseTraceLog(TRACE);
+
+  it("records each connection with its protocol, address and port", () => {
+    assert.deepStrictEqual(
+      trace.connects.map(({ pid, protocol, address, port }) => [pid, protocol, address, port]),
+      [
+        [12, "TCP", "140.82.112.6", 443],
+        [11, "TCP", "140.82.112.6", 443],
+        [11, "TCP", "140.82.112.6", 443],
+        [13, "UDP", "127.0.0.153", 53],
+        [13, "UDP", "142.250.80.46", 443],
+      ],
+    );
+  });
+
+  it("names a connection's process from its exec, its parent's, or a thread's process", () => {
+    const names = trace.connects.map((connect) => trace.describe(connect.pid, connect.time));
+    assert.deepStrictEqual(names, [
+      "node bin.mjs --port 3773",
+      "node bin.mjs --port 3773",
+      "node bin.mjs --port 3773",
+      "git fetch --quiet origin",
+      // A failed execve leaves the process running what it ran.
+      "git fetch --quiet origin",
+    ]);
+    assert.deepStrictEqual([...trace.pids].toSorted(), [10, 11, 12, 13]);
+    assert.strictEqual(trace.describe(99, 0), "pid 99");
+  });
+});
+
+describe("describeCommand", () => {
+  it("names Chromium's and Electron's processes by their type", () => {
+    assert.strictEqual(
+      describeCommand([
+        "/opt/electron/electron",
+        "--type=utility",
+        "--utility-sub-type=network.mojom.NetworkService",
+        "--lang=en-US",
+      ]),
+      "electron --type=utility --utility-sub-type=network.mojom.NetworkService",
+    );
+    assert.strictEqual(describeCommand(["/usr/bin/gh", "auth", "status"]), "gh auth status");
+  });
+});
+
+describe("lookupHost", () => {
+  it("turns reverse lookups back into addresses", () => {
+    assert.strictEqual(lookupHost("6.112.82.140.in-addr.arpa"), "140.82.112.6");
+    assert.strictEqual(
+      lookupHost("4.5.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.0.c.0.5.6.0.6.2.ip6.arpa"),
+      "2606:50c0:8000::154",
+    );
+    assert.strictEqual(lookupHost("github.com"), "github.com");
+  });
+});
+
+describe("compareWithInventory", () => {
+  const inventory: Inventory = {
+    hosts: {
+      "api.github.com": { audit: ["U1", "C7"] },
+      "github.com": { audit: ["U1"] },
+      "1.1.1.1": { audit: ["C1"] },
+      "json-schema.org": {
+        notContacted: "a JSON Schema id written into project files, never fetched",
+      },
+    },
+  };
+  const names = new Map([
+    ["140.82.112.6", new Set(["api.github.com"])],
+    ["104.16.0.1", new Set(["tracker.example.net", "cdn.unlisted.dev"])],
+  ]);
+  const problems = (observed: ReturnType<typeof compareWithInventory>) =>
+    observed
+      .filter((entry) => entry.problem)
+      .map((entry) => [entry.host, entry.processes, entry.problem]);
+
+  it("passes hosts the inventory lists as contacted, by name or by address", () => {
+    const observed = compareWithInventory({
+      inventory,
+      names,
+      lookups: [{ name: "api.github.com.", process: "node bin.mjs" }],
+      connections: [
+        { address: "::ffff:140.82.112.6", port: 443, protocol: "TCP", process: "node bin.mjs" },
+        { address: "1.1.1.1", port: 443, protocol: "TCP", process: "cloudflared" },
+      ],
+    });
+    assert.deepStrictEqual(problems(observed), []);
+    assert.deepStrictEqual(
+      observed.map(({ host, kinds, audit }) => [host, kinds, audit]),
+      [
+        ["1.1.1.1", ["TCP 443"], ["C1"]],
+        ["api.github.com", ["TCP 443", "lookup"], ["U1", "C7"]],
+      ],
+    );
+  });
+
+  // tracker.example.net is a reserved name, so the address's other name is the one that fails.
+  it("fails an unlisted host, and one listed as not contacted, naming the process", () => {
+    const observed = compareWithInventory({
+      inventory,
+      names,
+      lookups: [
+        { name: "release-assets.githubusercontent.com", process: "electron --type=browser" },
+        { name: "json-schema.org", process: "node bin.mjs" },
+      ],
+      connections: [
+        { address: "104.16.0.1", port: 443, protocol: "UDP", process: "chrome-headless-shell" },
+        { address: "8.8.8.8", port: 53, protocol: "UDP", process: "gh auth status" },
+      ],
+    });
+    assert.deepStrictEqual(problems(observed), [
+      ["8.8.8.8", ["gh auth status"], "not listed in docs/privacy/outbound-hosts.json"],
+      [
+        "cdn.unlisted.dev",
+        ["chrome-headless-shell"],
+        "not listed in docs/privacy/outbound-hosts.json",
+      ],
+      [
+        "json-schema.org",
+        ["node bin.mjs"],
+        "listed as not contacted: a JSON Schema id written into project files, never fetched",
+      ],
+      [
+        "release-assets.githubusercontent.com",
+        ["electron --type=browser"],
+        "not listed in docs/privacy/outbound-hosts.json",
+      ],
+    ]);
+  });
+
+  it("leaves out the local network, reserved names and the machine's own name", () => {
+    const observed = compareWithInventory({
+      inventory,
+      names: new Map(),
+      machineNames: new Set(["fv-az123-456.internal.cloudapp.net"]),
+      lookups: [
+        { name: "localhost", process: "node" },
+        { name: "fv-az123-456", process: "node" },
+        { name: "fv-az123-456.internal.cloudapp.net", process: "node" },
+        { name: "connection-check.invalid", process: "getent" },
+        { name: "1.0.0.127.in-addr.arpa", process: "git" },
+      ],
+      connections: [
+        { address: "127.0.0.1", port: 3773, protocol: "TCP", process: "chrome-headless-shell" },
+        { address: "169.254.169.254", port: 80, protocol: "TCP", process: "node" },
+        { address: "::1", port: 3773, protocol: "TCP", process: "electron" },
+        { address: "10.1.0.4", port: 22, protocol: "TCP", process: "ssh" },
+      ],
+    });
+    assert.deepStrictEqual(observed, []);
+  });
+
+  it("uses the committed inventory as it is", () => {
+    const committed = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(root, INVENTORY_PATH), "utf8"),
+    ) as Inventory;
+    const observed = compareWithInventory({
+      inventory: committed,
+      names: new Map(),
+      lookups: [
+        { name: "github.com", process: "electron" },
+        { name: "release-assets.githubusercontent.com", process: "electron" },
+      ],
+      connections: [],
+    });
+    assert.deepStrictEqual(
+      observed.map(({ host, problem }) => [host, problem]),
+      [
+        ["github.com", undefined],
+        ["release-assets.githubusercontent.com", "not listed in docs/privacy/outbound-hosts.json"],
+      ],
+    );
+  });
+});
