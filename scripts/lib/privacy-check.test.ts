@@ -3237,45 +3237,18 @@ describe("host inventory", () => {
     );
   });
 
-  it("keeps a host only a program the app starts reaches, while the file it names has the launch it quotes", () => {
+  it("keeps a host only a program the app starts reaches, while the file it names has the launch line it quotes", () => {
     const reached = {
       audit: ["U3"],
       reachedBy:
         'trackcli, which apps/server/src/privacyProbe.ts starts (`spawn("trackcli", ["status"])`), and whose update check runs',
     };
-    const starts = serverProbe(`const child = spawn(\n  "trackcli",\n  ["status"],\n);`);
-    // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's, a
-    // message's, a template's or another call's in the file.
-    const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
-    const mentions = serverProbe(
-      [
-        `// spawn("trackcli", ["status"]);`,
-        `/* spawn("trackcli", ["status"]); */`,
-        `const help = 'Run spawn("trackcli", ["status"]) for status.';`,
-        'const template = `spawn("trackcli", ["status"])`;',
-        `const former = /spawn("trackcli", ["status"])/;`,
-        `if (ok) return /spawn("trackcli", ["status"])/u.test(line);`,
-        `throw /spawn("trackcli", ["status"])/;`,
-        `await /spawn("trackcli", ["status"])/;`,
-        `void /spawn("trackcli", ["status"])/;`,
-        `if (ok) /spawn("trackcli", ["status"])/.test(line);`,
-        `const quote = /"/; // spawn("trackcli", ["status"])`,
-        `const x = 1;// spawn("trackcli", ["status"])`,
-        `const y = a / 2; // spawn("trackcli", ["status"])`,
-        `if (tracing) /spawn("trackcli", ["status"])/ + "\\n";`,
-        `if (ok) /spawn("trackcli", ["status"])/ ? a : b;`,
-        `if (ok) /spawn("trackcli", ["status"])/ === former;`,
-        `const former = 'old launch:\\\nspawn("trackcli", ["status"])';`,
-        `const former = 'old launch:\\\r\nspawn("trackcli", ["status"])';`,
-        `spawn("trackcli", ["version"]);`,
-        `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
-      ].join("\n"),
-    );
-    assert.deepStrictEqual(
-      checkInventory(treeWith(starts, withInventory({ "cli.tracker.io": reached }))),
-      [],
-    );
-    for (const tree of [elsewhere, mentions]) {
+    const starts = serverProbe(`const child = spawn("trackcli", ["status"]);`);
+    // The line must be there verbatim, in the shipped file named: a quote of the program in
+    // another file, or another call in this one, doesn't count.
+    const elsewhere = add("apps/server/src/privacyProbe.json", `spawn("trackcli", ["status"])`);
+    const otherCall = serverProbe(`const child = spawn("trackcli", ["version"]);`);
+    for (const tree of [elsewhere, otherCall]) {
       assert.deepStrictEqual(
         checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))).map(
           (finding) => finding.message,

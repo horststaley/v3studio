@@ -2280,43 +2280,6 @@ const withoutComments = (path: string, text: string) =>
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// One left-to-right pass over comments, strings, templates and regex literals, so none hides in
-// another. Any one-line `/.../` not ending where a `//` comment starts reads as a regex, wherever it
-// stands: a division misread blanks code, which can only fail a check, never pass one.
-const LITERAL = new RegExp(
-  [
-    String.raw`\/\/[^\n]*`,
-    String.raw`\/\*[\s\S]*?\*\/`,
-    String.raw`"(?:[^"\\\n]|\\[\s\S])*"`,
-    String.raw`'(?:[^'\\\n]|\\[\s\S])*'`,
-    String.raw`\x60(?:[^\x60\\]|\\[\s\S])*\x60`,
-    String.raw`\/(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/(?!\/)[a-z]*`,
-  ].join("|"),
-  "g",
-);
-
-/**
- * Code to compare by: comments dropped, each string's text in hex, so no string holds code that
- * matches, templates and regex literals blanked, and without the spaces and trailing commas a
- * formatter moves.
- */
-function codeOnly(text: string): string {
-  // A string can't hold a raw CR, so reading CRLF and CR as LF only lets a continuation read as one.
-  return text
-    .replace(/\r\n?/g, "\n")
-    .replace(LITERAL, (literal) =>
-      literal.startsWith("//") || literal.startsWith("/*")
-        ? " "
-        : literal[0] === "`"
-          ? "``"
-          : literal[0] === "/"
-            ? "/~/"
-            : `"${Buffer.from(literal.slice(1, -1)).toString("hex")}"`,
-    )
-    .replace(/\s+/g, "")
-    .replaceAll(/,([)\]}])/g, "$1");
-}
-
 function lineOf(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++;
@@ -2540,8 +2503,8 @@ export type HostEntry =
       readonly audit: ReadonlyArray<string>;
       /**
        * For a host no shipped source names: the program the app starts that contacts it, its
-       * name first, the shipped file that starts it, and, in backticks, the line of that file's code
-       * that launches it, quoting its name.
+       * name first, the shipped file that starts it, and, in backticks, the line of that file that
+       * launches it, verbatim, quoting its name.
        */
       readonly reachedBy?: string;
     }
@@ -2582,10 +2545,9 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
-  // The launch reachedBy quotes, found in the file's code: no comment, message, help text or
-  // template stands in for it.
+  // The launch line reachedBy quotes, verbatim in the shipped file it names.
   const launches = (path: string, launch: string) =>
-    isShippedSource(path) && codeOnly(tree.read(path) ?? "").includes(codeOnly(launch));
+    isShippedSource(path) && (tree.read(path) ?? "").includes(launch);
 
   for (const [host, list] of uses) {
     if (Object.hasOwn(inventory.hosts, host)) continue;

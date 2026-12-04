@@ -48,8 +48,7 @@ Its **Connections** job runs the built server, web client and desktop app with n
 their processes, or the CLIs they start, look up or connect to that the inventory doesn't list as contacted
 (`scripts/runtime-connection-check.ts`, Fork CI only). A host that only such a CLI reaches, which no source names,
 is listed with `reachedBy` naming the program first, then the shipped file that starts it, and, in backticks, the line
-of that file's code that launches it; the check fails once that file's code (comments and other strings aside) no longer
-has that line.
+of that file that launches it, verbatim; the check fails once that file no longer has that line.
 
 ## Syncing
 
