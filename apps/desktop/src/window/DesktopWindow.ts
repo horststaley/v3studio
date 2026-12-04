@@ -810,9 +810,6 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
-    if (!spellcheckWithoutDownload(environment.platform)) {
-      window.webContents.session.setSpellCheckerEnabled(false);
-    }
     window.webContents.on("will-navigate", (event, url) => {
       if (
         isSameOriginRendererNavigation({
@@ -1172,13 +1169,10 @@ export const make = Effect.gen(function* () {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        // The splash has no text to check, and opens before the main window turns the checker off.
+        // The splash has no text to check.
         spellcheck: false,
       },
     });
-    if (!spellcheckWithoutDownload(environment.platform)) {
-      splash.webContents.session.setSpellCheckerEnabled(false);
-    }
     if (yield* Ref.get(desktopState.quitting)) {
       yield* electronWindow.destroyAll;
       return;

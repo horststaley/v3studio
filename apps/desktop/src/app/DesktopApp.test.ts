@@ -88,6 +88,7 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly onAppEvent?: (eventName: string, listener: (...args: Array<never>) => void) => void;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -102,6 +103,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,
+          on: (eventName: string, listener: (...args: Array<never>) => void) =>
+            Effect.sync(() => stub.onAppEvent?.(eventName, listener)),
           whenReady: stub.record("ready"),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
@@ -387,5 +390,50 @@ it.effect(
         yield* Deferred.isDone(activationStarted),
         "startup left the t3 <dir> control socket closed",
       );
+    }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect.each(["linux", "darwin"] as const)(
+  "turns off the dictionary-downloading spellchecker on every session before ready, on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
+      const windowStarted = yield* Deferred.make<void>();
+      const events: Array<string> = [];
+      const session = { setSpellCheckerEnabled: vi.fn(), setSpellCheckerLanguages: vi.fn() };
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: false,
+        environment: {
+          platform,
+          path,
+          baseDir,
+          serverRoot: path.join(baseDir, "resources", "app.asar"),
+          appImagePath: Option.none(),
+        },
+        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+        record: (event) => Effect.sync(() => events.push(event)),
+        onAppEvent: (eventName, listener) => {
+          if (eventName !== "session-created") return;
+          events.push(eventName);
+          (listener as (session: unknown) => void)(session);
+        },
+        windowStarted,
+        registerLinuxUrlHandler: Effect.void,
+      });
+      yield* Deferred.await(windowStarted);
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      if (platform === "darwin") {
+        assert.notInclude(events, "session-created");
+        return;
+      }
+      assert.isBelow(events.indexOf("session-created"), events.indexOf("ready"));
+      assert.isAtLeast(events.indexOf("session-created"), 0);
+      assert.deepStrictEqual(session.setSpellCheckerEnabled.mock.calls, [[false]]);
+      assert.deepStrictEqual(session.setSpellCheckerLanguages.mock.calls, [[[]]]);
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

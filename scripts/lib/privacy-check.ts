@@ -1162,17 +1162,10 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "the spellchecker off in the app window and its splash off macOS",
-    in: "apps/desktop/src/window/DesktopWindow.ts",
-    pattern: /\.session\.setSpellCheckerEnabled\(false\)/g,
-    count: 2,
-  },
-  {
-    kind: "present",
-    audit: "O4",
-    what: "the spellchecker off in the preview browser off macOS",
-    in: "apps/desktop/src/preview/BrowserSession.ts",
-    pattern: /if \(platform !== "darwin"\) browserSession\.setSpellCheckerEnabled\(false\)/,
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    in: "apps/desktop/src/app/DesktopApp.ts",
+    pattern:
+      /electronApp\.on\("session-created",[^{]*\{\s*session\.setSpellCheckerEnabled\(false\);\s*session\.setSpellCheckerLanguages\(\[\]\);[\s\S]*?yield\* electronApp\.whenReady\b/,
   },
   {
     kind: "absent",
@@ -1249,7 +1242,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     kind: "absent",
     audit: "O4",
     what: "spellchecker languages set, which fetches their dictionaries off macOS",
-    pattern: /\bsetSpellCheckerLanguages\(/,
+    pattern: /\bsetSpellCheckerLanguages\((?!\[\]\))/,
     in: /^apps\/desktop\/src\//,
     except: /\.test\.ts$/,
     code: true,
@@ -2504,7 +2497,11 @@ export function checkGuards(
 // the connections to it, or why the app never connects to it.
 
 export type HostEntry =
-  | { readonly audit: ReadonlyArray<string> }
+  | {
+      readonly audit: ReadonlyArray<string>;
+      /** The program the app starts that contacts the host, for a host no shipped source names. */
+      readonly reachedBy?: string;
+    }
   | { readonly notContacted: string };
 
 export interface Inventory {
@@ -2554,7 +2551,15 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
     });
   }
   for (const [host, entry] of Object.entries(inventory.hosts)) {
-    if (!uses.has(host)) {
+    const reachedBy = "reachedBy" in entry ? entry.reachedBy : undefined;
+    if (reachedBy !== undefined && reachedBy.trim() === "") {
+      findings.push({
+        audit: "inventory",
+        message: `${host} names no program in "reachedBy"`,
+        path: INVENTORY_PATH,
+      });
+    }
+    if (!uses.has(host) && reachedBy === undefined) {
       findings.push({
         audit: "inventory",
         message: `${host} is no longer named in shipped source: remove it from ${INVENTORY_PATH}`,

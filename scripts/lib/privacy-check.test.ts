@@ -730,21 +730,20 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "the spellchecker off in the app window and its splash off macOS",
-    change: [
-      drop(
-        "apps/desktop/src/window/DesktopWindow.ts",
-        "window.webContents.session.setSpellCheckerEnabled(false);",
-      ),
-    ],
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerEnabled(false);")],
+  },
+  {
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerLanguages([]);")],
   },
   {
     what: "the spellchecker turned on, or set from a value, in a desktop session",
     change: [
       edit(
-        "apps/desktop/src/window/DesktopWindow.ts",
-        "window.webContents.session.setSpellCheckerEnabled(false);",
-        "window.webContents.session.setSpellCheckerEnabled(false);\n      window.webContents.session.setSpellCheckerEnabled(true);",
+        "apps/desktop/src/app/DesktopApp.ts",
+        "session.setSpellCheckerEnabled(false);",
+        "session.setSpellCheckerEnabled(false);\n      session.setSpellCheckerEnabled(true);",
       ),
     ],
   },
@@ -761,15 +760,6 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the spellchecker turned on, or set from a value, in a desktop session",
     change: [
       add("apps/desktop/src/window/privacyProbe.ts", "session.setSpellCheckerEnabled (true);\n"),
-    ],
-  },
-  {
-    what: "the spellchecker off in the preview browser off macOS",
-    change: [
-      drop(
-        "apps/desktop/src/preview/BrowserSession.ts",
-        `if (platform !== "darwin") browserSession.setSpellCheckerEnabled(false);`,
-      ),
     ],
   },
   {
@@ -3234,6 +3224,20 @@ describe("host inventory", () => {
     assert.deepStrictEqual(
       findings.map((finding) => finding.message),
       [`gone.tracker.io is no longer named in shipped source: remove it from ${INVENTORY_PATH}`],
+    );
+  });
+
+  it("keeps a host only a program the app starts reaches, while it names the program", () => {
+    const reached = { audit: ["U3"], reachedBy: "a CLI's own update check" };
+    assert.deepStrictEqual(
+      checkInventory(treeWith(withInventory({ "cli.tracker.io": reached }))),
+      [],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(withInventory({ "cli.tracker.io": { ...reached, reachedBy: " " } })),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io names no program in "reachedBy"`],
     );
   });
 

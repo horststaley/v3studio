@@ -96,7 +96,7 @@ With no setting changed and no account signed in:
   prefixes of a URL when one matches the device's local list
   ([O11](#o11-android-webview-safe-browsing)). Kept: it warns of phishing and malware pages.
 - **On Windows and Linux, the desktop app's spellchecker** fetches dictionaries from Google
-  ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux)). #5 turned that spellchecker off.
+  ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux)). #5 and #14 turned that spellchecker off.
 
 ### Telemetry (removed under GEN-4)
 
@@ -206,7 +206,7 @@ that discovery and the drivers also start whichever forge CLIs are installed (C7
 checks run in the background on whatever sign-in each installed CLI holds
 ([C4](#c4-model-providers)); on Windows and Linux the desktop app's spellchecker fetches
 dictionaries from Google ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux); turned off by
-#5).
+#5 and #14).
 
 No exploitable security vulnerability turned up.
 
@@ -1713,17 +1713,22 @@ its destination; entries don't repeat that.
 - **Destination:** Google's dictionary CDN, Electron's default wherever Chromium uses Hunspell
   dictionaries.
 - **Trigger:** startup and language changes on Windows and Linux. From Electron's documented
-  defaults; not observed at runtime here, and Windows may use its native checker instead.
+  defaults, and observed on Linux by Fork CI's Connections job (#14): the desktop app's network
+  service reached `redirector.gvt1.com` and a Google download mirror at startup. Windows may use
+  its native checker instead.
 - **Data sent:** the dictionary language.
 - **User's control:** none.
 - **Category:** other.
 - **Risk:** low: it names only a dictionary language, but goes to Google without the user
   asking.
-- **Recommendation:** remove under GEN-1: bundle dictionaries or turn the download off. Done by
-  #5, which turns the built-in spellchecker off on Windows and Linux in the app window, its
-  connecting splash, the startup-recovery window and the preview browser, so no dictionary is
-  fetched; macOS keeps its own system checker. Bundling dictionaries would bring spellchecking back
-  there.
+- **Recommendation:** remove under GEN-1: bundle dictionaries or turn the download off. #5 turned
+  the built-in spellchecker off on Windows and Linux in each window and the preview browser once it
+  had made them, which the Connections job found too late: Chromium starts loading a session's
+  dictionary as soon as the session exists. Since #14 the desktop app turns the spellchecker off,
+  and empties its languages, on every session as Electron creates it, before the app is ready
+  (`apps/desktop/src/app/DesktopApp.ts`), so no dictionary is fetched; its windows keep
+  `spellcheck: false` there too. macOS keeps its own system checker. Bundling dictionaries would
+  bring spellchecking back on Windows and Linux.
 
 #### O5. Google favicon service
 
@@ -2041,9 +2046,13 @@ its destination; entries don't repeat that.
   packages only the Cursor SDK's Statsig client and the marketing site's `@astrojs/telemetry`
   (outside this audit, see Left out) are reporting SDKs by name. GEN-15 removed the marketing site,
   and with it `@astrojs/telemetry`.
-- **Runtime:** no traffic was captured, so a call built in a way the searches above miss could
-  remain. Resources that a rendered page names (O7), an MCP app declares (O8) or the preview browser
-  opens (C9) depend on the page, the MCP server or the user, so the searches above can't list their
+- **Runtime:** the audit captured no traffic, so a call built in a way the searches above miss
+  could remain. Since #14, Fork CI's Connections job runs the built server, web client and desktop
+  app on Linux with no sign-in and fails on a host they reach that `outbound-hosts.json` doesn't
+  list as contacted (`scripts/runtime-connection-check.ts`), as GEN-16's Android Connections job
+  (#30) does for the Android app; signed-in flows, packaged builds, Windows, macOS and iOS stay
+  unobserved. Resources that a rendered page names (O7), an MCP app declares (O8) or the preview
+  browser opens (C9) depend on the page, the MCP server or the user, so the searches above can't list their
   hosts. The committed prebuilt binaries (libghostty for iOS and Android, the two `.wasm` files in
   `apps/web/src/terminal/ghostty/vendor/`) were not audited beyond a string search, which finds no
   host they connect to and no crash-reporting code (the iOS archive is libghostty-vt's
