@@ -3245,6 +3245,9 @@ describe("host inventory", () => {
     };
     const starts = serverProbe(`spawn("trackcli", ["status"]);`);
     const invocation = serverProbe(`run({ command: 'trackcli', args: ["status"] });`);
+    const returned = serverProbe(
+      `const invocation = () =>\n  ready ? { command: "trackcli", args: [] } : fallback;`,
+    );
     // A quote elsewhere, as a language code or a label, doesn't count, nor does a comment's, a
     // message's, an error's or a type's in the file.
     const elsewhere = add("apps/server/src/privacyProbe.json", `["trackcli"]`);
@@ -3256,9 +3259,12 @@ describe("host inventory", () => {
         `const fields = { command: Schema.Literal("trackcli"), cwd: Schema.String };`,
         `const error = { command: "trackcli", cwd, argumentCount: args.length };`,
         `interface Failure { readonly command: "trackcli"; readonly args: string[] }`,
+        `type Invocation = { command: "trackcli", args: string[] };`,
+        `const typed: { command: "trackcli", args: readonly string[] } = given;`,
+        'const help = `run({ command: "trackcli", args: [] }) or spawn("trackcli")`;',
       ].join("\n"),
     );
-    for (const tree of [starts, invocation]) {
+    for (const tree of [starts, invocation, returned]) {
       assert.deepStrictEqual(
         checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))),
         [],
@@ -3296,6 +3302,17 @@ describe("host inventory", () => {
         treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy: null } })),
       ).map((finding) => finding.message),
       [`cli.tracker.io names no program in "reachedBy"`],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(
+          starts,
+          withInventory({
+            "cli.tracker.io": { notContacted: "a docs link", reachedBy: reached.reachedBy },
+          }),
+        ),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io is listed as not contacted, yet "reachedBy" says a program reaches it`],
     );
   });
 

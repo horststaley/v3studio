@@ -2543,15 +2543,19 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
-  // A launch in code: the quoted name as a command with its args, or as spawn's or exec's first
-  // argument. A comment's, a message's, an error's or a type's doesn't start the program.
+  // A launch in code: the quoted name as spawn's or exec's first argument, or as the command of
+  // an object built with its args (returned, assigned, passed or listed, not a type's). A comment's,
+  // a template's, a message's, an error's or a type's doesn't start the program.
   const starts = (path: string, program: string) => {
-    const name = `(["'])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`;
+    const name = (group: number) =>
+      `(["'])${program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\${group}`;
+    const built = `(?:\\breturn|(?<!\\btype\\s+[\\w$]+(?:<[^=]*>)?\\s*)=(?!>)|=>|[(,?[])\\s*\\(?\\s*\\{\\s*command:\\s*${name(1)}\\s*,\\s*args\\b`;
+    const called = `\\b(?:spawn|exec|execFile)(?:Sync)?\\(\\s*${name(2)}`;
     return (
       isShippedSource(path) &&
-      new RegExp(
-        `\\bcommand:\\s*${name}\\s*,\\s*args\\b|\\b(?:spawn|exec|execFile)(?:Sync)?\\(\\s*${name.replace("\\1", "\\2")}`,
-      ).test(withoutComments(path, tree.read(path) ?? ""))
+      new RegExp(`${built}|${called}`).test(
+        withoutComments(path, tree.read(path) ?? "").replace(/`(?:[^`\\]|\\.)*`/g, "``"),
+      )
     );
   };
 
@@ -2592,6 +2596,13 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
       findings.push({
         audit: "inventory",
         message: `${host} is reached by ${program}, which ${starter} no longer starts: remove it from ${INVENTORY_PATH}`,
+        path: INVENTORY_PATH,
+      });
+    }
+    if ("notContacted" in entry && reachedBy !== undefined) {
+      findings.push({
+        audit: "inventory",
+        message: `${host} is listed as not contacted, yet "reachedBy" says a program reaches it`,
         path: INVENTORY_PATH,
       });
     }
