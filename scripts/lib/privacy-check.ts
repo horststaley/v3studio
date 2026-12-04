@@ -2280,22 +2280,39 @@ const withoutComments = (path: string, text: string) =>
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// A string, a template, or a regex literal: a `/` where an expression starts, so not a division.
-const LITERAL =
-  /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|(?<=(?:^|[=(,:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|throw|await|yield|void|delete))\s*)\/(?![*/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/g;
+// One left-to-right pass over comments, strings, templates and regex literals, so none hides in
+// another. A `/` opens a regex where an expression starts, or where its closing `/` is followed by
+// what no division's could be: `.` (not a number's), `;`, `,`, a closing bracket or the line's end.
+const REGEX_BODY = String.raw`\/(?![*/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*`;
+const LITERAL = new RegExp(
+  [
+    String.raw`\/\/[^\n]*`,
+    String.raw`\/\*[\s\S]*?\*\/`,
+    String.raw`"(?:[^"\\\n]|\\.)*"`,
+    String.raw`'(?:[^'\\\n]|\\.)*'`,
+    String.raw`\x60(?:[^\x60\\]|\\.)*\x60`,
+    String.raw`(?<=(?:^|[=(,:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|throw|await|yield|void|delete))\s*)` +
+      REGEX_BODY,
+    REGEX_BODY + String.raw`(?=[ \t]*(?:\.(?!\d)|[;,)\]}]|\n|$))`,
+  ].join("|"),
+  "g",
+);
 
 /**
- * Code to compare by: each string's text in hex, so no string holds code that matches, templates and
- * regex literals blanked, and without the spaces and trailing commas a formatter moves.
+ * Code to compare by: comments dropped, each string's text in hex, so no string holds code that
+ * matches, templates and regex literals blanked, and without the spaces and trailing commas a
+ * formatter moves.
  */
 function codeOnly(text: string): string {
   return text
     .replace(LITERAL, (literal) =>
-      literal[0] === "`"
-        ? "``"
-        : literal[0] === "/"
-          ? "/~/"
-          : `"${Buffer.from(literal.slice(1, -1)).toString("hex")}"`,
+      literal.startsWith("//") || literal.startsWith("/*")
+        ? " "
+        : literal[0] === "`"
+          ? "``"
+          : literal[0] === "/"
+            ? "/~/"
+            : `"${Buffer.from(literal.slice(1, -1)).toString("hex")}"`,
     )
     .replace(/\s+/g, "")
     .replaceAll(/,([)\]}])/g, "$1");
@@ -2569,8 +2586,7 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   // The launch reachedBy quotes, found in the file's code: no comment, message, help text or
   // template stands in for it.
   const launches = (path: string, launch: string) =>
-    isShippedSource(path) &&
-    codeOnly(withoutComments(path, tree.read(path) ?? "")).includes(codeOnly(launch));
+    isShippedSource(path) && codeOnly(tree.read(path) ?? "").includes(codeOnly(launch));
 
   for (const [host, list] of uses) {
     if (Object.hasOwn(inventory.hosts, host)) continue;

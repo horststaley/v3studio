@@ -567,9 +567,15 @@ async function stillUp(
   browser: Browser,
   page: Page,
 ): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null)
+  // strace -f outlives the app while anything the app started still runs, so look for the app
+  // itself: strace's one child, gone from its children once it exits.
+  let tracee = "";
+  try {
+    tracee = NodeFS.readFileSync(`/proc/${child.pid}/task/${child.pid}/children`, "utf8").trim();
+  } catch {}
+  if (child.exitCode !== null || child.signalCode !== null || tracee === "")
     throw new Error(
-      `${leg}: the app exited during the idle (${child.exitCode ?? child.signalCode}).`,
+      `${leg}: the app exited during the idle (${child.exitCode ?? child.signalCode ?? "strace still tracing what it started"}).`,
     );
   const showing = await page
     .evaluate(() => document.querySelector("#root") !== null)
