@@ -738,7 +738,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   },
   {
     kind: "present",
-    audit: "C17",
+    audit: "C1",
     what: "the guest links row shown only in builds with T3 Connect",
     in: "apps/web/src/components/settings/LabsSettingsPanel.tsx",
     pattern:
@@ -746,7 +746,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   },
   {
     kind: "present",
-    audit: "C17",
+    audit: "C1",
     what: "the guest links row found by settings search only in builds with T3 Connect",
     in: "apps/web/src/components/settings/settingsSearch.ts",
     pattern: /id: "guest-links",[^}]*cloudBuildOnly: true,/,

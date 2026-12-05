@@ -35,7 +35,7 @@ merges.
   scripts again. The bundle scan fails on the relay's or Clerk's host, Turnstile's, or upstream's Clerk key
   in a built bundle. Upstream changes to T3 Connect's own code, which stays in the source unused, need no
   action unless one of these fails.
-- **T3 Connect's surface, Clerk or Firebase Messaging comes back (C1, C2, C3, C17):** GEN-33 also hid what
+- **T3 Connect's surface, Clerk or Firebase Messaging comes back (C1, C2, C3):** GEN-33 also hid what
   users saw of Connect and left out the SDKs only it used, and the checks fail when a change shows the guest
   links row, the hosted MCP wizard's openers, a relay scope in the permission lists, `t3 up --connect`, `t3
   auth connect-device` or the admin templates' Connect control again, or a webhook note points to Connect.
