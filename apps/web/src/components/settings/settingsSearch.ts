@@ -571,6 +571,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+    cloudBuildOnly: true,
   },
   {
     id: "linked-environments-beta",

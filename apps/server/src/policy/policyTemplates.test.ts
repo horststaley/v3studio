@@ -6,11 +6,12 @@ import {
   WINDOWS_POLICY_VALUES,
 } from "@t3tools/shared/managedPolicyFile";
 
+import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { macosProfile, windowsAdmx } from "./policyTemplates.ts";
 
 // The reader still accepts Telemetry so deployed policies load, but nothing reads it any more, so
-// no Group Policy control offers it.
-const IGNORED_WINDOWS_VALUES = new Set(["Telemetry"]);
+// no Group Policy control offers it. Connect has no control in builds without T3 Connect.
+const IGNORED_WINDOWS_VALUES = new Set(["Telemetry", ...(hasCloudPublicConfig ? [] : ["Connect"])]);
 
 it("gives every registry value the Windows reader accepts a Group Policy control", () => {
   const admx = windowsAdmx();
