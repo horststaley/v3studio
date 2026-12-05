@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   branchProblems,
   conflicts,
+  continuedLine,
   expandBraces,
   identityLines,
   KEPT_OUT_CANDIDATE,
@@ -181,6 +182,17 @@ describe("expandBraces", () => {
     assert.lengthOf(expandBraces(twelve), 4096);
     assert.deepEqual(expandBraces(`${twelve}{y,z}`), [`${twelve}{y,z}`]);
     assert.lengthOf(expandBraces("apps/{{1..45}{1..46},d}ocs"), 2071);
+  });
+});
+
+describe("continuedLine", () => {
+  it("joins the lines a backslash continues onto, as bash does", () => {
+    const lines = ["cd apps/market\\", "ing && \\", "pnpm build", "next"];
+    assert.equal(continuedLine(lines, 0), "cd apps/marketing && pnpm build");
+    assert.equal(continuedLine(lines, 2), "pnpm build");
+    assert.equal(continuedLine(["a\\\\", "b"], 0), "a\\\\");
+    assert.equal(continuedLine(["a\\"], 0), "a\\");
+    assert.isTrue(mentionsKeptOut(continuedLine(lines, 0)));
   });
 });
 

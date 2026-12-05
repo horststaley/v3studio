@@ -224,6 +224,18 @@ export const mentionsKeptOut = (text: string) =>
       expandBraces(word).some((each) => KEPT_OUT_MENTION.test(each.replace(/\\(.)/g, "$1"))),
     );
 
+/**
+ * Line `index` of `lines` with the lines that a `\` ending it continues onto joined, as bash joins them: a command can
+ * split a name there (`cd apps/market\` then `ing`). Every line of such a command but the last ends in a `\`, so the
+ * candidate search finds where each one starts.
+ */
+export function continuedLine(lines: ReadonlyArray<string>, index: number): string {
+  let text = lines[index] ?? "";
+  for (let next = index + 1; /(^|[^\\])(\\\\)*\\$/.test(text) && next < lines.length; next++)
+    text = text.slice(0, -1) + lines[next];
+  return text;
+}
+
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");
 
