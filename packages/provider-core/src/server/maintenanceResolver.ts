@@ -1616,7 +1616,8 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   const currentVersion =
     snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
   const shouldResolveLatestVersion =
-    options?.enableProviderUpdateChecks !== false &&
+    (options?.enableProviderUpdateChecks !== false ||
+      (yield* ProviderLatestVersions.UpdateCheckRequested)) &&
     snapshot.enabled &&
     snapshot.installed &&
     Boolean(currentVersion);

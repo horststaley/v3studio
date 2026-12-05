@@ -51,6 +51,7 @@ import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -805,6 +806,30 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
           "behind_latest",
+        );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "with update checks off, offers the managed runtime's update once the user checks",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime });
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
+
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        yield* Deferred.await(h.updateChecked);
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
+          "behind_latest",
+        );
+        // A later status check keeps offering it.
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
+          "1.5.18",
         );
       }),
   );

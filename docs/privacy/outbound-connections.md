@@ -35,7 +35,9 @@ With no setting changed and no account signed in:
   Antigravity's or a managed Codex install's release when its settings are open, installed or not
   ([U3](#u3-provider-version-checks)). GEN-36 turned them off by default: with the setting
   unchanged, the server looks no version up, and the clients, which offer Update now only for a
-  provider found behind, offer no provider update until the user turns the setting on.
+  provider found behind, offer no provider update until the user turns the setting on. GEN-37 adds
+  Check agents now, in Settings → Providers and the mobile app's environment settings, which asks
+  once, on request, like U4 and U5.
 - **Provider status checks** start each installed, enabled provider's CLI or SDK at server start,
   and every 5 minutes while a client is in the foreground ([C4](#c4-model-providers)); what that
   process then sends is the vendor's, except where V3 Studio reads the catalog or limits itself: Cursor's
@@ -542,19 +544,35 @@ its destination; entries don't repeat that.
   only through the gated advisory, the update runner or the install-state subscriptions below.
   Install-state
   subscriptions: `apps/server/src/provider/providerInstallation.ts:179` (routed at
-  `apps/server/src/ws.ts:2739`) runs `checkForUpdate`: for a V3 Studio-managed Codex install,
-  `apps/server/src/provider/CodexInstallation.ts:355`, `:328` (npm's latest and the release's
-  checksum list from `github.com/openai/codex/releases`, `:40`, `:336`, at most hourly, `:37`); for
-  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1533`, `:1224` (the Cloud Run
+  `apps/server/src/ws.ts:2758`) runs `checkForUpdate`: for a V3 Studio-managed Codex install,
+  `apps/server/src/provider/CodexInstallation.ts:356`, `:329` (npm's latest and the release's
+  checksum list from `github.com/openai/codex/releases`, `:41`, `:337`, at most hourly, `:38`); for
+  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1539`, `:1225` (the Cloud Run
   manifest, hourly, with no installed check).
+  Check agents now (GEN-37): `server.refreshProviders` with `checkForUpdates`
+  (`apps/server/src/ws.ts:2544`), sent only by the button's press
+  (`apps/web/src/components/settings/CheckAgentsNowRow.tsx`,
+  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx`), refreshes each
+  enabled, installed provider with `UpdateCheckRequested`
+  (`packages/provider-core/src/server/ProviderLatestVersions.ts:19`, false unless that request sets it)
+  set: the gated advisory above (`packages/provider-core/src/server/maintenanceResolver.ts:1620`) and
+  Muse's (`packages/provider-muse/src/server/maintenance.ts:134`) then look the version up past the
+  cache, once, and Antigravity's and a managed Codex install's release checks run past their hourly
+  limit (`apps/server/src/provider/AntigravityInstallation.ts:1229`,
+  `apps/server/src/provider/CodexInstallation.ts:363`, the latter started from the probe at
+  `apps/server/src/provider/Drivers/CodexManagedProvider.ts:80`). Same hosts and package managers as
+  the advisory and the install-state subscriptions; no others.
 - **Destination:** `registry.npmjs.org`, `github.com` and each vendor's release endpoint above;
   for the package managers, whatever registries and services they use by themselves, which is
   outside this audit (see Limits).
 - **Trigger:** provider status refresh for each provider that is enabled and installed; on by
   default until GEN-36, which turned the setting off by default, so with no setting changed only the
-  update runner (the user's Update now or Update all) looks a version up. The clients offer those
-  actions only for a provider whose advisory is behind the latest version, so with the setting off
-  they don't appear until the user turns it on. Also, opening Antigravity's provider settings, or the setup section of a Codex instance
+  user's requests look a version up: Check agents now (GEN-37; on request, like U4 and U5), which
+  looks each enabled, installed provider's version up once, whatever the setting, and the update
+  runner (Update now or Update all). The clients offer those update actions only for a provider whose
+  advisory is behind the latest version, so with the setting off they appear only after Check agents
+  now finds one behind; that answer stays offered until the provider's installed version changes, and
+  nothing repeats the lookup. Also, opening Antigravity's provider settings, or the setup section of a Codex instance
   in managed mode (settings or the Welcome page; managed mode is not the default), makes the server
   look up the release at most hourly, installed or not
   (`apps/web/src/components/settings/ProviderSetupSection.tsx:116`,
@@ -562,7 +580,7 @@ its destination; entries don't repeat that.
   off.
 - **Data sent:** the package or channel name.
 - **User's control:** the provider update checks setting (Settings → Maintenance), off by default
-  since GEN-36. A value a user saved stays as they set it; the server stores only values that differ
+  since GEN-36; with it off, only Check agents now asks. A value a user saved stays as they set it; the server stores only values that differ
   from the default, so a server where it was never changed (or set back to on) now has it off.
 - **Category:** update check.
 - **Risk:** low: version lookups that name only the package or channel.

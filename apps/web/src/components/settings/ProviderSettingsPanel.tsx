@@ -96,6 +96,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { CheckAgentsNowRow } from "./CheckAgentsNowRow";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
@@ -1133,6 +1134,9 @@ export function EnvironmentProviderSettings({
               </div>
             )}
           </div>
+        </SettingsGroup>
+        <SettingsGroup>
+          <CheckAgentsNowRow environmentId={environmentId} />
         </SettingsGroup>
       </SettingsSection>
 

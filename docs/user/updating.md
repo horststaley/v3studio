@@ -14,7 +14,7 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 
 The desktop app doesn't look for a new release by itself: it looks when you press **Check for Updates** in **Settings → About** or **Check for a newer version** in the window shown when it could not start, switch the update track, or a paired device asks it to update. Turn on **Automatic update checks** there to have it look on GitHub shortly after it starts, every hour, and when your computer wakes. Either way it downloads and installs a release only when you ask, and only one signed with this fork's release key. Setting `T3CODE_DISABLE_AUTO_UPDATE` turns its updater off entirely.
 
-Agents are the same: **Settings → Maintenance → Provider update checks** is off by default, so the server doesn't ask npm or the agents' vendors for newer versions: the sidebar doesn't mark an agent as outdated, and **Update now** and **Update all** don't appear for it. Until you turn it on, you get no notice of new agent versions or security fixes; you can still update an agent's CLI yourself from a terminal.
+Agents are the same: **Settings → Maintenance → Provider update checks** is off by default, so the server doesn't ask npm or the agents' vendors for newer versions by itself. Press **Check agents now** in **Settings → Providers** (on mobile, **Settings → Environments**, then the environment) to have it ask once, for each enabled, installed agent: the sidebar then marks one it found behind as outdated, and **Update now** and **Update all** appear for it. Until you check or turn the setting on, you get no notice of new agent versions or security fixes.
 
 ## Switch between Stable and Nightly
 
@@ -41,7 +41,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Update providers
 
-With **Provider update checks** on, open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments; they appear for a provider the server found a newer version of. Each server checks for provider CLI updates through npm, Homebrew or pnpm, using its own registry and proxy settings, in the background and again when you update. Running chats keep using their current CLI until they end; new sessions pick up the new CLI automatically. Model lists come from the catalog bundled with your V3 Studio build and change only when you update V3 Studio.
+Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments; they appear for a provider the server found a newer version of. With **Provider update checks** off, press **Check agents now** there first; each press checks once, and an update it finds stays offered until that agent's version changes. Each server checks for provider CLI updates through npm, Homebrew or pnpm, using its own registry and proxy settings: in the background with the setting on, when you press **Check agents now**, and again when you update. Running chats keep using their current CLI until they end; new sessions pick up the new CLI automatically. Model lists come from the catalog bundled with your V3 Studio build and change only when you update V3 Studio.
 
 ## Mobile updates
 

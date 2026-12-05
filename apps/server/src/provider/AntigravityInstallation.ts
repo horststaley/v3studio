@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -1225,9 +1226,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     explicit = false,
   ) {
     if (options.releaseAsset !== undefined || !supported) return;
-    if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
+    const requested = explicit || (yield* ProviderLatestVersions.UpdateCheckRequested);
+    if (!requested && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
     const now = yield* Clock.currentTimeMillis;
-    if (!explicit && lastUpdateCheck !== undefined && now - lastUpdateCheck < UPDATE_CHECK_INTERVAL)
+    if (
+      !requested &&
+      lastUpdateCheck !== undefined &&
+      now - lastUpdateCheck < UPDATE_CHECK_INTERVAL
+    )
       return;
     lastUpdateCheck = now;
     const musl =

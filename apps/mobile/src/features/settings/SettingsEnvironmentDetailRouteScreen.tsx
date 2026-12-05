@@ -371,6 +371,25 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       });
                     }}
                   />
+                  <SettingsActionRow
+                    icon="arrow.down.circle"
+                    label={gt`Check agents now`}
+                    description={gt`Look up newer versions of enabled, installed provider CLIs on npm and vendors' sites, once.`}
+                    disabled={busy || !canManageProviders}
+                    loading={pending === "check-agents"}
+                    onPress={() => {
+                      if (busy || !canManageProviders) return;
+                      void run("check-agents", async () => {
+                        if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+                        const result = await refreshProviders({
+                          environmentId,
+                          input: { checkForUpdates: true },
+                        });
+                        if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+                        setNotice(gt`Agents checked for updates.`);
+                      });
+                    }}
+                  />
                   {config.providers
                     .filter((provider) => provider.enabled)
                     .map((provider) => (

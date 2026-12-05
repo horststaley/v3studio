@@ -84,6 +84,9 @@ const HTTP = "apps/server/src/http.ts";
 const PREVIEW_BROWSER = "apps/server/src/preview/PreviewBrowser.ts";
 const BROWSER_SESSION = "apps/desktop/src/preview/BrowserSession.ts";
 const CONNECT_ONBOARDING = "apps/web/src/components/cloud/ConnectOnboardingDialog.tsx";
+const CHECK_AGENTS_WEB = "apps/web/src/components/settings/CheckAgentsNowRow.tsx";
+const CHECK_AGENTS_MOBILE =
+  "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx";
 const ANDROID_MANIFEST =
   "apps/mobile/modules/t3-agent-notifications/android/src/main/AndroidManifest.xml";
 const lockfileWith = (key: string) =>
@@ -2706,6 +2709,66 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
         "apps/server/src/provider/AntigravityInstallation.ts",
         "Effect.map((value) => value.enableProviderUpdateChecks),\n          Effect.orElseSucceed(() => false),",
         "Effect.map((value) => value.enableProviderUpdateChecks),\n          Effect.orElseSucceed(() => true),",
+      ),
+    ],
+  },
+  // GEN-37: Check agents now wired to run without the user's press.
+  {
+    what: "the agents' on-request version check off unless a request turns it on",
+    change: [
+      edit(
+        "packages/provider-core/src/server/ProviderLatestVersions.ts",
+        "{ defaultValue: () => false }",
+        "{ defaultValue: () => true }",
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    change: [
+      serverProbe(
+        `yield* providerRegistry.refresh().pipe(\n  Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on only for Check agents now's request",
+    change: [
+      edit("apps/server/src/ws.ts", "input.checkForUpdates === true", "input.limitsOnly !== true"),
+    ],
+  },
+  {
+    what: "one place turning the agents' on-request version check on",
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "                  : providerRegistry.refresh();",
+        "                  : providerRegistry\n                      .refresh()\n                      .pipe(Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true));",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from anywhere but its button",
+    change: [
+      add(
+        "apps/web/src/privacyProbe.ts",
+        "void refreshProviders({ environmentId, input: { checkForUpdates: true } });",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onClick",
+    // Sent as the row first renders.
+    change: [edit(CHECK_AGENTS_WEB, "onClick={() => {", "ref={() => {")],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onPress",
+    // Sent as the row is laid out.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "onPress={() => {\n                      if (busy || !canManageProviders) return;",
+        "onLayout={() => {\n                      if (busy || !canManageProviders) return;",
       ),
     ],
   },

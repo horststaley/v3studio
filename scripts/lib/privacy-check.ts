@@ -287,6 +287,9 @@ const CLI_UPDATE_CHECKS = "apps/server/src/cliUpdateCheckOptOuts.ts";
 const PROVIDER_UPDATE_CHECKS = "packages/provider-core/src/server/instanceEnvironment.ts";
 const DESKTOP_SETTINGS = "apps/desktop/src/settings/DesktopAppSettings.ts";
 const DESKTOP_UPDATES = "apps/desktop/src/updates/DesktopUpdates.ts";
+const CHECK_AGENTS_WEB = "apps/web/src/components/settings/CheckAgentsNowRow.tsx";
+const CHECK_AGENTS_MOBILE =
+  "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx";
 const CLERK_MOUNTS = [
   "apps/web/src/components/clerk/BrowserManagedAuthShell.tsx",
   "apps/web/src/components/clerk/ElectronManagedAuthShell.tsx",
@@ -830,6 +833,63 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern:
       /\bupdateChecksEnabled: settings\.getSettings\.pipe\(\s*Effect\.map\(\(value\) => value\.enableProviderUpdateChecks\),\s*Effect\.orElseSucceed\(\(\) => false\),?\s*\),/,
   },
+  // GEN-37: Check agents now, the one way past the setting, runs only when the user presses it.
+  {
+    kind: "present",
+    audit: "U3",
+    what: "the agents' on-request version check off unless a request turns it on",
+    in: "packages/provider-core/src/server/ProviderLatestVersions.ts",
+    pattern:
+      /\bexport const UpdateCheckRequested = Context\.Reference<boolean>\(\s*"[^"]+",\s*\{ defaultValue: \(\) => false \},?\s*\);/,
+  },
+  {
+    kind: "absent",
+    audit: "U3",
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    pattern: /\bUpdateCheckRequested\s*,/,
+    except: "apps/server/src/ws.ts",
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "U3",
+    what: "the agents' on-request version check turned on only for Check agents now's request",
+    in: "apps/server/src/ws.ts",
+    pattern:
+      /\bif \(input\.checkForUpdates === true\) \{(?:(?!\n {12}\})[\s\S])*?\.pipe\(Effect\.provideService\(ProviderLatestVersions\.UpdateCheckRequested, true\)\);\s*return \{ providers: \[\] \};\s*\}/g,
+    max: 1,
+  },
+  {
+    kind: "present",
+    audit: "U3",
+    what: "one place turning the agents' on-request version check on",
+    in: "apps/server/src/ws.ts",
+    pattern: /\bUpdateCheckRequested\s*,/g,
+    max: 1,
+  },
+  {
+    kind: "absent",
+    audit: "U3",
+    what: "Check agents now's request sent from anywhere but its button",
+    pattern: /\bcheckForUpdates:\s*true\b/,
+    except: exactPaths([CHECK_AGENTS_WEB, CHECK_AGENTS_MOBILE]),
+    code: true,
+  },
+  ...[
+    [CHECK_AGENTS_WEB, "onClick"],
+    [CHECK_AGENTS_MOBILE, "onPress"],
+  ].map(([file, handler]): Present => ({
+    kind: "present",
+    audit: "U3",
+    what: `Check agents now's request sent only from its button's ${handler}`,
+    in: file!,
+    // The handler's opening, then the request, with no other handler between them.
+    pattern: new RegExp(
+      `${handler}=\\{\\(\\) => \\{(?:(?!=\\{\\(\\) =>)[\\s\\S]){0,600}?input: \\{ checkForUpdates: true \\}`,
+      "g",
+    ),
+    max: 1,
+  })),
   {
     kind: "present",
     audit: "U1",

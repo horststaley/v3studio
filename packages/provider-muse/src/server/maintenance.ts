@@ -130,6 +130,8 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
 }) {
   const { snapshot } = input;
   const options = { enableProviderUpdateChecks: input.enableProviderUpdateChecks };
+  const checksEnabled =
+    input.enableProviderUpdateChecks || (yield* ProviderLatestVersions.UpdateCheckRequested);
   // Mise names the version it would install, so its answer alone counts.
   if (input.maintenanceCapabilities.lookupLatestVersion) {
     return yield* enrichProviderSnapshotWithVersionAdvisory(
@@ -139,7 +141,7 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
     );
   }
   const latestVersion =
-    input.enableProviderUpdateChecks && snapshot.enabled && snapshot.installed && snapshot.version
+    checksEnabled && snapshot.enabled && snapshot.installed && snapshot.version
       ? yield* latestMuseVersion(input.environment)
       : null;
   return yield* enrichProviderSnapshotWithVersionAdvisory(

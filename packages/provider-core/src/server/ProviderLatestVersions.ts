@@ -12,6 +12,15 @@ import * as Ref from "effect/Ref";
 const FOUND_TTL = Duration.hours(1);
 const MISSING_TTL = Duration.minutes(1);
 
+/**
+ * True while serving the user's own request to check agent versions now. Lookups then run even
+ * with provider update checks off, and skip the cache, so each request makes its own.
+ */
+export const UpdateCheckRequested = Context.Reference<boolean>(
+  "@t3tools/provider-core/server/UpdateCheckRequested",
+  { defaultValue: () => false },
+);
+
 interface Entry {
   readonly expiresAt: number;
   readonly version: string | null;
@@ -52,6 +61,7 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
     "ProviderLatestVersions.cached",
   )(function* (key, lookup, options) {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const fresh = options?.fresh === true || (yield* UpdateCheckRequested);
     const inFlight = yield* Deferred.make<Option.Option<string | null>>();
     // Replacing or invalidating this entry retires any lookup still in flight.
     const pending: Entry = { version: null, expiresAt: 0, inFlight };
@@ -78,7 +88,7 @@ export const make = Effect.fn("ProviderLatestVersions.make")(function* (
       Effect.gen(function* () {
         const existing = yield* Ref.modify(state, (current) => {
           const entry = current.entries.get(key);
-          return !options?.fresh && entry && (entry.expiresAt > now || entry.inFlight)
+          return !fresh && entry && (entry.expiresAt > now || entry.inFlight)
             ? [entry, current]
             : [undefined, { ...current, entries: new Map(current.entries).set(key, pending) }];
         });

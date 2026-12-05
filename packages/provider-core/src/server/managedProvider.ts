@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderHost from "./ProviderHost.ts";
+import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
@@ -157,6 +158,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     readonly generation: number;
     readonly done: Deferred.Deferred<void>;
   } | null>(null);
+  // The version a check the user asked for found stays offered, with update checks off too,
+  // until the installed version changes.
+  const requestedAdvisoryRef = yield* Ref.make<ServerProvider["versionAdvisory"]>(undefined);
   const scope = yield* Effect.scope;
   const awaitEnrichmentOnRefresh =
     input.enrichSnapshot !== undefined && input.awaitEnrichmentOnRefresh === true;
@@ -174,8 +178,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
-    nextSnapshot: ServerProvider,
+    enrichedSnapshot: ServerProvider,
   ) {
+    if (
+      enrichedSnapshot.versionAdvisory?.latestVersion &&
+      (yield* ProviderLatestVersions.UpdateCheckRequested)
+    ) {
+      yield* Ref.set(requestedAdvisoryRef, enrichedSnapshot.versionAdvisory);
+    }
+    const requestedAdvisory = yield* Ref.get(requestedAdvisoryRef);
+    const nextSnapshot = requestedAdvisory
+      ? keepKnownLatestVersion(
+          { ...enrichedSnapshot, versionAdvisory: requestedAdvisory },
+          enrichedSnapshot,
+        )
+      : enrichedSnapshot;
     const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
