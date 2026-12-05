@@ -2965,6 +2965,39 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
   },
   {
     what: "Check agents now's button pressed by code instead of the user",
+    // The button element kept, and its own onClick called as the row mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "  return (",
+        "  useEffect(() => void checkButton.props.onClick?.(), []);\n  return (",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // The row element's own onPress called as the screen lays out.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        'icon="arrow.down.circle"',
+        'icon="arrow.down.circle"\n                    onLayout={() => checkAgentsRow.props.onPress()}',
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, each in its own form",
+    // A compound assignment turning the request on, in place of one of the updater's mentions.
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "    }).pipe(Effect.andThen(Effect.sync(() => (refreshInput.checkForUpdates ||= true)))),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
     // Its click bound and called later, never written as a call.
     change: [
       edit(

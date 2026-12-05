@@ -863,6 +863,68 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
+    "doesn't bring back what the user's check found once an automatic check finds newer",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const latest = yield* Ref.make("2.0.0");
+          // A local stand-in for the npm registry.
+          const registry = HttpClient.make((request) =>
+            Ref.get(latest).pipe(
+              Effect.map((version) =>
+                HttpClientResponse.fromWeb(request, Response.json({ version })),
+              ),
+            ),
+          );
+          const latestVersions = yield* ProviderLatestVersions.make();
+          const settings = yield* Ref.make({ enableProviderUpdateChecks: false });
+          const provider = yield* makeManagedServerProvider<{
+            readonly enableProviderUpdateChecks: boolean;
+          }>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Ref.get(settings),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(refreshedSnapshot),
+            awaitEnrichmentOnRefresh: true,
+            enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, registry),
+                Effect.provideService(
+                  ProviderLatestVersions.ProviderLatestVersions,
+                  latestVersions,
+                ),
+                Effect.flatMap(publishSnapshot),
+              ),
+            refreshInterval: "1 hour",
+          });
+
+          // With checks off, the user's check finds 2.0.0.
+          const checked = yield* latestVersions.invalidateAll.pipe(
+            Effect.andThen(provider.refresh),
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          );
+          assert.strictEqual(checked.versionAdvisory?.latestVersion, "2.0.0");
+
+          // Checks on, and later (past the cache) a newer release is found by itself.
+          yield* Ref.set(settings, { enableProviderUpdateChecks: true });
+          yield* Ref.set(latest, "3.0.0");
+          yield* latestVersions.invalidateAll;
+          const automatic = yield* provider.refresh;
+          assert.strictEqual(automatic.versionAdvisory?.latestVersion, "3.0.0");
+
+          // Checks off again: the older answer doesn't come back.
+          yield* Ref.set(settings, { enableProviderUpdateChecks: false });
+          const later = yield* provider.refresh;
+          assert.notStrictEqual(later.versionAdvisory?.latestVersion, "2.0.0");
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
     "with update checks off, forgets what the user's check found once another version is installed",
     () =>
       Effect.scoped(

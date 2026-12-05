@@ -935,7 +935,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
       what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, each in its own form`,
       in: file,
       pattern:
-        /\.checkForUpdates\b(?!\s*=[^=])|\bconst checkForUpdates = Effect\.fn\(|\bcheckForUpdates\??: Effect\.|\bcheckForUpdates\(/g,
+        /\.checkForUpdates\b(?!\s*(?:\|\||&&|\?\?)?=(?!=))|\bconst checkForUpdates = Effect\.fn\(|\bcheckForUpdates\??: Effect\.|\bcheckForUpdates\(/g,
       count: mentions,
       max: mentions,
     },
@@ -999,9 +999,10 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "U3",
     what: "Check agents now's button pressed by code instead of the user",
     // A click, submit or event the code makes itself would send the request with no press: the
-    // names at all (called, bound or passed on, or as strings), events made, and a ref to reach it.
+    // names at all (called, bound or passed on, or as strings), events made, a ref to reach it,
+    // and an element's own props or handlers read back to call them.
     pattern:
-      /\.(?:click|requestSubmit|submit|dispatchEvent)\b|["'`](?:click|requestSubmit|submit|dispatchEvent)["'`]|\bnew\s+\w*Event\s*\(|\bref\s*[=:]/,
+      /\.(?:click|requestSubmit|submit|dispatchEvent|props|onClick|onPress)\b|["'`](?:click|requestSubmit|submit|dispatchEvent|props|onClick|onPress)["'`]|\bnew\s+\w*Event\s*\(|\bref\s*[=:]|\bcloneElement\b/,
     in: exactPaths([CHECK_AGENTS_WEB, CHECK_AGENTS_MOBILE]),
     code: true,
   },

@@ -185,10 +185,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     generation: number,
     enrichedSnapshot: ServerProvider,
   ) {
-    const found =
-      Boolean(enrichedSnapshot.versionAdvisory?.latestVersion) &&
-      (yield* ProviderLatestVersions.UpdateCheckRequested);
+    const latestVersion = enrichedSnapshot.versionAdvisory?.latestVersion;
+    const found = Boolean(latestVersion) && (yield* ProviderLatestVersions.UpdateCheckRequested);
     if (found) yield* Ref.set(requestedAdvisoryRef, enrichedSnapshot.versionAdvisory);
+    // A different answer found since, unasked, supersedes the user's; like any automatic answer,
+    // it is not kept once update checks are off.
+    else if (latestVersion)
+      yield* Ref.update(requestedAdvisoryRef, (saved) =>
+        saved !== undefined && saved.latestVersion !== latestVersion ? undefined : saved,
+      );
     // What the user's check found holds for the version it was found against; once another is
     // installed, it is gone, even if that version comes back.
     const installed = installedVersionOf(enrichedSnapshot);
