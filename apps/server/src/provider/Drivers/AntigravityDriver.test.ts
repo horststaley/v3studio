@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
@@ -820,6 +821,29 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
           "behind_latest",
         );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "offers the update at once when the user's check finds the release already known",
+    () =>
+      Effect.gen(function* () {
+        // Checks off, with a release an earlier automatic check found still held.
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime });
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh;
+        const offered = yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.versionAdvisory?.latestVersion === "1.5.18"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        // Let the snapshot's watchers take in what they start from.
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+
+        // The user's check answers later with that same release.
+        h.asked.offered = true;
+        yield* SubscriptionRef.set(h.installState, { ...outdatedManagedRuntime });
+        expect(Option.isSome(yield* Fiber.join(offered))).toBe(true);
       }),
   );
 

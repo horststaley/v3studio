@@ -792,10 +792,16 @@ export const AntigravityDriver: ProviderDriver<
       resolveMaintenance,
       snapshotInputChanges: Stream.merge(
         installation.changes.pipe(
+          // A user's check may find the release already held, so whether it is offered can change
+          // alone.
+          Stream.mapEffect((state) =>
+            Effect.map(installation.askedReleaseOffered, (asked) => ({ state, asked })),
+          ),
           Stream.changesWith(
             (previous, next) =>
-              previous.version === next.version &&
-              previous.installedVersion === next.installedVersion,
+              previous.state.version === next.state.version &&
+              previous.state.installedVersion === next.state.installedVersion &&
+              previous.asked === next.asked,
           ),
         ),
         updateChecksChanges,
