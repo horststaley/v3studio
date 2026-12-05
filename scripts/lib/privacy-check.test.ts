@@ -762,6 +762,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the manual MCP approval sending users to the hidden MCP wizard",
+    change: [
+      edit(
+        "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+        "Get one from Settings → Sharing & access, or",
+        "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or",
+      ),
+    ],
+  },
+  {
     what: "a webhook address note that points to T3 Connect",
     change: [
       edit(

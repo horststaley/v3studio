@@ -831,8 +831,8 @@ its destination; entries don't repeat that.
   search), the hosted MCP wizard's openers (the command palette, Sharing & access), the relay
   scopes in the permission lists (`packages/shared/src/authScopeOptions.ts`), `t3 up --connect`,
   `t3 auth connect-device` and the admin templates' Connect control. The webhook address notes
-  (`packages/client-runtime/src/webhookAddress.ts`), the network-access warning and the CLI's help
-  text no longer point to it. `scripts/lib/privacy-check.ts` fails if one comes back.
+  (`packages/client-runtime/src/webhookAddress.ts`), the network-access warning, the manual MCP
+  approval page and the CLI's help text no longer point to it. `scripts/lib/privacy-check.ts` fails if one comes back.
 
 #### C2. Clerk loaded at startup
 

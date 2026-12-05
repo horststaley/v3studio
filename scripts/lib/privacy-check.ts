@@ -778,6 +778,14 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   {
     kind: "absent",
     audit: "C1",
+    what: "the manual MCP approval sending users to the hidden MCP wizard",
+    in: "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+    pattern: /Use T3 Code in another app/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
     what: "a webhook address note that points to T3 Connect",
     in: "packages/client-runtime/src/webhookAddress.ts",
     pattern: /T3 Connect/,

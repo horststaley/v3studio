@@ -9027,9 +9027,8 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
-    " ",
+  "f5fe823210291be5": [
+    "Hol dir einen über Einstellungen → Freigabe & Zugriff oder ",
     {
       "t": "code",
       "i": 1,

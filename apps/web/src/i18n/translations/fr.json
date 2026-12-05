@@ -9000,9 +9000,8 @@
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
-  "33194f3e1b80f838": [
-    "Obtenez-en un via Utiliser T3 Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
-    " ",
+  "f5fe823210291be5": [
+    "Obtenez-en un via Paramètres → Partage et accès, ou ",
     {
       "t": "code",
       "i": 1,
