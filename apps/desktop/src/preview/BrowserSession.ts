@@ -738,8 +738,6 @@ ${{ url: truncateForPrompt(url) }}`),
             app.userAgentFallback = previewUserAgent;
           }
           const browserSession = session.fromPartition(partition);
-          // Off macOS, Chromium's checker downloads its dictionaries from Google's CDN.
-          if (platform !== "darwin") browserSession.setSpellCheckerEnabled(false);
           // Location and clipboard decisions are remembered separately for each origin.
           const permissionDecisions = {
             "clipboard-read": new Map<string, boolean>(),

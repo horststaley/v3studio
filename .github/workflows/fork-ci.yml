@@ -303,6 +303,105 @@ jobs:
         timeout-minutes: 3
         run: node apps/web/scripts/verify-built-boot.ts
 
+  # Runs the built server with the web client, and the built desktop app, as a new user would: no
+  # sign-ins, no forge credentials, the main screens opened, then idle past the 5-minute provider
+  # checks. Fails on a host their processes look up or connect to that
+  # docs/privacy/outbound-hosts.json doesn't list as contacted. The runner's CLIs the app starts
+  # (gh, az and the rest) stay on the PATH, signed out, and their connections count.
+  connections:
+    name: Connections
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y libsecret-1-dev pkg-config xvfb strace
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Build desktop pipeline
+        run: vp run build:desktop
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for the web client
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      # The check's DNS recorder listens on port 53 as the runner user, and points
+      # /etc/resolv.conf at itself while it runs.
+      - name: Record what the built app connects to
+        timeout-minutes: 15
+        run: |
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53
+          grep '^hosts:' /etc/nsswitch.conf
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          electron=$(node -p "require('./apps/desktop/node_modules/electron')")
+          xvfb-run -a node scripts/runtime-connection-check.ts --browser "$browser" \
+            --electron "$electron" --app apps/desktop --artifacts-dir "$RUNNER_TEMP/connection-check"
+
+      # The check restores them itself, unless the step's timeout killed it first.
+      - name: Restore the runner's DNS settings
+        if: ${{ always() }}
+        run: |
+          if [ "$(readlink /etc/resolv.conf)" = /etc/resolv.connection-check.conf ]; then
+            if [ -e /etc/resolv.connection-check.saved ]; then
+              sudo mv -f /etc/resolv.connection-check.saved /etc/resolv.conf
+            else
+              sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+            fi
+          fi
+          if findmnt /etc/nsswitch.conf > /dev/null; then sudo umount /etc/nsswitch.conf; fi
+
+      # The strace logs, the app's output and the report; screenshots when a screen didn't open.
+      - name: Upload connection check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connection-check
+          path: ${{ runner.temp }}/connection-check
+          if-no-files-found: ignore
+
   # Everything except `t3` (apps/server), the web app and the scripts, which have their own jobs.
   test:
     name: Test
@@ -762,6 +861,7 @@ jobs:
         lint,
         typecheck,
         build,
+        connections,
         test,
         test_scripts,
         test_web,

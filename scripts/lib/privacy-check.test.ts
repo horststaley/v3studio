@@ -730,11 +730,20 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "the spellchecker off in the app window and its splash off macOS",
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerEnabled(false);")],
+  },
+  {
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerLanguages([]);")],
+  },
+  {
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
     change: [
-      drop(
-        "apps/desktop/src/window/DesktopWindow.ts",
-        "window.webContents.session.setSpellCheckerEnabled(false);",
+      edit(
+        "apps/desktop/src/app/DesktopApp.ts",
+        'if (environment.platform !== "darwin") {\n    yield* electronApp.on("session-created"',
+        'if (environment.platform === "linux") {\n    yield* electronApp.on("session-created"',
       ),
     ],
   },
@@ -742,9 +751,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the spellchecker turned on, or set from a value, in a desktop session",
     change: [
       edit(
-        "apps/desktop/src/window/DesktopWindow.ts",
-        "window.webContents.session.setSpellCheckerEnabled(false);",
-        "window.webContents.session.setSpellCheckerEnabled(false);\n      window.webContents.session.setSpellCheckerEnabled(true);",
+        "apps/desktop/src/app/DesktopApp.ts",
+        "session.setSpellCheckerEnabled(false);",
+        "session.setSpellCheckerEnabled(false);\n      session.setSpellCheckerEnabled(true);",
       ),
     ],
   },
@@ -761,15 +770,6 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the spellchecker turned on, or set from a value, in a desktop session",
     change: [
       add("apps/desktop/src/window/privacyProbe.ts", "session.setSpellCheckerEnabled (true);\n"),
-    ],
-  },
-  {
-    what: "the spellchecker off in the preview browser off macOS",
-    change: [
-      drop(
-        "apps/desktop/src/preview/BrowserSession.ts",
-        `if (platform !== "darwin") browserSession.setSpellCheckerEnabled(false);`,
-      ),
     ],
   },
   {
@@ -1286,7 +1286,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   })),
   {
-    what: "one Electron session in the preview browser, the one whose spellchecker it turns off",
+    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
     change: [
       edit(
         "apps/desktop/src/preview/BrowserSession.ts",
@@ -3234,6 +3234,76 @@ describe("host inventory", () => {
     assert.deepStrictEqual(
       findings.map((finding) => finding.message),
       [`gone.tracker.io is no longer named in shipped source: remove it from ${INVENTORY_PATH}`],
+    );
+  });
+
+  it("keeps a host only a program the app starts reaches, while the file it names has the launch line it quotes", () => {
+    const reached = {
+      audit: ["U3"],
+      reachedBy:
+        'trackcli, which apps/server/src/privacyProbe.ts starts (`spawn("trackcli", ["status"])`), and whose update check runs',
+    };
+    const starts = serverProbe(`const child = spawn("trackcli", ["status"]);`);
+    // The line must be there verbatim, in the shipped file named: a quote of the program in
+    // another file, or another call in this one, doesn't count.
+    const elsewhere = add("apps/server/src/privacyProbe.json", `spawn("trackcli", ["status"])`);
+    const otherCall = serverProbe(`const child = spawn("trackcli", ["version"]);`);
+    for (const tree of [elsewhere, otherCall]) {
+      assert.deepStrictEqual(
+        checkInventory(treeWith(tree, withInventory({ "cli.tracker.io": reached }))).map(
+          (finding) => finding.message,
+        ),
+        [
+          `cli.tracker.io is reached by trackcli, which apps/server/src/privacyProbe.ts no longer starts: remove it from ${INVENTORY_PATH}`,
+        ],
+      );
+    }
+    // The launch must be quoted, and quote the program's name.
+    for (const reachedBy of [
+      "trackcli, which apps/server/src/privacyProbe.ts starts",
+      "trackcli, which apps/server/src/privacyProbe.ts starts (`spawn(command)`)",
+    ])
+      assert.deepStrictEqual(
+        checkInventory(
+          treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy } })),
+        ).map((finding) => finding.message),
+        [
+          `cli.tracker.io: "reachedBy" quotes no line of apps/server/src/privacyProbe.ts that launches trackcli, in backticks`,
+        ],
+      );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(
+          starts,
+          withInventory({
+            "cli.tracker.io": { ...reached, reachedBy: "trackcli, whose update check runs" },
+          }),
+        ),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io: "reachedBy" names no file that starts trackcli`],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy: " " } })),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io names no program in "reachedBy"`],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(starts, withInventory({ "cli.tracker.io": { ...reached, reachedBy: null } })),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io names no program in "reachedBy"`],
+    );
+    assert.deepStrictEqual(
+      checkInventory(
+        treeWith(
+          starts,
+          withInventory({
+            "cli.tracker.io": { notContacted: "a docs link", reachedBy: reached.reachedBy },
+          }),
+        ),
+      ).map((finding) => finding.message),
+      [`cli.tracker.io is listed as not contacted, yet "reachedBy" says a program reaches it`],
     );
   });
 

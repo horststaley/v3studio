@@ -44,6 +44,11 @@ merges.
 Fork CI runs it as the **Privacy** job on every PR. Its **Build** job also scans the built web, desktop and server
 bundles for removed hosts that only a dependency would bring in. That scan runs locally too, after a build:
 `node scripts/privacy-check.ts --bundles apps/web/dist apps/desktop/dist-electron apps/server/dist`.
+Its **Connections** job runs the built server, web client and desktop app with no sign-in, and fails on a host
+their processes, or the CLIs they start, look up or connect to that the inventory doesn't list as contacted
+(`scripts/runtime-connection-check.ts`, Fork CI only). A host that only such a CLI reaches, which no source names,
+is listed with `reachedBy` naming the program first, then the shipped file that starts it, and, in backticks, the line
+of that file that launches it, verbatim; the check fails once that file no longer has that line.
 
 ## Syncing
 
@@ -93,7 +98,7 @@ bundles for removed hosts that only a dependency would bring in. That scan runs 
    than its docs.
 
 5. Paste the report, with your answers, into the sync PR's description. The Privacy job must pass, and so must
-   the bundle scan in Build.
+   the bundle scan in Build and the Connections job.
 
 The report can't see a host built at run time, a quoted host name (one without `https://`) under a top-level
 domain the check doesn't list, what a dependency or a CLI sends by itself, or native code it

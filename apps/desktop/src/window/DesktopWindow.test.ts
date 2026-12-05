@@ -77,7 +77,6 @@ function makeFakeBrowserWindow() {
     id: 1,
     session: {
       setPermissionRequestHandler: vi.fn(),
-      setSpellCheckerEnabled: vi.fn(),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
       },
@@ -622,7 +621,7 @@ describe("DesktopWindow", () => {
     { platform: "linux", spellcheck: false },
     { platform: "win32", spellcheck: false },
   ] as const)(
-    "turns off the dictionary-downloading spellchecker on $platform: spellcheck $spellcheck",
+    "checks spelling in the app window only with macOS's own checker, on $platform: spellcheck $spellcheck",
     ({ platform, spellcheck }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
@@ -644,10 +643,6 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
 
         assert.equal(createdWindowOptions[0]?.webPreferences?.spellcheck, spellcheck);
-        assert.deepEqual(
-          vi.mocked(fakeWindow.window.webContents.session.setSpellCheckerEnabled).mock.calls,
-          spellcheck ? [] : [[false]],
-        );
       }),
   );
 

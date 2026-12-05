@@ -1162,17 +1162,10 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "the spellchecker off in the app window and its splash off macOS",
-    in: "apps/desktop/src/window/DesktopWindow.ts",
-    pattern: /\.session\.setSpellCheckerEnabled\(false\)/g,
-    count: 2,
-  },
-  {
-    kind: "present",
-    audit: "O4",
-    what: "the spellchecker off in the preview browser off macOS",
-    in: "apps/desktop/src/preview/BrowserSession.ts",
-    pattern: /if \(platform !== "darwin"\) browserSession\.setSpellCheckerEnabled\(false\)/,
+    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    in: "apps/desktop/src/app/DesktopApp.ts",
+    pattern:
+      /if \(environment\.platform !== "darwin"\) \{\s*yield\* electronApp\.on\("session-created",[^{]*\{\s*session\.setSpellCheckerEnabled\(false\);\s*session\.setSpellCheckerLanguages\(\[\]\);[\s\S]*?yield\* electronApp\.whenReady\b/,
   },
   {
     kind: "absent",
@@ -1203,7 +1196,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern:
       /\b(fromPartition|fromPath)\(|\bpartition:\s*(?!null\b|string\b|Schema\.)\S|\bpartition:\s*$|(?:^|[{,])\s*partition\s*(?:[,}]|$)/,
     in: /^apps\/desktop\/src\//,
-    // The preview browser's session, which turns its spellchecker off, and the IPC method that hands its
+    // The preview browser's session, whose spellchecker session-created turns off, and the IPC method that hands its
     // partition to the renderer; a diagnostics field; and tests.
     except:
       /^apps\/desktop\/src\/(preview\/BrowserSession|ipc\/methods\/preview|electron\/ElectronWindow)\.ts$|\.test\.ts$/,
@@ -1231,7 +1224,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "one Electron session in the preview browser, the one whose spellchecker it turns off",
+    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
     in: "apps/desktop/src/preview/BrowserSession.ts",
     pattern: /\b(fromPartition|fromPath)\(/g,
     max: 1,
@@ -1249,7 +1242,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     kind: "absent",
     audit: "O4",
     what: "spellchecker languages set, which fetches their dictionaries off macOS",
-    pattern: /\bsetSpellCheckerLanguages\(/,
+    pattern: /\bsetSpellCheckerLanguages\((?!\[\]\))/,
     in: /^apps\/desktop\/src\//,
     except: /\.test\.ts$/,
     code: true,
@@ -2504,7 +2497,15 @@ export function checkGuards(
 // the connections to it, or why the app never connects to it.
 
 export type HostEntry =
-  | { readonly audit: ReadonlyArray<string> }
+  | {
+      readonly audit: ReadonlyArray<string>;
+      /**
+       * For a host no shipped source names: the program the app starts that contacts it, its
+       * name first, the shipped file that starts it, and, in backticks, the line of that file that
+       * launches it, verbatim, quoting its name.
+       */
+      readonly reachedBy?: string;
+    }
   | { readonly notContacted: string };
 
 export interface Inventory {
@@ -2542,6 +2543,9 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
   const inventory: Inventory = JSON.parse(raw);
   const ids = auditIds(tree.read(AUDIT_PATH) ?? "");
   const uses = hostUses(tree);
+  // The launch line reachedBy quotes, verbatim in the shipped file it names.
+  const launches = (path: string, launch: string) =>
+    isShippedSource(path) && (tree.read(path) ?? "").includes(launch);
 
   for (const [host, list] of uses) {
     if (Object.hasOwn(inventory.hosts, host)) continue;
@@ -2554,7 +2558,55 @@ export function checkInventory(tree: SourceTree): Array<Finding> {
     });
   }
   for (const [host, entry] of Object.entries(inventory.hosts)) {
-    if (!uses.has(host)) {
+    // Present but not a string, such as null, names no program.
+    const reachedBy =
+      "reachedBy" in entry
+        ? typeof entry.reachedBy === "string"
+          ? entry.reachedBy
+          : ""
+        : undefined;
+    // The program's name ends at the first space or comma; the file is a repo path in the text.
+    const program = reachedBy?.trim().split(/[\s,]/)[0];
+    const starter = reachedBy?.match(/\b(?:apps|packages)\/[\w./-]+\.[cm]?[jt]sx?\b/)?.[0];
+    // The launch line, in backticks, quoting the program's name.
+    const launch = reachedBy?.match(/`([^`]+)`/)?.[1];
+    if (program === "") {
+      findings.push({
+        audit: "inventory",
+        message: `${host} names no program in "reachedBy"`,
+        path: INVENTORY_PATH,
+      });
+    } else if (program !== undefined && starter === undefined) {
+      findings.push({
+        audit: "inventory",
+        message: `${host}: "reachedBy" names no file that starts ${program}`,
+        path: INVENTORY_PATH,
+      });
+    } else if (
+      program !== undefined &&
+      (launch === undefined ||
+        (!launch.includes(`"${program}"`) && !launch.includes(`'${program}'`)))
+    ) {
+      findings.push({
+        audit: "inventory",
+        message: `${host}: "reachedBy" quotes no line of ${starter} that launches ${program}, in backticks`,
+        path: INVENTORY_PATH,
+      });
+    } else if (program !== undefined && !launches(starter!, launch!)) {
+      findings.push({
+        audit: "inventory",
+        message: `${host} is reached by ${program}, which ${starter} no longer starts: remove it from ${INVENTORY_PATH}`,
+        path: INVENTORY_PATH,
+      });
+    }
+    if ("notContacted" in entry && reachedBy !== undefined) {
+      findings.push({
+        audit: "inventory",
+        message: `${host} is listed as not contacted, yet "reachedBy" says a program reaches it`,
+        path: INVENTORY_PATH,
+      });
+    }
+    if (!uses.has(host) && reachedBy === undefined) {
       findings.push({
         audit: "inventory",
         message: `${host} is no longer named in shipped source: remove it from ${INVENTORY_PATH}`,

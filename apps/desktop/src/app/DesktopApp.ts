@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Electron from "electron";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -416,6 +417,14 @@ const startup = Effect.gen(function* () {
   yield* appIdentity.configure;
   yield* lifecycle.register;
   yield* clerk.configure;
+  // Off macOS, Chromium's checker fetches its dictionaries from Google as soon as a session exists,
+  // before any window could turn it off; this reaches the default session and every partition.
+  if (environment.platform !== "darwin") {
+    yield* electronApp.on("session-created", (session: Electron.Session) => {
+      session.setSpellCheckerEnabled(false);
+      session.setSpellCheckerLanguages([]);
+    });
+  }
 
   yield* electronApp.whenReady.pipe(
     Effect.withSpan("desktop.electron.whenReady"),
