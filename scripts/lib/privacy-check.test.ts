@@ -710,6 +710,12 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the mobile app's notification settings left unopenable by a link without T3 Connect",
+    change: [
+      edit("apps/mobile/src/lib/appLinking.ts", "auth|notifications|waitlist", "auth|waitlist"),
+    ],
+  },
+  {
     what: "the guest links row shown only in builds with T3 Connect",
     change: [
       edit(

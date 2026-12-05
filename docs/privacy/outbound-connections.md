@@ -935,7 +935,8 @@ its destination; entries don't repeat that.
   no Google services file. `.github/workflows/android-apk.yml` fails a build whose release
   classpath has `firebase-messaging`, or whose merged manifest registers a Firebase Messaging
   service. The Agent Activity widget, which only the relay fed, is gone, and no notification setting
-  can be reached without a sign-in. The iOS app still links `expo-notifications` (Apple's push
+  can be reached without a sign-in: the app ignores a `settings/notifications` link in builds
+  without Connect (`apps/mobile/src/lib/appLinking.ts`). The iOS app still links `expo-notifications` (Apple's push
   service, not Firebase), with nothing that asks for permission or registers. Leaving it out there
   too is a follow-up, and Fork CI builds no iOS app, so the iOS side of this change wasn't built.
 

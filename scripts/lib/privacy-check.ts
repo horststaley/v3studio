@@ -730,6 +730,14 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   },
   {
     kind: "present",
+    audit: "C3",
+    what: "the mobile app's notification settings left unopenable by a link without T3 Connect",
+    in: "apps/mobile/src/lib/appLinking.ts",
+    pattern:
+      /const CLOUD_ONLY_LINK_PATH =\s*\/[^\n]*settings\\\/\(\?:[^)]*\bnotifications\b[^)]*\)/,
+  },
+  {
+    kind: "present",
     audit: "C17",
     what: "the guest links row shown only in builds with T3 Connect",
     in: "apps/web/src/components/settings/LabsSettingsPanel.tsx",

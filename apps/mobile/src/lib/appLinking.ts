@@ -27,7 +27,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
  * path merely ends in one of these names still opens.
  */
 const CLOUD_ONLY_LINK_PATH =
-  /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
+  /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|notifications|waitlist))\/*$/i;
 
 /**
  * A file path param spanning every remaining segment. React Navigation 7 has no `:param*`
