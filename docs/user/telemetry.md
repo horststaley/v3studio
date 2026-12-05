@@ -57,7 +57,7 @@ Codex has no variable for this. The server, and `v3studio triage --agent codex`,
 
 The Cursor SDK, which runs only for a Cursor provider you set up with your own API key, would send Cursor its own usage events: when a run starts and ends, with the model, the prompt's length and a fingerprint (SHA-256 hash) of the prompt, error codes, timings, and pull requests a run opened. It has no switch for this, so V3 Studio patches the SDK it bundles (1.5.3) to drop them before they are queued; none is sent. The SDK still fetches its feature settings from Cursor for its Statsig client, which contacts no Statsig server.
 
-V3 Studio has no T3 Connect, so no build has a Clerk instance and none starts T3 Connect's sign-in components (Clerk); their telemetry is off as well, including the native iOS and Android sign-in and profile screens in the mobile app.
+V3 Studio has no T3 Connect, so its apps leave out T3 Connect's sign-in (Clerk). The web and desktop apps carry none of Clerk's code, and the mobile app none of its native sign-in or profile screens, so there's no Clerk telemetry to turn off.
 
 These have no switch the server can set when it starts them:
 
@@ -95,7 +95,7 @@ These defaults keep third-party sites from learning when you read a thread or op
 
 ## Push notifications on Android
 
-The Android app no longer lets Firebase register a push token with Google when it starts. It would ask for one only when you sign in to T3 Connect, which V3 Studio doesn't have, so it never does. Firebase's message delivery metrics, which it would send to Google for each notification, stay off.
+The Android app leaves out Firebase Messaging, which only T3 Connect's push notifications used, so it never registers a push token with Google or sends Firebase's delivery metrics.
 
 ## Google's ML Kit on Android
 

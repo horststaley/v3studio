@@ -35,6 +35,19 @@ merges.
   scripts again. The bundle scan fails on the relay's or Clerk's host, Turnstile's, or upstream's Clerk key
   in a built bundle. Upstream changes to T3 Connect's own code, which stays in the source unused, need no
   action unless one of these fails.
+- **T3 Connect's surface, Clerk or Firebase Messaging comes back (C1, C2, C3, C17):** GEN-33 also hid what
+  users saw of Connect and left out the SDKs only it used, and the checks fail when a change shows the guest
+  links row, the hosted MCP wizard's openers, a relay scope in the permission lists, `t3 up --connect`, `t3
+  auth connect-device` or the admin templates' Connect control again, or a webhook note points to Connect.
+  They also fail when an app's runtime dependencies name a Clerk package, when a build stops resolving Clerk
+  (or, on Android, `expo-notifications`) to its stand-in, when Clerk's native components,
+  `expo-notifications` or the agent notifications module come back into Android autolinking (Clerk's
+  components into iOS's too), when the app config brings back Clerk's plugin, its domains, a Google services
+  file or the Agent Activity widget, or when packaging stages Clerk's passkey binaries. The desktop preload
+  check fails on Clerk's bridge, and the APK build fails when `firebase-messaging` or a Firebase Messaging
+  service is back. An upstream change that imports a Clerk export the stand-in lacks needs it added there (`clerkRemoved.tsx`,
+  `clerkRemoved.ts`): the web and desktop builds fail on it, while on mobile it is `undefined`, which only
+  Connect's unreachable code would call.
 - **Shipped source names a new host:** every host the apps', packages' and install scripts' source names, in an
   absolute URL or as a quoted host name such as `"region1.v2.argotunnel.com"` or IP address (local-network
   addresses aside), is listed in

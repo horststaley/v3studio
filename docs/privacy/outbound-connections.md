@@ -93,7 +93,8 @@ With no setting changed and no account signed in:
   with Google at app start, before any sign-in or link (Firebase SDK behaviour, not observed here;
   [C3](#c3-agent-activity-publishing-and-push-notifications)). #12 turns auto-init off, so
   the app asks for a token only once it registers for notifications after a T3 Connect sign-in,
-  which GEN-33 leaves no way to make.
+  which GEN-33 leaves no way to make. Since GEN-33 (#PR2), the Android app carries no Firebase
+  Messaging and reads no Google services file.
 - **Android's WebView checks the pages it opens with Google Safe Browsing**, sending short hash
   prefixes of a URL when one matches the device's local list
   ([O11](#o11-android-webview-safe-browsing)). Kept: it warns of phishing and malware pages.
@@ -825,6 +826,14 @@ its destination; entries don't repeat that.
   bundle scan fails on the relay's or Clerk's host, or upstream's Clerk key, in a built bundle. T3
   Connect's code stays in the source, unused, so upstream's changes still merge.
 
+  **Its surface removed by GEN-33 (#PR2).** Builds without Connect hide the screens and commands
+  that still offered it or its services: the guest links row (Settings → Labs, and settings
+  search), the hosted MCP wizard's openers (the command palette, Sharing & access), the relay
+  scopes in the permission lists (`packages/shared/src/authScopeOptions.ts`), `t3 up --connect`,
+  `t3 auth connect-device` and the admin templates' Connect control. The webhook address notes
+  (`packages/client-runtime/src/webhookAddress.ts`), the network-access warning and the CLI's help
+  text no longer point to it. `scripts/lib/privacy-check.ts` fails if one comes back.
+
 #### C2. Clerk loaded at startup
 
 - **Component:** web, desktop renderer, mobile.
@@ -858,6 +867,19 @@ its destination; entries don't repeat that.
   client loads Clerk, at startup or later, and the desktop app's pages no longer allow scripts from
   Clerk or Cloudflare's Turnstile (`challenges.cloudflare.com`) in their Content Security Policy
   (`apps/desktop/src/electron/ElectronProtocol.ts`).
+
+  **Clerk's SDK removed from what ships by GEN-33 (#PR2).** The web build resolves `@clerk/react`
+  and Clerk's Electron React and passkey modules to a signed-out stand-in
+  (`apps/web/src/cloud/clerkRemoved.tsx`, `apps/web/vite.config.ts`). The desktop app's main and
+  preload bundles resolve `@clerk/electron` to one that only registers the app's link scheme
+  (`apps/desktop/src/app/clerkRemoved.ts`, `apps/desktop/vite.config.ts`). Its preload exposes no
+  Clerk bridge, which `apps/desktop/scripts/verify-preload-bundle.mjs` checks, and packaging stages
+  no Clerk passkey binaries. The mobile app resolves `@clerk/expo` to a stand-in
+  (`apps/mobile/src/features/cloud/clerkRemoved.tsx`, `apps/mobile/metro.config.js`), leaves
+  Clerk's native components out of autolinking (`apps/mobile/package.json`), and drops Clerk's
+  config plugin and its `clerk.t3.codes` associated domains (`apps/mobile/app.config.ts`). The Clerk
+  packages are only development dependencies now, kept for types, development and upstream's
+  tests, so they're no longer in the apps' runtime or their open-source licenses lists.
 
 #### C3. Agent activity publishing and push notifications
 
@@ -904,6 +926,18 @@ its destination; entries don't repeat that.
   **Removed by GEN-33 (#33).** With no T3 Connect link possible ([C1](#c1-t3-connect)), the server
   publishes nothing to a relay and no phone registers with one, so there are no relay-pushed
   notifications; a publishing preference stored before is removed with the link at startup.
+
+  **Firebase Messaging removed from the Android app by GEN-33 (#PR2).** Autolinking leaves
+  `expo-notifications` and the agent notifications module out of the Android app
+  (`apps/mobile/package.json`). Those two were what brought in `firebase-messaging`. Metro resolves
+  `expo-notifications` to a stand-in there
+  (`apps/mobile/src/features/agent-awareness/expoNotificationsRemoved.ts`), and the app config reads
+  no Google services file. `.github/workflows/android-apk.yml` fails a build whose release
+  classpath has `firebase-messaging`, or whose merged manifest registers a Firebase Messaging
+  service. The Agent Activity widget, which only the relay fed, is gone, and no notification setting
+  can be reached without a sign-in. The iOS app still links `expo-notifications` (Apple's push
+  service, not Firebase), with nothing that asks for permission or registers. Leaving it out there
+  too is a follow-up, and Fork CI builds no iOS app, so the iOS side of this change wasn't built.
 
 #### C4. Model providers
 
@@ -1248,9 +1282,8 @@ its destination; entries don't repeat that.
   which ignores that result, so scanning and transcription carry on. GEN-16's check, run on this
   change (Fork CI run 47539311183), logged "Transport backend 'cct' is not registered" for 20
   events in the app's process, four as the scanner opened; the app paired and reached no host. The
-  removal covers every datatransport user in the app, Firebase Messaging's delivery metrics (C3)
-  among them, and `.github/workflows/android-apk.yml` fails a build whose APK still registers a
-  backend. Not covered: a later ML Kit or datatransport release that uploads another way (a
+  removal covers every datatransport user in the app, and `.github/workflows/android-apk.yml`
+  fails a build whose APK still registers a backend. Not covered: a later ML Kit or datatransport release that uploads another way (a
   backend found elsewhere, or a client of its own), and what Google Play services logs on its own.
   Voice input wasn't observed, since its model doesn't run on the emulator.
 - **Trigger:** the user picks a cloud speech provider with a key, downloads a local model, or uses
@@ -1637,9 +1670,9 @@ its destination; entries don't repeat that.
 
   Kept, as the owner chose: the legal, download and docs links, T3 Connect's sign-in page and its
   agent approval page (C1; unreachable since GEN-33 removed T3 Connect), and the recognition of `app.t3.codes` links, which makes no request.
-  The ChatGPT sign-in return check, T3 Connect's `clerk.t3.codes` app-link domains and the
-  `formatThreadLink` fallback for ids a `t3-thread://` link cannot hold (written into Markdown the
-  app itself parses) are unchanged.
+  The ChatGPT sign-in return check and the `formatThreadLink` fallback for ids a `t3-thread://`
+  link cannot hold (written into Markdown the app itself parses) are unchanged. GEN-33 (#PR2)
+  removed T3 Connect's `clerk.t3.codes` app-link domains from the mobile app.
 
   Since then, **Settings → About → Mobile app** has linked no app store: before GEN-15 it said the
   fork had no phone app, and since GEN-15 its Releases link opens the fork's own releases page,

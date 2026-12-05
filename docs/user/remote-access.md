@@ -2,7 +2,7 @@
 
 Drive V3 Studio from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-V3 Studio has no T3 Connect, the hosted relay upstream T3 Code uses to reach a host without port forwarding: no build or server of V3 Studio can turn it on, and where a screen still offers it, it does nothing. Reach your host over your own network instead: a LAN, Tailscale, a VPN, your own proxy, or SSH.
+V3 Studio has no T3 Connect, the hosted relay upstream T3 Code uses to reach a host without port forwarding: no build or server of V3 Studio can turn it on, and no screen or command offers it. Reach your host over your own network instead: a LAN, Tailscale, a VPN, your own proxy, or SSH.
 
 ## Pair over a LAN or private network
 
