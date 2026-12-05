@@ -11489,7 +11489,7 @@
   "5f22769ea6e0ca23": "Mobile Clients",
   "e3fdf96d0915cc82": "Mobilgeräte, die Benachrichtigungen von deinen Umgebungen erhalten.",
   "fe4e834cd36123fe": "Keine mobilen Clients",
-  "261f44b7ab742d17": "Für diesen Fork gibt es noch keine Smartphone-App. Erstelle die App aus dem Quellcode und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
+  "a05aef7280289836": "Installiere die Android-App von der Releases-Seite dieses Forks oder erstelle die Smartphone-App aus dem Quellcode, und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
   "789f6d23627d33da": "T3-Connect-Einstellungen",
   "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
@@ -17377,7 +17377,8 @@
   "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
-  "a32f049c556b793f": "Für diesen Fork gibt es noch keine Smartphone-App.",
+  "053c5ab7239b3acd": "Die Android-App gibt es als APK auf der Releases-Seite dieses Forks. Für das iPhone gibt es keinen Build; erstelle die App aus dem Quellcode.",
+  "72d72a452aed7f1d": "Releases",
   "3f2d35c74165d3fb": [
     "Wir raten davon ab, mehrere ",
     {
@@ -20732,7 +20733,7 @@
   "57e546f4a6e5972e": "t3-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
-  "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
+  "0a2e995ff8c24f54": "telefon tablet iPhone iPad iOS Android APK download releases",
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
   "c3bdc69d53bbc007": "Datenschutzerklärung",

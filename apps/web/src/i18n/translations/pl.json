@@ -12382,7 +12382,7 @@
   "5f22769ea6e0ca23": "Klienci mobilni",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
-  "261f44b7ab742d17": "Ten fork nie ma jeszcze wersji aplikacji na telefon. Zbuduj aplikację ze źródeł i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
+  "a05aef7280289836": "Zainstaluj aplikację na Androida ze strony wydań tego forka albo zbuduj aplikację na telefon ze źródeł, a następnie zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i aktywności na żywo.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
   "789f6d23627d33da": "Ustawienia T3 Connect",
   "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
@@ -18700,7 +18700,8 @@
   "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
-  "a32f049c556b793f": "Ten fork nie ma jeszcze wersji aplikacji na telefon.",
+  "053c5ab7239b3acd": "Aplikacja na Androida to plik APK na stronie wydań tego forka. Nie ma wersji na iPhone’a; zbuduj ją ze źródeł.",
+  "72d72a452aed7f1d": "Wydania",
   "3f2d35c74165d3fb": [
     "Nie zalecamy zarządzania wieloma kontami ",
     {
@@ -22132,7 +22133,7 @@
   "57e546f4a6e5972e": "komenda t3",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
-  "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
+  "0a2e995ff8c24f54": "telefon tablet iPhone iPad iOS Android APK pobieranie wydania",
   "85f5f7c3376675f8": "Strona powitalna",
   "52cc0414cbdbfbcf": "onboarding konfiguracja pierwsze uruchomienie zaczynamy agenci import projekty",
   "c3bdc69d53bbc007": "Polityka prywatności",

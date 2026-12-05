@@ -73,7 +73,13 @@ Nothing moves over by itself. To start with your T3 Code threads and settings, f
 
 ## Mobile app
 
-This fork has no mobile app builds yet, and **Settings → About → Mobile app** says so. The T3 Code apps in the App Store and Google Play are upstream T3 Code's, not this fork's. To build the mobile app from source, see the [mobile app's README](../../apps/mobile/README.md).
+The Android app is an APK on this fork's [GitHub releases](https://github.com/horststaley/v3studio/releases), outside Google Play, as **Settings → About → Mobile app** says:
+
+1. On the phone, download `v3studio-<version>-android.apk` from the latest release.
+2. Open it, and allow your browser or file manager to install unknown apps when Android asks.
+3. To update, install the next release's APK over it, by hand or with an app such as Obtainium that watches the repository's releases. Each APK is signed with the fork's key, so Android installs it only over an app from the same fork.
+
+There is no iPhone build: build the iPhone app from source on a Mac (see the [mobile app's README](../../apps/mobile/README.md)). The T3 Code apps in the App Store and Google Play are upstream T3 Code's, not this fork's.
 
 The mobile app connects to a server on another machine via [remote access](./remote-access.md).
 

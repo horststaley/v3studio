@@ -11441,7 +11441,7 @@
   "5f22769ea6e0ca23": "Clients mobiles",
   "e3fdf96d0915cc82": "Appareils mobiles qui reçoivent les notifications de vos environnements.",
   "fe4e834cd36123fe": "Aucun client mobile",
-  "261f44b7ab742d17": "Ce fork n’a pas encore de version de l’app mobile. Compilez l’app depuis le code source et connectez-vous à T3 Connect pour recevoir les notifications push et les Activités en direct.",
+  "a05aef7280289836": "Installez l’app Android depuis la page des versions de ce fork, ou compilez l’app mobile depuis le code source, puis connectez-vous à T3 Connect pour recevoir les notifications push et les Live Activities.",
   "de111af2fe5653a6": "Impossible de charger les clients mobiles",
   "789f6d23627d33da": "Paramètres T3 Connect",
   "095fd3460c161958": "Il ne figure plus sur votre compte T3 Connect.",
@@ -17391,7 +17391,8 @@
   "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
-  "a32f049c556b793f": "Ce fork n’a pas encore de version de l’app mobile.",
+  "053c5ab7239b3acd": "L’app Android est un APK sur la page des versions de ce fork. Il n’y a pas de version iPhone : compilez-la depuis le code source.",
+  "72d72a452aed7f1d": "Versions",
   "3f2d35c74165d3fb": [
     "Nous déconseillons de gérer plusieurs comptes ",
     {
@@ -20778,7 +20779,7 @@
   "57e546f4a6e5972e": "Commande t3",
   "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "91b2507cf21becbe": "App mobile",
-  "9fd00997254ee3c0": "téléphone tablette iPhone iPad iOS Android App Store Google Play QR",
+  "0a2e995ff8c24f54": "téléphone tablette iPhone iPad iOS Android APK téléchargement versions",
   "85f5f7c3376675f8": "Page d’accueil",
   "52cc0414cbdbfbcf": "prise en main configuration premier lancement démarrer agents importer projets",
   "c3bdc69d53bbc007": "Politique de confidentialité",

@@ -3,9 +3,12 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   branchProblems,
   conflicts,
+  continuedLine,
+  expandBraces,
   identityLines,
-  KEPT_OUT_MENTION,
+  KEPT_OUT_CANDIDATE,
   keptOut,
+  mentionsKeptOut,
   startsByHandOnly,
   syncSection,
   unlinked,
@@ -117,23 +120,126 @@ describe("conflicts", () => {
 });
 
 describe("keptOut", () => {
-  it("finds the docs app and marketing's copy step, and not their namesakes", () => {
+  it("finds the docs and marketing apps, the AUR packaging and the app-link files, and not their namesakes", () => {
     assert.deepStrictEqual(
       keptOut([
         "apps/docs/package.json",
         "apps/docs",
         "apps/docs-old/x.ts",
         "apps/marketing/scripts/copy-docs.mjs",
-        "apps/marketing/scripts/copy-docs.mjs.bak",
+        "apps/marketing-site/x.ts",
+        "packaging/aur/t3code-bin/PKGBUILD",
+        "packaging/aurora",
+        ".github/workflows/publish-aur.yml",
+        "scripts/aur-release.test.ts",
+        "apps/web/public/.well-known/assetlinks.json",
+        "apps/web/public/.well-known-old/x.json",
         "",
       ]),
-      ["apps/docs/package.json", "apps/docs", "apps/marketing/scripts/copy-docs.mjs"],
+      [
+        "apps/docs/package.json",
+        "apps/docs",
+        "apps/marketing/scripts/copy-docs.mjs",
+        "packaging/aur/t3code-bin/PKGBUILD",
+        ".github/workflows/publish-aur.yml",
+        "scripts/aur-release.test.ts",
+        "apps/web/public/.well-known/assetlinks.json",
+      ],
     );
   });
 });
 
-describe("KEPT_OUT_MENTION", () => {
-  const mentions = new RegExp(KEPT_OUT_MENTION);
+describe("expandBraces", () => {
+  it("expands lists as bash does, nested or in a row, and leaves braces without a comma", () => {
+    assert.deepEqual(expandBraces("a{b,c}d").toSorted(), ["abd", "acd"]);
+    assert.deepEqual(expandBraces("a{b,{c,d}}e").toSorted(), ["abe", "ace", "ade"]);
+    assert.deepEqual(expandBraces("{a,b}{c,}").toSorted(), ["a", "ac", "b", "bc"]);
+    assert.deepEqual(expandBraces("${x}/{y}"), ["${x}/{y}"]);
+    assert.deepEqual(expandBraces("{a{b,c}").toSorted(), ["{ab", "{ac"]);
+    assert.deepEqual(expandBraces("a{b,c"), ["a{b,c"]);
+  });
+
+  it("reads escapes and early closing braces as bash does", () => {
+    assert.deepEqual(expandBraces("apps/{web\\},docs}").toSorted(), ["apps/docs", "apps/web\\}"]);
+    assert.deepEqual(expandBraces("apps/{web},docs}").toSorted(), ["apps/docs", "apps/web}"]);
+    assert.deepEqual(expandBraces("a{b},c}d").toSorted(), ["ab}d", "acd"]);
+    assert.deepEqual(expandBraces("{a},{b,c}").toSorted(), ["{a},b", "{a},c"]);
+    assert.deepEqual(expandBraces("a{b\\,c,d}").toSorted(), ["ab\\,c", "ad"]);
+    assert.deepEqual(expandBraces("a\\{b,c}"), ["a\\{b,c}"]);
+    assert.deepEqual(expandBraces("a\\\\{b,c}").toSorted(), ["a\\\\b", "a\\\\c"]);
+    assert.deepEqual(expandBraces("x{{a},b}y").toSorted(), ["xby", "x{a}y"]);
+    assert.deepEqual(expandBraces("{{a,b}").toSorted(), ["{a", "{b"]);
+  });
+
+  it("expands sequences, and leaves a word that would make thousands of words", () => {
+    assert.deepEqual(expandBraces("do{c..c}s"), ["docs"]);
+    assert.deepEqual(expandBraces("a{1..3}b"), ["a1b", "a2b", "a3b"]);
+    assert.deepEqual(expandBraces("{a..e..2}"), ["a", "c", "e"]);
+    assert.deepEqual(expandBraces("{01..3}"), ["01", "02", "03"]);
+    assert.deepEqual(expandBraces("{a..c},docs}"), ["a,docs}", "b,docs}", "c,docs}"]);
+    assert.deepEqual(expandBraces("{1..100000}"), ["{1..100000}"]);
+    assert.deepEqual(expandBraces("{9007199254740992..9007199254740993}"), [
+      "9007199254740992",
+      "9007199254740993",
+    ]);
+    assert.deepEqual(expandBraces("{9223372036854775807..9223372036854775808}x"), [
+      "{9223372036854775807..9223372036854775808}x",
+    ]);
+    assert.deepEqual(expandBraces("{-9223372036854775808..-9223372036854775807}"), [
+      "-9223372036854775808",
+      "-9223372036854775807",
+    ]);
+    assert.deepEqual(expandBraces("a{1..3..9223372036854775808}"), [
+      "a{1..3..9223372036854775808}",
+    ]);
+    assert.deepEqual(expandBraces("{+1..3..+2}"), ["1", "3"]);
+    for (const word of [
+      "do{c..e..-9223372036854775808}s",
+      "x{1..3..-9223372036854775808}y",
+      "x{-1..9223372036854775806..4611686018427387904}y",
+      "x{9223372036854775806..0..4611686018427387904}y",
+      "x{-9223372036854775808..-2..4611686018427387904}y",
+      "x{0..4294967296}y",
+    ])
+      assert.deepEqual(expandBraces(word), [word]);
+    assert.deepEqual(expandBraces("x{e..c..-9223372036854775808}y"), ["xey"]);
+    assert.deepEqual(expandBraces("x{0..9223372036854775806..4611686018427387904}y"), [
+      "x0y",
+      "x4611686018427387904y",
+    ]);
+    assert.deepEqual(expandBraces("x{0..-9223372036854775807..4611686018427387904}y"), [
+      "x0y",
+      "x-4611686018427387904y",
+    ]);
+    assert.deepEqual(expandBraces("apps/{{0..4294967296},docs}"), [
+      "apps/{0..4294967296}",
+      "apps/docs",
+    ]);
+    const twelve = "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}";
+    assert.lengthOf(expandBraces(twelve), 4096);
+    assert.deepEqual(expandBraces(`${twelve}{y,z}`), [`${twelve}{y,z}`]);
+    assert.lengthOf(expandBraces("apps/{{1..45}{1..46},d}ocs"), 2071);
+  });
+});
+
+describe("continuedLine", () => {
+  it("joins the lines a backslash continues onto, as bash does", () => {
+    const lines = ["cd apps/market\\", "ing && \\", "pnpm build", "next"];
+    assert.equal(continuedLine(lines, 0), "cd apps/marketing && pnpm build");
+    assert.equal(continuedLine(lines, 2), "pnpm build");
+    assert.equal(continuedLine(["a\\\\", "b"], 0), "a\\\\");
+    assert.equal(continuedLine(["a\\"], 0), "a\\");
+    assert.isTrue(mentionsKeptOut(continuedLine(lines, 0)));
+  });
+});
+
+describe("mentionsKeptOut", () => {
+  const candidate = new RegExp(KEPT_OUT_CANDIDATE);
+  // A line the check counts, which its `git grep` must also find.
+  const counts = (text: string) => {
+    assert.isTrue(mentionsKeptOut(text), text);
+    assert.isTrue(candidate.test(text), text);
+  };
 
   it("finds the docs app's build step, package and path", () => {
     for (const text of [
@@ -145,7 +251,71 @@ describe("KEPT_OUT_MENTION", () => {
       "cd apps/docs && astro build",
       "apps/docs",
     ])
-      assert.isTrue(mentions.test(text), text);
+      counts(text);
+  });
+
+  it("finds the marketing package and path, and the AUR workflow and packaging", () => {
+    for (const text of [
+      "          install-args: --filter=@t3tools/marketing...",
+      '"build:marketing": "vp run --filter @t3tools/marketing build",',
+      "    uses: ./.github/workflows/publish-aur.yml",
+      "        run: packaging/aur/scripts/release.sh",
+      '    "apps/marketing": {',
+      '  "apps/marketing/package.json",',
+      "  apps/marketing:",
+      '          "apps/marketing/src/lib/tweets.ts",',
+      "        working-directory: ./apps/marketing",
+      "        run: pnpm --dir=apps/marketing build",
+      "  cd ./apps/docs && astro build",
+      "        run: cd apps/marketing; pnpm build",
+      "        run: cd apps/marketing&&pnpm build",
+      "(cd apps/docs)",
+      "vp run --filter=apps/marketing... build",
+      "vp run --filter ./apps/marketing... build",
+      "    paths: [apps/marketing]",
+      "dirs=(apps/marketing apps/docs)",
+      "    paths: [apps/docs,apps/marketing]",
+      "cp -r {apps/docs,apps/marketing} out/",
+      'volumes: ["./x:apps/marketing"]',
+      "pnpm -Capps/marketing build",
+      "pnpm -C./apps/docs build",
+      "cat x|apps/docs/build.sh",
+      "build>apps/marketing/out.txt",
+      "pnpm --filter=...@t3tools/docs build",
+      "Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`).",
+      "vp run --filter apps/{docs,marketing}... build",
+      "cd apps/{docs,web} && pnpm build",
+      "cp -r ./apps/{marketing,web} out/",
+      "vp run --filter apps/{{web,mobile},docs}... build",
+      "cp -r apps/{web,{marketing,mobile}} out/",
+      "cp -r apps/{web,docs/package.json} out/",
+      "vp run --filter=@t3tools/{web,marketing} build",
+      "cp apps/{web,docs}{,-site}/x.ts out/",
+      "cp -r apps/{d,}ocs out/",
+      "cp -r apps/{web\\},docs} out/",
+      "cp -r apps/{web},docs} out/",
+      "cp -r apps/\\docs out/",
+      "cp -r apps/do{c..c}s out/",
+      "cp -r apps/d\\ocs out/",
+      "vp run --filter @t3tools/market\\ing build",
+      "packaging/a\\ur/scripts/release.sh",
+      "cp -r apps/{{1..45}{1..46},d}ocs out/",
+      "cp -r apps/{{9007199254740992..9007199254740992},docs} out/",
+      "cp -r apps/{{0..4294967296},docs} out/",
+      'dependsOn: ["@t3tools/marketing"],',
+      "packaging/aur",
+    ])
+      counts(text);
+  });
+
+  it("finds the app-link files and Vercel's rewrite for them", () => {
+    for (const text of [
+      '      "/.well-known/apple-app-site-association.json",',
+      "apps/web/public/.well-known/assetlinks.json",
+      "cp -r public/.well-known dist/",
+      "cp -r apps/web/public/.well-known;",
+    ])
+      counts(text);
   });
 
   it("passes a path that only starts the same", () => {
@@ -153,8 +323,44 @@ describe("KEPT_OUT_MENTION", () => {
       '["/repo/apps/docs", Atom.make(null)]',
       '"apps/docs-old/x.ts"',
       "  apps/docs-site:",
+      '"@t3tools/marketingkit"',
+      '"@t3tools/marketing-kit"',
+      '"@t3tools/docs_old"',
+      '"apps/marketing-site/x.ts"',
+      "packaging/aurora",
+      "packaging/aur-old/PKGBUILD",
+      '"apps/web/public/.well-known-old/x.json"',
+      '"apps/docs.bak/x.ts"',
+      '"@t3tools/marketing.kit"',
+      "packaging/aur.old/PKGBUILD",
+      "apps/marketing.v2/x.ts",
+      "    paths: [apps/docs-site, apps/marketing_old]",
+      "dirs=(apps/docs.bak)",
+      "apps/{web,mobile}/vercel.ts",
+      "apps/{web,docs-site}/x.ts",
+      "apps/{marketing2,web}/x.ts",
+      "apps/{web,mobile}/a.ts,docs/b.md",
+      "apps/{{web,mobile},docs-site}/x.ts",
+      "apps/{web,docs}-site/x.ts",
+      "apps/{web,marketing}.bak/x.ts",
+      "apps/{docs,web}_old/x.ts",
+      "apps/{web,docs}{-site,.bak}/x.ts",
+      "apps/{web,{marketing,mobile}-x}/x.ts",
+      "apps/{web, docs}/x.ts",
+      "cp -r apps/{web,}{},docs} out/",
+      "cp -r apps/{a..c},docs} out/",
+      "cp -r apps/docs{foo}/x.ts out/",
+      "cp -r apps/do{c..e..-9223372036854775808}s out/",
+      "apps/marketing{1}/x.ts",
+      "cp -r apps/{web,docs}} out/",
+      "@t3tools/marketing{x}",
+      "x{apps/docs}/y",
+      "../myapps/docs/x.ts",
+      "https://example.com/apps/marketing",
+      "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
+      "fetch(`${origin}/.well-known/t3/environment`)",
     ])
-      assert.isFalse(mentions.test(text), text);
+      assert.isFalse(mentionsKeptOut(text), text);
   });
 });
 

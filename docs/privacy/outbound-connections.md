@@ -674,7 +674,8 @@ its destination; entries don't repeat that.
   with no URL, and `app-updates.ts`, its start in `App.tsx` and the About screen's check are gone.
   The mobile **Settings → Diagnostics** screen went with them: it read startup crashes from
   expo-updates' log, which only the enabled updater's error recovery writes, so it could show none.
-  The EAS project ID and owner stay, as build and push configuration.
+  The EAS project ID and owner stayed, as build and push configuration, until GEN-15 removed them:
+  the fork has no EAS project, so `app.config.ts` names neither.
 
 #### U7. SSH host runtime download
 
@@ -752,8 +753,8 @@ its destination; entries don't repeat that.
   and Clerk.
 - **Recommendation:** keep; whether the fork runs its own relay is outside this audit. Keeping
   `cloudflared` keeps its Sentry reports; only patching or replacing it would stop them. On GEN-14
-  the owner kept it, listed in `docs/user/telemetry.md`; a `cloudflared` built without Sentry is a
-  question for GEN-15, the fork's own builds.
+  the owner kept it, listed in `docs/user/telemetry.md`. On GEN-15 the owner chose upstream's
+  `cloudflared` again over building one without Sentry, so the fork's builds keep it.
 
 #### C2. Clerk loaded at startup
 
@@ -1542,6 +1543,11 @@ its destination; entries don't repeat that.
   `formatThreadLink` fallback for ids a `t3-thread://` link cannot hold (written into Markdown the
   app itself parses) are unchanged.
 
+  Since then, **Settings → About → Mobile app** has linked no app store: before GEN-15 it said the
+  fork had no phone app, and since GEN-15 its Releases link opens the fork's own releases page,
+  `github.com/horststaley/v3studio/releases` (`CLI_RELEASES_PAGE_URL`), where the Android APK is.
+  The T3 Connect phone page points there too, in text only.
+
 #### O2. Favicons and remote images
 
 - **Component:** web, desktop, mobile, `packages/shared`.
@@ -1843,9 +1849,9 @@ its destination; entries don't repeat that.
   `undici`), none has an install script.
 - **Recommendation:** remove under GEN-1, or point the launcher, the install scripts and the
   commands the app shows at the fork's own releases. The desktop installs the README documents
-  (Homebrew, winget, scoop, Nix, and the AUR packages under `packaging/aur/`, which fetch
-  upstream's AppImages against pinned checksums) are third-party package channels outside this
-  audit; they too install upstream's builds.
+  (Homebrew, winget, scoop, Nix, and the AUR packages, which fetch upstream's AppImages against
+  pinned checksums) are third-party package channels outside this audit; they too install
+  upstream's builds. GEN-15 removed the AUR packaging from the repository.
   Done by #7 for the fork's own paths: the install scripts, the npm launcher's download and
   the commands the app shows (`apps/server/src/cli/install.ts`,
   `apps/web/src/components/InstallT3Commands.tsx`, the service preflight's reinstall hint) name
@@ -1905,8 +1911,21 @@ its destination; entries don't repeat that.
   and no image or barcode contents; the barcode scanner's extra auto-zoom data (a session id, zoom
   changes and a predicted barcode box) comes only with auto zoom, which `expo-camera`'s camera view
   doesn't turn on, and the app doesn't call the code scanner's `launchScanner`. The owner keeps it
-  (#17), to be looked at again once GEN-15 builds the app; iOS scans with Apple's AVFoundation,
-  with no Google SDK. The provider CLIs and SDKs the app runs
+  (#17); iOS scans with Apple's AVFoundation, with no Google SDK. GEN-15's release APK build
+  (`android-apk.yml`, step "Summarize what the APK carries", versionCode 29940230) lists these
+  Google libraries in the release runtime classpath: ML Kit's `barcode-scanning`,
+  `barcode-scanning-common`, `common`, `vision-common` and `vision-interfaces` (the QR scanner),
+  `genai-common` and `genai-speech-recognition` (C8's voice input); Play services'
+  `code-scanner`, `mlkit-barcode-scanning` and `mlkit-document-scanner`, with `auth`, `fido`,
+  `identity-credentials` and `cloud-messaging`; and Firebase's `messaging`, `installations` and
+  `datatransport`. The document scanner came from `expo-camera`, and the app never opened it.
+  `expo-camera` links it unless the Gradle property `expo.camera.document-scanner-enabled` is
+  `false`, but only when it is built from source: its prebuilt library always lists the scanner.
+  As the owner chose (GEN-15), `apps/mobile/plugins/withAndroidNoDocumentScanner.cjs` sets that
+  property and `apps/mobile/package.json` builds `expo-camera` from source
+  (`expo.autolinking.buildFromSource`), so later APKs leave `play-services-mlkit-document-scanner`
+  out. The merged manifest's intent filters name only the app's own
+  `io.github.horststaley.v3studio.*` callback hosts. The provider CLIs and SDKs the app runs
   (Codex, Claude Code, Cursor and the rest) send their own telemetry under their own settings, as
   can the forge CLIs C7 runs and the package managers U3 and C14 run; for those third-party CLIs the
   doc records which ones the app starts and when. The forge CLIs' own telemetry was checked
@@ -1941,7 +1960,8 @@ its destination; entries don't repeat that.
   Transitive dependencies: GEN-3's scan of the built web, desktop and server bundles (Fork CI's
   Build job) finds none of the removed hosts on `main` at `9eec4fe391`, and of the lockfile's
   packages only the Cursor SDK's Statsig client and the marketing site's `@astrojs/telemetry`
-  (outside this audit, see Left out) are reporting SDKs by name.
+  (outside this audit, see Left out) are reporting SDKs by name. GEN-15 removed the marketing site,
+  and with it `@astrojs/telemetry`.
 - **Runtime:** no traffic was captured, so a call built in a way the searches above miss could
   remain. Resources that a rendered page names (O7), an MCP app declares (O8) or the preview browser
   opens (C9) depend on the page, the MCP server or the user, so the searches above can't list their
@@ -1958,7 +1978,7 @@ its destination; entries don't repeat that.
   `169.254.169.254:80` once per process, sending nothing
   (`apps/server/src/environment/DirectEndpoints.ts:149`, `:183`).
 - **Left out:** the vendored references under `.repos/` (no shipped build imports them, per
-  `AGENTS.md`); the marketing site `apps/marketing`; the services under `infra/`, beyond what
+  `AGENTS.md`); the marketing site `apps/marketing`, since removed (GEN-15); the services under `infra/`, beyond what
   the app sends them (C1, C3, T6); CI workflows, which a separate ticket replaces, except where
   they set what release builds bake in; build and maintainer scripts that ship in no build
   (`scripts/generate-release-notes.ts` calls OpenAI, `scripts/lib/third-party-licenses.ts`

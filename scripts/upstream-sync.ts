@@ -14,7 +14,7 @@ import * as NodePath from "node:path";
 import { addedLines } from "./lib/privacy-report.ts";
 import {
   KEPT_OUT,
-  KEPT_OUT_MENTION,
+  KEPT_OUT_CANDIDATE,
   KEPT_OUT_MENTION_EXEMPT,
   SYNC_SUBJECT,
   UPSTREAM_BRANCH,
@@ -22,8 +22,10 @@ import {
   UPSTREAM_URL,
   branchProblems,
   conflicts,
+  continuedLine,
   identityLines,
   keptOut,
+  mentionsKeptOut,
   startsByHandOnly,
   syncMessage,
   syncSection,
@@ -75,6 +77,13 @@ function mergeTree(base: string, ours: string, upstream: string) {
   return { tree: result.stdout.split("\n")[0]!, output: result.stdout };
 }
 
+// A file's text at a revision, untrimmed, so its line numbers stay as `git grep` gives them.
+function blob(object: string): string {
+  const result = run("git", ["cat-file", "blob", object]);
+  if (result.status !== 0) fail(`git cat-file failed:\n${result.stderr}`);
+  return result.stdout;
+}
+
 /**
  * Lines that would build or ship what the fork keeps out, as `path:line: text`: in `revision`'s tree, or without one,
  * in the working tree.
@@ -82,12 +91,41 @@ function mergeTree(base: string, ours: string, upstream: string) {
 function keptOutMentions(revision?: string): Array<string> {
   const exempt = KEPT_OUT_MENTION_EXEMPT.map((path) => `:!${path}`);
   const at = revision === undefined ? [] : [revision];
-  const result = run("git", ["grep", "-n", "-E", KEPT_OUT_MENTION, ...at, "--", ".", ...exempt]);
+  const result = run("git", [
+    "grep",
+    "-n",
+    "-I",
+    "-E",
+    KEPT_OUT_CANDIDATE,
+    ...at,
+    "--",
+    ".",
+    ...exempt,
+  ]);
   if (result.status !== 0 && result.status !== 1) fail(`git grep failed:\n${result.stderr}`);
+  const files = new Map<string, Array<string>>();
+  const linesOf = (path: string) => {
+    let lines = files.get(path);
+    if (lines === undefined) {
+      const text =
+        revision === undefined
+          ? NodeFS.readFileSync(NodePath.join(root, path), "utf8")
+          : blob(`${revision}:${path}`);
+      lines = text.split("\n");
+      files.set(path, lines);
+    }
+    return lines;
+  };
   return result.stdout
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => (revision === undefined ? line : line.slice(revision.length + 1)));
+    .map((line) => (revision === undefined ? line : line.slice(revision.length + 1)))
+    .filter((line) => {
+      const [, path = "", number = "", text = ""] = /^(.*?):(\d+):(.*)$/s.exec(line) ?? [];
+      return mentionsKeptOut(
+        text.endsWith("\\") ? continuedLine(linesOf(path), Number(number) - 1) : text,
+      );
+    });
 }
 
 /** The commits in `range` that are upstream's own: reachable from `upstream`. */

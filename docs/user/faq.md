@@ -39,7 +39,7 @@ Your agents run wherever the V3 Studio server runs (desktop, server, or VPS). Ru
 
 ## How do I use V3 Studio on my phone?
 
-This fork has no mobile app builds yet; the T3 Code apps in the App Store and Google Play are upstream T3 Code's. A mobile app built from source connects to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the Android app from this fork's releases page, or build the app from source; there is no iPhone build, and the T3 Code apps in the App Store and Google Play are upstream T3 Code's. The mobile app connects to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Why does T3 Connect keep disconnecting?
 
