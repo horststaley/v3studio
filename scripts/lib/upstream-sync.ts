@@ -76,17 +76,66 @@ export const KEPT_OUT: ReadonlyArray<string> = [
   "scripts/aur-release.test.ts",
   "apps/web/public/.well-known",
 ];
-/**
- * What would build or ship the kept-out code again, as a `git grep -E` pattern JavaScript reads the same: the kept-out
- * packages, files and folders, and the docs and marketing paths from the root (after a character no path holds, or
- * pnpm's `-C`; also inside a brace list, `apps/{{web,mobile},docs}`), ended, or its list ended, by a character no name
- * continues with or by pnpm's `...`. `/repo/apps/docs`, `apps/{web,docs}-site` and `@t3tools/marketing-kit` don't.
- */
-export const KEPT_OUT_MENTION =
+// The kept-out packages, files and folders, and the docs and marketing paths from the root (after a character no path
+// holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`.
+const KEPT_OUT_MENTION = new RegExp(
   "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_.-]|\\.\\.\\.|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
-  "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.-]|$)|" +
-  "(^|[^A-Za-z0-9_./-]|-C)(\\./)?apps/((docs|marketing)|\\{([A-Za-z0-9_.,{}-]*[{,])?(docs|marketing)(,[A-Za-z0-9_.,{}-]*)?\\})" +
-  "([^A-Za-z0-9_.-]|\\.\\.\\.|$)";
+    "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.-]|$)|" +
+    "(^|[^A-Za-z0-9_./-]|-C)(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.-]|\\.\\.\\.|$)",
+);
+
+/** A `git grep -E` pattern for every line that could name the kept-out code, for `mentionsKeptOut` to read. */
+export const KEPT_OUT_NAMES = "docs|marketing|aur|well-known|assetlinks|apple-app-site-association";
+
+// The first brace list in `word` that bash would expand: the `{`, its `}` and the items between.
+function firstBraceList(word: string) {
+  for (let open = word.indexOf("{"); open !== -1; open = word.indexOf("{", open + 1)) {
+    let depth = 0;
+    let start = open + 1;
+    const items: Array<string> = [];
+    for (let at = open; at < word.length; at++) {
+      const char = word[at];
+      if (char === "{") depth++;
+      else if (char === "," && depth === 1) {
+        items.push(word.slice(start, at));
+        start = at + 1;
+      } else if (char === "}" && --depth === 0) {
+        if (items.length === 0) break;
+        items.push(word.slice(start, at));
+        return { open, close: at, items };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `word` with its shell brace lists expanded as bash does: `a{b,{c,d}}e` is `abe`, `ace` and `ade`, and braces with no
+ * comma stay. Past `limit` words, those not yet expanded are returned as they are.
+ */
+export function expandBraces(word: string, limit = 1024): Array<string> {
+  const done: Array<string> = [];
+  const pending = [word];
+  while (pending.length > 0) {
+    const next = pending.pop()!;
+    const list = firstBraceList(next);
+    if (list === undefined) done.push(next);
+    else if (done.length + pending.length + list.items.length > limit)
+      return [...done, next, ...pending];
+    else
+      pending.push(
+        ...list.items.map((item) => next.slice(0, list.open) + item + next.slice(list.close + 1)),
+      );
+  }
+  return done;
+}
+
+/**
+ * Whether `text` would build or ship the kept-out code again: one of its words, with any brace lists expanded, names a
+ * kept-out package, file or folder. `/repo/apps/docs`, `apps/{web,docs}-site` and `@t3tools/marketing-kit` don't.
+ */
+export const mentionsKeptOut = (text: string) =>
+  text.split(/\s+/).some((word) => expandBraces(word).some((each) => KEPT_OUT_MENTION.test(each)));
 
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");

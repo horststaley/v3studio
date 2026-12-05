@@ -3,9 +3,10 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   branchProblems,
   conflicts,
+  expandBraces,
   identityLines,
-  KEPT_OUT_MENTION,
   keptOut,
+  mentionsKeptOut,
   startsByHandOnly,
   syncSection,
   unlinked,
@@ -146,8 +147,25 @@ describe("keptOut", () => {
   });
 });
 
-describe("KEPT_OUT_MENTION", () => {
-  const mentions = new RegExp(KEPT_OUT_MENTION);
+describe("expandBraces", () => {
+  it("expands lists as bash does, nested or in a row, and leaves braces without a comma", () => {
+    assert.deepEqual(expandBraces("a{b,c}d").toSorted(), ["abd", "acd"]);
+    assert.deepEqual(expandBraces("a{b,{c,d}}e").toSorted(), ["abe", "ace", "ade"]);
+    assert.deepEqual(expandBraces("{a,b}{c,}").toSorted(), ["a", "ac", "b", "bc"]);
+    assert.deepEqual(expandBraces("${x}/{y}"), ["${x}/{y}"]);
+    assert.deepEqual(expandBraces("{a{b,c}").toSorted(), ["{ab", "{ac"]);
+    assert.deepEqual(expandBraces("a{b,c"), ["a{b,c"]);
+  });
+
+  it("stops at its limit and returns the words it hasn't expanded", () => {
+    const words = expandBraces("{a,b}{c,d}{e,f}", 4);
+    assert.isAtMost(words.length, 4);
+    assert.isTrue(words.some((word) => word.includes("{")));
+  });
+});
+
+describe("mentionsKeptOut", () => {
+  const mentions = { test: mentionsKeptOut };
 
   it("finds the docs app's build step, package and path", () => {
     for (const text of [
@@ -196,6 +214,9 @@ describe("KEPT_OUT_MENTION", () => {
       "cp -r ./apps/{marketing,web} out/",
       "vp run --filter apps/{{web,mobile},docs}... build",
       "cp -r apps/{web,{marketing,mobile}} out/",
+      "cp -r apps/{web,docs/package.json} out/",
+      "vp run --filter=@t3tools/{web,marketing} build",
+      "cp apps/{web,docs}{,-site}/x.ts out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
@@ -238,6 +259,9 @@ describe("KEPT_OUT_MENTION", () => {
       "apps/{web,docs}-site/x.ts",
       "apps/{web,marketing}.bak/x.ts",
       "apps/{docs,web}_old/x.ts",
+      "apps/{web,docs}{-site,.bak}/x.ts",
+      "apps/{web,{marketing,mobile}-x}/x.ts",
+      "apps/{web, docs}/x.ts",
       "../myapps/docs/x.ts",
       "https://example.com/apps/marketing",
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",

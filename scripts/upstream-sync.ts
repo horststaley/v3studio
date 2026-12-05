@@ -14,8 +14,8 @@ import * as NodePath from "node:path";
 import { addedLines } from "./lib/privacy-report.ts";
 import {
   KEPT_OUT,
-  KEPT_OUT_MENTION,
   KEPT_OUT_MENTION_EXEMPT,
+  KEPT_OUT_NAMES,
   SYNC_SUBJECT,
   UPSTREAM_BRANCH,
   UPSTREAM_COMMIT_FILE,
@@ -24,6 +24,7 @@ import {
   conflicts,
   identityLines,
   keptOut,
+  mentionsKeptOut,
   startsByHandOnly,
   syncMessage,
   syncSection,
@@ -82,12 +83,23 @@ function mergeTree(base: string, ours: string, upstream: string) {
 function keptOutMentions(revision?: string): Array<string> {
   const exempt = KEPT_OUT_MENTION_EXEMPT.map((path) => `:!${path}`);
   const at = revision === undefined ? [] : [revision];
-  const result = run("git", ["grep", "-n", "-E", KEPT_OUT_MENTION, ...at, "--", ".", ...exempt]);
+  const result = run("git", [
+    "grep",
+    "-n",
+    "-I",
+    "-E",
+    KEPT_OUT_NAMES,
+    ...at,
+    "--",
+    ".",
+    ...exempt,
+  ]);
   if (result.status !== 0 && result.status !== 1) fail(`git grep failed:\n${result.stderr}`);
   return result.stdout
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => (revision === undefined ? line : line.slice(revision.length + 1)));
+    .map((line) => (revision === undefined ? line : line.slice(revision.length + 1)))
+    .filter((line) => mentionsKeptOut(line.replace(/^.*?:\d+:/, "")));
 }
 
 /** The commits in `range` that are upstream's own: reachable from `upstream`. */
