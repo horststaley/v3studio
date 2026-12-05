@@ -2,7 +2,7 @@
   "description": "Every host V3 Studio's shipped source names in an absolute URL or as a quoted host name or IP address, other than local-network addresses and reserved example names (scripts/privacy-check.ts decides which files ship). \"audit\" lists the entries in docs/privacy/outbound-connections.md that cover the app's connections to the host; \"notContacted\" says why the app itself never connects to it. The privacy check fails on a host missing here, a host listed here that the source no longer names, and an audit id the audit doc lacks.",
   "hosts": {
     "1.1.1.1": {
-      "audit": ["C1"]
+      "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
     "2000::": {
       "notContacted": "the start of the global unicast range, a bound the server checks addresses against before connecting"
@@ -92,7 +92,7 @@
       "audit": ["O2"]
     },
     "app.t3.codes": {
-      "audit": ["C1", "O1"]
+      "audit": ["O1"]
     },
     "atlassian.net": {
       "audit": ["C7"]
@@ -112,9 +112,6 @@
     "cdn.agentclientprotocol.com": {
       "audit": ["C6"]
     },
-    "challenges.cloudflare.com": {
-      "audit": ["C2"]
-    },
     "chatgpt.com": {
       "audit": ["C4", "C5", "C14", "C16"]
     },
@@ -128,7 +125,7 @@
       "notContacted": "documentation the user opens from a link"
     },
     "clerk.t3.codes": {
-      "audit": ["C1", "C2", "O1"]
+      "audit": ["O1"]
     },
     "cli-chat-proxy.grok.com": {
       "audit": ["C5"]
@@ -221,7 +218,7 @@
       "audit": ["O2"]
     },
     "github.com": {
-      "audit": ["U1", "U3", "U4", "U5", "U7", "C1", "C7", "C14", "O1", "O2", "O3", "I1"]
+      "audit": ["U1", "U3", "U4", "U5", "U7", "C7", "C14", "O1", "O2", "O3", "I1"]
     },
     "github.githubassets.com": {
       "audit": ["O2"]
@@ -263,7 +260,7 @@
       "audit": ["C9"]
     },
     "latest.app.t3.codes": {
-      "audit": ["C1"]
+      "notContacted": "upstream's hosted web app, named in the routes of the web app's Vercel deployment, which V3 Studio doesn't deploy"
     },
     "linear.app": {
       "notContacted": "a page the user opens from a link or button"
@@ -290,7 +287,7 @@
       "audit": ["O2"]
     },
     "nightly.app.t3.codes": {
-      "audit": ["C1"]
+      "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
     "nitro.margelo.com": {
       "notContacted": "a schema id in the native module's codegen config"
@@ -353,16 +350,13 @@
       "audit": ["C5", "C7", "O2", "I1"]
     },
     "region1.v2.argotunnel.com": {
-      "audit": ["C1"]
+      "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
     "region2.v2.argotunnel.com": {
-      "audit": ["C1"]
+      "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
     "registry.npmjs.org": {
       "audit": ["U3", "C10", "C14", "I1"]
-    },
-    "relay.t3.codes": {
-      "audit": ["C1", "C3", "C17"]
     },
     "release.files.ghostty.org": {
       "notContacted": "where the vendored iOS terminal library comes from: a link in its bundled license notice, and a maintainer's vendoring script that downloads it; the app never fetches it"
@@ -434,7 +428,7 @@
       "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
     },
     "t3.chat": {
-      "audit": ["C1"]
+      "notContacted": "T3 Connect's code, which V3 Studio keeps in its source but never runs (C1)"
     },
     "t3.codes": {
       "audit": ["O1"]

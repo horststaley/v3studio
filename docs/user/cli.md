@@ -6,15 +6,14 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 
 ## Running and connecting
 
-| Command                              | Description                                                                                                                      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `v3studio [path]` / `v3studio start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
-| `v3studio serve`                     | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
-| `v3studio app [path]`                | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `v3studio up`                        | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `v3studio connect`                   | Manage T3 Connect (`v3studio connect`, `status`, `login`, `logout`, `link`, `unlink`).                                           |
-| `v3studio status`                    | Show how other devices can reach this host (`--json`).                                                                           |
-| `v3studio pair`                      | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| Command                              | Description                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `v3studio [path]` / `v3studio start` | Start a foreground server and open the web app (optionally in a project directory).                          |
+| `v3studio serve`                     | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`). |
+| `v3studio app [path]`                | Open a directory as a project/thread in the running desktop app.                                             |
+| `v3studio up`                        | Interactive setup for LAN remote access plus background service (`--lan`, `--no-lan`, `--yes`).              |
+| `v3studio status`                    | Show how other devices can reach this host (`--json`).                                                       |
+| `v3studio pair`                      | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                |
 
 ## Background service and updates
 
@@ -34,12 +33,12 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 
 ## Environments, auth, themes, and policy
 
-| Command                | Description                                                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `v3studio environment` | Link or manage peer environments (`v3studio environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).                          |
-| `v3studio auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`). |
-| `v3studio theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                    |
-| `v3studio policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).              |
+| Command                | Description                                                                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `v3studio environment` | Link or manage peer environments (`v3studio environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).             |
+| `v3studio auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                        |
+| `v3studio theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                       |
+| `v3studio policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`). |
 
 ## Diagnostics and maintenance
 

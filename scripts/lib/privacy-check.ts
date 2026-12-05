@@ -394,6 +394,188 @@ const MOBILE_IMAGE_GATE_HANDOFFS =
   /\b(?:modelChipIcon|modelChipIconUri)\(model, mayLoad\)|\bresolvePreviewUri\(item, controller\.signal, mayLoad\)|\bpresentation\(url, \{[^}]*\}, mayLoad\)|\bmarkdownWithHeldBackVideoText\(markdown, mayLoad\)|\bmessageImageGallery\(\s*entry\.message,\s*\{[^}]*\},\s*mayLoad,?\s*\)/g;
 const MOBILE_IMAGE_GATE_HANDOFF_COUNT = 12;
 
+const SERVER_PUBLIC_CONFIG = "apps/server/src/cloud/publicConfig.ts";
+const CONNECT_WORKFLOWS = [
+  "deploy-relay.yml",
+  "relay-preview.yml",
+  "relay-preview-cleanup.yml",
+  "desktop-macos-preview.yml",
+  "desktop-macos-preview-publish.yml",
+];
+
+// V3 Studio has no T3 Connect (GEN-33): no build or server turns it on, whatever settings it's given. Its internal
+// modules stay in the source, unused, so the weekly sync keeps merging; these keep every way of switching it on shut.
+const CONNECT_REMOVED: ReadonlyArray<Guard> = [
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the server's relay URL setting replaced by a config that always fails",
+    in: SERVER_PUBLIC_CONFIG,
+    pattern: /^export const relayUrlConfig: Config\.Config<string> = connectRemoved;$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the CLI's Clerk sign-in setting replaced by a config that always fails",
+    in: SERVER_PUBLIC_CONFIG,
+    pattern:
+      /^export const cloudCliOAuthConfig: Config\.Config<CloudCliOAuthConfig> = connectRemoved;$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the config that always fails, with no setting read",
+    in: SERVER_PUBLIC_CONFIG,
+    pattern:
+      /^const connectRemoved = Config\.fail\(\s*new ConfigProvider\.SourceError\(\{ message: "[^"]*" \}\),?\s*\);$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the server's T3 Connect config switch set off",
+    in: SERVER_PUBLIC_CONFIG,
+    pattern: /^export const hasCloudPublicConfig = false;$/m,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a relay URL or Clerk setting read by the server's own config factories outside tests",
+    pattern: /(?<!function )\bmake(RelayUrlConfig|CloudCliOAuthConfig)\(/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a relay URL or Clerk setting read from the environment",
+    pattern:
+      /\bprocess\.env(\.|\[\s*["'`])(VITE_|EXPO_PUBLIC_)?(T3CODE_RELAY_URL|(T3CODE_)?CLERK_)|\bConfig\.\w+\(\s*["'`](VITE_|EXPO_PUBLIC_)?(T3CODE_RELAY_URL|(T3CODE_)?CLERK_)/,
+    except: SERVER_PUBLIC_CONFIG,
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the relay URL and Clerk settings dropped from what builds get",
+    in: "scripts/lib/public-config.ts",
+    pattern:
+      /^const CONNECT_SETTING = \/\^\(\(VITE_\)\?T3CODE_RELAY_URL\|\(T3CODE\|VITE\|EXPO_PUBLIC\)_CLERK_\\w\+\)\$\/;$[\s\S]*\.filter\(\s*\(\[name\]\) => !CONNECT_SETTING\.test\(name\),?\s*\)/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the relay URL and Clerk settings taken out of the build's own environment",
+    in: "scripts/lib/public-config.ts",
+    pattern:
+      /^ {2}for \(const name of Object\.keys\(process\.env\)\) \{\n {4}if \(CONNECT_SETTING\.test\(name\)\) delete process\.env\[name\];\n {2}\}$/m,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a relay URL or Clerk setting in .env.example",
+    in: ".env.example",
+    pattern:
+      /^\s*(VITE_|EXPO_PUBLIC_)?(T3CODE_RELAY_URL|(T3CODE_)?CLERK_\w*)\s*=|relay\.t3\.codes|clerk\.t3\.codes|\bpk_(live|test)_/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "T3 Connect refused by every running server's policy",
+    in: "apps/server/src/policy/ManagedPolicy.ts",
+    pattern: /^ {2}return ManagedPolicy\.of\(\{ \.\.\.policy, connectRemoved: true \}\);$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the policy's Connect check refusing a server marked connectRemoved",
+    in: "apps/server/src/policy/managedLimits.ts",
+    pattern:
+      /^export const allowsConnect = \(policy: PolicyDocument\) =>\s*policy\.connectRemoved !== true &&/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the relay's users reading no stored link without Connect",
+    in: "apps/server/src/server.ts",
+    pattern:
+      /\b(AgentAwarenessRelay|HeldHooksWaker|RelayDeliveryProof|ConnectReachability)\.layer\.pipe\(Layer\.provide\(layerSecretsWithoutConnect\)\)/g,
+    count: 4,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the relay client without Connect reporting cloudflared missing instead of running it",
+    in: "apps/server/src/server.ts",
+    pattern:
+      /^ {10}resolve: Effect\.succeed\(\{ status: "missing", version: RelayClient\.CLOUDFLARED_VERSION \}\),$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the scheduled tasks' relay webhook URL built from no stored link without Connect",
+    in: "apps/server/src/server.ts",
+    pattern:
+      /^const layerScheduledTaskWebhookOrigin = Layer\.effect\([\s\S]*?^\)\.pipe\(Layer\.provide\(layerSecretsWithoutConnect\)\);$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "every stored relay setting in the set a server without Connect hides",
+    in: "apps/server/src/cloud/secretsWithoutConnect.ts",
+    pattern:
+      /^const CONNECT_SECRETS: ReadonlySet<string> = new Set\(\[(?=[^\]]*\bRELAY_URL_SECRET,)(?=[^\]]*\bRELAY_ISSUER_SECRET,)(?=[^\]]*\bRELAY_ENVIRONMENT_CREDENTIAL_SECRET,)(?=[^\]]*\bPUBLISH_AGENT_ACTIVITY_SECRET,)(?=[^\]]*\bHOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,)(?=[^\]]*\bCLOUD_ENDPOINT_RUNTIME_CONFIG,)(?=[^\]]*\bCLOUD_MINT_PUBLIC_KEY,)[^\]]*\]\);$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "stored relay settings hidden from a server without Connect",
+    in: "apps/server/src/cloud/secretsWithoutConnect.ts",
+    pattern: /^ {8}if \(CONNECT_SECRETS\.has\(name\)\) return Option\.none<Uint8Array>\(\);$/m,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a server marked as allowed T3 Connect",
+    pattern: /\bconnectRemoved\s*(:|=)\s*(false|undefined)\b/,
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the CLI's connect command added only where tests ask for it",
+    in: "apps/server/src/binCli.ts",
+    pattern:
+      /makeCli = \(\{ cloudEnabled = hasCloudPublicConfig \} = \{\}\) =>[\s\S]*\.\.\.\(cloudEnabled \? \[connectCommand\] : \[\]\),/,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a connect command outside T3 Connect's own CLI module",
+    pattern: /\bCommand\.make\(\s*["'`]connect["'`]/,
+    except: "apps/server/src/cli/up.ts",
+    code: true,
+  },
+  { kind: "noFiles", audit: "C1", what: "T3 Tools' relay service", under: "infra/relay/" },
+  ...CONNECT_WORKFLOWS.map((name): NoFiles => ({
+    kind: "noFiles",
+    audit: "C1",
+    what: `the relay or macOS preview workflow ${name}`,
+    under: `.github/workflows/${name}`,
+  })),
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the desktop app's script sources without Clerk or Cloudflare's Turnstile",
+    in: "apps/desktop/src/electron/ElectronProtocol.ts",
+    pattern: /^ {2}const scriptSources = \["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"\];$/m,
+  },
+  {
+    kind: "absent",
+    audit: "C2",
+    what: "Cloudflare's Turnstile, which only Clerk's sign-in loads",
+    pattern: /challenges\.cloudflare\.com/,
+  },
+];
+
 export const GUARDS: ReadonlyArray<Guard> = [
   // Telemetry, removed by #2.
   {
@@ -2023,6 +2205,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
       /\bsetAutoInitEnabled\(\s*true\b|\bisAutoInitEnabled\s*=\s*true\b|firebase_messaging_auto_init_enabled\b.*\btrue\b/,
     code: true,
   },
+  ...CONNECT_REMOVED,
 ];
 
 // Hosts a built bundle must not contain, from shipped code or from a dependency. The source checks can't see
@@ -2035,6 +2218,12 @@ export const BUNDLE_DENYLIST: ReadonlyArray<{ audit: string; what: string; patte
     pattern: /pingdotgg\/t3code\/main\/apps\/server/,
   },
   { audit: "U4", what: "upstream's install script", pattern: /t3\.codes\/install/ },
+  {
+    audit: "C1",
+    what: "T3 Tools' relay or Clerk instance, or Cloudflare's Turnstile",
+    // `Y2xlcmsudDMuY29kZXMk` is clerk.t3.codes as T3 Tools' Clerk publishable key encodes it.
+    pattern: /relay\.t3\.codes|clerk\.t3\.codes|Y2xlcmsudDMuY29kZXMk|challenges\.cloudflare\.com/,
+  },
   { audit: "O5", what: "Google's favicon service", pattern: /google\.com\/s2\/favicons/ },
   { audit: "O10", what: "react-grab's version check", pattern: /react-grab\.com\/api\/version/ },
   {

@@ -99,7 +99,8 @@ describe("ElectronProtocol", () => {
           assert.equal(yield* Effect.promise(() => response.text()), "ok");
           assert.include(
             response.headers.get("content-security-policy") ?? "",
-            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://clerk.t3.codes https://challenges.cloudflare.com",
+            // V3 Studio has no T3 Connect: no Clerk or Turnstile script, even with a Clerk host.
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; ",
           );
           assert.include(
             response.headers.get("content-security-policy") ?? "",

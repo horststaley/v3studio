@@ -1,79 +1,32 @@
-# T3 Connect setup
+# T3 Connect (removed)
 
-Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+V3 Studio has no T3 Connect (GEN-33). No build or server can turn it on, whatever settings it's given, so there
+is nothing to set up: no relay, Clerk instance, push credentials or passkey domains.
 
-## Public application configuration
+## How it stays off
 
-T3 Connect is disabled in a fresh clone. Copy `.env.example` to `.env` for production, or set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
+- **Builds:** `scripts/lib/public-config.ts` drops `T3CODE_RELAY_URL`, `VITE_T3CODE_RELAY_URL` and every
+  `T3CODE_`, `VITE_` and `EXPO_PUBLIC_` Clerk setting from what every build reads, whether it comes from the
+  environment, `.env` or `.env.local`, and takes them out of the build process's own environment. The server,
+  web, desktop and mobile builds all read their settings through it. `.env.example` holds no values.
+- **Servers:** `apps/server/src/cloud/publicConfig.ts` makes the relay URL and CLI sign-in settings always fail,
+  so a server reads neither from its environment. The running server's managed policy carries
+  `connectRemoved: true` (`apps/server/src/policy/ManagedPolicy.ts`), which makes `allowsConnect` false
+  whatever the policy file says: a link stored from before is removed at startup without contacting anyone,
+  linking is refused, no connector or `cloudflared` is installed or started, and Connect-paired sessions are
+  revoked. The CLI has no `connect` command.
+- **Desktop:** the app's Content Security Policy allows no scripts from Clerk or Cloudflare's Turnstile.
+- **Repository:** the relay service (`infra/relay`) and the workflows that deployed or previewed it
+  (`deploy-relay.yml`, `relay-preview.yml`, `relay-preview-cleanup.yml`) or gave upstream's macOS previews
+  Connect's settings (`desktop-macos-preview.yml`, `desktop-macos-preview-publish.yml`) are deleted, and the
+  upstream sync keeps them out ([07](./07_upstream-sync.md)).
 
-```dotenv
-T3CODE_CLERK_PUBLISHABLE_KEY=<publishable key>
-T3CODE_CLERK_JWT_TEMPLATE=<JWT template name>
-T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=<public OAuth application client ID>
-T3CODE_RELAY_URL=https://relay.example.com
-```
+T3 Connect's own code stays in the source, unused, so upstream's changes keep merging. The privacy check fails
+if any of the above is undone ([06](./06_upstream-sync-privacy-review.md)).
 
-`CLERK_SECRET_KEY` belongs only in relay secrets, never in client config. Client and bundled-server builds embed these values at build time; EAS preview/production environments need the publishable key, JWT template, and relay URL.
+## Testing
 
-## Clerk setup
-
-### CLI OAuth application
-
-Create a public OAuth application in Clerk (authorization code + PKCE):
-
-1. Redirect URI: `http://127.0.0.1:34338/callback`
-2. Scopes: `openid`, `profile`, `email`, `offline_access`
-3. Enable **Device authorization grant** (required for headless/SSH login; Clerk enables it per account on request).
-4. Set `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID` to its public client ID.
-
-### JWT template
-
-Create a Clerk JWT template named `t3-relay` with `{ "aud": "t3-code-relay" }`. Set `T3CODE_CLERK_JWT_TEMPLATE=t3-relay` on clients and `CLERK_JWT_AUDIENCE=t3-code-relay` on the relay.
-
-### Desktop OAuth redirects
-
-Enable Clerk's Native API, add `v3studio-dev://app/` and `v3studio://app/` to the SSO redirect allowlist, and add `v3studio-dev://app` and `v3studio://app` to `allowed_origins` via `PATCH https://api.clerk.com/v1/instance` (preserving existing entries).
-
-### Android native sign-in redirects
-
-In Clerk **Native applications > Allowlist for mobile SSO redirect**, allow each variant's callback:
-
-| Variant     | Callback                                                  |
-| ----------- | --------------------------------------------------------- |
-| Development | `clerk://io.github.horststaley.v3studio.dev.callback`     |
-| Preview     | `clerk://io.github.horststaley.v3studio.preview.callback` |
-| Production  | `clerk://io.github.horststaley.v3studio.callback`         |
-
-### Restricting sign-ups
-
-Use Clerk's allowlist or Restricted mode for new sign-ups (an enabled empty allowlist blocks all sign-ups). Ban the account in Clerk to revoke existing sessions.
-
-### Account deletion webhook
-
-Under Clerk **Webhooks**, add an endpoint at `https://<relay domain>/v1/webhooks/clerk` subscribed to `user.deleted`, and set its signing secret as `CLERK_WEBHOOK_SIGNING_SECRET` on the relay. Deleting a user in Clerk then records the deletion, and the relay's five-minute cron tears down their managed tunnels and deletes their relay rows, retrying until a pass succeeds after the user's relay tokens have expired. Each deletion is a row in `relay_account_deletions`: pending while `completed_at` is null (`attempts` climbing means it keeps failing), then kept as the record of which account was deleted and when. Before restoring the relay database from a backup, export `relay_account_deletions`: the backup may predate some requests. After the restore, insert the exported rows that are missing, then set `completed_at` back to null on every row so the restored data is deleted again. Without the secret the route answers 404.
-
-Each deletion whose `user.deleted` event carries the user's primary email address gets a notice once it completes, saying the account's data will be gone within 30 days. The address is kept in `notify_email` only until then. The relay sends through Cloudflare Email Sending from `noreply@mail.<RELAY_API_ZONE_NAME>`. The `prod` stage creates that sending subdomain, and every other stage sends from it, so those stages can send only after `prod` has deployed it. A notice that keeps failing is retried on each sweep and given up after a day; `notify_email` is cleared either way.
-
-## Android FCM push setup
-
-The relay sends Android push notifications directly via FCM HTTP v1 (no Expo Push account required):
-
-1. Register each Android package (`io.github.horststaley.v3studio.{dev,preview}` / `io.github.horststaley.v3studio`) in Firebase and download `google-services.json`.
-2. Pass `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=/abs/path/google-services.json` when prebuilding/building locally or as an EAS file variable (available to fingerprint generation as well).
-3. Enable the FCM API and store the Firebase service-account JSON only in the relay's `FCM_SERVICE_ACCOUNT` secret (never in EAS app env or the repo). Set `APNS_ENABLED=false` for an Android-only relay stage.
-4. For local smoke/watch verification without deploying a relay, use `vp run push:android:smoke` and `vp run push:android:watch` from `infra/relay`.
-
-## Desktop passkeys
-
-For a signed macOS build (`io.github.horststaley.v3studio`):
-
-1. Create an explicit macOS App ID with **Associated Domains** and a matching distribution provisioning profile.
-2. In Clerk Native API settings, add an iOS app with the same Apple Team ID and bundle ID, and verify `https://<frontend-api>/.well-known/apple-app-site-association` includes `<TEAM_ID>.io.github.horststaley.v3studio`.
-3. Sign the build with your own Developer ID certificate and a provisioning profile for `io.github.horststaley.v3studio` with Associated Domains; the packager enables only the passkey entitlements the profile carries. The fork's own releases are ad hoc signed, so their passkeys don't work (see [Signing, platform by platform](./03_release.md#signing-platform-by-platform)). Local signed builds use `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, and optionally `T3CODE_CLERK_PASSKEY_RP_DOMAINS`. Bump the build version after changing Associated Domains so macOS refreshes cached Shared Web Credentials.
-
-Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys, launch an installed signed build against `vp run dev:web`:
-
-```sh
-VITE_DEV_SERVER_URL=http://127.0.0.1:5733 T3CODE_PORT=13773 \
-  "/Applications/V3 Studio (Alpha).app/Contents/MacOS/V3 Studio (Alpha)"
-```
+Tests that drive T3 Connect's code do so with it allowed: `ManagedPolicy.layerTest` and `fromDocument` leave
+`connectRemoved` unset, and `makeRelayUrlConfig` and `makeCloudCliOAuthConfig` in
+`apps/server/src/cloud/publicConfig.ts` build the settings a test needs. `apps/server/src/cloud/connectRemoved.test.ts`
+checks the production layer and settings say no.

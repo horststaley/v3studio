@@ -81,7 +81,8 @@ With no setting changed and no account signed in:
   ([C2](#c2-clerk-loaded-at-startup)); #5 defers it, outside the hosted web app, to the first T3
   Connect sign-in. The mobile app's performance metrics and crash reports
   need only the relay URL ([T6](#t6-mobile-performance-metrics-and-crash-reports)); #2 removed
-  them.
+  them. Since GEN-33, no build of V3 Studio carries the relay URL or a Clerk key
+  ([C1](#c1-t3-connect)).
 - **In builds that also carry the tracing tokens** (upstream's release builds inject them;
   `.env.example` has none): T3 Connect operations are traced to the relay operator's trace
   collector ([T4](#t4-t3-connect-relay-tracing)), and the mobile app sends connection traces
@@ -89,7 +90,8 @@ With no setting changed and no account signed in:
 - **In Android builds with a Google services file**, Firebase's auto-init may register an FCM token
   with Google at app start, before any sign-in or link (Firebase SDK behaviour, not observed here;
   [C3](#c3-agent-activity-publishing-and-push-notifications)). #12 turns auto-init off, so
-  the app asks for a token only once it registers for notifications after a T3 Connect sign-in.
+  the app asks for a token only once it registers for notifications after a T3 Connect sign-in,
+  which GEN-33 leaves no way to make.
 - **Android's WebView checks the pages it opens with Google Safe Browsing**, sending short hash
   prefixes of a URL when one matches the device's local list
   ([O11](#o11-android-webview-safe-browsing)). Kept: it warns of phishing and malware pages.
@@ -113,7 +115,7 @@ says what it removed.
 
 Removing T1–T7 does not touch reporting that dependencies carry themselves. GEN-14 (#15) checked
 each case below in the tool's current release. Confirmed in source: `cloudflared`'s Sentry crash
-reports while a T3 Connect tunnel runs ([C1](#c1-t3-connect)), and the bundled Cursor SDK's
+reports while a T3 Connect tunnel runs ([C1](#c1-t3-connect); GEN-33 removed the tunnel), and the bundled Cursor SDK's
 analytics, loaded only for a Cursor provider, which #17 patches out; its Statsig client contacts no
 Statsig server (see Limits). Google's ML Kit logs usage during Android voice input
 ([C8](#c8-speech)) and in the Android pairing QR scanner (see Limits), by Google's documentation,
@@ -145,14 +147,14 @@ way. `fj` and the Gitea CLI's `gt` send no usage data, and `cafe` sends it only 
 
 Connections the user asked for: model providers they configured
 ([C4](#c4-model-providers)), source control and issue trackers they signed in to
-([C7](#c7-source-control-and-issue-trackers)), T3 Connect when they link it
-([C1](#c1-t3-connect)), agent activity publishing, turned on when they link from the mobile app
-or with the CLI's `connect link --publish-only` (off when linking from the web or desktop app
-since #10, and with the CLI's other links)
-([C3](#c3-agent-activity-publishing-and-push-notifications)),
+([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C17, C18). Two update
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18). T3 Connect
+([C1](#c1-t3-connect)), its agent activity publishing
+([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
+([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
+Connect; webhook tasks and workflow hooks still work at the environment's own address. Two update
 checks are kept too, off by default since GEN-36 with a switch each: the desktop app's, against the
 fork's own releases ([U1](#u1-desktop-auto-update)), and the provider CLI version checks
 ([U3](#u3-provider-version-checks)).
@@ -190,7 +192,8 @@ Lower risks worth knowing: Clerk loads at startup in Connect-enabled builds befo
 ([C2](#c2-clerk-loaded-at-startup); #5 defers it to the first T3 Connect sign-in); with agent
 activity publishing on (turned on when linking from the mobile app or with the CLI's
 `connect link --publish-only`; #10 turns it off when linking from the web or desktop app), project and thread titles and agent status go to the relay, and on to Apple or Google for registered phones
-([C3](#c3-agent-activity-publishing-and-push-notifications)); Google learns the hostnames of links
+([C3](#c3-agent-activity-publishing-and-push-notifications)); both went with T3 Connect under
+GEN-33 ([C1](#c1-t3-connect)); Google learns the hostnames of links
 in rendered Markdown (chat, file previews, PR and issue bodies) ([O5](#o5-google-favicon-service);
 removed by #5); the clients load favicons and Markdown images straight from third-party sites
 ([O2](#o2-favicons-and-remote-images); held back until the user loads them in the web and desktop
@@ -780,6 +783,26 @@ its destination; entries don't repeat that.
   the owner kept it, listed in `docs/user/telemetry.md`. On GEN-15 the owner chose upstream's
   `cloudflared` again over building one without Sentry, so the fork's builds keep it.
 
+  **Removed by GEN-33 (#33).** V3 Studio has no T3 Connect: no build or server can turn it on,
+  whatever settings it is given. The server's relay URL and CLI sign-in settings always fail without
+  reading `T3CODE_RELAY_URL` or the Clerk variables (`apps/server/src/cloud/publicConfig.ts`; the
+  factories there that still read them are only for tests), and builds drop the relay URL and every
+  Clerk setting from the environment and the `.env` files before anything reads them
+  (`scripts/lib/public-config.ts`), so no web, desktop or mobile build has them either;
+  `.env.example` holds none. The running server's managed policy always says no to Connect
+  (`apps/server/src/policy/ManagedPolicy.ts`, `connectRemoved`), so a link stored in the secrets
+  folder, for example one copied from T3 Code, is removed at startup without contacting anyone, and
+  the services that would use it (publishing agent activity, waking held webhooks, the relay's
+  webhook URL and its delivery proof, the tunnel reachability check) read none of it even if it
+  stays (`apps/server/src/cloud/secretsWithoutConnect.ts`). Linking is refused, no connector or
+  `cloudflared` is installed or started, and Connect-paired sessions are revoked. The CLI has no
+  `connect` command. The relay service (`infra/relay`) and the workflows that deployed and previewed
+  it are deleted, and the upstream sync keeps them out. A server started with the relay and Clerk
+  settings, and with a stored link, all pointing at local stand-ins contacted none of them, and
+  pairing still worked. `scripts/lib/privacy-check.ts` fails if any of this comes back, and its
+  bundle scan fails on the relay's or Clerk's host, or upstream's Clerk key, in a built bundle. T3
+  Connect's code stays in the source, unused, so upstream's changes still merge.
+
 #### C2. Clerk loaded at startup
 
 - **Component:** web, desktop renderer, mobile.
@@ -808,6 +831,11 @@ its destination; entries don't repeat that.
   from before this change, such as in an upstream T3 Code profile, comes back on the first sign-in
   click without signing in again. The hosted web app, whose pages are mostly Connect's, still
   loads it at startup.
+
+  **Removed by GEN-33 (#33).** No build has a Clerk key or a relay URL ([C1](#c1-t3-connect)), so no
+  client loads Clerk, at startup or later, and the desktop app's pages no longer allow scripts from
+  Clerk or Cloudflare's Turnstile (`challenges.cloudflare.com`) in their Content Security Policy
+  (`apps/desktop/src/electron/ElectronProtocol.ts`).
 
 #### C3. Agent activity publishing and push notifications
 
@@ -850,6 +878,10 @@ its destination; entries don't repeat that.
 - **Recommendation:** keep. #10 starts the onboarding toggle off in the web and desktop apps;
   the Settings toggle and the mobile app's linking are unchanged. #12 turns Firebase's
   auto-init off on Android.
+
+  **Removed by GEN-33 (#33).** With no T3 Connect link possible ([C1](#c1-t3-connect)), the server
+  publishes nothing to a relay and no phone registers with one, so there are no relay-pushed
+  notifications; a publishing preference stored before is removed with the link at startup.
 
 #### C4. Model providers
 
@@ -1450,6 +1482,12 @@ its destination; entries don't repeat that.
 - **Risk:** low: webhook payloads pass through, and may be held by, the relay operator.
 - **Recommendation:** keep.
 
+  **Removed by GEN-33 (#33).** Without T3 Connect ([C1](#c1-t3-connect)) there is no relay hook URL and
+  nothing to hold requests while the environment is offline; a stored hold setting is removed with
+  the link at startup. Webhook-triggered scheduled tasks and workflow hooks still work at the
+  environment's own address, for services that can reach it (`webhookRoute.ts`), with nothing
+  passing through a relay.
+
 #### C18. Codex feedback upload
 
 - **Component:** server, web, mobile, `packages/client-runtime`.
@@ -1576,7 +1614,7 @@ its destination; entries don't repeat that.
     triage`.
 
   Kept, as the owner chose: the legal, download and docs links, T3 Connect's sign-in page and its
-  agent approval page (C1), and the recognition of `app.t3.codes` links, which makes no request.
+  agent approval page (C1; unreachable since GEN-33 removed T3 Connect), and the recognition of `app.t3.codes` links, which makes no request.
   The ChatGPT sign-in return check, T3 Connect's `clerk.t3.codes` app-link domains and the
   `formatThreadLink` fallback for ids a `t3-thread://` link cannot hold (written into Markdown the
   app itself parses) are unchanged.

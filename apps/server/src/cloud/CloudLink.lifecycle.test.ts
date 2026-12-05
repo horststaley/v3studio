@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
+import { vi } from "vite-plus/test";
 import { RELAY_LINK_PROOF_TYP, signRelayJwt, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 import * as NetAddress from "effect/net/NetAddress";
 
@@ -53,6 +54,12 @@ import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+
+// V3 Studio's servers never read a relay URL; these tests drive CloudLink against one.
+vi.mock("./publicConfig.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./publicConfig.ts")>();
+  return { ...actual, relayUrlConfig: actual.makeRelayUrlConfig() };
+});
 
 const storeFailure = (tag: "AlreadyExists" | "PermissionDenied") =>
   new ServerSecretStore.SecretStorePersistError({

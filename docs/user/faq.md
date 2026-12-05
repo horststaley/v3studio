@@ -19,15 +19,11 @@ Yes.
 
 ## How much does V3 Studio cost?
 
-Nothing. You pay your own model/agent providers. T3 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+Nothing. You pay your own model/agent providers. V3 Studio has no hosted service of its own: you reach your host over a LAN, Tailscale, a VPN, or SSH.
 
 ## Can I fork or redistribute V3 Studio?
 
 Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/blob/main/LICENSE) covers source code only—not T3 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
-
-## Can I connect more than 3 machines with T3 Connect?
-
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -35,15 +31,15 @@ Since v0.1.7, Claude in V3 Studio drains your 5-hour limit at the same rate as C
 
 ## How do I use V3 Studio remotely?
 
-Your agents run wherever the V3 Studio server runs (desktop, server, or VPS). Run `v3studio up` on that machine and connect via T3 Connect, LAN, or Tailscale. See [Remote access](./remote-access.md).
+Your agents run wherever the V3 Studio server runs (desktop, server, or VPS). Run `v3studio up --lan` on that machine and connect over your LAN or Tailscale. V3 Studio has no T3 Connect. See [Remote access](./remote-access.md).
 
 ## How do I use V3 Studio on my phone?
 
-The Android app comes as an APK with this fork's releases once the fork has its Android signing key; until then, build the app from source. There is no iPhone build, and the T3 Code apps in the App Store and Google Play are upstream T3 Code's. The mobile app connects to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+The Android app comes as an APK with this fork's releases once the fork has its Android signing key; until then, build the app from source. There is no iPhone build, and the T3 Code apps in the App Store and Google Play are upstream T3 Code's. The mobile app connects to your computer with a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
-## Why does T3 Connect keep disconnecting?
+## Why does my connection keep dropping?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. Adding a second route, such as Tailscale beside your LAN, lets the app fall back to it ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
 ## Will I get banned for using my subscription?
 
@@ -63,7 +59,7 @@ No. V3 Studio focuses on frontier coding agents.
 
 ## Does my code go to T3 servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With T3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); T3's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider, and your devices reach your host directly. V3 Studio has no T3 Connect, so nothing it runs goes through T3's relay or a Cloudflare tunnel.
 
 V3 Studio collects no telemetry: no usage events, crash reports, or connection traces. See [Telemetry and diagnostics](./telemetry.md).
 

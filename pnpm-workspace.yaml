@@ -254,7 +254,6 @@ patchedDependencies:
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   # Also turns the native Clerk SDKs' telemetry off; the JS `telemetry` prop doesn't reach them.
   "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch
-  "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch

@@ -37,6 +37,11 @@ vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig.ts")>()),
   hasCloudPublicConfig: true,
 }));
+// V3 Studio's running servers and CLI refuse T3 Connect; these tests drive `up --connect` with it allowed.
+vi.mock("../policy/ManagedPolicy.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../policy/ManagedPolicy.ts")>();
+  return { ...actual, layer: actual.layerTest() };
+});
 vi.mock("./connect.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./connect.ts")>();
   return {

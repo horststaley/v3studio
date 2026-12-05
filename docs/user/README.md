@@ -35,7 +35,7 @@ V3 Studio is an open-source control plane for coding agents. It gives the coding
 1. **Install V3 Studio** on the machine where your agents will run ([Install V3 Studio](./install.md)).
 2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`).
 3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
-4. **Optional — connect your phone or another computer**: Run `v3studio up` on the host or enable **T3 Connect** in **Settings → Sharing & access** ([Remote access](./remote-access.md)).
+4. **Optional — connect your phone or another computer**: Run `v3studio up --lan` on the host or turn on **Network access** in **Settings → Sharing & access**, then pair the device ([Remote access](./remote-access.md)).
 
 ---
 
@@ -99,10 +99,9 @@ V3 Studio is an open-source control plane for coding agents. It gives the coding
 
 ### Remote, mobile & integrations
 
-- [Remote access](./remote-access.md) — T3 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
-- [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
-- [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
-- [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
+- [Remote access](./remote-access.md) — LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
+- [Mobile notifications](./mobile-notifications.md) — Why V3 Studio's mobile app gets no push alerts, Live Activities or Android Live Updates.
+- [Guest links](./guest-links.md) — Why sharing a live thread through T3 Connect doesn't work in V3 Studio.
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to V3 Studio over MCP, plus `v3studio thread` host scripting.
 - [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
 - [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.

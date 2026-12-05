@@ -59,7 +59,12 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   );
 }
 
-export const relayUrlConfig = makeRelayUrlConfig();
+// V3 Studio has no T3 Connect: no build or run-time setting gives a server a relay or a Clerk instance.
+const connectRemoved = Config.fail(
+  new ConfigProvider.SourceError({ message: "V3 Studio has no T3 Connect." }),
+);
+
+export const relayUrlConfig: Config.Config<string> = connectRemoved;
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
@@ -173,10 +178,6 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
-export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+export const cloudCliOAuthConfig: Config.Config<CloudCliOAuthConfig> = connectRemoved;
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export const hasCloudPublicConfig = false;

@@ -21,6 +21,19 @@ merges.
   T3 Connect onboarding, and Android's Firebase auto-init stays off (C3). GEN-36's are guarded the same way:
   the desktop app's automatic update checks (U1) and the provider update checks (U3) start off. These guards read a folder rather
   than a file where they can, so the code may move within it.
+- **T3 Connect can be turned on again (C1, C2):** GEN-33 removed it from what V3 Studio runs, and the checks
+  fail when a change undoes any part of that: the server's relay URL and CLI sign-in settings stop failing, or
+  something else reads `T3CODE_RELAY_URL` or a Clerk variable; `scripts/lib/public-config.ts` stops dropping
+  those settings from what builds get and from its own environment; `.env.example` holds one again; the
+  running server's policy stops saying no to Connect (`connectRemoved`); the agent activity publisher, the
+  held-webhook waker, the relay delivery proof, the scheduled tasks' webhook origin or the tunnel reachability
+  check can read a stored link again (`secretsWithoutConnect.ts`); the relay client runs `cloudflared` for its
+  version again; the
+  CLI gets a `connect` command;
+  `infra/relay` or one of its workflows comes back; or the desktop app's pages allow Clerk's or Turnstile's
+  scripts again. The bundle scan fails on the relay's or Clerk's host, Turnstile's, or upstream's Clerk key
+  in a built bundle. Upstream changes to T3 Connect's own code, which stays in the source unused, need no
+  action unless one of these fails.
 - **Shipped source names a new host:** every host the apps', packages' and install scripts' source names, in an
   absolute URL or as a quoted host name such as `"region1.v2.argotunnel.com"` or IP address (local-network
   addresses aside), is listed in

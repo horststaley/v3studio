@@ -19,7 +19,7 @@ Click **Start** once at least one agent is ready, or **Start without an agent** 
 
 ## Phone
 
-Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
+To connect the mobile app, pair it with a code from **Settings → Sharing & access** ([Remote access](./remote-access.md)). V3 Studio has no T3 Connect, so there's no account to sign in to.
 
 ## Projects and conversation import
 

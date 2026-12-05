@@ -20,7 +20,7 @@ New to V3 Studio? Start with the **[User Guide & Index](./user/README.md)** for 
 
 ### Remote, security & operations
 
-- [Remote access](./user/remote-access.md) · [T3 Connect troubleshooting](./user/t3-connect-troubleshooting.md) · [Mobile notifications](./user/mobile-notifications.md) · [Guest links](./user/guest-links.md)
+- [Remote access](./user/remote-access.md) · [Mobile notifications](./user/mobile-notifications.md) · [Guest links](./user/guest-links.md)
 - [Outside agents (MCP)](./user/outside-agents.md) · [Secrets](./user/secrets.md) ([1Password service account](./user/secrets-1password-service-account.md) · [1Password Connect](./user/secrets-1password-connect.md))
 - [Background service](./user/background-service.md) · [Updating V3 Studio](./user/updating.md) · [Usage and limits](./user/usage.md) · [Maintenance & diagnostics](./user/diagnostics.md)
 - [CLI reference (`v3studio`)](./user/cli.md) · [Telemetry](./user/telemetry.md) · [Managed policy](./user/managed-policy.md) · [Triage an issue](./user/triage.md) · [V1 migration](./user/thread-migration.md) · [Portable handoffs](./user/portable-handoffs.md) · [Question attachments](./user/question-attachments.md) · [Open source licenses](./user/open-source-licenses.md)
@@ -66,10 +66,9 @@ anything.
 
 - [00 · Development and local builds](./operations/00_development.md)
 - [01 · Dev container](./operations/01_devcontainer.md)
-- [02 · T3 Connect setup](./operations/02_connect-setup.md)
+- [02 · T3 Connect (removed)](./operations/02_connect-setup.md)
 - [03 · Release](./operations/03_release.md)
 - [04 · Observability](./operations/04_observability.md)
-- [05 · Relay observability](./operations/05_relay-observability.md)
 - [06 · Upstream sync: privacy review](./operations/06_upstream-sync-privacy-review.md)
 - [07 · Upstream sync](./operations/07_upstream-sync.md)
 - [08 · Release signing](./operations/08_release-signing.md)

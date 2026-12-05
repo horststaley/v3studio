@@ -191,6 +191,7 @@ import {
   decodeRuntimeConfig,
   RELAY_URL_SECRET,
 } from "./cloud/config.ts";
+import * as SecretsWithoutConnect from "./cloud/secretsWithoutConnect.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
@@ -367,6 +368,8 @@ const layerRelayClient = Layer.unwrap(
         const relayClient = yield* RelayClient.RelayClient;
         return RelayClient.RelayClient.of({
           ...relayClient,
+          // Resolving runs the executable for its version, so without Connect it reports none.
+          resolve: Effect.succeed({ status: "missing", version: RelayClient.CLOUDFLARED_VERSION }),
           install: refused(),
           installWithProgress: refused,
         });
@@ -374,6 +377,10 @@ const layerRelayClient = Layer.unwrap(
     ).pipe(Layer.provide(layerCloudflared));
   }),
 ).pipe(Layer.provide(ManagedPolicy.layer));
+
+const layerSecretsWithoutConnect = SecretsWithoutConnect.layer.pipe(
+  Layer.provide(ManagedPolicy.layer),
+);
 
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
@@ -637,7 +644,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
       };
     });
   }),
-);
+).pipe(Layer.provide(layerSecretsWithoutConnect));
 
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
@@ -739,9 +746,9 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  AgentAwarenessRelay.layer,
+  AgentAwarenessRelay.layer.pipe(Layer.provide(layerSecretsWithoutConnect)),
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
-  HeldHooksWaker.layer,
+  HeldHooksWaker.layer.pipe(Layer.provide(layerSecretsWithoutConnect)),
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
@@ -915,7 +922,11 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
-      Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
+      Layer.provide(
+        WebhookRoute.layer.pipe(
+          Layer.provide(RelayDeliveryProof.layer.pipe(Layer.provide(layerSecretsWithoutConnect))),
+        ),
+      ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -1442,7 +1453,13 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(
+        CloudLink.layer.pipe(
+          Layer.provideMerge(
+            ConnectReachability.layer.pipe(Layer.provide(layerSecretsWithoutConnect)),
+          ),
+        ),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(

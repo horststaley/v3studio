@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { vi } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
@@ -29,6 +30,12 @@ import {
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+
+// V3 Studio's running servers and CLI refuse T3 Connect; these tests drive `t3 connect` with it allowed.
+vi.mock("../policy/ManagedPolicy.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../policy/ManagedPolicy.ts")>();
+  return { ...actual, layer: actual.layerTest() };
+});
 
 const managedExecutable = {
   status: "available",

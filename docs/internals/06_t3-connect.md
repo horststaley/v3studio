@@ -1,17 +1,22 @@
 # T3 Connect
 
+> V3 Studio has no T3 Connect: no build or server can turn it on, and the relay service is deleted
+> ([02 · T3 Connect (removed)](../operations/02_connect-setup.md)). This page describes upstream's design, for
+> reading T3 Connect's code, which stays in the source unused. The relay files it names under `infra/relay`
+> are in upstream's repository, not this one.
+
 T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
 The one forwarded exception is automation webhooks
-([`HookForwarder.ts`](../../infra/relay/src/hooks/HookForwarder.ts)), which give senders a stable
+(`infra/relay/src/hooks/HookForwarder.ts`), which give senders a stable
 URL while leaving token/signature verification to the environment and keeping bodies/tokens out of
 traces. Opt-in offline holding stores raw webhook requests in a per-link Durable Object
-([`HookInboxObject.ts`](../../infra/relay/src/hooks/HookInboxObject.ts)) rather than Queues or
+(`infra/relay/src/hooks/HookInboxObject.ts`) rather than Queues or
 Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
 
-Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+Upstream's deployment and Clerk configuration are in its own Connect setup runbook.
 
 ## The relay is a trusted broker
 
@@ -23,7 +28,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
-  [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
+  `infra/relay/src/environments/EnvironmentConnector.ts`).
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until
@@ -57,7 +62,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Every allocation mutation bumps its `generation`. Unlink commits authorization revocation before
   external teardown, and release/reclamation lock on the claimed generation so delayed cleanup never
   deletes a tunnel reused by a concurrent restart or relink
-  ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
+  (`infra/relay/src/environments/ManagedEndpointProvider.ts`).
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 

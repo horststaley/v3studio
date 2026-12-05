@@ -40,6 +40,8 @@ export class ManagedPolicy extends Context.Service<
     readonly providers: ManagedProviders.ManagedProviders;
     /** What clients are told; absent when no policy applies. */
     readonly summary: ManagedPolicySummary | undefined;
+    /** V3 Studio has no T3 Connect: the running server sets this whatever the policy says. */
+    readonly connectRemoved?: boolean;
   }
 >()("t3/policy/ManagedPolicy") {}
 
@@ -204,7 +206,7 @@ const make = Effect.gen(function* () {
       lockedSettings: policy.summary.lockedSettings,
     });
   }
-  return policy;
+  return ManagedPolicy.of({ ...policy, connectRemoved: true });
 });
 
 // A single-executable server resolves packages on disk only through `require`.

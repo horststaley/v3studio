@@ -16,10 +16,17 @@ import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+
+// V3 Studio's servers never read a Clerk sign-in; these tests drive the CLI's sign-in against one.
+vi.mock("./publicConfig.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./publicConfig.ts")>();
+  return { ...actual, cloudCliOAuthConfig: actual.makeCloudCliOAuthConfig() };
+});
 
 const TEST_ENV = {
   T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",

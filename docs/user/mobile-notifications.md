@@ -1,20 +1,5 @@
 # Mobile notifications
 
-Get push alerts, Live Activities, and home-screen widgets on iOS and Android when agents finish, fail, or need your approval or input.
+Upstream T3 Code's mobile app gets push alerts, Live Activities, Android live updates and its home-screen widget's activity from T3 Connect's relay, which the host publishes its agents' activity to. V3 Studio has no T3 Connect, so its hosts publish nothing there and a mobile app built from V3 Studio's source gets none of these, whether it reaches the host over a LAN, Tailscale or another route. Settings that would turn them on, such as **Publish agent activity** on the host or **Device Notifications** on mobile, change nothing.
 
-## Prerequisites
-
-- Sign in to **T3 Connect** on both your phone and host machine (direct/Tailscale connections alone do not deliver background push notifications).
-- Enable **Publish agent activity** in **Settings → Sharing & access** on the host.
-- Enable **Device Notifications** in **Settings → Notifications** on mobile (Android requires Android 7.0+ and Google Play services).
-
-## Live updates and widgets
-
-- **Live progress**: Enable **Live Activity Updates** (iOS), **Agent Live Updates** (Android 16+, check **Live Update Settings** if missing), or **Ongoing Agent Activity** (older Android). Finished results stay visible for up to 15 minutes.
-- **Silent live updates (Android 8+)**: Keep **Ongoing agent activity** on and disable **Agent alerts** in Android system notification settings.
-- **iOS widget**: Add the **Agent Activity** widget to your Home Screen or Lock Screen (refreshes when you open V3 Studio; marks unfinished work stale after 10 minutes).
-
-## Notes
-
-- Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
-- Force-stopping V3 Studio in Android system Settings pauses push delivery until you reopen the app.
+To follow your agents from a phone, open the app: it shows each thread's status while it's connected to the host.

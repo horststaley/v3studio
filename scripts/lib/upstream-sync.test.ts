@@ -147,6 +147,30 @@ describe("keptOut", () => {
       ],
     );
   });
+
+  it("finds T3 Tools' relay service and its workflows, and not the fork's own", () => {
+    assert.deepStrictEqual(
+      keptOut([
+        "infra/relay/package.json",
+        "infra/relay-old/x.ts",
+        "infra/task-cache/package.json",
+        ".github/workflows/deploy-relay.yml",
+        ".github/workflows/relay-preview.yml",
+        ".github/workflows/relay-preview-cleanup.yml",
+        ".github/workflows/desktop-macos-preview.yml",
+        ".github/workflows/desktop-macos-preview-publish.yml",
+        ".github/workflows/release-desktop.yml",
+      ]),
+      [
+        "infra/relay/package.json",
+        ".github/workflows/deploy-relay.yml",
+        ".github/workflows/relay-preview.yml",
+        ".github/workflows/relay-preview-cleanup.yml",
+        ".github/workflows/desktop-macos-preview.yml",
+        ".github/workflows/desktop-macos-preview-publish.yml",
+      ],
+    );
+  });
 });
 
 describe("expandBraces", () => {
@@ -250,6 +274,19 @@ describe("mentionsKeptOut", () => {
       "  apps/docs:",
       "cd apps/docs && astro build",
       "apps/docs",
+    ])
+      counts(text);
+  });
+
+  it("finds T3 Tools' relay service, its package and the workflows kept out with it", () => {
+    for (const text of [
+      "        working-directory: infra/relay",
+      "          install-args: --filter=t3code-relay...",
+      "        run: pnpm -C infra/relay deploy",
+      '  applyTo: "{infra/relay/src,apps/server/src/cloud}/**/*.ts",',
+      "    uses: ./.github/workflows/deploy-relay.yml",
+      "    uses: ./.github/workflows/relay-preview-cleanup.yml",
+      "    uses: ./.github/workflows/desktop-macos-preview-publish.yml",
     ])
       counts(text);
   });
@@ -359,6 +396,11 @@ describe("mentionsKeptOut", () => {
       "https://example.com/apps/marketing",
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
       "fetch(`${origin}/.well-known/t3/environment`)",
+      'import * as RelayClient from "@t3tools/shared/relayClient";',
+      "apps/server/src/relay/HeldHooksWaker.ts",
+      "infra/relay-old/x.ts",
+      "../../infra/relay/src/hooks/HookForwarder.ts",
+      "relay_client_tracing: false",
     ])
       assert.isFalse(mentionsKeptOut(text), text);
   });

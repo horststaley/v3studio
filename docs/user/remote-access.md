@@ -2,23 +2,7 @@
 
 Drive V3 Studio from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## T3 Connect (recommended)
-
-T3 Connect links your host to your other devices without router port-forwarding.
-
-- **Desktop host**: Open **Settings → Sharing & access**, choose **Sign in** in the **T3 Connect** row, then turn **T3 Connect** on (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
-- **CLI / headless host**: Run `v3studio up` (or `v3studio connect` / `v3studio up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `v3studio status [--json]`.
-- **Other devices**: Sign in to the same T3 Connect account and pick the environment. On mobile, choose **Sign in to T3 Connect** when adding a connection.
-
-V3 Studio contacts T3 Connect's account service only on a device where you've chosen to sign in, and keeps doing so at startup while you stay signed in there.
-
-### Approve new devices
-
-By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `v3studio auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `v3studio auth connect-device revoke <code>`.
-
-### More machines with T3 Chat
-
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+V3 Studio has no T3 Connect, the hosted relay upstream T3 Code uses to reach a host without port forwarding: no build or server of V3 Studio can turn it on, and where a screen still offers it, it does nothing. Reach your host over your own network instead: a LAN, Tailscale, a VPN, your own proxy, or SSH.
 
 ## Pair over a LAN or private network
 
@@ -29,7 +13,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). V3 Studio automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH). V3 Studio automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. Reorder or add routes in **Settings → Environments** (**Add route**).
 
 ### Tailscale HTTPS
 
@@ -104,8 +88,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `v3studio auth --help`.
 
-- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `v3studio pair`, `v3studio auth pairing create`, or `v3studio auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `v3studio connect unlink` / `v3studio connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `v3studio pair`, `v3studio auth pairing create`, or `v3studio auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`). Re-pair with a fresh link to change an existing client's scopes.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
@@ -114,4 +97,4 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+Open **Settings → Environments**, select the environment, and choose **Details** to see which check fails. See [Background service](./background-service.md#troubleshooting) for a host that stops, and [Outside agents](./outside-agents.md) for MCP connections.
