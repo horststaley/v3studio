@@ -674,7 +674,8 @@ its destination; entries don't repeat that.
   with no URL, and `app-updates.ts`, its start in `App.tsx` and the About screen's check are gone.
   The mobile **Settings → Diagnostics** screen went with them: it read startup crashes from
   expo-updates' log, which only the enabled updater's error recovery writes, so it could show none.
-  The EAS project ID and owner stay, as build and push configuration.
+  The EAS project ID and owner stayed, as build and push configuration, until GEN-15 removed them:
+  the fork has no EAS project, so `app.config.ts` names neither.
 
 #### U7. SSH host runtime download
 
