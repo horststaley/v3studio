@@ -2158,6 +2158,7 @@ it.effect(
         make("missing", true, false),
       ];
       const refreshes: Array<readonly [string, boolean]> = [];
+      const cleared: Array<number> = [];
       const record = (id: string) =>
         Effect.gen(function* () {
           refreshes.push([id, yield* ProviderLatestVersions.UpdateCheckRequested]);
@@ -2166,6 +2167,9 @@ it.effect(
       const responses = yield* Queue.unbounded<unknown>();
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({
+          invalidateAll: Effect.sync(() => void cleared.push(refreshes.length)),
+        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(providers),
           refresh: () => record("all"),
@@ -2219,6 +2223,7 @@ it.effect(
       });
       assert.isTrue(Exit.isSuccess((yield* Queue.take(responses)) as Exit.Exit<unknown, unknown>));
       assert.deepEqual(refreshes, [["all", false]]);
+      assert.deepEqual(cleared, []);
 
       refreshes.length = 0;
       yield* server.write(0, {
@@ -2230,6 +2235,8 @@ it.effect(
       });
       assert.deepEqual(yield* Queue.take(responses), Exit.succeed({ providers: [] }));
       assert.deepEqual(refreshes, [["ready", true]]);
+      // The cached versions go before the refresh, so the press looks each one up again.
+      assert.deepEqual(cleared, [0]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

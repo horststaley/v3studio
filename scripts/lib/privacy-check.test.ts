@@ -2732,6 +2732,24 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // The data-last form, with no comma after the reference.
+    change: [
+      serverProbe(
+        `yield* providerRegistry.refresh().pipe(\n  Effect.provideService(ProviderLatestVersions.UpdateCheckRequested)(true),\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // Named once, then provided under another name.
+    change: [
+      serverProbe(
+        `const asked = ProviderLatestVersions.UpdateCheckRequested;\nyield* providerRegistry.refresh().pipe(Effect.provideService(asked, true));`,
+      ),
+    ],
+  },
+  {
     what: "the agents' on-request version check turned on only for Check agents now's request",
     change: [
       edit("apps/server/src/ws.ts", "input.checkForUpdates === true", "input.limitsOnly !== true"),
@@ -2757,12 +2775,34 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "Check agents now's request sent only from its button's onClick",
+    what: "Check agents now's request sent from its button's onClick",
     // Sent as the row first renders.
     change: [edit(CHECK_AGENTS_WEB, "onClick={() => {", "ref={() => {")],
   },
   {
-    what: "Check agents now's request sent only from its button's onPress",
+    what: "Check agents now's request sent only from its button's onClick, once",
+    // The button still sends it, and the row sends it again as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "\n  return (\n    <SettingsRow",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: true } });\n  }, []);\n  return (\n    <SettingsRow",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onPress, once",
+    // The button still sends it, and the screen sends it again as it opens.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "\n  return (\n    <SettingsScreen",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: true } });\n  }, []);\n  return (\n    <SettingsScreen",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onPress",
     // Sent as the row is laid out.
     change: [
       edit(

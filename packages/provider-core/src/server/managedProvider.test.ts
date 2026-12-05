@@ -833,13 +833,17 @@ describe("makeManagedServerProvider", () => {
             refreshInterval: "1 hour",
           });
 
+          // What Check agents now does: clear the cache, then refresh while asking.
+          const check = latestVersions.invalidateAll.pipe(
+            Effect.andThen(provider.refresh),
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          );
+
           const refreshed = yield* provider.refresh;
           assert.deepStrictEqual(lookups, []);
           assert.isNull(refreshed.versionAdvisory?.latestVersion ?? null);
 
-          const checked = yield* provider.refresh.pipe(
-            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
-          );
+          const checked = yield* check;
           assert.deepStrictEqual(lookups, ["https://registry.npmjs.org/%40openai%2Fcodex/latest"]);
           assert.strictEqual(checked.versionAdvisory?.status, "behind_latest");
           assert.strictEqual(checked.versionAdvisory?.latestVersion, "2.0.0");
@@ -852,9 +856,7 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(later.versionAdvisory?.latestVersion, "2.0.0");
 
           // Each request is its own check, cached answer or not.
-          yield* provider.refresh.pipe(
-            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
-          );
+          yield* check;
           assert.lengthOf(lookups, 2);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),

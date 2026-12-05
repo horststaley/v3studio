@@ -1499,6 +1499,7 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -2543,7 +2544,9 @@ export const layerWsRpc = (
             }
             if (input.checkForUpdates === true) {
               // Each instance refreshes on its own: a shared full refresh in flight would not ask.
+              // Clearing the cache first makes each press look every version up again, once.
               const providers = yield* providerRegistry.getProviders;
+              yield* latestVersions.invalidateAll;
               yield* Effect.forEach(
                 providers.filter((provider) => provider.enabled && provider.installed),
                 (provider) => providerRegistry.refreshInstance(provider.instanceId),
