@@ -434,7 +434,8 @@ its destination; entries don't repeat that.
 - **Component:** desktop, through `electron-updater`.
 - **Code:** `apps/desktop/src/updates/DesktopUpdates.ts:65`, `:66` (15 s delay, 4 h poll), `:1094`,
   `:1109`, `:1349` (mirror from a managed policy), `:1372` (no automatic download);
-  `apps/desktop/src/electron/ElectronUpdater.ts`; feed baked into `app-update.yml` by
+  `apps/desktop/src/electron/ElectronUpdater.ts`; the release-key check before a download at
+  `:810`, `apps/desktop/src/updates/DesktopReleaseVerifier.ts`; feed baked into `app-update.yml` by
   `scripts/build-desktop-artifact.ts:2731` from `T3CODE_DESKTOP_UPDATE_REPOSITORY` or
   `GITHUB_REPOSITORY`; remote update requests from a client,
   `apps/server/src/cloud/selfUpdate.ts:158`, `:185` to
@@ -449,7 +450,8 @@ its destination; entries don't repeat that.
   install through this feed, and may switch its update channel
   (`apps/web/src/components/ServerUpdateAction.tsx:294`, `:339`;
   `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:137`, `:156`).
-- **Data sent:** the request for the release feed. The updater never downloads on its own
+- **Data sent:** the request for the release feed, and before a download, GETs for the release's
+  `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. The updater never downloads on its own
   (`setAutoDownload(false)`); a download starts when the user, on the desktop or from a paired
   client, chooses to update. Installing a `.deb` update runs `dpkg` or `apt`, falling back to
   `apt-get install -f -y`, which can reach the distribution's package mirrors
@@ -680,14 +682,14 @@ its destination; entries don't repeat that.
 
 - **Component:** desktop, `packages/ssh`.
 - **Code:** `apps/desktop/src/ssh/DesktopSshEnvironment.ts:96` (asks for the desktop app's own
-  version, release base URL only from `T3CODE_RELEASE_BASE_URL`), `packages/ssh/src/tunnel.ts:1170`
-  (base URL from `cliReleaseDownloadBaseUrl`), `:551` (the remote script fetches `SHA256SUMS` and
-  the archive, then runs it); default base URL `packages/shared/src/cliRelease.ts:45`.
+  version, release base URL only from `T3CODE_RELEASE_BASE_URL`), `packages/ssh/src/tunnel.ts:1190`
+  (base URL from `cliReleaseDownloadBaseUrl`), `:575` (the remote script fetches `SHA256SUMS` and
+  `SHA256SUMS.sig`, checks the signature with `ssh-keygen`, then fetches the archive and runs it); default base URL `packages/shared/src/cliRelease.ts:45`.
 - **Destination:** `github.com` release downloads of `pingdotgg/t3code`, fetched by the remote
   host with `curl` or `wget`.
 - **Trigger:** the user adds or opens an SSH environment whose host has no matching `v3studio`
   runtime.
-- **Data sent:** GETs for the checksum list and the archive, from the SSH host.
+- **Data sent:** GETs for the checksum list, its signature and the archive, from the SSH host.
 - **User's control:** `T3CODE_RELEASE_BASE_URL` picks a mirror; installing `v3studio` on the host
   first skips the download.
 - **Category:** update check (a runtime install).

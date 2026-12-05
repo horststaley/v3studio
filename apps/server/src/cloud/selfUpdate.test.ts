@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ReleaseSigningKey } from "@t3tools/shared/releaseSignature";
+import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,18 +40,28 @@ interface HarnessOptions {
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
+/** Signs the release checksums in place of the owner's release key, which the harness checks with. */
+const signer = makeTestReleaseSigner();
+const releaseAsset = (url: string) =>
+  url.endsWith("/SHA256SUMS")
+    ? "checksums"
+    : url.endsWith("/SHA256SUMS.sig")
+      ? "signature"
+      : "archive";
 const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Effect.Effect<void>) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
       urls.push(request.url);
-      if (request.url.endsWith("/SHA256SUMS")) {
+      const asset = releaseAsset(request.url);
+      if (asset !== "archive") {
         const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes));
         const hex = Array.from(new Uint8Array(digest), (byte) =>
           byte.toString(16).padStart(2, "0"),
         ).join("");
+        const checksums = `${hex}  v3studio-1.1.0-linux-x64.tar.gz\n`;
         return HttpClientResponse.fromWeb(
           request,
-          new Response(`${hex}  v3studio-1.1.0-linux-x64.tar.gz\n`),
+          new Response(asset === "checksums" ? checksums : signer.sign(checksums)),
         );
       }
       if (beforeDownload) yield* beforeDownload;
@@ -178,7 +190,13 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   return { selfUpdate, order, urls, baseDir, preflightProtocols };
 });
 
-it.layer(NodeServices.layer)("server self update", (it) => {
+// The update runs in the test's own fiber, so the test key comes from the test's layer.
+const selfUpdateLayer = Layer.merge(
+  NodeServices.layer,
+  Layer.succeed(ReleaseSigningKey, signer.publicKey),
+);
+
+it.layer(selfUpdateLayer)("server self update", (it) => {
   it.effect.each([
     { asset: "checksums", status: 504 },
     { asset: "archive", status: 503 },
@@ -190,8 +208,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       const { selfUpdate, order, baseDir } = yield* makeHarness({
         httpClient: releaseHttpClient([], []).pipe(
           HttpClient.transform((response, request) => {
-            if (!failDownload || request.url.endsWith("/SHA256SUMS") !== (asset === "checksums"))
-              return response;
+            if (!failDownload || releaseAsset(request.url) !== asset) return response;
             Deferred.doneUnsafe(downloadFailed, Effect.void);
             return Effect.succeed(
               HttpClientResponse.fromWeb(

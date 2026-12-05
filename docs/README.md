@@ -71,3 +71,5 @@ anything.
 - [04 · Observability](./operations/04_observability.md)
 - [05 · Relay observability](./operations/05_relay-observability.md)
 - [06 · Upstream sync: privacy review](./operations/06_upstream-sync-privacy-review.md)
+- [07 · Upstream sync](./operations/07_upstream-sync.md)
+- [08 · Release signing](./operations/08_release-signing.md)

@@ -1,5 +1,5 @@
 # Installs the V3 Studio CLI (the `v3studio` command) from a GitHub Release archive on Windows. Needs
-# only PowerShell 5.1+; no Node, npm, or compiler.
+# only PowerShell 5.1+ and ssh-keygen (Windows' OpenSSH Client); no Node, npm, or compiler.
 #
 #   irm https://raw.githubusercontent.com/horststaley/v3studio/main/scripts/install.ps1 | iex
 #
@@ -17,6 +17,9 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "horststaley/v3studio"
+# The owner's release-signing key, as in packages/shared/src/releaseSignature.ts. Each release's
+# SHA256SUMS must carry its signature.
+$releaseKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKRK3Xtz4lA2le06CtlOhJ+BT4KXqAI5yNwIaJoK936l'
 $baseUrl = if ($env:T3CODE_RELEASE_BASE_URL) { $env:T3CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $HOME ".v3studio" }
 $binDir = if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
@@ -191,9 +194,14 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   try {
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
     [Console]::Error.WriteLine("  ${muted}Installing$reset V3 Studio $bold$version$reset`n")
+    if (-not $releaseKey) { Fail "this installer has no release signing key yet, so it can't check a release" }
+    $sshKeygen = Get-Command ssh-keygen -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $sshKeygen) { Fail "ssh-keygen (Windows' OpenSSH Client) is required to check the release's signature" }
     Step "Downloading..."
+    $sums = Join-Path $staging "SHA256SUMS"
+    $signature = Join-Path $staging "SHA256SUMS.sig"
     try {
-      Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
+      Fetch "$baseUrl/v$version/SHA256SUMS" $sums
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
@@ -201,11 +209,43 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       }
       throw
     }
+    try {
+      Fetch "$baseUrl/v$version/SHA256SUMS.sig" $signature
+    } catch {
+      if ($_.Exception.Response.StatusCode.value__ -eq 404) {
+        Fail "v3studio $version is not signed (its release has no SHA256SUMS.sig)"
+      }
+      throw
+    }
+    $signers = Join-Path $staging "allowed_signers"
+    [IO.File]::WriteAllText($signers, "v3studio-release namespaces=`"v3studio-release`" $releaseKey`n")
+    # ssh-keygen reads the checksums on stdin. Writing the file's bytes to the process keeps them
+    # exact, where a PowerShell pipe would re-encode them.
+    $verifyStart = New-Object System.Diagnostics.ProcessStartInfo
+    $verifyStart.FileName = $sshKeygen.Source
+    $verifyStart.Arguments = "-Y verify -f `"$signers`" -I v3studio-release -n v3studio-release -s `"$signature`""
+    $verifyStart.UseShellExecute = $false
+    $verifyStart.RedirectStandardInput = $true
+    $verifyStart.RedirectStandardOutput = $true
+    $verifyStart.RedirectStandardError = $true
+    $verify = [Diagnostics.Process]::Start($verifyStart)
+    $sumsBytes = [IO.File]::ReadAllBytes($sums)
+    $verify.StandardInput.BaseStream.Write($sumsBytes, 0, $sumsBytes.Length)
+    $verify.StandardInput.Close()
+    $null = $verify.StandardOutput.ReadToEnd()
+    $verifyError = $verify.StandardError.ReadToEnd()
+    $verify.WaitForExit()
+    if ($verify.ExitCode -ne 0) {
+      if ($verifyError -match "illegal option|unknown option|usage:") {
+        Fail "this ssh-keygen is older than OpenSSH 8.1, which checking the release's signature needs; install a newer OpenSSH and try again"
+      }
+      Fail "the checksums of v3studio $version are not signed by the V3 Studio release key"
+    }
     Fetch "$baseUrl/v$version/$archive" (Join-Path $staging $archive) -progress
 
     Step "Verifying the download..."
 
-    $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
+    $expected = (Get-Content $sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
     if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
     $expected = ($expected -split "\s+")[0].ToLowerInvariant()
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
@@ -219,7 +259,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       Expand-Archive -Path (Join-Path $staging $archive) -DestinationPath $staging -Force
     } finally { $global:ProgressPreference = $savedProgress }
     Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
-    Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
+    Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), $sums, $signature, $signers -Recurse -Force
 
     & (Join-Path $staging "v3studio.exe") --version | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "the downloaded executable does not run" }

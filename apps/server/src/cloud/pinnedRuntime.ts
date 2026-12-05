@@ -25,6 +25,11 @@ import {
 } from "@t3tools/shared/cliRelease";
 
 import { CLI_NAME } from "@t3tools/shared/brand";
+import {
+  RELEASE_SIGNATURE_FILE,
+  ReleaseSigningKey,
+  verifyReleaseSignature,
+} from "@t3tools/shared/releaseSignature";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -451,7 +456,10 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
-/** The release's archive for this machine and its checksum; fails when the release lists none. */
+/**
+ * The release's archive for this machine and its checksum, from SHA256SUMS once its signature
+ * by the release key checks out; fails when the release lists no archive for this machine.
+ */
 const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(function* (
   input: PinnedRuntimeInstallInput,
   platformKey: CliArchivePlatformKey,
@@ -489,6 +497,29 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
             () => fetchChecksumsFromApi,
           ),
         );
+  // From wherever the checksums came: the public download, or a draft's API assets. A release
+  // without one is unsigned, not unpublished, so its error never reads as a missing release.
+  const signatureBytes = yield* fetchNamedReleaseAsset(
+    input,
+    RELEASE_SIGNATURE_FILE,
+    "downloading the signature of the t3 release checksums",
+    false,
+    releaseAssets,
+  ).pipe(
+    Effect.mapError((error) =>
+      error.step.startsWith("finding ")
+        ? new PinnedRuntimeInstallError({
+            step: `looking for ${RELEASE_SIGNATURE_FILE} among the t3 release assets`,
+          })
+        : error,
+    ),
+  );
+  const signature = new TextDecoder().decode(signatureBytes);
+  if (!verifyReleaseSignature(checksumsBytes, signature, yield* ReleaseSigningKey)) {
+    return yield* new PinnedRuntimeInstallError({
+      step: "checking that the release key signed the t3 release checksums",
+    });
+  }
   const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
   const expected = checksums.get(fileName);
   if (expected === undefined) {

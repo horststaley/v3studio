@@ -121,7 +121,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 ### Updates
 
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `v3studio-*` archives and `SHA256SUMS` under `v<version>/`).
+- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `v3studio-*` archives, `SHA256SUMS` and `SHA256SUMS.sig` under `v<version>/`). Copy the release's files unchanged: the desktop app and server download only what the V3 Studio release key signed.
 - `allowNightly: false`: Disables the nightly channel.
 
 ## What a policy does not cover

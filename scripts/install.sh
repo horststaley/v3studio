@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the V3 Studio CLI (the `v3studio` command) from a GitHub Release archive. Needs only sh, tar,
-# sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
+# sha256sum or shasum, ssh-keygen (OpenSSH 8.1+), and curl or wget; no Node, npm, or compiler.
 #
 #   curl -fsSL https://raw.githubusercontent.com/horststaley/v3studio/main/scripts/install.sh | sh
 #
@@ -18,6 +18,9 @@
 set -eu
 
 repo="horststaley/v3studio"
+# The owner's release-signing key, as in packages/shared/src/releaseSignature.ts. Each release's
+# SHA256SUMS must carry its signature.
+release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKRK3Xtz4lA2le06CtlOhJ+BT4KXqAI5yNwIaJoK936l'
 base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${T3CODE_HOME:-$HOME/.v3studio}"
 case "$t3_home" in
@@ -238,6 +241,8 @@ else
 
   if "$interactive"; then printf '\r\033[2K' >&2; fi
   printf '  %sInstalling%s V3 Studio %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  [ -n "$release_key" ] || fail "this installer has no release signing key yet, so it can't check a release"
+  command -v ssh-keygen >/dev/null 2>&1 || fail "ssh-keygen (OpenSSH) is required to check the release's signature"
   step "Downloading..."
   fetch_status=0
   fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
@@ -245,6 +250,23 @@ else
     fail "v3studio ${version} has no release archive for ${platform}-${arch}; this script installs only releases that ship one"
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"
+  fi
+  fetch_status=0
+  fetch "${base_url}/v${version}/SHA256SUMS.sig" "${staging}/SHA256SUMS.sig" || fetch_status=$?
+  if [ "$fetch_status" -eq 44 ]; then
+    fail "v3studio ${version} is not signed (its release has no SHA256SUMS.sig)"
+  elif [ "$fetch_status" -ne 0 ]; then
+    fail "could not download the release signature"
+  fi
+  printf 'v3studio-release namespaces="v3studio-release" %s\n' "$release_key" > "${staging}/allowed_signers"
+  if ! verify_output="$(ssh-keygen -Y verify -f "${staging}/allowed_signers" -I v3studio-release \
+    -n v3studio-release -s "${staging}/SHA256SUMS.sig" < "${staging}/SHA256SUMS" 2>&1)"; then
+    case "$verify_output" in
+      *"illegal option"* | *"unknown option"* | *"usage:"*)
+        fail "this ssh-keygen is older than OpenSSH 8.1, which checking the release's signature needs; install a newer OpenSSH and try again"
+        ;;
+    esac
+    fail "the checksums of v3studio ${version} are not signed by the V3 Studio release key"
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
   [ -n "$expected" ] || fail "v3studio ${version} has no release archive for ${platform}-${arch}"
@@ -256,7 +278,7 @@ else
 
   step "Extracting V3 Studio..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
-  rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
+  rm -f "${staging}/${archive}" "${staging}/SHA256SUMS" "${staging}/SHA256SUMS.sig" "${staging}/allowed_signers"
   "${staging}/v3studio" --version >/dev/null || fail "the downloaded executable does not run"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 

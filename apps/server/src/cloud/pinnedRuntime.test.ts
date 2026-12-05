@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as NodePath from "node:path";
@@ -15,6 +16,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ReleaseSigningKey } from "@t3tools/shared/releaseSignature";
+import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -44,12 +47,32 @@ const archiveHex = (bytes: Uint8Array) =>
 const validChecksums = archiveHex(archiveBytes).pipe(
   Effect.map((hex) => `${hex}  ${archiveName}\n`),
 );
-const releaseHttpClient = (checksums: string, requests: string[] = []) =>
+/** Signs release checksums in place of the owner's release key, which the tests check with. */
+const signer = makeTestReleaseSigner();
+const signingKey = Layer.succeed(ReleaseSigningKey, signer.publicKey);
+const isSignature = (url: string) => new URL(url).pathname.endsWith("/SHA256SUMS.sig");
+const releaseHttpClient = (
+  checksums: string,
+  requests: string[] = [],
+  signature = signer.sign(checksums),
+) =>
   HttpClient.make((request) => {
     requests.push(request.url);
-    const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
+    const pathname = new URL(request.url).pathname;
+    const body = pathname.endsWith("/SHA256SUMS")
+      ? checksums
+      : isSignature(request.url)
+        ? signature
+        : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
+/** Serves the signature of `checksums`, and everything else from `client`. */
+const withSignature = (checksums: string, client: HttpClient.HttpClient) =>
+  HttpClient.make((request) =>
+    isSignature(request.url)
+      ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(signer.sign(checksums))))
+      : client.execute(request),
+  );
 const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
@@ -76,7 +99,7 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
       }),
   });
 
-it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+it.layer(Layer.merge(NodeServices.layer, signingKey))("ensurePinnedRuntimeInstalled", (it) => {
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -104,6 +127,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [
         `https://releases.example/download/v${version}/SHA256SUMS`,
+        `https://releases.example/download/v${version}/SHA256SUMS.sig`,
         `https://releases.example/download/v${version}/${archiveName}`,
       ]);
       assert.deepEqual(commands, ["tar"]);
@@ -120,22 +144,25 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const checksums = yield* validChecksums;
       const progress: PinnedRuntimeProgress[] = [];
       let cancelled = false;
-      const client = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            request.url.endsWith("/SHA256SUMS")
-              ? new Response(checksums)
-              : new Response(
-                  new ReadableStream({
-                    start(controller) {
-                      controller.enqueue(archiveBytes.slice(0, 4));
-                    },
-                    cancel() {
-                      cancelled = true;
-                    },
-                  }),
-                ),
+      const client = withSignature(
+        checksums,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url.endsWith("/SHA256SUMS")
+                ? new Response(checksums)
+                : new Response(
+                    new ReadableStream({
+                      start(controller) {
+                        controller.enqueue(archiveBytes.slice(0, 4));
+                      },
+                      cancel() {
+                        cancelled = true;
+                      },
+                    }),
+                  ),
+            ),
           ),
         ),
       );
@@ -181,13 +208,16 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           path,
           platform: "linux",
           arch: "x64",
-          httpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                request.url.endsWith("/SHA256SUMS")
-                  ? new Response(checksums)
-                  : new Response("", { status }),
+          httpClient: withSignature(
+            checksums,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  request.url.endsWith("/SHA256SUMS")
+                    ? new Response(checksums)
+                    : new Response("", { status }),
+                ),
               ),
             ),
           ),
@@ -216,22 +246,25 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
-        httpClient: HttpClient.make((request) => {
-          requests.push(request.url);
-          const isChecksums = request.url.endsWith("/SHA256SUMS");
-          if (requests.length === 1) {
-            Deferred.doneUnsafe(gatewayTimeoutServed, Effect.void);
+        httpClient: withSignature(
+          checksums,
+          HttpClient.make((request) => {
+            requests.push(request.url);
+            const isChecksums = request.url.endsWith("/SHA256SUMS");
+            if (requests.length === 1) {
+              Deferred.doneUnsafe(gatewayTimeoutServed, Effect.void);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("", { status: 504 })),
+              );
+            }
             return Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response("", { status: 504 })),
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(isChecksums ? checksums : archiveBytes),
+              ),
             );
-          }
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(isChecksums ? checksums : archiveBytes),
-            ),
-          );
-        }),
+          }),
+        ),
         runner: extractingRunner(fs, path),
         validate: () => Effect.void,
       }).pipe(Effect.forkScoped);
@@ -282,80 +315,83 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
-        httpClient: HttpClient.make((request) => {
-          if (request.url.endsWith("/SHA256SUMS")) {
-            checksumRanges.push(request.headers["range"]);
-            const response = HttpClientResponse.fromWeb(request, new Response(checksums));
-            if (checksumRanges.length > 1) return Effect.succeed(response);
-            Deferred.doneUnsafe(checksumsRequested, Effect.void);
-            // The checksums fail once after a prefix, which their retry must not resume from.
-            const failingBody = Stream.concat(
-              Stream.make(new TextEncoder().encode(checksums).slice(0, 8)),
-              Stream.fail(
-                new HttpClientError.HttpClientError({
-                  reason: new HttpClientError.DecodeError({ request, response }),
-                }),
-              ),
+        httpClient: withSignature(
+          checksums,
+          HttpClient.make((request) => {
+            if (request.url.endsWith("/SHA256SUMS")) {
+              checksumRanges.push(request.headers["range"]);
+              const response = HttpClientResponse.fromWeb(request, new Response(checksums));
+              if (checksumRanges.length > 1) return Effect.succeed(response);
+              Deferred.doneUnsafe(checksumsRequested, Effect.void);
+              // The checksums fail once after a prefix, which their retry must not resume from.
+              const failingBody = Stream.concat(
+                Stream.make(new TextEncoder().encode(checksums).slice(0, 8)),
+                Stream.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.DecodeError({ request, response }),
+                  }),
+                ),
+              );
+              return Effect.sleep("1 second").pipe(
+                Effect.as<HttpClientResponse.HttpClientResponse>(
+                  Object.create(response, { stream: { value: failingBody } }),
+                ),
+              );
+            }
+            const range = request.headers["range"];
+            ranges.push(range);
+            if (ranges.length > 1) {
+              const start = honorsRange ? Number(/^bytes=(\d+)-$/.exec(range ?? "")?.[1] ?? 0) : 0;
+              // A short resume stops one byte early; the next retry asks for that byte.
+              const end = shortResume && ranges.length === 2 ? total - 1 : total;
+              const response = HttpClientResponse.fromWeb(
+                request,
+                start >= total
+                  ? new Response("", {
+                      status: 416,
+                      headers: { "content-range": `bytes */${total}` },
+                    })
+                  : start > 0
+                    ? new Response(archiveBytes.slice(start, end), {
+                        status: 206,
+                        headers: { "content-range": `bytes ${start}-${end - 1}/${total}` },
+                      })
+                    : new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
+              );
+              if (end === total) return Effect.succeed(response);
+              Deferred.doneUnsafe(shortResumeRequested, Effect.void);
+              // An Effect stream keeps the body, and so the retry wait after it, on the test clock.
+              const body = Stream.make(archiveBytes.slice(start, end));
+              return Effect.sleep("1 second").pipe(
+                Effect.as<HttpClientResponse.HttpClientResponse>(
+                  Object.create(response, { stream: { value: body } }),
+                ),
+              );
+            }
+            Deferred.doneUnsafe(archiveRequested, Effect.void);
+            if (first === "headers stall") return Effect.never;
+            const response = HttpClientResponse.fromWeb(
+              request,
+              new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
             );
+            const failingBody = Stream.concat(
+              Stream.make(heldBytes),
+              first === "body stalls"
+                ? Stream.never
+                : Stream.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.DecodeError({ request, response }),
+                    }),
+                  ),
+            );
+            // TestClock follows the work a woken sleep starts, so one adjust reaches the retry wait.
             return Effect.sleep("1 second").pipe(
               Effect.as<HttpClientResponse.HttpClientResponse>(
                 Object.create(response, { stream: { value: failingBody } }),
               ),
             );
-          }
-          const range = request.headers["range"];
-          ranges.push(range);
-          if (ranges.length > 1) {
-            const start = honorsRange ? Number(/^bytes=(\d+)-$/.exec(range ?? "")?.[1] ?? 0) : 0;
-            // A short resume stops one byte early; the next retry asks for that byte.
-            const end = shortResume && ranges.length === 2 ? total - 1 : total;
-            const response = HttpClientResponse.fromWeb(
-              request,
-              start >= total
-                ? new Response("", {
-                    status: 416,
-                    headers: { "content-range": `bytes */${total}` },
-                  })
-                : start > 0
-                  ? new Response(archiveBytes.slice(start, end), {
-                      status: 206,
-                      headers: { "content-range": `bytes ${start}-${end - 1}/${total}` },
-                    })
-                  : new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
-            );
-            if (end === total) return Effect.succeed(response);
-            Deferred.doneUnsafe(shortResumeRequested, Effect.void);
-            // An Effect stream keeps the body, and so the retry wait after it, on the test clock.
-            const body = Stream.make(archiveBytes.slice(start, end));
-            return Effect.sleep("1 second").pipe(
-              Effect.as<HttpClientResponse.HttpClientResponse>(
-                Object.create(response, { stream: { value: body } }),
-              ),
-            );
-          }
-          Deferred.doneUnsafe(archiveRequested, Effect.void);
-          if (first === "headers stall") return Effect.never;
-          const response = HttpClientResponse.fromWeb(
-            request,
-            new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
-          );
-          const failingBody = Stream.concat(
-            Stream.make(heldBytes),
-            first === "body stalls"
-              ? Stream.never
-              : Stream.fail(
-                  new HttpClientError.HttpClientError({
-                    reason: new HttpClientError.DecodeError({ request, response }),
-                  }),
-                ),
-          );
-          // TestClock follows the work a woken sleep starts, so one adjust reaches the retry wait.
-          return Effect.sleep("1 second").pipe(
-            Effect.as<HttpClientResponse.HttpClientResponse>(
-              Object.create(response, { stream: { value: failingBody } }),
-            ),
-          );
-        }),
+          }),
+        ),
         runner: extractingRunner(fs, path),
         validate: () => Effect.void,
         onProgress: (event) => progress.push(event),
@@ -439,6 +475,92 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(error.step, "verifying the t3 release archive checksum");
       assert.deepEqual(commands, []);
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "signed by another key",
+      signature: () => makeTestReleaseSigner().sign(`${"0".repeat(64)}  ${archiveName}\n`),
+    },
+    { name: "with a signature of other checksums", signature: () => signer.sign("") },
+    { name: "with a malformed signature", signature: () => "not a signature" },
+  ])("refuses checksums $name before downloading the archive", ({ signature }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-unsigned-" });
+      const requests: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(`${"0".repeat(64)}  ${archiveName}\n`, requests, signature()),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.die("must not validate an unsigned release"),
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.equal(error.step, "checking that the release key signed the t3 release checksums");
+      assert.isFalse(isUnpublishedRelease(error));
+      assert.isFalse(requests.some((url) => url.endsWith(archiveName)));
+      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
+    }),
+  );
+
+  it.effect("refuses every release while the release key is a placeholder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-no-key-" });
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.die("must not validate an unchecked release"),
+      }).pipe(Effect.flip, Effect.provideService(ReleaseSigningKey, ""));
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.equal(error.step, "checking that the release key signed the t3 release checksums");
+    }),
+  );
+
+  it.effect("reports a release without SHA256SUMS.sig as unsigned, not unpublished", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-no-signature-" });
+      const checksums = yield* validChecksums;
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url.endsWith("/SHA256SUMS")
+                ? new Response(checksums)
+                : new Response("", { status: 404 }),
+            ),
+          ),
+        ),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.die("must not validate an unsigned release"),
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.equal(error.step, "downloading the signature of the t3 release checksums");
+      assert.equal(error.httpStatus, 404);
+      assert.isFalse(isUnpublishedRelease(error));
     }),
   );
 
@@ -562,6 +684,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       // Listed, so the cached runtime is used without downloading it again.
       assert.deepEqual(requests, [
         `https://updates.example.com/t3code/v${version}/SHA256SUMS?token=abc`,
+        `https://updates.example.com/t3code/v${version}/SHA256SUMS.sig?token=abc`,
       ]);
     }),
   );
@@ -642,6 +765,10 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
                       name: previewArchive,
                       url: "https://api.github.com/repos/horststaley/v3studio/releases/assets/102",
                     },
+                    {
+                      name: "SHA256SUMS.sig",
+                      url: "https://api.github.com/repos/horststaley/v3studio/releases/assets/103",
+                    },
                   ],
                 },
               ]),
@@ -657,6 +784,13 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           request.url === "https://api.github.com/repos/horststaley/v3studio/releases/assets/102"
         ) {
           return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(archiveBytes)));
+        }
+        if (
+          request.url === "https://api.github.com/repos/horststaley/v3studio/releases/assets/103"
+        ) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(signer.sign(checksums))),
+          );
         }
         return Effect.die(`unexpected url ${request.url}`);
       });
@@ -683,6 +817,11 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         },
         {
           url: "https://api.github.com/repos/horststaley/v3studio/releases/assets/101",
+          accept: "application/octet-stream",
+          authorization: "Bearer gh-secret",
+        },
+        {
+          url: "https://api.github.com/repos/horststaley/v3studio/releases/assets/103",
           accept: "application/octet-stream",
           authorization: "Bearer gh-secret",
         },

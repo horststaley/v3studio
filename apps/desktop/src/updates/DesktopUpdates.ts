@@ -40,6 +40,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopReleaseVerifier from "./DesktopReleaseVerifier.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -85,6 +86,10 @@ const UpdateInfo = Schema.Struct({
   releaseName: Schema.optional(Schema.NullOr(Schema.String)),
   releaseDate: Schema.optional(Schema.String),
   downloadedFile: Schema.optional(Schema.String),
+  files: Schema.optional(
+    Schema.Array(Schema.Struct({ url: Schema.String, sha512: Schema.String })),
+  ),
+  packages: Schema.optional(Schema.Unknown),
 });
 
 const DownloadProgressInfo = Schema.Struct({
@@ -400,6 +405,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const releaseVerifier = yield* DesktopReleaseVerifier.DesktopReleaseVerifier;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -414,6 +420,14 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  // The files electron-updater's last offer would download, checked against the signed release.
+  const offeredFilesRef = yield* Ref.make(
+    Option.none<{
+      readonly version: string;
+      readonly files: DesktopReleaseVerifier.OfferedRelease["files"];
+      readonly webPackages: boolean;
+    }>(),
+  );
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
@@ -488,6 +502,55 @@ export const make = Effect.gen(function* () {
         Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
     ),
   );
+
+  /** Where the offered release's SHA256SUMS and latest*.yml are, from the feed the updater uses. */
+  const releaseLocation = (version: string) =>
+    Ref.get(appUpdateYmlConfigRef).pipe(
+      Effect.map((appUpdateYmlConfig) => {
+        const config = Option.getOrUndefined(appUpdateYmlConfig);
+        const mirror = policy.feedUrl ?? (config?.provider === "generic" ? config.url : undefined);
+        // A mirror keeps latest*.yml at its root and each release's SHA256SUMS under v<version>/.
+        if (mirror !== undefined) {
+          return {
+            feedUrl: mirror,
+            checksumsUrl: DesktopReleaseVerifier.releaseFileUrl(mirror, `v${version}`),
+          };
+        }
+        if (config?.provider !== "github" || !config.owner || !config.repo) return undefined;
+        const release = `https://github.com/${config.owner}/${config.repo}/releases/download/v${version}/`;
+        return { feedUrl: release, checksumsUrl: release };
+      }),
+    );
+
+  const verifyOfferedRelease = Effect.fn("desktop.updates.verifyOfferedRelease")(function* (
+    version: string,
+  ) {
+    // The mock feed is a local test server, whose releases the release key never signs.
+    if (mockUpdates) return;
+    const location = yield* releaseLocation(version);
+    if (location === undefined) {
+      return yield* new DesktopReleaseVerifier.DesktopReleaseVerificationError({
+        version,
+        reason: "its update feed has no release directory to check it against",
+      });
+    }
+    const offered = yield* Ref.get(offeredFilesRef);
+    if (Option.isNone(offered) || offered.value.version !== version) {
+      return yield* new DesktopReleaseVerifier.DesktopReleaseVerificationError({
+        version,
+        reason: "the update feed's latest offer is for another version, or could not be read",
+      });
+    }
+    // electron-updater installs a cached web package without its download task, which is the only
+    // place `disableWebInstaller` is checked, so an offer naming one is refused here.
+    if (offered.value.webPackages) {
+      return yield* new DesktopReleaseVerifier.DesktopReleaseVerificationError({
+        version,
+        reason: "its update feed offers a web installer package, which no release has",
+      });
+    }
+    yield* releaseVerifier.verify({ version, ...location, files: offered.value.files });
+  });
 
   const resolveDisabledReason = Effect.gen(function* () {
     const hasFeedConfig = yield* hasUpdateFeedConfig;
@@ -744,6 +807,7 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
+      if (state.availableVersion !== null) yield* verifyOfferedRelease(state.availableVersion);
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
@@ -752,6 +816,19 @@ export const make = Effect.gen(function* () {
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
+        DesktopReleaseVerificationError: Effect.fn("desktop.updates.handleUnsignedRelease")(
+          function* (error) {
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+            );
+            yield* logUpdaterError(error.message, {
+              errorTag: error._tag,
+              cause: describeUpdateErrorCause(error.cause),
+              version: error.version,
+            });
+            return { accepted: true, completed: false };
+          },
+        ),
         ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.handleDownloadFailure")(
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
@@ -1177,9 +1254,20 @@ export const make = Effect.gen(function* () {
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
+    // electron-updater downloads its newest offer even when this can't read it, so an older
+    // offer's files must not stand in for it.
+    yield* Ref.set(offeredFilesRef, Option.none());
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
+          yield* Ref.set(
+            offeredFilesRef,
+            Option.some({
+              version: info.version,
+              files: info.files ?? [],
+              webPackages: info.packages != null,
+            }),
+          );
           const state = yield* Ref.get(updateStateRef);
           if (!(yield* offerable(info.version, state))) {
             yield* logUpdaterInfo("ignoring update outside the selected channel or its floor", {
@@ -1421,6 +1509,9 @@ export const make = Effect.gen(function* () {
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
+      // A web installer's package (latest.yml's `packages`) would be downloaded with only the
+      // feed's sha512, which the release check never sees. The app ships no web installer.
+      yield* electronUpdater.setDisableWebInstaller(true);
       yield* applyAutoUpdaterChannel(settings.updateChannel);
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),

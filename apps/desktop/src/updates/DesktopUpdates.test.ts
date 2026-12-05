@@ -22,6 +22,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopReleaseVerifier from "./DesktopReleaseVerifier.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
@@ -666,6 +667,19 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("refuses web installer packages, which the release check never sees", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        assert.isFalse(harness.disableWebInstaller());
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isTrue(harness.disableWebInstaller());
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("installs the retained download when a stale feed offers an older release", () => {
     let published: string | null = "1.2.5";
     let installedVersion: string | null | undefined;
@@ -689,6 +703,8 @@ describe("DesktopUpdates", () => {
         const result = yield* updates.installPrepared("1.2.5");
         assert.isTrue(result.accepted);
         assert.equal(harness.downloadCount(), 1);
+        // The mock feed is a local test server the release key never signs.
+        assert.deepEqual(harness.verifiedReleases, []);
         assert.equal(installedVersion, "1.2.5");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1559,6 +1575,118 @@ describe("DesktopUpdates under a managed policy", () => {
         assert.deepEqual(state.releaseNotes, [
           { version: "1.2.4", items: ["Fix startup"], totalItems: 1 },
         ]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect.each([
+    { action: "downloads", signed: true },
+    { action: "refuses", signed: false },
+  ])("checks the release key, then $action the mirror's update", ({ signed }) => {
+    const harness = makeHarness({
+      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      verifyRelease: (release) =>
+        signed
+          ? Effect.void
+          : Effect.fail(
+              new DesktopReleaseVerifier.DesktopReleaseVerificationError({
+                version: release.version,
+                reason: "its checksums are not signed by the V3 Studio release key",
+              }),
+            ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", {
+          version: "1.2.4",
+          files: [{ url: "v3studio-1.2.4-arm64.zip", sha512: "c2hhNTEy", size: 6 }],
+        });
+        yield* flushCallbacks;
+
+        const result = yield* updates.download;
+        assert.deepEqual(harness.verifiedReleases, [
+          {
+            version: "1.2.4",
+            feedUrl: "https://updates.example.com/t3code",
+            checksumsUrl: "https://updates.example.com/t3code/v1.2.4",
+            files: [{ url: "v3studio-1.2.4-arm64.zip", sha512: "c2hhNTEy" }],
+          },
+        ]);
+        assert.equal(result.completed, signed);
+        assert.equal(harness.downloadCount(), signed ? 1 : 0);
+        if (!signed) {
+          const state = yield* updates.getState;
+          assert.equal(state.status, "available");
+          assert.equal(state.errorContext, "download");
+          assert.include(state.message, "not signed by the V3 Studio release key");
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("refuses a download when the feed's newest offer can't be read", () => {
+    let offer: unknown = {
+      version: "1.2.4",
+      files: [{ url: "v3studio-1.2.4-x64.exe", sha512: "c2hhNTEy", size: 6 }],
+    };
+    const harness = makeHarness({
+      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", offer)),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", offer);
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
+
+        // The check before the download finds a file with only a sha2, which electron-updater
+        // would download against the feed's own checksum.
+        offer = { version: "1.2.4", files: [{ url: "other.exe", sha2: "c2hhMg==", size: 6 }] };
+        const result = yield* updates.download;
+
+        assert.isFalse(result.completed);
+        assert.equal(harness.downloadCount(), 0);
+        assert.deepEqual(harness.verifiedReleases, []);
+        const state = yield* updates.getState;
+        assert.equal(state.errorContext, "download");
+        assert.include(state.message, "could not be read");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("refuses an offer that names a web installer package, even one already cached", () => {
+    const offer = {
+      version: "1.2.4",
+      files: [{ url: "v3studio-1.2.4-x64.exe", sha512: "c2hhNTEy", size: 6 }],
+      packages: { x64: { path: "package-1.2.4.7z", sha512: "cGFja2FnZQ==", size: 6 } },
+    };
+    const harness = makeHarness({
+      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", offer)),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", offer);
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
+
+        const result = yield* updates.download;
+
+        assert.isFalse(result.completed);
+        assert.equal(harness.downloadCount(), 0);
+        assert.deepEqual(harness.verifiedReleases, []);
+        const state = yield* updates.getState;
+        assert.equal(state.errorContext, "download");
+        assert.include(state.message, "web installer package");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

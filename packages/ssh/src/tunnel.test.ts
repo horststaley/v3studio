@@ -10,6 +10,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { RELEASE_SIGNING_PUBLIC_KEY } from "@t3tools/shared/releaseSignature";
+import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -103,6 +105,15 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 }
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
+/** Signs release checksums in place of the owner's release key. */
+const signer = makeTestReleaseSigner();
+/** The archive runner with `releaseKey` in place of the owner's release key. */
+const keyedRunnerScript = (releaseKey: string = signer.publicKey) => {
+  const script = SshTunnel.buildRemoteT3RunnerScript(ARCHIVE);
+  const keyLine = /^T3_RELEASE_KEY='[^']*'$/mu;
+  assert.match(script, keyLine);
+  return script.replace(keyLine, `T3_RELEASE_KEY='${releaseKey}'`);
+};
 
 // Emulates `t3 serve`: it takes the home owner lock at startup, then binds
 // once a second server has tried the same home (or after 2s), so a concurrent
@@ -336,7 +347,7 @@ describe("ssh tunnel scripts", () => {
           { mode: 0o755 },
         );
         const runner = NodePath.join(root, "run-t3.sh");
-        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        NodeFS.writeFileSync(runner, keyedRunnerScript());
         const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
@@ -402,6 +413,70 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  /**
+   * A Linux x64 host with only `tools` on PATH and a curl that serves the release from a
+   * directory and logs each download; returns the runner with `releaseKey` as its signing key.
+   */
+  const remoteReleaseHost = (
+    root: string,
+    tools: ReadonlyArray<string>,
+    releaseKey: string = signer.publicKey,
+  ) => {
+    const bin = NodePath.join(root, "bin");
+    const release = NodePath.join(root, "release");
+    const archive = `v3studio-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
+    NodeFS.mkdirSync(bin);
+    NodeFS.mkdirSync(NodePath.join(release, "v3studio"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(release, "v3studio", "v3studio"), "#!/bin/sh\necho ok\n", {
+      mode: 0o755,
+    });
+    NodeChildProcess.execFileSync("tar", ["-czf", archive, "v3studio"], { cwd: release });
+    NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
+      cwd: release,
+    });
+    for (const tool of tools) {
+      NodeFS.symlinkSync(
+        NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
+          encoding: "utf8",
+        }).trim(),
+        NodePath.join(bin, tool),
+      );
+    }
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "uname"),
+      '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+      { mode: 0o755 },
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "curl"),
+      `#!/bin/sh\nfor last; do :; done\nfor a; do case "$a" in http*) src="${release}/\${a##*/}" ;; esac; done\necho "\${src##*/}" >> "${release}/downloads"\nexec cat "$src" > "$last"\n`,
+      { mode: 0o755 },
+    );
+    const runner = NodePath.join(root, "run-t3.sh");
+    NodeFS.writeFileSync(runner, keyedRunnerScript(releaseKey));
+    const sums = NodePath.join(release, "SHA256SUMS");
+    return {
+      bin,
+      runner,
+      sums: NodeFS.readFileSync(sums, "utf8"),
+      sign: (signature: string) => NodeFS.writeFileSync(`${sums}.sig`, signature),
+      downloads: () => {
+        try {
+          return NodeFS.readFileSync(NodePath.join(release, "downloads"), "utf8").split("\n");
+        } catch {
+          return [];
+        }
+      },
+    };
+  };
+
+  it("checks the release key the server and install scripts use", () => {
+    assert.include(
+      SshTunnel.buildRemoteT3RunnerScript(ARCHIVE),
+      `\nT3_RELEASE_KEY='${RELEASE_SIGNING_PUBLIC_KEY}'\n`,
+    );
+  });
+
   // sha256sum and shasum escape a newline in a file name they print, so the home path has one.
   const checksumTools =
     NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", "shasum"]).status === 0
@@ -410,21 +485,9 @@ describe("ssh tunnel scripts", () => {
   it.each(checksumTools)("names missing gzip after verifying with %s", (checksum) => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
-      const bin = NodePath.join(root, "bin");
-      const release = NodePath.join(root, "release");
       const home = NodePath.join(root, "home\ncache");
-      const archive = `v3studio-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`;
-      NodeFS.mkdirSync(bin);
       NodeFS.mkdirSync(home);
-      NodeFS.mkdirSync(NodePath.join(release, "v3studio"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(release, "v3studio", "v3studio"), "#!/bin/sh\necho ok\n", {
-        mode: 0o755,
-      });
-      NodeChildProcess.execFileSync("tar", ["-czf", archive, "v3studio"], { cwd: release });
-      NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
-        cwd: release,
-      });
-      for (const tool of [
+      const host = remoteReleaseHost(root, [
         "sh",
         "mkdir",
         "mktemp",
@@ -433,35 +496,80 @@ describe("ssh tunnel scripts", () => {
         "grep",
         "cut",
         checksum,
+        "ssh-keygen",
         "tar",
         "mv",
-      ]) {
-        NodeFS.symlinkSync(
-          NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
-            encoding: "utf8",
-          }).trim(),
-          NodePath.join(bin, tool),
-        );
-      }
-      NodeFS.writeFileSync(
-        NodePath.join(bin, "uname"),
-        '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
-        { mode: 0o755 },
+      ]);
+      host.sign(signer.sign(host.sums));
+      const result = NodeChildProcess.spawnSync(
+        NodePath.join(host.bin, "sh"),
+        [host.runner, "--version"],
+        { encoding: "utf8", env: { HOME: home, PATH: host.bin } },
       );
-      NodeFS.writeFileSync(
-        NodePath.join(bin, "curl"),
-        `#!/bin/sh\nfor last; do :; done\nfor a; do case "$a" in http*) src="${release}/\${a##*/}" ;; esac; done\nexec cat "$src" > "$last"\n`,
-        { mode: 0o755 },
-      );
-      const runner = NodePath.join(root, "run-t3.sh");
-      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
-      const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
-        encoding: "utf8",
-        env: { HOME: home, PATH: bin },
-      });
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /(missing|needs) gzip/);
       assert.notInclude(result.stderr, "Cannot exec");
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      name: "a release without SHA256SUMS.sig",
+      key: undefined,
+      sign: false,
+      error: "SHA256SUMS.sig",
+    },
+    {
+      name: "checksums signed by another key",
+      key: makeTestReleaseSigner().publicKey,
+      sign: true,
+      error: "are not signed by the release key",
+    },
+    {
+      name: "any release while the key is a placeholder",
+      key: "",
+      sign: true,
+      error: "no release signing key",
+    },
+  ])("refuses $name before downloading the archive", ({ key, sign, error }) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+    try {
+      const home = NodePath.join(root, "home");
+      NodeFS.mkdirSync(home);
+      const host = remoteReleaseHost(
+        root,
+        [
+          "sh",
+          "mkdir",
+          "mktemp",
+          "cat",
+          "rm",
+          "grep",
+          "cut",
+          "sha256sum",
+          "ssh-keygen",
+          "tar",
+          "mv",
+        ],
+        key,
+      );
+      if (sign) host.sign(signer.sign(host.sums));
+      const result = NodeChildProcess.spawnSync(
+        NodePath.join(host.bin, "sh"),
+        [host.runner, "--version"],
+        { encoding: "utf8", env: { HOME: home, PATH: host.bin } },
+      );
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, error);
+      assert.notInclude(host.downloads(), `v3studio-${ARCHIVE.archiveVersion}-linux-x64.tar.gz`);
+      assert.deepEqual(
+        NodeFS.readdirSync(NodePath.join(home, ".v3studio/runtime/versions")).filter(
+          (name) => !name.startsWith("."),
+        ),
+        [],
+      );
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

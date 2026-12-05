@@ -10,6 +10,11 @@ import type {
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { CLI_INSTALL_SCRIPT_URL, cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import { CLI_NAME, HOME_DIRECTORY_NAME } from "@t3tools/shared/brand";
+import {
+  RELEASE_SIGNATURE_FILE,
+  RELEASE_SIGNATURE_NAMESPACE,
+  RELEASE_SIGNING_PUBLIC_KEY,
+} from "@t3tools/shared/releaseSignature";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -499,6 +504,7 @@ fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`${CLI_NAME} service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
+T3_RELEASE_KEY=@@T3_RELEASE_KEY@@
 T3_RUNTIME_DIR="$HOME/${HOME_DIRECTORY_NAME}/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/${CLI_NAME}" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
@@ -547,6 +553,14 @@ if ! t3_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
+  if [ -z "$T3_RELEASE_KEY" ]; then
+    printf 'This ${CLI_NAME} build has no release signing key yet, so it cannot check %s.\\n' "$T3_ARCHIVE" >&2
+    exit 1
+  fi
+  if ! command -v ssh-keygen >/dev/null 2>&1; then
+    printf 'Remote host needs ssh-keygen (OpenSSH 8.1 or later) to check the signature of %s.\\n' "$T3_ARCHIVE" >&2
+    exit 1
+  fi
   T3_STAGING="$(mktemp -d "$HOME/${HOME_DIRECTORY_NAME}/runtime/versions/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
   t3_fetch() {
@@ -559,6 +573,11 @@ if ! t3_runtime_ready; then
     }
   }
   t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
+  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/@@T3_RELEASE_SIGNATURE_FILE@@" "$T3_STAGING/SHA256SUMS.sig" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
+  printf '@@T3_RELEASE_SIGNATURE_NAMESPACE@@ namespaces="@@T3_RELEASE_SIGNATURE_NAMESPACE@@" %s\\n' "$T3_RELEASE_KEY" > "$T3_STAGING/allowed_signers"
+  if ! ssh-keygen -Y verify -f "$T3_STAGING/allowed_signers" -I @@T3_RELEASE_SIGNATURE_NAMESPACE@@ -n @@T3_RELEASE_SIGNATURE_NAMESPACE@@ -s "$T3_STAGING/SHA256SUMS.sig" < "$T3_STAGING/SHA256SUMS" >/dev/null 2>&1; then
+    printf 'The checksums of ${CLI_NAME} %s are not signed by the release key (this needs ssh-keygen from OpenSSH 8.1 or later).\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
+  fi
   t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -576,7 +595,7 @@ if ! t3_runtime_ready; then
     fi
     exit 1
   fi
-  rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
+  rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS" "$T3_STAGING/SHA256SUMS.sig" "$T3_STAGING/allowed_signers"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
   if ! "$T3_STAGING/${CLI_NAME}" --version >/dev/null 2>&1; then
@@ -1177,6 +1196,10 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
+      T3_RELEASE_KEY: shellSingleQuote(RELEASE_SIGNING_PUBLIC_KEY),
+      // Plain words: safe unquoted and inside the single-quoted printf format.
+      T3_RELEASE_SIGNATURE_FILE: RELEASE_SIGNATURE_FILE,
+      T3_RELEASE_SIGNATURE_NAMESPACE: RELEASE_SIGNATURE_NAMESPACE,
       // Inside a single-quoted printf format: the URL holds no quote or percent sign.
       T3_INSTALL_SCRIPT_URL: CLI_INSTALL_SCRIPT_URL,
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
