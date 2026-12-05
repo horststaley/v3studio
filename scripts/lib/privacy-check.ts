@@ -519,6 +519,14 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "C1",
+    what: "every stored relay setting in the set a server without Connect hides",
+    in: "apps/server/src/cloud/secretsWithoutConnect.ts",
+    pattern:
+      /^const CONNECT_SECRETS: ReadonlySet<string> = new Set\(\[(?=[^\]]*\bRELAY_URL_SECRET,)(?=[^\]]*\bRELAY_ISSUER_SECRET,)(?=[^\]]*\bRELAY_ENVIRONMENT_CREDENTIAL_SECRET,)(?=[^\]]*\bPUBLISH_AGENT_ACTIVITY_SECRET,)(?=[^\]]*\bHOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,)(?=[^\]]*\bCLOUD_ENDPOINT_RUNTIME_CONFIG,)(?=[^\]]*\bCLOUD_MINT_PUBLIC_KEY,)[^\]]*\]\);$/m,
+  },
+  {
+    kind: "present",
+    audit: "C1",
     what: "stored relay settings hidden from a server without Connect",
     in: "apps/server/src/cloud/secretsWithoutConnect.ts",
     pattern: /^ {8}if \(CONNECT_SECRETS\.has\(name\)\) return Option\.none<Uint8Array>\(\);$/m,

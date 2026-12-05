@@ -9,7 +9,15 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { makeCli } from "../binCli.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_URL_SECRET } from "./config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_MINT_PUBLIC_KEY,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
+  RELAY_URL_SECRET,
+} from "./config.ts";
 import { cloudCliOAuthConfig, hasCloudPublicConfig, relayUrlConfig } from "./publicConfig.ts";
 import * as SecretsWithoutConnect from "./secretsWithoutConnect.ts";
 
@@ -66,7 +74,19 @@ const readSecrets = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   return {
     relayUrl: yield* secrets.get(RELAY_URL_SECRET),
-    publishActivity: yield* secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+    link: yield* Effect.forEach(
+      [
+        RELAY_URL_SECRET,
+        RELAY_ISSUER_SECRET,
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        PUBLISH_AGENT_ACTIVITY_SECRET,
+        HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+        CLOUD_MINT_PUBLIC_KEY,
+      ],
+      (name) =>
+        secrets.get(name).pipe(Effect.map((value) => [name, Option.isSome(value)] as const)),
+    ),
     other: yield* secrets.get("server-signing-key"),
   };
 });
@@ -74,8 +94,10 @@ const readSecrets = Effect.gen(function* () {
 it.effect("hides a stored relay link from the services that would use it", () =>
   Effect.gen(function* () {
     const read = yield* readSecrets;
-    assert.isTrue(Option.isNone(read.relayUrl));
-    assert.isTrue(Option.isNone(read.publishActivity));
+    assert.deepStrictEqual(
+      read.link.filter(([, found]) => found),
+      [],
+    );
     assert.isTrue(Option.isSome(read.other));
   }).pipe(
     Effect.provide(

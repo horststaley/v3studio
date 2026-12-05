@@ -463,6 +463,26 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "every stored relay setting in the set a server without Connect hides",
+    change: [
+      edit(
+        "apps/server/src/cloud/secretsWithoutConnect.ts",
+        "new Set([\n  RELAY_URL_SECRET,\n",
+        "new Set([\n",
+      ),
+    ],
+  },
+  {
+    what: "every stored relay setting in the set a server without Connect hides",
+    change: [
+      edit(
+        "apps/server/src/cloud/secretsWithoutConnect.ts",
+        "  CLOUD_MINT_PUBLIC_KEY,\n]);",
+        "]);",
+      ),
+    ],
+  },
+  {
     what: "stored relay settings hidden from a server without Connect",
     change: [
       edit(
