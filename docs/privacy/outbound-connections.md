@@ -1542,6 +1542,11 @@ its destination; entries don't repeat that.
   `formatThreadLink` fallback for ids a `t3-thread://` link cannot hold (written into Markdown the
   app itself parses) are unchanged.
 
+  Since then, **Settings → About → Mobile app** has linked no app store: before GEN-15 it said the
+  fork had no phone app, and since GEN-15 its Releases link opens the fork's own releases page,
+  `github.com/horststaley/v3studio/releases` (`CLI_RELEASES_PAGE_URL`), where the Android APK is.
+  The T3 Connect phone page points there too, in text only.
+
 #### O2. Favicons and remote images
 
 - **Component:** web, desktop, mobile, `packages/shared`.

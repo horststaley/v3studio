@@ -77,15 +77,15 @@ export const KEPT_OUT: ReadonlyArray<string> = [
   "apps/web/public/.well-known",
 ];
 /**
- * What would build or ship the kept-out code again, as an extended regular expression for `git grep -E` that
- * JavaScript reads the same: the kept-out packages, files and folders, and the docs and marketing apps' paths from
- * the repository root, quoted, bare, or after `=` or `./`, up to any character a name can't continue with (so
- * `cd apps/marketing;` counts). A longer name that starts the same, such as `@t3tools/marketing-kit`, does not.
+ * What would build or ship the kept-out code again, as a `git grep -E` pattern JavaScript reads the same: the kept-out
+ * packages, files and folders, and the docs and marketing paths from the root, ended by a character no name continues
+ * with or by pnpm's `...` (`cd apps/marketing;` and `--filter=apps/marketing...` count, `@t3tools/marketing.kit` and
+ * `@t3tools/marketing-kit` don't).
  */
 export const KEPT_OUT_MENTION =
-  "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_-]|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
+  "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_.-]|\\.\\.\\.|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
   "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.-]|$)|" +
-  "(^|\\s|[\"'`=])(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.-]|$)";
+  "(^|\\s|[\"'`=])(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.-]|\\.\\.\\.|$)";
 
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");

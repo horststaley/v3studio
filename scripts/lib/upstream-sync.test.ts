@@ -178,6 +178,9 @@ describe("KEPT_OUT_MENTION", () => {
       "        run: cd apps/marketing; pnpm build",
       "        run: cd apps/marketing&&pnpm build",
       "(cd apps/docs)",
+      "vp run --filter=apps/marketing... build",
+      "vp run --filter ./apps/marketing... build",
+      "pnpm --filter=...@t3tools/docs build",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
@@ -207,6 +210,9 @@ describe("KEPT_OUT_MENTION", () => {
       "packaging/aur-old/PKGBUILD",
       '"apps/web/public/.well-known-old/x.json"',
       '"apps/docs.bak/x.ts"',
+      '"@t3tools/marketing.kit"',
+      "packaging/aur.old/PKGBUILD",
+      "apps/marketing.v2/x.ts",
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
       "fetch(`${origin}/.well-known/t3/environment`)",
     ])
