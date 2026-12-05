@@ -85,11 +85,12 @@ const KEPT_OUT_MENTION = new RegExp(
 );
 
 /**
- * A `git grep -E` pattern for every line `mentionsKeptOut` could count: one that names the kept-out code, or holds a
- * brace list or sequence, which can put a name together (`apps/{d,}ocs`, `apps/do{c..c}s`).
+ * A `git grep -E` pattern for every line `mentionsKeptOut` could count: one that names the kept-out code, holds a brace
+ * list or sequence, or a `\` escape, any of which can put a name together (`apps/{d,}ocs`, `apps/do{c..c}s`,
+ * `apps/d\ocs`).
  */
 export const KEPT_OUT_CANDIDATE =
-  "docs|marketing|aur|well-known|assetlinks|apple-app-site-association|\\{.*(,|\\.\\.).*\\}";
+  "docs|marketing|aur|well-known|assetlinks|apple-app-site-association|\\{.*(,|\\.\\.).*\\}|\\\\";
 
 // Bash's brace expansion (its braces.c), for one word: no quoting or command substitution, which the check reads through.
 
@@ -127,8 +128,10 @@ function gobble(text: string, at: number, satisfy: string): number {
 
 const INTEGER = /^[-+]?\d+$/;
 
+// The most words one brace list may make; a word that would make more is left as it is.
+const MOST_WORDS = 4096;
+
 interface Budget {
-  words: number;
   over: boolean;
 }
 
@@ -146,7 +149,7 @@ function sequence(amble: string, budget: Budget): Array<string> | undefined {
   const width = padded ? Math.max(from.length, to.length) : 0;
   const words: Array<string> = [];
   for (let at = start; start <= end ? at <= end : at >= end; at += start <= end ? step : -step) {
-    if (words.length > 1024) {
+    if (words.length >= MOST_WORDS) {
       budget.over = true;
       return [];
     }
@@ -191,8 +194,8 @@ function expand(text: string, budget: Budget): Array<string> {
     }
   }
   const rest = postamble === "" ? [""] : expand(postamble, budget);
-  budget.words += items.length * rest.length;
-  if (budget.words > 4096) budget.over = true;
+  // Each step makes no more words than the whole word does, so this caps the whole.
+  if (items.length * rest.length > MOST_WORDS) budget.over = true;
   if (budget.over) return [];
   const preamble = text.slice(0, open);
   return items.flatMap((item) => rest.map((after) => preamble + item + after));
@@ -200,10 +203,10 @@ function expand(text: string, budget: Budget): Array<string> {
 
 /**
  * `word` with its shell brace lists and sequences expanded as bash does: `a{b,{c,d}}e` is `abe`, `ace` and `ade`, and
- * braces with no comma stay. A word that would expand to thousands of words is returned as it is.
+ * braces with no comma stay. A word that would expand to more than 4,096 words is returned as it is.
  */
 export function expandBraces(word: string): Array<string> {
-  const budget = { words: 0, over: false };
+  const budget = { over: false };
   const words = expand(word, budget);
   return budget.over ? [word] : words;
 }

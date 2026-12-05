@@ -177,9 +177,10 @@ describe("expandBraces", () => {
     assert.deepEqual(expandBraces("{01..3}"), ["01", "02", "03"]);
     assert.deepEqual(expandBraces("{a..c},docs}"), ["a,docs}", "b,docs}", "c,docs}"]);
     assert.deepEqual(expandBraces("{1..100000}"), ["{1..100000}"]);
-    assert.deepEqual(expandBraces("{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}"), [
-      "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}",
-    ]);
+    const twelve = "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}";
+    assert.lengthOf(expandBraces(twelve), 4096);
+    assert.deepEqual(expandBraces(`${twelve}{y,z}`), [`${twelve}{y,z}`]);
+    assert.lengthOf(expandBraces("apps/{{1..45}{1..46},d}ocs"), 2071);
   });
 });
 
@@ -246,6 +247,10 @@ describe("mentionsKeptOut", () => {
       "cp -r apps/{web},docs} out/",
       "cp -r apps/\\docs out/",
       "cp -r apps/do{c..c}s out/",
+      "cp -r apps/d\\ocs out/",
+      "vp run --filter @t3tools/market\\ing build",
+      "packaging/a\\ur/scripts/release.sh",
+      "cp -r apps/{{1..45}{1..46},d}ocs out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
