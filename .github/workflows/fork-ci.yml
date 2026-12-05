@@ -10,6 +10,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      release_build:
+        description: Also build every release file (release-build.yml), to the run's artifacts only
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -663,3 +669,19 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
+  # Builds a whole release (installers, CLI archives, SHA256SUMS) when started by hand with
+  # release_build, to show a release builds before the owner makes one. It passes no secrets, so it
+  # takes a release's path without the Android key and leaves the APK out (the android job above
+  # builds it). It isn't part of `check`, and it publishes nothing.
+  release_build:
+    name: Release build
+    if: inputs.release_build
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      # A version no release will use, so its files can't be mistaken for one.
+      version: 0.0.0
+      ref: ${{ github.sha }}

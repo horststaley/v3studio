@@ -2879,7 +2879,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
+  // Squirrel.Mac applies an update only when it carries the running app's code signature, which an
+  // ad hoc signature never matches across builds, so an unsigned Mac build ships without a feed.
+  const updatesByHand = platform === "mac" && !signed && !mockUpdates;
+  if (!isDesktopPreviewVersion(version) && !updatesByHand) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -2984,7 +2987,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: "V3 Studio <139008309+horststaley@users.noreply.github.com>",
       protocols: [
         {
           name: PRODUCT_NAME,

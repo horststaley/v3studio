@@ -80,4 +80,51 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
       assert.include(String(exit), `Incomplete ${platform} updater manifests`);
     }),
   );
+
+  it.effect("merges only Windows when the release has no macOS feed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "merge-release-update-manifests-without-mac-",
+      });
+      for (const fileName of ["latest-win-arm64.yml", "latest-win-x64.yml", "latest-linux.yml"]) {
+        yield* fs.writeFileString(path.join(releaseAssetsDir, fileName), manifest(fileName));
+      }
+
+      yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, { withoutMac: true });
+
+      assert.deepStrictEqual((yield* fs.readDirectory(releaseAssetsDir)).toSorted(), [
+        "latest-linux.yml",
+        "latest.yml",
+      ]);
+      const win = yield* fs.readFileString(path.join(releaseAssetsDir, "latest.yml"));
+      assert.include(win, "latest-win-arm64.yml");
+      assert.include(win, "latest-win-x64.yml");
+    }),
+  );
+
+  it.effect.each([["latest-mac.yml"], ["latest-mac-x64.yml"]] as const)(
+    "refuses %s in a release without a macOS feed",
+    ([macManifest]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "merge-release-update-manifests-unexpected-mac-",
+        });
+        for (const fileName of ["latest-win-arm64.yml", "latest-win-x64.yml", macManifest]) {
+          yield* fs.writeFileString(path.join(releaseAssetsDir, fileName), manifest(fileName));
+        }
+
+        const exit = yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, {
+          withoutMac: true,
+        }).pipe(Effect.exit);
+
+        assert.equal(exit._tag, "Failure");
+        assert.include(String(exit), `Unexpected macOS updater manifests`);
+        assert.include(String(exit), macManifest);
+        assert.isTrue(yield* fs.exists(path.join(releaseAssetsDir, "latest-win-x64.yml")));
+      }),
+  );
 });

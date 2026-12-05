@@ -1,0 +1,159 @@
+name: Fork release
+
+# Makes a V3 Studio release as a draft, for the owner to check, sign and publish. Started by hand
+# only, from main, by someone who can write to the repository. It builds every file on GitHub's own
+# runners (release-build.yml), attests their provenance, and creates the draft. A draft has no git
+# tag and nobody can download it, and the install scripts, the server and the desktop updater
+# accept no release until the owner has signed its SHA256SUMS with the release key on their own
+# machine (scripts/sign-release.sh). See docs/operations/03_release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, X.Y.Z; the tag is vX.Y.Z
+        required: true
+        type: string
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  # Runs none of the repository's code: no checkout. It needs contents: write only because GitHub
+  # lists draft releases to a token that can push, and an earlier run's draft must stop this one.
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      ref: ${{ github.sha }}
+    steps:
+      # Only main's commits ship, and only once Fork CI has passed on them. The version must be new.
+      - id: check
+        name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases are made from main, not $GITHUB_REF."
+            exit 1
+          fi
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.3, not $VERSION."
+            exit 1
+          fi
+          tag="v$version"
+          # Both lookups list matches, so a failed API call stops the run instead of reading as none.
+          tags="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            --jq "[.[] | select(.ref == \"refs/tags/$tag\")] | length")"
+          if [[ "$tags" != 0 ]]; then
+            echo "::error::The tag $tag already exists."
+            exit 1
+          fi
+          releases="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"$tag\")] | length" | awk '{ n += $1 } END { print n + 0 }')"
+          if [[ "$releases" != 0 ]]; then
+            echo "::error::A release for $tag already exists, perhaps as a draft; publish or delete it first."
+            exit 1
+          fi
+          passed="$(gh api "repos/$GH_REPO/actions/workflows/fork-ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)"
+          if [[ "$passed" == 0 ]]; then
+            echo "::error::Fork CI has not passed on $SHA yet; wait for it, or release a commit it passed on."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: [preflight]
+    uses: ./.github/workflows/release-build.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      ref: ${{ needs.preflight.outputs.ref }}
+    # Only the APK is signed in CI; the desktop builds get no secrets. With none of these set, the
+    # release leaves the APK out; with only some, the build fails.
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  # Runs none of the repository's code: no checkout, no install.
+  draft:
+    name: Create draft release
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Check the files against SHA256SUMS
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          listed="$(awk '{ print $2 }' SHA256SUMS | LC_ALL=C sort)"
+          present="$(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort)"
+          if [[ "$listed" != "$present" ]]; then
+            echo "::error::SHA256SUMS doesn't list exactly the release's files."
+            diff <(echo "$listed") <(echo "$present") || true
+            exit 1
+          fi
+
+      # GitHub's signed record that this workflow built these files from this commit, which
+      # anyone can check with `gh attestation verify <file> --repo <owner>/<repo>`.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release-assets/SHA256SUMS
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          REF: ${{ needs.preflight.outputs.ref }}
+          APK: ${{ needs.build.outputs.apk }}
+        run: |
+          set -euo pipefail
+          notes=()
+          skipped="This release has no Android APK: the repository has no Android signing key (the ANDROID_* secrets) yet."
+          [[ "$APK" == signed ]] || notes=(--notes "$skipped")
+          gh release create "$TAG" release-assets/* \
+            --draft \
+            --target "$REF" \
+            --title "V3 Studio $TAG" \
+            --generate-notes "${notes[@]}"
+          {
+            echo "### Draft $TAG created"
+            echo
+            [[ "$APK" == signed ]] || printf '%s\n\n' "$skipped"
+            echo "Check it, then sign and publish it on your own machine:"
+            echo
+            echo '```sh'
+            echo "scripts/sign-release.sh $TAG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

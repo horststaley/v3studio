@@ -522,7 +522,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "mac",
         "dmg",
         "0.0.33",
-        false,
+        true,
         false,
         undefined,
         undefined,
@@ -552,6 +552,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.provide(
         ConfigProvider.layer(
           ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("omits the update feed only from unsigned macOS builds", () =>
+    Effect.gen(function* () {
+      const feed = [
+        {
+          provider: "github",
+          owner: "horststaley",
+          repo: "v3studio",
+          releaseType: "release",
+        },
+      ];
+      const build = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
+        createBuildConfig(platform, target, "1.2.3", signed, false, undefined, undefined);
+
+      assert.isNull((yield* build("mac", "dmg", false)).publish);
+      assert.deepStrictEqual((yield* build("mac", "dmg", true)).publish, feed);
+      assert.deepStrictEqual((yield* build("linux", "AppImage", false)).publish, feed);
+      assert.deepStrictEqual((yield* build("win", "nsis", false)).publish, feed);
+      const mock = yield* createBuildConfig("mac", "dmg", "1.2.3", false, true, 4000, undefined);
+      assert.deepStrictEqual(mock.publish, feed);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "horststaley/v3studio" } }),
         ),
       ),
     ),

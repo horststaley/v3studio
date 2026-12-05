@@ -5,7 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import { mergeUpdateManifestFiles, type UpdateManifestPlatform } from "./merge-update-manifests.ts";
 
@@ -42,6 +42,7 @@ function pairArchitectures(
 
 function planReleaseUpdateManifestMerges(
   fileNames: ReadonlyArray<string>,
+  withoutMac: boolean,
 ): ReadonlyArray<ReleaseUpdateManifestMerge> {
   const macArm64 = new Map<string, string>();
   const macX64 = new Map<string, string>();
@@ -67,10 +68,21 @@ function planReleaseUpdateManifestMerges(
     }
   }
 
+  // An unsigned macOS build has no feed (see createBuildConfig), so a manifest here means a build
+  // that would offer updates Squirrel.Mac can't apply.
+  if (withoutMac && macArm64.size + macX64.size > 0) {
+    throw new Error(
+      `Unexpected macOS updater manifests in a release without a macOS feed: ${[
+        ...macArm64.values(),
+        ...macX64.values(),
+      ].join(", ")}.`,
+    );
+  }
+
   // electron-builder names the macOS arm64 manifest without an arch suffix,
   // so the merged macOS feed keeps that name; Windows gets `<channel>.yml`.
   return [
-    ...pairArchitectures("macOS", macArm64, macX64).map(
+    ...(withoutMac ? [] : pairArchitectures("macOS", macArm64, macX64)).map(
       ({ arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "mac",
         primary: arm64,
@@ -90,11 +102,14 @@ function planReleaseUpdateManifestMerges(
 }
 
 export const mergeReleaseUpdateManifestFiles = Effect.fn("mergeReleaseUpdateManifestFiles")(
-  function* (releaseAssetsDirArg: string) {
+  function* (releaseAssetsDirArg: string, options: { readonly withoutMac?: boolean } = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const releaseAssetsDir = path.resolve(releaseAssetsDirArg);
-    const plans = planReleaseUpdateManifestMerges(yield* fs.readDirectory(releaseAssetsDir));
+    const plans = planReleaseUpdateManifestMerges(
+      yield* fs.readDirectory(releaseAssetsDir),
+      options.withoutMac ?? false,
+    );
 
     yield* Effect.forEach(
       plans,
@@ -123,8 +138,15 @@ export const mergeReleaseUpdateManifestsCommand = Command.make(
     releaseAssetsDir: Argument.String("release-assets-dir").pipe(
       Argument.withDescription("Directory containing every desktop release artifact."),
     ),
+    withoutMac: Flag.Boolean("without-mac").pipe(
+      Flag.withDescription(
+        "The macOS builds are unsigned and carry no update feed: require that no macOS manifest is present.",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  ({ releaseAssetsDir }) => mergeReleaseUpdateManifestFiles(releaseAssetsDir),
+  ({ releaseAssetsDir, withoutMac }) =>
+    mergeReleaseUpdateManifestFiles(releaseAssetsDir, { withoutMac }),
 ).pipe(
   Command.withDescription("Require and merge complete arm64/x64 desktop updater manifest pairs."),
 );

@@ -69,7 +69,7 @@ For a signed macOS build (`io.github.horststaley.v3studio`):
 
 1. Create an explicit macOS App ID with **Associated Domains** and a matching distribution provisioning profile.
 2. In Clerk Native API settings, add an iOS app with the same Apple Team ID and bundle ID, and verify `https://<frontend-api>/.well-known/apple-app-site-association` includes `<TEAM_ID>.io.github.horststaley.v3studio`.
-3. Configure signing per [Apple signing and notarization](./03_release.md#apple-signing-and-notarization-macos). Local signed builds use `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, and optionally `T3CODE_CLERK_PASSKEY_RP_DOMAINS`. Bump the build version after changing Associated Domains so macOS refreshes cached Shared Web Credentials.
+3. Sign the build with your own Developer ID certificate and a provisioning profile for `io.github.horststaley.v3studio` with Associated Domains; the packager enables only the passkey entitlements the profile carries. The fork's own releases are ad hoc signed, so their passkeys don't work (see [Signing, platform by platform](./03_release.md#signing-platform-by-platform)). Local signed builds use `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, and optionally `T3CODE_CLERK_PASSKEY_RP_DOMAINS`. Bump the build version after changing Associated Domains so macOS refreshes cached Shared Web Credentials.
 
 Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys, launch an installed signed build against `vp run dev:web`:
 

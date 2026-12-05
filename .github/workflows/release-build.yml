@@ -1,0 +1,466 @@
+name: Release build
+
+# Builds every file of a V3 Studio release on GitHub's own runners: the desktop installers for
+# macOS, Windows and Linux, the CLI archives, the Android APK (when the fork's Android key is set
+# up), the updater manifests and a SHA256SUMS over all of them. It leaves them in this run's `release-assets` artifact and uploads
+# nowhere else. fork-release.yml calls it to make a draft release; Fork CI calls it when started by
+# hand with `release_build`, to show that a release builds.
+#
+# Signing: the desktop builds get no secrets, so macOS builds are ad hoc signed and Windows builds
+# unsigned, as the owner chose. macOS builds therefore carry no update feed (Squirrel.Mac can't
+# apply an update without a matching code signature) and their users update by hand. The APK
+# ships only signed with the fork's key: with all four ANDROID_* secrets passed, the release carries
+# it; with none (no keystore yet, or Fork CI, which passes none), it leaves the APK out and says
+# so; with only some, it fails. SHA256SUMS is signed later, by the owner, on their own machine
+# (scripts/sign-release.sh).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version, X.Y.Z
+        required: true
+        type: string
+      ref:
+        description: Commit to build
+        required: true
+        type: string
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+    outputs:
+      apk:
+        description: "`signed` if the release carries the signed APK, `skipped` if it has none"
+        value: ${{ jobs.check_inputs.outputs.apk }}
+
+permissions:
+  # The Windows desktop jobs read this run's artifact list to wait for the Linux CLI archive they
+  # embed (see release-desktop.yml).
+  actions: read
+  contents: read
+
+jobs:
+  # The version reaches shell commands and file names below, so it is checked once, here.
+  check_inputs:
+    name: Check inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      apk: ${{ steps.apk.outputs.apk }}
+    steps:
+      - name: Check the version and commit
+        env:
+          VERSION: ${{ inputs.version }}
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like 1.2.3, not $VERSION."
+            exit 1
+          fi
+          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::ref must be a full commit SHA, not $REF."
+            exit 1
+          fi
+
+      # Only whether each secret is set reaches this step, never its value.
+      - id: apk
+        name: Check the Android key
+        env:
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          present=() missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            has="HAS_${name}"
+            if [[ "${!has}" == true ]]; then present+=("$name"); else missing+=("$name"); fi
+          done
+          if [[ ${#missing[@]} -eq 0 ]]; then
+            echo "apk=signed" >> "$GITHUB_OUTPUT"
+          elif [[ ${#present[@]} -eq 0 ]]; then
+            echo "apk=skipped" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Android APK skipped"
+              echo
+              echo "None of the four ANDROID_* secrets is set, so there is no keystore to sign the APK"
+              echo "with, and this release leaves the APK out. See docs/operations/03_release.md."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Only some of the Android key's secrets are set; missing: ${missing[*]}. Set all four to ship a signed APK, or remove them all to release without one."
+            exit 1
+          fi
+
+  # The server, web client and Electron main, built once for every desktop job.
+  build_bundle:
+    name: Build JS bundle
+    needs: [check_inputs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      # apps/server/dist gets the server bundle and the web client, apps/desktop/dist-electron the
+      # Electron main. Each Linux desktop job compiles its own browser secret helper.
+      - name: Build JS bundle
+        run: vp run build:desktop:bundle
+
+      # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      # Two paths under apps/ so the artifact root is apps/; release-desktop.yml downloads it into
+      # `apps` to restore both at their build paths.
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  # One job per platform and architecture, as upstream's release.yml has them, on GitHub-hosted
+  # runners. Windows builds on Linux and runs its native checks on a Windows runner of its own
+  # architecture; it waits for the same-arch Linux CLI archive, by the job name "Build Linux <arch>".
+  # Every job but macOS x64 also builds its platform's CLI archive (Node single executables don't
+  # run on Intel Macs). No `secrets:` is passed, so nothing is signed.
+  desktop_mac_arm64:
+    name: Desktop macOS arm64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: macOS arm64
+      runner: macos-26
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      cli_archive: true
+      launch_check: true
+      # desktop_mac_x64 saves the shared pnpm store.
+      save_pnpm_store: false
+
+  desktop_mac_x64:
+    name: Desktop macOS x64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: macOS x64
+      runner: macos-26
+      platform: mac
+      target: dmg
+      arch: x64
+      rust_target: x86_64-apple-darwin
+      resource_key: darwin-x64
+      cli_archive: false
+
+  desktop_linux_x64:
+    name: Desktop Linux x64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Linux x64
+      runner: ubuntu-24.04
+      platform: linux
+      target: AppImage
+      arch: x64
+      rust_target: x86_64-unknown-linux-gnu
+      resource_key: linux-x64
+      cli_archive: true
+      launch_check: true
+
+  # node-pty has no Linux prebuild and compiles from source, so arm64 builds on arm64.
+  desktop_linux_arm64:
+    name: Desktop Linux arm64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Linux arm64
+      runner: ubuntu-24.04-arm
+      platform: linux
+      target: AppImage
+      arch: arm64
+      rust_target: aarch64-unknown-linux-gnu
+      resource_key: linux-arm64
+      cli_archive: true
+
+  desktop_win_x64:
+    name: Desktop Windows x64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Windows x64
+      runner: ubuntu-24.04
+      verify_runner: windows-2025
+      platform: win
+      target: nsis
+      arch: x64
+      rust_target: x86_64-pc-windows-msvc
+      resource_key: win32-x64
+      cli_archive: true
+
+  desktop_win_arm64:
+    name: Desktop Windows arm64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Windows arm64
+      runner: ubuntu-24.04
+      verify_runner: windows-11-arm
+      platform: win
+      target: nsis
+      arch: arm64
+      rust_target: aarch64-pc-windows-msvc
+      resource_key: win32-arm64
+      cli_archive: true
+
+  android:
+    name: Android
+    needs: [check_inputs]
+    if: needs.check_inputs.outputs.apk == 'signed'
+    uses: ./.github/workflows/android-apk.yml
+    with:
+      variant: production
+      abis: arm64-v8a,armeabi-v7a,x86_64
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      sign: true
+      # Fork CI's own Android job runs beside this one; a shared name would let assemble take its APK.
+      artifact_prefix: v3studio-release-android
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  # Gathers every file the release carries, merges the Windows updater manifests, and writes
+  # SHA256SUMS over everything, updater manifests and APK included: the desktop updater accepts an
+  # update only through a latest*.yml that the signed SHA256SUMS lists.
+  assemble:
+    name: Assemble release files
+    # Runs when the Android job was skipped for want of a key, not when anything failed.
+    if: >-
+      ${{ !cancelled() && !failure() &&
+      (needs.android.result == 'success' || needs.check_inputs.outputs.apk == 'skipped') }}
+    needs:
+      [
+        check_inputs,
+        desktop_mac_arm64,
+        desktop_mac_x64,
+        desktop_linux_x64,
+        desktop_linux_arm64,
+        desktop_win_x64,
+        desktop_win_arm64,
+        android,
+      ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      # One pattern per platform: desktop-*-* would also take a launch check's failure artifact
+      # (desktop-launch-check), which Fork CI's own build uploads in the same run.
+      - name: Download macOS builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-mac-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download Linux builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-linux-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download Windows builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-win-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download APK
+        if: needs.check_inputs.outputs.apk == 'signed'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.android.outputs.artifact }}
+          path: ${{ runner.temp }}/apk
+
+      - name: Name the APK
+        if: needs.check_inputs.outputs.apk == 'signed'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=("$RUNNER_TEMP"/apk/*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Expected one APK, found ${#apks[@]}."
+            exit 1
+          fi
+          mv "${apks[0]}" "release-assets/v3studio-${VERSION}-android.apk"
+
+      # electron-updater reads one manifest per platform: the Windows arm64 and x64 manifests merge
+      # into latest.yml. macOS builds are unsigned and carry no feed, so a macOS manifest fails here.
+      # builder-debug.yml is electron-builder's config dump, not a feed.
+      - name: Merge updater manifests
+        run: |
+          rm -f release-assets/builder-debug.yml
+          node scripts/merge-release-update-manifests.ts --without-mac release-assets
+
+      # Exactly these files, so a build that drops one (a ZIP, a blockmap) or adds one fails here.
+      - name: Check the release's files
+        env:
+          VERSION: ${{ inputs.version }}
+          APK: ${{ needs.check_inputs.outputs.apk }}
+        run: |
+          set -euo pipefail
+          expected=(latest.yml latest-linux.yml latest-linux-arm64.yml)
+          [[ "$APK" != signed ]] || expected+=("v3studio-${VERSION}-android.apk")
+          for arch in arm64 x64; do
+            for file in dmg zip exe; do
+              expected+=("V3-Studio-${VERSION}-${arch}.${file}" "V3-Studio-${VERSION}-${arch}.${file}.blockmap")
+            done
+          done
+          expected+=(
+            "V3-Studio-${VERSION}-amd64.deb" "V3-Studio-${VERSION}-arm64.deb"
+            V3-Studio-x86_64.AppImage V3-Studio-arm64.AppImage
+            "v3studio-${VERSION}-darwin-arm64.tar.gz"
+            "v3studio-${VERSION}-linux-arm64.tar.gz" "v3studio-${VERSION}-linux-x64.tar.gz"
+            "v3studio-${VERSION}-win32-arm64.zip" "v3studio-${VERSION}-win32-x64.zip"
+          )
+          want="$(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)"
+          have="$(find release-assets -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
+          if [[ "$want" != "$have" ]]; then
+            echo "::error::The release's files aren't the expected ${#expected[@]} (< missing, > unexpected)."
+            diff <(echo "$want") <(echo "$have") || true
+            exit 1
+          fi
+
+      # Installers, the server and the desktop updater check files against this, so it's written
+      # from the bytes that are uploaded, in this job, last.
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort |
+            xargs -d '\n' sha256sum -- > SHA256SUMS
+          tee -a "$GITHUB_STEP_SUMMARY" < SHA256SUMS
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+          # Installers and archives are already compressed.
+          compression-level: 0

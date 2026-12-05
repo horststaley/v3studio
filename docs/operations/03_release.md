@@ -1,67 +1,149 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+V3 Studio releases are made by `.github/workflows/fork-release.yml`, on GitHub's own runners, with
+no third-party build service. A release is a GitHub release on this repository with a `vX.Y.Z`
+tag. There is one channel, stable: the fork makes no nightly or preview releases.
 
-## Channels and triggers
+The workflow builds everything and leaves a **draft**. Nothing can install or update from it until
+the owner has checked it, signed its `SHA256SUMS` with the release key on their own machine, and
+published it. See [Release signing](./08_release-signing.md) for the key.
 
-- **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the **latest published nightly commit** (not `main` HEAD) using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
-- **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.
-  - Pause/resume automatic nightlies: `gh variable set PAUSE_NIGHTLY -b true -R pingdotgg/t3code` / `gh variable delete PAUSE_NIGHTLY -R pingdotgg/t3code`.
-- **Preview (`channel=preview`, any branch—default dispatch channel):** Exercises build, signing, notarization, and smoke tests into a **draft** GitHub release and skips npm, web, AUR, and announcements. **Never publish a preview draft or push a test tag**—there is no dry-run tag path (any non-nightly `v*` tag publishes stable), and published preview tags hide nightlies from the update feed. Rebase onto `main` before dispatching `preview`.
-- **PR macOS previews:** Applying the `preview:mac` label triggers a two-workflow split (`desktop-macos-preview.yml` builds the untrusted JS bundle; `desktop-macos-preview-publish.yml` checks author trust against `main`'s `.github/VOUCHED.td`, packages/signs using `main`, and publishes to rolling `desktop-preview`). One-shot per commit; label is removed automatically.
+Upstream's `release.yml` and its other release workflows are still in the repository so that
+upstream changes merge cleanly, but on the fork they start by hand only, and most stop at once
+because they are gated to upstream's repository. Don't run them.
 
-## Critical release invariants
+## What a release carries
 
-- **Server self-update ordering:** Connected servers update to the exact client version by downloading the GitHub Release CLI archive (or `npx t3@<version>`). Keep the release graph order strictly: `release` (CLI archives + `SHA256SUMS` + desktop installers) → `publish_cli` (`t3` npm launcher) → `deploy_web` (hosted channel alias). Never publish clients before the archives and npm launcher exist.
-- **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported there; x64 desktop uses Electron).
-- **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
-- **Hosted web & marketing:** Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`). Releases build with `--skip-domain` and alias `app.t3.codes` / `latest.app.t3.codes` (stable) or `nightly.app.t3.codes` + marketing (nightly) only after publication.
+| File                                                                     | For                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------ |
+| `V3-Studio-<version>-arm64.dmg`, `…-x64.dmg` (and `.zip`)                | macOS, Apple silicon and Intel                   |
+| `V3-Studio-<version>-arm64.exe`, `…-x64.exe`                             | Windows installers                               |
+| `V3-Studio-x86_64.AppImage`, `…-arm64.AppImage`, two `.deb` files        | Linux                                            |
+| `v3studio-<version>-<platform>-<arch>.tar.gz` / `.zip` (five archives)   | the CLI, for `install.sh`, `install.ps1` and SSH |
+| `v3studio-<version>-android.apk`, only once the Android key is set up    | Android                                          |
+| `latest.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`, `*.blockmap` | the desktop updater on Windows and Linux         |
+| `SHA256SUMS`                                                             | checksums of every file above                    |
+| `SHA256SUMS.sig`                                                         | the owner's signature, added after the build     |
 
-## Update feed
+There is no macOS x64 CLI archive: Node single executables don't run on Intel Macs. The x64
+desktop app is Electron and isn't affected.
 
-Nightly installs check `releases.atom` (the 10 newest git tags), then the `update-feed` release's `nightly.json` pointer, then the GitHub API as fallback. **Never delete the `update-feed` release.**
+Every file also gets a GitHub build provenance attestation, which anyone can check with
+`gh attestation verify <file> --repo horststaley/v3studio`. It shows which workflow built the file
+from which commit. It doesn't replace the signature: installs and updates check the signature.
 
-- If `Check the update feed` fails because stray/preview tags pushed the newest nightly out of `releases.atom`, delete the unneeded tags (`git push origin :refs/tags/<tag>`—converting a release to draft keeps its tag).
-- **To pull a bad nightly:** delete its release and tag, run `gh release delete-asset update-feed nightly.json` (so installs fall back until the next tick rewrites it), and move npm's `nightly` dist-tag back with `npm dist-tag add t3@<last-good> nightly`.
+## Making a release
 
-## T3 Connect relay deployment
+1. Make sure Fork CI has passed on the commit of `main` you want to ship. The workflow refuses any
+   other branch, and any commit Fork CI hasn't passed on.
+2. Start it, with a version that has no tag or release yet:
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with `force` unchecked).
+   ```sh
+   gh workflow run fork-release.yml --repo horststaley/v3studio --ref main -f version=1.2.3
+   ```
 
-Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
+   It runs for about an hour. It builds the six desktop installers and five CLI archives, builds
+   the APK and signs it with the fork's Android key, writes `SHA256SUMS` over every file, attests
+   them, and creates the draft `v1.2.3` with notes generated from the merged pull requests.
 
-### Managed tunnel cleanup rollout
+   Until the Android key is set up (see [One-time setup](#one-time-setup)), the release leaves the
+   APK out, and `SHA256SUMS` doesn't list it. The run's summary and the draft's notes say so.
 
-`RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`, or `enabled` and take effect on the next relay deploy (without `force`). Monitor `relay.managed_endpoint_reaper.sweep` spans in Axiom. To stop cleanup during an incident, set the mode to `off` and redeploy the relay.
+3. Check the draft on the releases page: the files, and the notes, which you can edit.
+4. Sign and publish it, on your own machine, from a checkout of `main`:
 
-## Mobile releases
+   ```sh
+   scripts/sign-release.sh v1.2.3
+   ```
 
-- **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
-- **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
+   It shows the draft's `SHA256SUMS`, signs it after you answer `y`, uploads `SHA256SUMS.sig`, and
+   prints the command that publishes the draft. Publishing creates the tag.
 
-## Windows payload topology and update validation
+If the build fails, fix the cause on `main` and start again; no draft is made until every file is
+built. To abandon a draft, delete it on the releases page (a draft has no tag to remove).
 
-Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
+To check that a release builds without making one, start Fork CI by hand with `release_build`.
+It builds every file of a `0.0.0` release into the run's artifacts only. It passes no secrets, so
+it leaves the APK out, as a release does without the Android key; Fork CI's Android job builds the
+APK on every change anyway:
 
-## One-time credentials setup
+```sh
+gh workflow run fork-ci.yml --repo horststaley/v3studio --ref <branch> -f release_build=true
+```
 
-### npm OIDC trusted publishing
+## Signing, platform by platform
 
-Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workflows/release.yml` (the workflow publishes only the `t3` launcher tarball via `npm publish --provenance`). Set the publisher's environment to `production`, which `publish_cli` declares.
+The owner chose not to pay for code signing, so only the APK and `SHA256SUMS` are signed.
 
-### Apple signing and notarization (macOS)
+- **macOS:** the app is ad hoc signed, not with an Apple Developer ID, and isn't notarized. The
+  first time, macOS refuses to open it; users allow it under System Settings → Privacy & Security
+  → Open Anyway. An ad hoc signed app can't update itself (macOS's updater requires the new
+  version to carry the same code signature), so macOS builds carry no update feed: the app says
+  automatic updates aren't available, and users install each new version from the releases page.
+- **Windows:** the installer is unsigned, so SmartScreen warns on first run (More info → Run
+  anyway). The app updates itself from `latest.yml`, after checking the release's signature.
+- **Linux:** the AppImage and the `.deb` update themselves from `latest-linux*.yml`, after
+  checking the release's signature.
+- **Android:** the APK is signed with the fork's key and isn't on Google Play. Releases carry it
+  only once the key is set up. Users allow installs from unknown sources, and update by
+  installing the next APK by hand or with an app such as Obtainium that watches this repository's
+  releases. Android installs an update only when the same key signed it, and only with a higher
+  `versionCode` (the build sets it from the commit's time).
+- **iOS:** not released. The owner builds it on their own Mac with Xcode, signed with a free
+  Apple ID, whose apps stop opening after 7 days until they are installed again. Joining the Apple
+  Developer Program later would allow TestFlight, and signed Mac builds that update themselves.
 
-- **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `io.github.horststaley.v3studio` with Associated Domains).
-- **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
-- The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
+## One-time setup
 
-### Azure Trusted Signing (Windows)
+A release needs no repository secret. Four optional secrets hold the Android key:
 
-Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.
+- with all four set, releases carry the APK, signed with it;
+- with none set, releases leave the APK out and say so;
+- with only some set, the release build stops with an error naming the missing ones.
 
-## Ongoing stable release checklist
+No secret holds the release key.
 
-1. Verify the latest nightly (desktop launch, `npm view t3@<version> version`, remote server update + DB migration smoke test).
-2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
-3. Confirm `Resolve release commit` matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
-4. Smoke-test the published artifacts.
+### The release key
+
+See [Release signing](./08_release-signing.md).
+
+### The Android signing key (optional)
+
+Needed only for an APK in releases. On your own machine, make a keystore once and keep it: every
+later APK must be signed with the same key, or Android refuses to update the app over the old
+one.
+
+```sh
+keytool -genkeypair -v -keystore v3studio-android.keystore -storetype PKCS12 \
+  -alias v3studio -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=V3 Studio"
+```
+
+`keytool` asks for a password. A PKCS12 keystore uses the same password for the key. Then give the
+repository its four secrets (`gh secret set` asks for each value):
+
+```sh
+base64 < v3studio-android.keystore | tr -d '\n' |
+  gh secret set ANDROID_KEYSTORE_BASE64 --repo horststaley/v3studio
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo horststaley/v3studio
+gh secret set ANDROID_KEY_ALIAS --repo horststaley/v3studio --body v3studio
+gh secret set ANDROID_KEY_PASSWORD --repo horststaley/v3studio
+```
+
+`ANDROID_KEY_PASSWORD` is the same password as `ANDROID_KEYSTORE_PASSWORD`. Back the keystore
+and its password up offline, apart from each other. If it is lost, users must uninstall the app
+and install the APK signed with a new key.
+
+The secrets reach only the job that signs the APK, which runs none of the repository's code.
+
+## Invariants kept from upstream
+
+- **Standalone CLI archives and Node:** `engines.node` in the root `package.json` must stay exact,
+  because Node single-executable builds reject a mismatch.
+- **Smoke fixture:** `scripts/fixtures/desktop-launch` is deliberately an old SQLite snapshot, to
+  check forward migrations in packaged builds. Never regenerate it on schema changes.
+- **Windows payload:** Windows packages the bundled server and its unpacked native modules in
+  `resources/server.asar` (and `server.asar.unpacked`), and embeds the same-architecture Linux CLI
+  archive as `resources/wsl-runtime.tar.gz` with a SHA-256 sidecar (`--wsl-runtime`). Avoid
+  unpacking the whole package, which keeps NSIS's differential blockmaps small.
+  `scripts/build-desktop-artifact.ts` checks the structure, native loading and WSL archive at
+  build time.
