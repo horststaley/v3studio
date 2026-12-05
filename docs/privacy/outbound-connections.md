@@ -547,7 +547,7 @@ its destination; entries don't repeat that.
   `apps/server/src/ws.ts:2761`) runs `checkForUpdate`: for a V3 Studio-managed Codex install,
   `apps/server/src/provider/CodexInstallation.ts:356`, `:329` (npm's latest and the release's
   checksum list from `github.com/openai/codex/releases`, `:41`, `:337`, at most hourly, `:38`); for
-  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1539`, `:1225` (the Cloud Run
+  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1556`, `:1228` (the Cloud Run
   manifest, hourly, with no installed check).
   Check agents now (GEN-37): `server.refreshProviders` with `checkForUpdates`
   (`apps/server/src/ws.ts:2545`), sent only by the button's press
@@ -557,10 +557,12 @@ its destination; entries don't repeat that.
   (`packages/provider-core/src/server/ProviderLatestVersions.ts:20`, false unless that request sets it)
   set, after clearing the cached versions: the gated advisory above
   (`packages/provider-core/src/server/maintenanceResolver.ts:1620`) and Muse's
-  (`packages/provider-muse/src/server/maintenance.ts:134`) then look the version up once, and Antigravity's and a managed Codex install's release checks run past their hourly
-  limit (`apps/server/src/provider/AntigravityInstallation.ts:1229`,
-  `apps/server/src/provider/CodexInstallation.ts:363`, the latter started from the probe at
-  `apps/server/src/provider/Drivers/CodexManagedProvider.ts:80`). Same hosts and package managers as
+  (`packages/provider-muse/src/server/maintenance.ts:134`) then look the version up once, and
+  Antigravity's and a managed Codex install's release checks run past their hourly limit
+  (`apps/server/src/provider/AntigravityInstallation.ts:1232`, one lookup for instances checked
+  together; `apps/server/src/provider/CodexInstallation.ts:363`, started from the probe at
+  `apps/server/src/provider/Drivers/CodexManagedProvider.ts:80`). A plain refresh arriving while a
+  check is still under way lets it finish, and what it found is still offered. Same hosts and package managers as
   the advisory and the install-state subscriptions; no others.
 - **Destination:** `registry.npmjs.org`, `github.com` and each vendor's release endpoint above;
   for the package managers, whatever registries and services they use by themselves, which is

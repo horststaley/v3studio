@@ -862,6 +862,71 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect(
+    "with update checks off, still offers what the user's check finds after a plain refresh overtakes it",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const lookupStarted = yield* Deferred.make<void>();
+          const answer = yield* Deferred.make<void>();
+          // A slow local stand-in for the npm registry, answering only when the test says so.
+          const registry = HttpClient.make((request) =>
+            Deferred.succeed(lookupStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.as(HttpClientResponse.fromWeb(request, Response.json({ version: "2.0.0" }))),
+            ),
+          );
+          const latestVersions = yield* ProviderLatestVersions.make();
+          const provider = yield* makeManagedServerProvider<{
+            readonly enableProviderUpdateChecks: boolean;
+          }>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enableProviderUpdateChecks: false }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(refreshedSnapshot),
+            awaitEnrichmentOnRefresh: true,
+            enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, registry),
+                Effect.provideService(
+                  ProviderLatestVersions.ProviderLatestVersions,
+                  latestVersions,
+                ),
+                Effect.flatMap(publishSnapshot),
+              ),
+            refreshInterval: "1 hour",
+          });
+          const offered = yield* provider.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.versionAdvisory?.latestVersion === "2.0.0"),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+          // The user checks; while npm is slow, a periodic status check refreshes the provider.
+          yield* latestVersions.invalidateAll.pipe(
+            Effect.andThen(provider.refresh),
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.await(lookupStarted);
+          const plain = yield* provider.refresh;
+          assert.isNull(plain.versionAdvisory?.latestVersion ?? null);
+
+          yield* Deferred.succeed(answer, undefined);
+          const shown = yield* Fiber.join(offered);
+          assert.strictEqual(shown._tag, "Some");
+          const snapshot = yield* provider.getSnapshot;
+          assert.strictEqual(snapshot.versionAdvisory?.status, "behind_latest");
+          assert.strictEqual(snapshot.versionAdvisory?.latestVersion, "2.0.0");
+          assert.isTrue(snapshot.versionAdvisory?.canUpdate);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
     Effect.scoped(
       Effect.gen(function* () {

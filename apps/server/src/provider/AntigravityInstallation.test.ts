@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -425,6 +426,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.start;
         expect((yield* terminalState(installation)).phase).toBe("succeeded");
       }),
+  );
+
+  it.effect("looks the release up once for checks the user asks for together", () =>
+    Effect.gen(function* () {
+      const manifestEntered = yield* Deferred.make<void>();
+      const releaseManifest = yield* Deferred.make<void>();
+      // Update checks off, as by default; two instances share this installation.
+      const { installation, requests } = yield* makeHarness({
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+        updateChecksEnabled: Effect.succeed(false),
+        beforeManifest: Deferred.succeed(manifestEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseManifest)),
+        ),
+      });
+      const check = installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const first = yield* check;
+      yield* Deferred.await(manifestEntered);
+      const second = yield* check;
+      yield* Deferred.succeed(releaseManifest, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      expect(requests.filter((url) => url.includes("/manifests/"))).toHaveLength(1);
+      expect((yield* installation.state).version).toBe("1.5.7");
+
+      // A later press looks it up again.
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(requests.filter((url) => url.includes("/manifests/"))).toHaveLength(2);
+    }),
   );
 
   it.effect("keeps withdrawn native releases from activating or launching", () =>

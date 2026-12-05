@@ -17,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -1222,6 +1223,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   let lastUpdateCheck: number | undefined;
+  // The lookup under way, which a check arriving meanwhile waits for instead of repeating.
+  let releaseLookup: Deferred.Deferred<void> | undefined;
   const refreshRelease = Effect.fn("AntigravityInstallation.refreshRelease")(function* (
     explicit = false,
   ) {
@@ -1236,6 +1239,20 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     )
       return;
     lastUpdateCheck = now;
+    const done = yield* Deferred.make<void>();
+    const running = releaseLookup;
+    if (running !== undefined) return yield* Deferred.await(running);
+    releaseLookup = done;
+    yield* lookUpRelease.pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          releaseLookup = undefined;
+          return Deferred.succeed(done, undefined);
+        }),
+      ),
+    );
+  });
+  const lookUpRelease = Effect.gen(function* () {
     const musl =
       platform === "linux" &&
       (yield* fs.exists(

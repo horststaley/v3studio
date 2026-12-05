@@ -2750,6 +2750,26 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // A second reference under the same key, on by default: every read now sees it on.
+    change: [
+      serverProbe(
+        `export const UpdateCheckRequested = Context.Reference<boolean>(\n  "@t3tools/provider-core/server/UpdateCheckRequested",\n  { defaultValue: () => true },\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check only defined where it is defined",
+    // Turned on in the file that defines it, which the absence guard leaves to this one.
+    change: [
+      edit(
+        "packages/provider-core/src/server/ProviderLatestVersions.ts",
+        "  { defaultValue: () => false },\n);\n",
+        "  { defaultValue: () => false },\n);\nexport const askedLayer = Layer.succeed(UpdateCheckRequested, true);\n",
+      ),
+    ],
+  },
+  {
     what: "the agents' on-request version check turned on only for Check agents now's request",
     change: [
       edit("apps/server/src/ws.ts", "input.checkForUpdates === true", "input.limitsOnly !== true"),
@@ -2771,6 +2791,92 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       add(
         "apps/web/src/privacyProbe.ts",
         "void refreshProviders({ environmentId, input: { checkForUpdates: true } });",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from anywhere but its button",
+    // Shorthand, with whatever value a variable holds.
+    change: [
+      add(
+        "apps/web/src/privacyProbe.ts",
+        "const checkForUpdates = true;\nvoid refreshProviders({ environmentId, input: { checkForUpdates } });",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field declared, optional and with no default",
+    // Every refresh asks, unless its sender says otherwise.
+    change: [
+      edit(
+        "packages/contracts/src/rpc.ts",
+        "checkForUpdates: Schema.optional(Schema.Boolean),",
+        "checkForUpdates: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => true)),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field kept apart from plain refreshes on the client, and named nowhere else there",
+    // The client asks on every refresh.
+    change: [
+      edit(
+        "packages/client-runtime/src/state/server.ts",
+        "          workspaceSnapshotsOnDemand: true,",
+        "          workspaceSnapshotsOnDemand: true,\n          checkForUpdates: true,",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field declared, optional and with no default, and named nowhere else there",
+    // A second request kind carrying the field, asking on a plain refresh.
+    change: [
+      edit(
+        "packages/contracts/src/rpc.ts",
+        "checkForUpdates: Schema.optional(Schema.Boolean),",
+        "checkForUpdates: Schema.optional(Schema.Boolean),\n    refreshAll: Schema.optional(Schema.Struct({ checkForUpdates: Schema.Literal(true) })),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field kept apart from plain refreshes on the client",
+    // A press joins a plain refresh already under way, and never reaches the server.
+    change: [
+      edit(
+        "packages/client-runtime/src/state/server.ts",
+        "            input.checkForUpdates ?? false,\n",
+        "            Boolean(input.checkForUpdates && false),\n",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field read by the server",
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "if (input.checkForUpdates === true) {",
+        "if (input.checkForUpdates !== false) {",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field read by the server, and named nowhere else there",
+    // The server asks on its own refresh too.
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "            if (input.limitsOnly === true) {",
+        "            if (input.checkForUpdates === undefined) yield* providerRegistry.refresh();\n            if (input.limitsOnly === true) {",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onClick, once",
+    // Not literally true, sent as the row mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "\n  return (\n    <SettingsRow",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: !false } });\n  }, []);\n  return (\n    <SettingsRow",
       ),
     ],
   },
