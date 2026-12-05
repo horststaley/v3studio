@@ -178,6 +178,21 @@ describe("expandBraces", () => {
     assert.deepEqual(expandBraces("{01..3}"), ["01", "02", "03"]);
     assert.deepEqual(expandBraces("{a..c},docs}"), ["a,docs}", "b,docs}", "c,docs}"]);
     assert.deepEqual(expandBraces("{1..100000}"), ["{1..100000}"]);
+    assert.deepEqual(expandBraces("{9007199254740992..9007199254740993}"), [
+      "9007199254740992",
+      "9007199254740993",
+    ]);
+    assert.deepEqual(expandBraces("{9223372036854775807..9223372036854775808}x"), [
+      "{9223372036854775807..9223372036854775808}x",
+    ]);
+    assert.deepEqual(expandBraces("{-9223372036854775808..-9223372036854775807}"), [
+      "-9223372036854775808",
+      "-9223372036854775807",
+    ]);
+    assert.deepEqual(expandBraces("a{1..3..9223372036854775808}"), [
+      "a{1..3..9223372036854775808}",
+    ]);
+    assert.deepEqual(expandBraces("{+1..3..+2}"), ["1", "3"]);
     const twelve = "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}";
     assert.lengthOf(expandBraces(twelve), 4096);
     assert.deepEqual(expandBraces(`${twelve}{y,z}`), [`${twelve}{y,z}`]);
@@ -263,6 +278,7 @@ describe("mentionsKeptOut", () => {
       "vp run --filter @t3tools/market\\ing build",
       "packaging/a\\ur/scripts/release.sh",
       "cp -r apps/{{1..45}{1..46},d}ocs out/",
+      "cp -r apps/{{9007199254740992..9007199254740992},docs} out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])

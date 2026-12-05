@@ -136,17 +136,26 @@ interface Budget {
   over: boolean;
 }
 
+// Bash's integers: 64 bits, and a number past them makes no sequence.
+const LARGEST = 2n ** 63n;
+const integer = (text: string) => {
+  if (!INTEGER.test(text)) return undefined;
+  const value = BigInt(text);
+  return value >= -LARGEST && value < LARGEST ? value : undefined;
+};
+
 // A `{a..e..2}` or `{1..10}` sequence's words, or undefined when `amble` isn't one.
 function sequence(amble: string, budget: Budget): Array<string> | undefined {
   const match = /^([^.]*)\.\.(.*?)(?:\.\.([-+]?\d+))?$/.exec(amble);
   if (match === null) return undefined;
   const [, from = "", to = "", by = "1"] = match;
   const letters = /^[A-Za-z]$/.test(from) && /^[A-Za-z]$/.test(to);
-  if (!letters && !(INTEGER.test(from) && INTEGER.test(to))) return undefined;
-  const start = letters ? from.charCodeAt(0) : Number(from);
-  const end = letters ? to.charCodeAt(0) : Number(to);
-  const step = Math.abs(Number(by)) || 1;
-  const padded = /^-?0\d/.test(from) || /^-?0\d/.test(to);
+  const start = letters ? BigInt(from.charCodeAt(0)) : integer(from);
+  const end = letters ? BigInt(to.charCodeAt(0)) : integer(to);
+  const stride = integer(by);
+  if (start === undefined || end === undefined || stride === undefined) return undefined;
+  const step = (stride < 0n ? -stride : stride) || 1n;
+  const padded = !letters && (/^-?0\d/.test(from) || /^-?0\d/.test(to));
   const width = padded ? Math.max(from.length, to.length) : 0;
   const words: Array<string> = [];
   for (let at = start; start <= end ? at <= end : at >= end; at += start <= end ? step : -step) {
@@ -154,10 +163,10 @@ function sequence(amble: string, budget: Budget): Array<string> | undefined {
       budget.over = true;
       return [];
     }
-    if (letters) words.push(String.fromCharCode(at));
+    if (letters) words.push(String.fromCharCode(Number(at)));
     else {
-      const digits = String(Math.abs(at)).padStart(width - (at < 0 ? 1 : 0), "0");
-      words.push(at < 0 ? `-${digits}` : digits);
+      const digits = String(at < 0n ? -at : at).padStart(width - (at < 0n ? 1 : 0), "0");
+      words.push(at < 0n ? `-${digits}` : digits);
     }
   }
   return words;
