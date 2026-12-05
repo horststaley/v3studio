@@ -140,8 +140,9 @@ way. `fj` and the Gitea CLI's `gt` send no usage data, and `cafe` sends it only 
 Connections the user asked for: model providers they configured
 ([C4](#c4-model-providers)), source control and issue trackers they signed in to
 ([C7](#c7-source-control-and-issue-trackers)), T3 Connect when they link it
-([C1](#c1-t3-connect)), agent activity publishing, on by default when they link (off when
-linking from the web or desktop app since #10)
+([C1](#c1-t3-connect)), agent activity publishing, turned on when they link from the mobile app
+or with the CLI's `connect link --publish-only` (off when linking from the web or desktop app
+since #10, and with the CLI's other links)
 ([C3](#c3-agent-activity-publishing-and-push-notifications)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
@@ -181,8 +182,8 @@ checks are kept too: the desktop app's, against the fork's own releases
 
 Lower risks worth knowing: Clerk loads at startup in Connect-enabled builds before anyone signs in
 ([C2](#c2-clerk-loaded-at-startup); #5 defers it to the first T3 Connect sign-in); with agent
-activity publishing on (the linking default, still from the mobile app; #10 turns it off when
-linking from the web or desktop app), project and thread titles and agent status go to the relay, and on to Apple or Google for registered phones
+activity publishing on (turned on when linking from the mobile app or with the CLI's
+`connect link --publish-only`; #10 turns it off when linking from the web or desktop app), project and thread titles and agent status go to the relay, and on to Apple or Google for registered phones
 ([C3](#c3-agent-activity-publishing-and-push-notifications)); Google learns the hostnames of links
 in rendered Markdown (chat, file previews, PR and issue bodies) ([O5](#o5-google-favicon-service);
 removed by #5); the clients load favicons and Markdown images straight from third-party sites
