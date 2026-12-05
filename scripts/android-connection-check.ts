@@ -313,6 +313,21 @@ function back() {
 
 const appRunning = (pkg: string) => shell(`pidof ${pkg} || true`).trim() !== "";
 
+/**
+ * Stops every process of the app, so nothing it does lands after the recorders stop: a timer firing then would
+ * reach no record and pass unseen.
+ */
+async function stopApp(pkg: string) {
+  shell(`am force-stop ${pkg}`);
+  const processes = () =>
+    shell(`ps -A -o NAME | grep -E '^${pkg.replaceAll(".", "\\.")}(:|$)' || true`).trim();
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (processes() === "") return;
+    await sleep(500);
+  }
+  throw new Error(`${pkg} still runs after force-stop: ${processes()}`);
+}
+
 // The helper and Android's network log.
 
 async function startNetworkLog() {
@@ -554,12 +569,10 @@ async function main(): Promise<number> {
   ) as Inventory;
   const pkg = appPackage(options.apk);
   const children: Array<NodeChildProcess.ChildProcess> = [];
-  const logcat = NodeChildProcess.spawn("adb", ["logcat", "-v", "time"], {
-    stdio: ["ignore", "pipe", "ignore"],
-  });
   const logcatChunks: Array<Buffer> = [];
-  logcat.stdout.on("data", (chunk: Buffer) => logcatChunks.push(chunk));
-  children.push(logcat);
+  // Whether logcat exited before the run ended, which would leave logcat.txt without the rest of the run.
+  let logcatDied = false;
+  let stopping = false;
   let failure: unknown;
   let rawLog = "";
   let serverPort = 0;
@@ -569,6 +582,15 @@ async function main(): Promise<number> {
     // Root, for iptables and tcpdump: the emulator's Google APIs images allow it.
     adb(["root"]);
     adb(["wait-for-device"]);
+    // After `adb root`, which restarts adbd and would end a logcat started before it.
+    const logcat = NodeChildProcess.spawn("adb", ["logcat", "-v", "time"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    logcat.stdout.on("data", (chunk: Buffer) => logcatChunks.push(chunk));
+    logcat.on("exit", () => {
+      if (!stopping) logcatDied = true;
+    });
+    children.push(logcat);
     await startNetworkLog();
     adb(["install", options.apk], 300_000);
     log(`installed ${pkg}.`);
@@ -582,6 +604,11 @@ async function main(): Promise<number> {
     } catch {}
   } finally {
     try {
+      await stopApp(pkg);
+    } catch (error) {
+      failure ??= error;
+    }
+    try {
       await stopFlowCapture();
     } catch (error) {
       failure ??= error;
@@ -591,6 +618,7 @@ async function main(): Promise<number> {
     } catch (error) {
       failure ??= error;
     }
+    stopping = true;
     for (const child of children) {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
@@ -625,6 +653,8 @@ async function main(): Promise<number> {
   if (networkLog.loggingEnabled !== true) problems.push("Android didn't turn the network log on.");
   if (networkLog.lostBatches > 0)
     problems.push(`Android no longer had ${networkLog.lostBatches} of the network log's batches.`);
+  if (logcatDied)
+    problems.push("logcat stopped before the run ended, so logcat.txt is incomplete.");
   const captureProblem = flowCaptureProblem();
   if (captureProblem !== undefined) problems.push(`The flows are incomplete: ${captureProblem}`);
   if (!events.some((event) => event.package === HELPER && isCanary(event)))
