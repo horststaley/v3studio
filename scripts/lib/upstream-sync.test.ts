@@ -193,6 +193,28 @@ describe("expandBraces", () => {
       "a{1..3..9223372036854775808}",
     ]);
     assert.deepEqual(expandBraces("{+1..3..+2}"), ["1", "3"]);
+    for (const word of [
+      "do{c..e..-9223372036854775808}s",
+      "x{1..3..-9223372036854775808}y",
+      "x{-1..9223372036854775806..4611686018427387904}y",
+      "x{9223372036854775806..0..4611686018427387904}y",
+      "x{-9223372036854775808..-2..4611686018427387904}y",
+      "x{0..4294967296}y",
+    ])
+      assert.deepEqual(expandBraces(word), [word]);
+    assert.deepEqual(expandBraces("x{e..c..-9223372036854775808}y"), ["xey"]);
+    assert.deepEqual(expandBraces("x{0..9223372036854775806..4611686018427387904}y"), [
+      "x0y",
+      "x4611686018427387904y",
+    ]);
+    assert.deepEqual(expandBraces("x{0..-9223372036854775807..4611686018427387904}y"), [
+      "x0y",
+      "x-4611686018427387904y",
+    ]);
+    assert.deepEqual(expandBraces("apps/{{0..4294967296},docs}"), [
+      "apps/{0..4294967296}",
+      "apps/docs",
+    ]);
     const twelve = "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}";
     assert.lengthOf(expandBraces(twelve), 4096);
     assert.deepEqual(expandBraces(`${twelve}{y,z}`), [`${twelve}{y,z}`]);
@@ -279,6 +301,7 @@ describe("mentionsKeptOut", () => {
       "packaging/a\\ur/scripts/release.sh",
       "cp -r apps/{{1..45}{1..46},d}ocs out/",
       "cp -r apps/{{9007199254740992..9007199254740992},docs} out/",
+      "cp -r apps/{{0..4294967296},docs} out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
@@ -327,6 +350,7 @@ describe("mentionsKeptOut", () => {
       "cp -r apps/{web,}{},docs} out/",
       "cp -r apps/{a..c},docs} out/",
       "cp -r apps/docs{foo}/x.ts out/",
+      "cp -r apps/do{c..e..-9223372036854775808}s out/",
       "apps/marketing{1}/x.ts",
       "cp -r apps/{web,docs}} out/",
       "@t3tools/marketing{x}",

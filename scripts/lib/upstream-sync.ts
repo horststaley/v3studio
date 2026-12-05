@@ -155,6 +155,13 @@ function sequence(amble: string, budget: Budget): Array<string> | undefined {
   const stride = integer(by);
   if (start === undefined || end === undefined || stride === undefined) return undefined;
   const step = (stride < 0n ? -stride : stride) || 1n;
+  // Bash's mkseq makes none for a rising step of -2^63, which it can't negate, a span past its bounds (it crashes on
+  // `{0..-9223372036854775808}`), or more than 2^31 - 3 steps.
+  if (stride === -LARGEST && start < end) return undefined;
+  if ((start > 0n && end < start - LARGEST + 3n) || (start < 0n && end > start + LARGEST - 3n))
+    return undefined;
+  const span = start < end ? end - start : start - end;
+  if (span >= LARGEST || span / step > 2147483644n) return undefined;
   const padded = !letters && (/^-?0\d/.test(from) || /^-?0\d/.test(to));
   const width = padded ? Math.max(from.length, to.length) : 0;
   const words: Array<string> = [];
