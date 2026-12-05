@@ -86,61 +86,126 @@ const KEPT_OUT_MENTION = new RegExp(
 
 /**
  * A `git grep -E` pattern for every line `mentionsKeptOut` could count: one that names the kept-out code, or holds a
- * brace list, which can put a name together (`apps/{d,}ocs`).
+ * brace list or sequence, which can put a name together (`apps/{d,}ocs`, `apps/do{c..c}s`).
  */
 export const KEPT_OUT_CANDIDATE =
-  "docs|marketing|aur|well-known|assetlinks|apple-app-site-association|\\{.*,.*\\}";
+  "docs|marketing|aur|well-known|assetlinks|apple-app-site-association|\\{.*(,|\\.\\.).*\\}";
 
-// The first brace list in `word` that bash would expand: the `{`, its `}` and the items between. As in bash, a `\`
-// escapes the character after it, and a `}` before the list's first comma is text.
-function firstBraceList(word: string) {
-  for (let open = 0; open < word.length; open++) {
-    if (word[open] === "\\") {
-      open++;
+// Bash's brace expansion (its braces.c), for one word: no quoting or command substitution, which the check reads through.
+
+// From `at`, the index of the first `satisfy` at this level, or -1. A `\` escapes the character after it, `${` opens no
+// list, a `}` closes one only after a `,` (or a `..` sequence) at its level, and a word's leading `{}` is text.
+function gobble(text: string, at: number, satisfy: string): number {
+  let level = 0;
+  let commas = satisfy === "}" ? 0 : 1;
+  for (let i = at; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\\") {
+      i++;
       continue;
     }
-    if (word[open] !== "{") continue;
-    let depth = 0;
-    let start = open + 1;
-    const items: Array<string> = [];
-    for (let at = open; at < word.length; at++) {
-      const char = word[at];
-      if (char === "\\") at++;
-      else if (char === "{") depth++;
-      else if (char === "," && depth === 1) {
-        items.push(word.slice(start, at));
-        start = at + 1;
-      } else if (char === "}" && --depth === 0) {
-        if (items.length === 0) depth = 1;
-        else {
-          items.push(word.slice(start, at));
-          return { open, close: at, items };
-        }
-      }
+    if (char === "$" && text[i + 1] === "{") {
+      i++;
+      level++;
+      continue;
+    }
+    if (char === satisfy && level === 0 && commas > 0) {
+      if (!(char === "{" && i === 0 && text[1] === "}")) return i;
+      continue;
+    }
+    if (char === "{") level++;
+    else if (char === "}" && level > 0) level--;
+    else if (
+      satisfy === "}" &&
+      level === 0 &&
+      (char === "," || (text.startsWith("..", i) && text[i + 2] !== "}"))
+    )
+      commas++;
+  }
+  return -1;
+}
+
+const INTEGER = /^[-+]?\d+$/;
+
+interface Budget {
+  words: number;
+  over: boolean;
+}
+
+// A `{a..e..2}` or `{1..10}` sequence's words, or undefined when `amble` isn't one.
+function sequence(amble: string, budget: Budget): Array<string> | undefined {
+  const match = /^([^.]*)\.\.(.*?)(?:\.\.([-+]?\d+))?$/.exec(amble);
+  if (match === null) return undefined;
+  const [, from = "", to = "", by = "1"] = match;
+  const letters = /^[A-Za-z]$/.test(from) && /^[A-Za-z]$/.test(to);
+  if (!letters && !(INTEGER.test(from) && INTEGER.test(to))) return undefined;
+  const start = letters ? from.charCodeAt(0) : Number(from);
+  const end = letters ? to.charCodeAt(0) : Number(to);
+  const step = Math.abs(Number(by)) || 1;
+  const padded = /^-?0\d/.test(from) || /^-?0\d/.test(to);
+  const width = padded ? Math.max(from.length, to.length) : 0;
+  const words: Array<string> = [];
+  for (let at = start; start <= end ? at <= end : at >= end; at += start <= end ? step : -step) {
+    if (words.length > 1024) {
+      budget.over = true;
+      return [];
+    }
+    if (letters) words.push(String.fromCharCode(at));
+    else {
+      const digits = String(Math.abs(at)).padStart(width - (at < 0 ? 1 : 0), "0");
+      words.push(at < 0 ? `-${digits}` : digits);
     }
   }
-  return undefined;
+  return words;
+}
+
+function expand(text: string, budget: Budget): Array<string> {
+  if (budget.over) return [];
+  let open = -1;
+  for (let at = 0; at < text.length; at++) {
+    const found = gobble(text, at, "{");
+    if (found === -1) break;
+    if (gobble(text, found + 1, "}") !== -1) {
+      open = found;
+      break;
+    }
+    at = found;
+  }
+  if (open === -1) return [text];
+  const close = gobble(text, open + 1, "}");
+  const amble = text.slice(open + 1, close);
+  const postamble = text.slice(close + 1);
+  let items: Array<string>;
+  if (!/^(?:\\.|[^\\,])*,/.test(amble)) {
+    const words = sequence(amble, budget);
+    if (words !== undefined) items = words;
+    else if (postamble !== "") items = [text.slice(open, close + 1)];
+    else return [text];
+  } else {
+    items = [];
+    for (let start = 0; ;) {
+      const comma = gobble(amble, start, ",");
+      items.push(...expand(amble.slice(start, comma === -1 ? undefined : comma), budget));
+      if (comma === -1) break;
+      start = comma + 1;
+    }
+  }
+  const rest = postamble === "" ? [""] : expand(postamble, budget);
+  budget.words += items.length * rest.length;
+  if (budget.words > 4096) budget.over = true;
+  if (budget.over) return [];
+  const preamble = text.slice(0, open);
+  return items.flatMap((item) => rest.map((after) => preamble + item + after));
 }
 
 /**
- * `word` with its shell brace lists expanded as bash does: `a{b,{c,d}}e` is `abe`, `ace` and `ade`, and braces with no
- * comma stay. Past `limit` words, those not yet expanded are returned as they are.
+ * `word` with its shell brace lists and sequences expanded as bash does: `a{b,{c,d}}e` is `abe`, `ace` and `ade`, and
+ * braces with no comma stay. A word that would expand to thousands of words is returned as it is.
  */
-export function expandBraces(word: string, limit = 1024): Array<string> {
-  const done: Array<string> = [];
-  const pending = [word];
-  while (pending.length > 0) {
-    const next = pending.pop()!;
-    const list = firstBraceList(next);
-    if (list === undefined) done.push(next);
-    else if (done.length + pending.length + list.items.length > limit)
-      return [...done, next, ...pending];
-    else
-      pending.push(
-        ...list.items.map((item) => next.slice(0, list.open) + item + next.slice(list.close + 1)),
-      );
-  }
-  return done;
+export function expandBraces(word: string): Array<string> {
+  const budget = { words: 0, over: false };
+  const words = expand(word, budget);
+  return budget.over ? [word] : words;
 }
 
 /**

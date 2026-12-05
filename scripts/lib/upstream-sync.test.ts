@@ -5,6 +5,7 @@ import {
   conflicts,
   expandBraces,
   identityLines,
+  KEPT_OUT_CANDIDATE,
   keptOut,
   mentionsKeptOut,
   startsByHandOnly,
@@ -169,15 +170,26 @@ describe("expandBraces", () => {
     assert.deepEqual(expandBraces("{{a,b}").toSorted(), ["{a", "{b"]);
   });
 
-  it("stops at its limit and returns the words it hasn't expanded", () => {
-    const words = expandBraces("{a,b}{c,d}{e,f}", 4);
-    assert.isAtMost(words.length, 4);
-    assert.isTrue(words.some((word) => word.includes("{")));
+  it("expands sequences, and leaves a word that would make thousands of words", () => {
+    assert.deepEqual(expandBraces("do{c..c}s"), ["docs"]);
+    assert.deepEqual(expandBraces("a{1..3}b"), ["a1b", "a2b", "a3b"]);
+    assert.deepEqual(expandBraces("{a..e..2}"), ["a", "c", "e"]);
+    assert.deepEqual(expandBraces("{01..3}"), ["01", "02", "03"]);
+    assert.deepEqual(expandBraces("{a..c},docs}"), ["a,docs}", "b,docs}", "c,docs}"]);
+    assert.deepEqual(expandBraces("{1..100000}"), ["{1..100000}"]);
+    assert.deepEqual(expandBraces("{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}"), [
+      "{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}{q,r}{s,t}{u,v}{w,x}",
+    ]);
   });
 });
 
 describe("mentionsKeptOut", () => {
-  const mentions = { test: mentionsKeptOut };
+  const candidate = new RegExp(KEPT_OUT_CANDIDATE);
+  // A line the check counts, which its `git grep` must also find.
+  const counts = (text: string) => {
+    assert.isTrue(mentionsKeptOut(text), text);
+    assert.isTrue(candidate.test(text), text);
+  };
 
   it("finds the docs app's build step, package and path", () => {
     for (const text of [
@@ -189,7 +201,7 @@ describe("mentionsKeptOut", () => {
       "cd apps/docs && astro build",
       "apps/docs",
     ])
-      assert.isTrue(mentions.test(text), text);
+      counts(text);
   });
 
   it("finds the marketing package and path, and the AUR workflow and packaging", () => {
@@ -233,10 +245,11 @@ describe("mentionsKeptOut", () => {
       "cp -r apps/{web\\},docs} out/",
       "cp -r apps/{web},docs} out/",
       "cp -r apps/\\docs out/",
+      "cp -r apps/do{c..c}s out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
-      assert.isTrue(mentions.test(text), text);
+      counts(text);
   });
 
   it("finds the app-link files and Vercel's rewrite for them", () => {
@@ -246,7 +259,7 @@ describe("mentionsKeptOut", () => {
       "cp -r public/.well-known dist/",
       "cp -r apps/web/public/.well-known;",
     ])
-      assert.isTrue(mentions.test(text), text);
+      counts(text);
   });
 
   it("passes a path that only starts the same", () => {
@@ -278,12 +291,14 @@ describe("mentionsKeptOut", () => {
       "apps/{web,docs}{-site,.bak}/x.ts",
       "apps/{web,{marketing,mobile}-x}/x.ts",
       "apps/{web, docs}/x.ts",
+      "cp -r apps/{web,}{},docs} out/",
+      "cp -r apps/{a..c},docs} out/",
       "../myapps/docs/x.ts",
       "https://example.com/apps/marketing",
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
       "fetch(`${origin}/.well-known/t3/environment`)",
     ])
-      assert.isFalse(mentions.test(text), text);
+      assert.isFalse(mentionsKeptOut(text), text);
   });
 });
 
