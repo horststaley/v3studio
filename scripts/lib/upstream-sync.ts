@@ -77,11 +77,12 @@ export const KEPT_OUT: ReadonlyArray<string> = [
   "apps/web/public/.well-known",
 ];
 // The kept-out packages, files and folders, and the docs and marketing paths from the root (after a character no path
-// holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`.
+// holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`. It reads words whose brace
+// lists are expanded, so a brace left in one is part of a name (`apps/docs{x}` is another folder).
 const KEPT_OUT_MENTION = new RegExp(
-  "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_.-]|\\.\\.\\.|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
-    "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.-]|$)|" +
-    "(^|[^A-Za-z0-9_./-]|-C)(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.-]|\\.\\.\\.|$)",
+  "(@t3tools/(docs|marketing)|packaging/aur)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)|copy-docs\\.mjs|publish-aur\\.yml|" +
+    "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.{}-]|$)|" +
+    "(^|[^A-Za-z0-9_./{}-]|-C)(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)",
 );
 
 /**
