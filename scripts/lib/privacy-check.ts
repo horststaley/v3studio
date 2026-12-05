@@ -916,16 +916,30 @@ export const GUARDS: ReadonlyArray<Guard> = [
     ]),
     code: true,
   },
-  // No more mentions there than the updater's own, so none of them can be Check agents now's request.
-  ...DESKTOP_UPDATER_CHECKS.map(([file, mentions]): Present => ({
-    kind: "present",
-    audit: "U3",
-    what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, and no more`,
-    in: file,
-    pattern: /\bcheckForUpdates\b/g,
-    count: 0,
-    max: mentions,
-  })),
+  // No more mentions there than the updater's own, each in one of its own forms (its method, read,
+  // called or typed, and its span names), so none of them can be Check agents now's request, nor
+  // replace one that was renamed.
+  ...DESKTOP_UPDATER_CHECKS.flatMap(([file, mentions]): Present[] => [
+    {
+      kind: "present",
+      audit: "U3",
+      what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, and no more`,
+      in: file,
+      pattern: /\bcheckForUpdates\b/g,
+      count: 0,
+      max: mentions,
+    },
+    {
+      kind: "present",
+      audit: "U3",
+      what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, each in its own form`,
+      in: file,
+      pattern:
+        /\.checkForUpdates\b(?!\s*=[^=])|\bconst checkForUpdates = Effect\.fn\(|\bcheckForUpdates\??: Effect\.|\bcheckForUpdates\(/g,
+      count: mentions,
+      max: mentions,
+    },
+  ]),
   // The request's field, as declared, as keyed on the client and as read by the server, and nothing more.
   ...CHECK_AGENTS_PLUMBING.flatMap(([file, role, line]): Present[] => [
     {
@@ -945,27 +959,37 @@ export const GUARDS: ReadonlyArray<Guard> = [
       max: 1,
     },
   ]),
-  ...[
-    [CHECK_AGENTS_WEB, "onClick"],
-    [CHECK_AGENTS_MOBILE, "onPress"],
-  ].flatMap(([file, handler]): Present[] => [
+  ...(
+    [
+      [
+        CHECK_AGENTS_WEB,
+        "onClick",
+        // The handler's opening, then the request, before the handler closes (`}}`) or another
+        // opens; then, with no other element or handler between, that button's own label.
+        /onClick=\{\(\) => \{(?:(?!=\{\(\) =>|\}\s*\})[\s\S]){0,600}?input: \{ checkForUpdates: true \}(?:(?!=\{\(\) =>|onClick=|<)[\s\S]){0,1200}?\}\}\s*>\s*\{isChecking \? gt`Checking agents…` : gt`Check agents now`\}/g,
+      ],
+      [
+        CHECK_AGENTS_MOBILE,
+        "onPress",
+        // The row's label, then its own handler (no other row, handler or element between), then
+        // the request, before that handler closes or another opens.
+        /label=\{gt`Check agents now`\}(?:(?!label=|=\{\(\) =>|\}\s*\}|<)[\s\S]){0,600}?onPress=\{\(\) => \{(?:(?!=\{\(\) =>|\}\s*\})[\s\S]){0,600}?input: \{ checkForUpdates: true \}/g,
+      ],
+    ] as const
+  ).flatMap(([file, handler, pattern]): Present[] => [
     {
       kind: "present",
       audit: "U3",
       what: `Check agents now's request sent from its button's ${handler}`,
-      in: file!,
-      // The handler's opening, then the request, before the handler closes (`}}`) or another opens.
-      pattern: new RegExp(
-        `${handler}=\\{\\(\\) => \\{(?:(?!=\\{\\(\\) =>|\\}\\s*\\})[\\s\\S]){0,600}?input: \\{ checkForUpdates: true \\}`,
-        "g",
-      ),
+      in: file,
+      pattern,
       max: 1,
     },
     {
       kind: "present",
       audit: "U3",
       what: `Check agents now's request sent only from its button's ${handler}, once`,
-      in: file!,
+      in: file,
       pattern: /\bcheckForUpdates\b/g,
       max: 1,
     },
@@ -974,9 +998,10 @@ export const GUARDS: ReadonlyArray<Guard> = [
     kind: "absent",
     audit: "U3",
     what: "Check agents now's button pressed by code instead of the user",
-    // A click, submit or event the code makes itself would send the request with no press.
+    // A click, submit or event the code makes itself would send the request with no press: the
+    // names at all (called, bound or passed on, or as strings), events made, and a ref to reach it.
     pattern:
-      /\.(?:click|requestSubmit|submit)\s*\(|\bdispatchEvent\s*\(|\bnew\s+(?:Mouse|Pointer|Keyboard)?Event\s*\(/,
+      /\.(?:click|requestSubmit|submit|dispatchEvent)\b|["'`](?:click|requestSubmit|submit|dispatchEvent)["'`]|\bnew\s+\w*Event\s*\(|\bref\s*[=:]/,
     in: exactPaths([CHECK_AGENTS_WEB, CHECK_AGENTS_MOBILE]),
     code: true,
   },

@@ -2941,6 +2941,51 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "Check agents now's request sent from its button's onPress",
+    // Moved to the Refresh providers row's request, in place of its own, leaving Check agents now's empty.
+    change: [
+      edit(CHECK_AGENTS_MOBILE, "input: { checkForUpdates: true },", "input: {},"),
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "input: { refreshModels: true, reloadSecrets: true },",
+        "input: { checkForUpdates: true },",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onClick",
+    // The button that sends it no longer says Check agents now.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "{isChecking ? gt`Checking agents…` : gt`Check agents now`}",
+        "{isChecking ? gt`Checking agents…` : gt`Refresh`}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // Its click bound and called later, never written as a call.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          onFocus={(event) => setTimeout(event.currentTarget.click.bind(event.currentTarget), 0)}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // A helper elsewhere gets the button through a ref, and can press it.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          ref={useAutoPress()}",
+      ),
+    ],
+  },
+  {
     what: "Check agents now's button pressed by code instead of the user",
     // Clicked as it mounts.
     change: [
@@ -2959,6 +3004,53 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
         CHECK_AGENTS_WEB,
         "          aria-busy={isChecking}",
         '          aria-busy={isChecking}\n          ref={(element) => element?.dispatchEvent(new MouseEvent("click", { bubbles: true }))}',
+      ),
+    ],
+  },
+  // A request in place of one of the updater's own mentions, keeping the count, fails too.
+  {
+    what: "the desktop updater's own checkForUpdates in ElectronUpdater.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/electron/ElectronUpdater.ts",
+        "      try: () => autoUpdater.checkForUpdates(),",
+        "      try: () => refreshProviders({ input: { checkForUpdates: true } }),",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopUpdates.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/updates/DesktopUpdates.ts",
+        "    if (!(yield* checkForUpdates(poller))) return;",
+        "    if (!(yield* serverRpc.refreshProviders({ input: { checkForUpdates: true } }))) return;",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "    }).pipe(Effect.andThen(client.refreshProviders({ input: { checkForUpdates: true } }))),",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopApplicationMenu.ts, each in its own form",
+    // The menu's span renamed, and the request sent as the menu is built.
+    change: [
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        '}).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));',
+        '}).pipe(Effect.withSpan("desktop.menu.update"));',
+      ),
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        "    const checkForUpdatesClick = () => {",
+        "    void refreshProviders({ input: { checkForUpdates: true } });\n    const checkForUpdatesClick = () => {",
       ),
     ],
   },
