@@ -28,7 +28,7 @@ export function CheckAgentsNowRow({ environmentId }: { readonly environmentId: E
   return (
     <SettingsRow
       title={gt`Agent updates`}
-      description={gt`Looks up newer versions of enabled, installed provider CLIs on npm and their vendors' sites, once, so you can update any that are behind.`}
+      description={gt`Looks up newer versions of enabled, installed provider CLIs, once, on npm, their vendors' sites or the package manager that installed them, so you can update any that are behind.`}
       control={
         <Button
           size="xs"

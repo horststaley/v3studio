@@ -49,17 +49,18 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+const installedVersionOf = (snapshot: ServerProvider) =>
+  snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
   const known = previous.versionAdvisory;
-  const currentVersion =
-    probed.installedVersion !== undefined ? probed.installedVersion : probed.version;
   return probed.enabled &&
     probed.installed &&
     known?.latestVersion &&
     !probed.versionAdvisory?.latestVersion &&
-    known.currentVersion === currentVersion
+    known.currentVersion === installedVersionOf(probed)
     ? { ...probed, versionAdvisory: known }
     : probed;
 }
@@ -188,7 +189,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Boolean(enrichedSnapshot.versionAdvisory?.latestVersion) &&
       (yield* ProviderLatestVersions.UpdateCheckRequested);
     if (found) yield* Ref.set(requestedAdvisoryRef, enrichedSnapshot.versionAdvisory);
-    const requestedAdvisory = yield* Ref.get(requestedAdvisoryRef);
+    // What the user's check found holds for the version it was found against; once another is
+    // installed, it is gone, even if that version comes back.
+    const installed = installedVersionOf(enrichedSnapshot);
+    const requestedAdvisory = yield* Ref.updateAndGet(requestedAdvisoryRef, (saved) =>
+      saved !== undefined && typeof installed === "string" && saved.currentVersion !== installed
+        ? undefined
+        : saved,
+    );
     const nextSnapshot = requestedAdvisory
       ? keepKnownLatestVersion(
           { ...enrichedSnapshot, versionAdvisory: requestedAdvisory },

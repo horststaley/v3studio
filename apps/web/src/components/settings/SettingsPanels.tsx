@@ -2427,7 +2427,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}
           {...setting("provider-update-checks")}
-          description={gt`Looks up newer versions of installed provider CLIs on npm and their vendors' sites. With this off, you get no notice of new versions or security fixes until you turn it on.`}
+          description={gt`Looks up newer versions of installed provider CLIs on npm, their vendors' sites or the package manager that installed them. With this off, you get no notice of new versions or security fixes until you turn it on or press Check agents now.`}
           resetAction={
             settings.enableProviderUpdateChecks !==
             DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (

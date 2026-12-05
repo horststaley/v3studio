@@ -374,7 +374,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   <SettingsActionRow
                     icon="arrow.down.circle"
                     label={gt`Check agents now`}
-                    description={gt`Look up newer versions of enabled, installed provider CLIs on npm and vendors' sites, once.`}
+                    description={gt`Look up newer versions of enabled, installed provider CLIs, once, on npm, vendors' sites or the package manager that installed them.`}
                     disabled={busy || !canManageProviders}
                     loading={pending === "check-agents"}
                     onPress={() => {

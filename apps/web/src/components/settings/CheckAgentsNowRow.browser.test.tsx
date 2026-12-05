@@ -33,7 +33,13 @@ describe("CheckAgentsNowRow", () => {
     commands.refreshProviders.mockResolvedValue({ _tag: "Success", value: { providers: [] } });
     await using screen = await render(<CheckAgentsNowRow environmentId={environmentId} />);
 
-    await expect.element(screen.getByText(/on npm and their vendors' sites, once/)).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          /once, on npm, their vendors' sites or the package manager that installed them/,
+        ),
+      )
+      .toBeVisible();
     expect(commands.refreshProviders).not.toHaveBeenCalled();
 
     await button(screen).click();

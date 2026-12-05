@@ -971,6 +971,16 @@ export const GUARDS: ReadonlyArray<Guard> = [
     },
   ]),
   {
+    kind: "absent",
+    audit: "U3",
+    what: "Check agents now's button pressed by code instead of the user",
+    // A click, submit or event the code makes itself would send the request with no press.
+    pattern:
+      /\.(?:click|requestSubmit|submit)\s*\(|\bdispatchEvent\s*\(|\bnew\s+(?:Mouse|Pointer|Keyboard)?Event\s*\(/,
+    in: exactPaths([CHECK_AGENTS_WEB, CHECK_AGENTS_MOBILE]),
+    code: true,
+  },
+  {
     kind: "present",
     audit: "U1",
     what: "the desktop app's automatic update checks off by default (automaticUpdateChecks)",

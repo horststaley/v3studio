@@ -2918,6 +2918,28 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       ),
     ],
   },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // Clicked as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          ref={(element) => element?.click()}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // A click event made and sent as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        '          aria-busy={isChecking}\n          ref={(element) => element?.dispatchEvent(new MouseEvent("click", { bubbles: true }))}',
+      ),
+    ],
+  },
   // The desktop updater's own check shares the name; Check agents now's request beside it still fails.
   {
     what: "the desktop updater's own checkForUpdates in ElectronUpdater.ts, and no more",

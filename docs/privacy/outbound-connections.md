@@ -35,9 +35,9 @@ With no setting changed and no account signed in:
   Antigravity's or a managed Codex install's release when its settings are open, installed or not
   ([U3](#u3-provider-version-checks)). GEN-36 turned them off by default: with the setting
   unchanged, the server looks no version up, and the clients, which offer Update now only for a
-  provider found behind, offer no provider update until the user turns the setting on. GEN-37 adds
-  Check agents now, in Settings → Providers and the mobile app's environment settings, which asks
-  once, on request, like U4 and U5.
+  provider found behind, offer no provider update until the user turns the setting on or asks. GEN-37
+  adds that request, Check agents now, in Settings → Providers and the mobile app's environment
+  settings, which asks once, like U4 and U5.
 - **Provider status checks** start each installed, enabled provider's CLI or SDK at server start,
   and every 5 minutes while a client is in the foreground ([C4](#c4-model-providers)); what that
   process then sends is the vendor's, except where V3 Studio reads the catalog or limits itself: Cursor's
