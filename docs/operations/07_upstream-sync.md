@@ -87,7 +87,7 @@ to leave out:
 `KEPT_OUT` in `scripts/lib/upstream-sync.ts` lists them. `merge` deletes them again from each sync, conflicted or not,
 and lists any line that still names `@t3tools/docs`, `@t3tools/marketing`, `copy-docs.mjs`, `publish-aur.yml`,
 `packaging/aur`, either app-link file or `public/.well-known`, or names the `apps/docs` or `apps/marketing` path from
-the repository root (also after `./`, `=` or `:`, or in a list): take those out with the build steps, jobs or rewrites they're in (root
+the repository root (after `./`, any character a path can't hold, or pnpm's `-C`): take those out with the build steps, jobs or rewrites they're in (root
 `package.json` scripts, Knip's, Vite's and the release smoke test's entries, the lockfile's importer, `release.yml`'s
 `publish_aur` and marketing jobs, `apps/web/vercel.ts`'s rewrite). `report` fails while any of them is back.
 `AGENTS.md`, the privacy audit and the privacy check's tests name `apps/marketing` only to describe it, so the check
