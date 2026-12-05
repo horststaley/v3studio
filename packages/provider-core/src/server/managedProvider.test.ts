@@ -925,6 +925,72 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
+    "takes only the first answer of the user's check, not later ones from an enrichment that keeps watching",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Each enrichment publishes from its own fiber, as a driver's does.
+          const enrichments =
+            yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
+          const advisory = (latestVersion: string) => ({
+            status: "behind_latest" as const,
+            currentVersion: "1.0.0",
+            latestVersion,
+            updateCommand: null,
+            canUpdate: true,
+            canInstallVersion: false,
+            checkedAt: "2026-04-10T00:00:05.000Z",
+            message: null,
+          });
+          const provider = yield* makeManagedServerProvider<{ readonly enabled: boolean }>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(refreshedSnapshot),
+            refreshOnInterval: false,
+            // Like Antigravity's: it republishes whatever its source holds until replaced.
+            enrichSnapshot: ({ publishSnapshot }) =>
+              Effect.gen(function* () {
+                const source = yield* Queue.unbounded<ServerProvider>();
+                const published = yield* Queue.unbounded<void>();
+                yield* Queue.offer(enrichments, (snapshot) =>
+                  Queue.offer(source, snapshot).pipe(Effect.andThen(Queue.take(published))),
+                );
+                return yield* Effect.forever(
+                  Queue.take(source).pipe(
+                    Effect.flatMap(publishSnapshot),
+                    Effect.andThen(Queue.offer(published, undefined)),
+                  ),
+                );
+              }),
+          });
+
+          // The enrichment from start-up, replaced by the user's check.
+          yield* Queue.take(enrichments);
+
+          // With checks off, the user's check finds 2.0.0.
+          yield* provider.refresh.pipe(
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          );
+          const watching = yield* Queue.take(enrichments);
+          yield* watching({ ...refreshedSnapshot, versionAdvisory: advisory("2.0.0") });
+          assert.strictEqual((yield* provider.getSnapshot).versionAdvisory?.latestVersion, "2.0.0");
+
+          // Its source later holds 3.0.0, found automatically (checks on for a while).
+          yield* watching({ ...refreshedSnapshot, versionAdvisory: advisory("3.0.0") });
+
+          // Checks off: the next status check finds nothing to offer, and neither answer stays.
+          yield* provider.refresh;
+          const plain = yield* Queue.take(enrichments);
+          yield* plain(refreshedSnapshot);
+          assert.isUndefined((yield* provider.getSnapshot).versionAdvisory);
+        }),
+      ).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false }))),
+  );
+
+  it.effect(
     "with update checks off, forgets what the user's check found once another version is installed",
     () =>
       Effect.scoped(

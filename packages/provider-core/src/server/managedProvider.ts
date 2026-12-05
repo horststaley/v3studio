@@ -184,9 +184,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
     enrichedSnapshot: ServerProvider,
+    // The user's check's own answer, not a later one from an enrichment that keeps watching.
+    found: boolean,
   ) {
     const latestVersion = enrichedSnapshot.versionAdvisory?.latestVersion;
-    const found = Boolean(latestVersion) && (yield* ProviderLatestVersions.UpdateCheckRequested);
     if (found) yield* Ref.set(requestedAdvisoryRef, enrichedSnapshot.versionAdvisory);
     // A different answer found since, unasked, supersedes the user's; like any automatic answer,
     // it is not kept once update checks are off.
@@ -251,6 +252,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         : null;
     const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
     const answered = yield* Deferred.make<void>();
+    let awaitingAnswer = requested;
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Publish the replacement barrier before interrupting the previous fiber so callers waiting
@@ -305,9 +307,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
             publishSnapshot: (nextSnapshot) =>
-              publishEnrichedSnapshot(generation, nextSnapshot).pipe(
-                Effect.ensuring(Deferred.succeed(answered, undefined)),
-              ),
+              Effect.suspend(() => {
+                // Only the first version the user's check publishes is its answer.
+                const found =
+                  awaitingAnswer && Boolean(nextSnapshot.versionAdvisory?.latestVersion);
+                if (found) awaitingAnswer = false;
+                return publishEnrichedSnapshot(generation, nextSnapshot, found);
+              }).pipe(Effect.ensuring(Deferred.succeed(answered, undefined))),
             signalEnriched,
           }),
         ).pipe(

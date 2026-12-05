@@ -27,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -203,6 +204,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const updateChecked = yield* Deferred.make<void>();
   // Stands in for the installation's record of a release the user's check found.
   const asked = { offered: false };
+  // Whether each update check was one the user asked for.
+  const checks = yield* Queue.unbounded<boolean>();
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
@@ -214,7 +217,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         : SubscriptionRef.changes(installState),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Effect.gen(function* () {
-      if (yield* ProviderLatestVersions.UpdateCheckRequested) asked.offered = true;
+      const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+      if (requested) asked.offered = true;
+      yield* Queue.offer(checks, requested);
       yield* Deferred.succeed(updateChecked, undefined);
     }),
     askedReleaseOffered: Effect.sync(() => asked.offered),
@@ -345,6 +350,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     installState,
     updateChecked,
     asked,
+    checks,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
     releases,
@@ -814,6 +820,40 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
           "behind_latest",
         );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "doesn't take the check that turning update checks on starts for one the user asked for",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = { ...(yield* host.settings.get), enableProviderUpdateChecks: false };
+        const settingsRef = yield* SubscriptionRef.make(baseSettings);
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        // Past start-up's own check, to the one the user asked for.
+        let requested = false;
+        while (!requested) requested = yield* Queue.take(h.checks);
+
+        // While the snapshot from that check is still current, the user turns update checks on.
+        yield* SubscriptionRef.set(settingsRef, {
+          ...baseSettings,
+          enableProviderUpdateChecks: true,
+        });
+        expect(yield* Queue.take(h.checks)).toBe(false);
       }),
   );
 

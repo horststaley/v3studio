@@ -766,6 +766,26 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const updateChecksChanges = host.settings.changes.pipe(
+      Stream.map((current) => current.enableProviderUpdateChecks),
+      Stream.changes,
+    );
+    // Watched apart from the snapshot's enrichment, which may be serving the user's check: a lookup
+    // that turning update checks on starts is not one the user asked for.
+    yield* updateChecksChanges.pipe(
+      Stream.runForEach((checksEnabled) =>
+        checksEnabled
+          ? managedRuntimeState.pipe(
+              Effect.flatMap((state) =>
+                state?.installedVersion != null
+                  ? Effect.forkIn(installation.checkForUpdate, driverScope)
+                  : Effect.void,
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.forkIn(driverScope),
+    );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -778,21 +798,7 @@ export const AntigravityDriver: ProviderDriver<
               previous.installedVersion === next.installedVersion,
           ),
         ),
-        host.settings.changes.pipe(
-          Stream.map((current) => current.enableProviderUpdateChecks),
-          Stream.changes,
-          Stream.tap((checksEnabled) =>
-            checksEnabled
-              ? managedRuntimeState.pipe(
-                  Effect.flatMap((state) =>
-                    state?.installedVersion != null
-                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
-        ),
+        updateChecksChanges,
       ),
       probe,
       probeUsage: usage.probe,
