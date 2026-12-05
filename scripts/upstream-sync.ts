@@ -14,8 +14,8 @@ import * as NodePath from "node:path";
 import { addedLines } from "./lib/privacy-report.ts";
 import {
   KEPT_OUT,
+  KEPT_OUT_CANDIDATE,
   KEPT_OUT_MENTION_EXEMPT,
-  KEPT_OUT_NAMES,
   SYNC_SUBJECT,
   UPSTREAM_BRANCH,
   UPSTREAM_COMMIT_FILE,
@@ -88,7 +88,7 @@ function keptOutMentions(revision?: string): Array<string> {
     "-n",
     "-I",
     "-E",
-    KEPT_OUT_NAMES,
+    KEPT_OUT_CANDIDATE,
     ...at,
     "--",
     ".",

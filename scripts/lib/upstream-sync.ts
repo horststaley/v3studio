@@ -84,25 +84,38 @@ const KEPT_OUT_MENTION = new RegExp(
     "(^|[^A-Za-z0-9_./-]|-C)(\\./)?apps/(docs|marketing)([^A-Za-z0-9_.-]|\\.\\.\\.|$)",
 );
 
-/** A `git grep -E` pattern for every line that could name the kept-out code, for `mentionsKeptOut` to read. */
-export const KEPT_OUT_NAMES = "docs|marketing|aur|well-known|assetlinks|apple-app-site-association";
+/**
+ * A `git grep -E` pattern for every line `mentionsKeptOut` could count: one that names the kept-out code, or holds a
+ * brace list, which can put a name together (`apps/{d,}ocs`).
+ */
+export const KEPT_OUT_CANDIDATE =
+  "docs|marketing|aur|well-known|assetlinks|apple-app-site-association|\\{.*,.*\\}";
 
-// The first brace list in `word` that bash would expand: the `{`, its `}` and the items between.
+// The first brace list in `word` that bash would expand: the `{`, its `}` and the items between. As in bash, a `\`
+// escapes the character after it, and a `}` before the list's first comma is text.
 function firstBraceList(word: string) {
-  for (let open = word.indexOf("{"); open !== -1; open = word.indexOf("{", open + 1)) {
+  for (let open = 0; open < word.length; open++) {
+    if (word[open] === "\\") {
+      open++;
+      continue;
+    }
+    if (word[open] !== "{") continue;
     let depth = 0;
     let start = open + 1;
     const items: Array<string> = [];
     for (let at = open; at < word.length; at++) {
       const char = word[at];
-      if (char === "{") depth++;
+      if (char === "\\") at++;
+      else if (char === "{") depth++;
       else if (char === "," && depth === 1) {
         items.push(word.slice(start, at));
         start = at + 1;
       } else if (char === "}" && --depth === 0) {
-        if (items.length === 0) break;
-        items.push(word.slice(start, at));
-        return { open, close: at, items };
+        if (items.length === 0) depth = 1;
+        else {
+          items.push(word.slice(start, at));
+          return { open, close: at, items };
+        }
       }
     }
   }
@@ -131,11 +144,17 @@ export function expandBraces(word: string, limit = 1024): Array<string> {
 }
 
 /**
- * Whether `text` would build or ship the kept-out code again: one of its words, with any brace lists expanded, names a
- * kept-out package, file or folder. `/repo/apps/docs`, `apps/{web,docs}-site` and `@t3tools/marketing-kit` don't.
+ * Whether `text` would build or ship the kept-out code again: one of its words, with any brace lists expanded and its
+ * `\` escapes removed, names a kept-out package, file or folder. `/repo/apps/docs`, `apps/{web,docs}-site` and
+ * `@t3tools/marketing-kit` don't. A name put together by a variable or by quotes (`$dir/docs`, `apps/d"oc"s`) isn't
+ * seen: no check of the text alone can follow those.
  */
 export const mentionsKeptOut = (text: string) =>
-  text.split(/\s+/).some((word) => expandBraces(word).some((each) => KEPT_OUT_MENTION.test(each)));
+  text
+    .split(/\s+/)
+    .some((word) =>
+      expandBraces(word).some((each) => KEPT_OUT_MENTION.test(each.replace(/\\(.)/g, "$1"))),
+    );
 
 /** `text` with each `#` kept apart from a digit after it, so GitHub links none of it to an issue or PR. */
 export const unlinked = (text: string) => text.replace(/#(?=\d)/g, "# ");

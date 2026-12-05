@@ -157,6 +157,18 @@ describe("expandBraces", () => {
     assert.deepEqual(expandBraces("a{b,c"), ["a{b,c"]);
   });
 
+  it("reads escapes and early closing braces as bash does", () => {
+    assert.deepEqual(expandBraces("apps/{web\\},docs}").toSorted(), ["apps/docs", "apps/web\\}"]);
+    assert.deepEqual(expandBraces("apps/{web},docs}").toSorted(), ["apps/docs", "apps/web}"]);
+    assert.deepEqual(expandBraces("a{b},c}d").toSorted(), ["ab}d", "acd"]);
+    assert.deepEqual(expandBraces("{a},{b,c}").toSorted(), ["{a},b", "{a},c"]);
+    assert.deepEqual(expandBraces("a{b\\,c,d}").toSorted(), ["ab\\,c", "ad"]);
+    assert.deepEqual(expandBraces("a\\{b,c}"), ["a\\{b,c}"]);
+    assert.deepEqual(expandBraces("a\\\\{b,c}").toSorted(), ["a\\\\b", "a\\\\c"]);
+    assert.deepEqual(expandBraces("x{{a},b}y").toSorted(), ["xby", "x{a}y"]);
+    assert.deepEqual(expandBraces("{{a,b}").toSorted(), ["{a", "{b"]);
+  });
+
   it("stops at its limit and returns the words it hasn't expanded", () => {
     const words = expandBraces("{a,b}{c,d}{e,f}", 4);
     assert.isAtMost(words.length, 4);
@@ -217,6 +229,10 @@ describe("mentionsKeptOut", () => {
       "cp -r apps/{web,docs/package.json} out/",
       "vp run --filter=@t3tools/{web,marketing} build",
       "cp apps/{web,docs}{,-site}/x.ts out/",
+      "cp -r apps/{d,}ocs out/",
+      "cp -r apps/{web\\},docs} out/",
+      "cp -r apps/{web},docs} out/",
+      "cp -r apps/\\docs out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
