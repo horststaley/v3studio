@@ -1196,7 +1196,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern:
       /\b(fromPartition|fromPath)\(|\bpartition:\s*(?!null\b|string\b|Schema\.)\S|\bpartition:\s*$|(?:^|[{,])\s*partition\s*(?:[,}]|$)/,
     in: /^apps\/desktop\/src\//,
-    // The preview browser's session, which turns its spellchecker off, and the IPC method that hands its
+    // The preview browser's session, whose spellchecker session-created turns off, and the IPC method that hands its
     // partition to the renderer; a diagnostics field; and tests.
     except:
       /^apps\/desktop\/src\/(preview\/BrowserSession|ipc\/methods\/preview|electron\/ElectronWindow)\.ts$|\.test\.ts$/,
@@ -1224,7 +1224,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "one Electron session in the preview browser, the one whose spellchecker it turns off",
+    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
     in: "apps/desktop/src/preview/BrowserSession.ts",
     pattern: /\b(fromPartition|fromPath)\(/g,
     max: 1,

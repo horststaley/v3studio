@@ -1707,9 +1707,10 @@ its destination; entries don't repeat that.
 #### O4. Spellchecker dictionaries on Windows and Linux
 
 - **Component:** desktop (Electron).
-- **Code:** `apps/desktop/src/window/DesktopWindow.ts:808`,
-  `apps/desktop/src/preview/BrowserSession.ts:724` (set spellchecker languages on every
-  platform but macOS); the app never calls `setSpellCheckerDictionaryDownloadURL`.
+- **Code:** Electron's default on every session; `apps/desktop/src/app/DesktopApp.ts:424`
+  (each session's spellchecker off, its languages emptied, off macOS) and
+  `apps/desktop/src/window/DesktopWindow.ts:70` (windows spellcheck on macOS only); the app never
+  calls `setSpellCheckerDictionaryDownloadURL`.
 - **Destination:** Google's dictionary CDN, Electron's default wherever Chromium uses Hunspell
   dictionaries.
 - **Trigger:** startup and language changes on Windows and Linux. From Electron's documented

@@ -1286,7 +1286,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   })),
   {
-    what: "one Electron session in the preview browser, the one whose spellchecker it turns off",
+    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
     change: [
       edit(
         "apps/desktop/src/preview/BrowserSession.ts",
