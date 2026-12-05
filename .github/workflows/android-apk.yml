@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      artifact_prefix:
+        description: Start of the APK artifacts' names; a second call in one run needs its own
+        required: false
+        default: v3studio-android
+        type: string
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -84,6 +89,7 @@ jobs:
       artifact: ${{ steps.apk.outputs.artifact }}
     env:
       APP_VARIANT: ${{ inputs.variant }}
+      ARTIFACT_PREFIX: ${{ inputs.artifact_prefix || 'v3studio-android' }}
       NODE_OPTIONS: --max-old-space-size=8192
       EXPO_NO_GIT_STATUS: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -100,6 +106,10 @@ jobs:
             echo "::error::variant must be production or preview, not $APP_VARIANT."
             exit 1 ;;
           esac
+          if ! [[ "$ARTIFACT_PREFIX" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::artifact_prefix must be lowercase letters, digits and dashes, not $ARTIFACT_PREFIX."
+            exit 1
+          fi
           abi='(arm64-v8a|armeabi-v7a|x86_64|x86)'
           if ! [[ "$ABIS" =~ ^$abi(,$abi)*$ ]]; then
             echo "::error::abis must be a comma-separated list of Android ABIs, not $ABIS."
@@ -204,7 +214,7 @@ jobs:
             echo "::error::The APK doesn't carry versionCode ${T3CODE_ANDROID_VERSION_CODE}."
             exit 1
           fi
-          name="v3studio-android-${APP_VARIANT}-${T3CODE_ANDROID_VERSION_CODE}"
+          name="${ARTIFACT_PREFIX}-${APP_VARIANT}-${T3CODE_ANDROID_VERSION_CODE}"
           mkdir -p "$RUNNER_TEMP/apk"
           cp "$src" "$RUNNER_TEMP/apk/$name-unsigned.apk"
           (cd "$RUNNER_TEMP/apk" && sha256sum ./*.apk)
