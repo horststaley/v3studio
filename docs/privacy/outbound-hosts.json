@@ -128,9 +128,6 @@
     "claude.com": {
       "notContacted": "documentation the user opens from a link"
     },
-    "clerk.t3.codes": {
-      "audit": ["O1"]
-    },
     "cli-chat-proxy.grok.com": {
       "audit": ["C5"]
     },

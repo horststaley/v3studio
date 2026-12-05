@@ -598,6 +598,203 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     what: "Cloudflare's Turnstile, which only Clerk's sign-in loads",
     pattern: /challenges\.cloudflare\.com/,
   },
+
+  // What users saw of T3 Connect, and the SDKs only it used, left out of what ships (GEN-33).
+  ...(
+    ["apps/web/package.json", "apps/desktop/package.json", "apps/mobile/package.json"] as const
+  ).map((file): Present => ({
+    kind: "present",
+    audit: "C2",
+    what: "the Clerk SDK kept out of the app's runtime dependencies",
+    in: file,
+    pattern: /^ {2}"dependencies": \{(?![^}]*"@clerk\/)[^}]*\}/m,
+  })),
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the web build resolving the Clerk SDK to its stand-in",
+    in: "apps/web/vite.config.ts",
+    pattern:
+      /command === "build"\s*\?\s*\[\s*\{\s*find: \/\^@clerk\\\/\(react\|electron\\\/react\|electron\\\/passkeys\)\$\/,\s*replacement: NodeURL\.fileURLToPath\(\s*new URL\("\.\/src\/cloud\/clerkRemoved\.tsx", import\.meta\.url\),?\s*\),/,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the desktop bundles resolving the Clerk SDK to its stand-in",
+    in: "apps/desktop/vite.config.ts",
+    pattern: /^ {6}plugins: \[clerkRemoved\(\)(, rebrandPlugin\(\))?\],$/gm,
+    count: 2,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the desktop stand-in for the Clerk SDK resolving every @clerk/electron import",
+    in: "apps/desktop/vite.config.ts",
+    pattern:
+      /return \/\^@clerk\\\/electron\(\\\/\|\$\)\/\.test\(id\)\s*\?\s*NodeURL\.fileURLToPath\(new URL\("\.\/src\/app\/clerkRemoved\.ts", import\.meta\.url\)\)/,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the desktop preload check failing on Clerk's bridge",
+    in: "apps/desktop/scripts/verify-preload-bundle.mjs",
+    pattern:
+      /const clerkGlobals = \[\.\.\.exposedGlobals\.keys\(\)\]\.filter\(isClerkGlobal\);\s*if \(clerkGlobals\.length > 0\) \{\s*throw new Error\(/,
+  },
+  {
+    kind: "absent",
+    audit: "C2",
+    what: "Clerk's passkey binaries staged into the desktop app",
+    in: "scripts/build-desktop-artifact.ts",
+    pattern: /\bstageClerkPasskeyNativeBinaries\b/,
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "the mobile app resolving @clerk/expo to its stand-in",
+    in: "apps/mobile/metro.config.js",
+    pattern:
+      /matches: \(moduleName\) => \/\^@clerk\\\/expo\(\\\/\|\$\)\/\.test\(moduleName\),\s*filePath: path\.join\(__dirname, "src", "features", "cloud", "clerkRemoved\.tsx"\),/,
+  },
+  {
+    kind: "present",
+    audit: "C3",
+    what: "the Android app resolving expo-notifications to its stand-in",
+    in: "apps/mobile/metro.config.js",
+    pattern:
+      /matches: \(moduleName, platform\) =>\s*platform === "android" && moduleName === "expo-notifications",\s*filePath: path\.join\(\s*__dirname,\s*"src",\s*"features",\s*"agent-awareness",\s*"expoNotificationsRemoved\.ts",?\s*\),/,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "Metro taking the stand-ins before any other resolver",
+    in: "apps/mobile/metro.config.js",
+    pattern:
+      /resolveRequest: \(context, moduleName, platform\) => \{\s*const removed = removedModules\.find\(\(module\) => module\.matches\(moduleName, platform\)\);\s*if \(removed !== undefined\) return \{ type: "sourceFile", filePath: removed\.filePath \};/,
+  },
+  {
+    kind: "present",
+    audit: "C2",
+    what: "Clerk's native components kept out of iOS autolinking",
+    in: "apps/mobile/package.json",
+    pattern: /"ios": \{\s*"exclude": \[[^\]]*"@clerk\/expo-native-components"/,
+  },
+  {
+    kind: "present",
+    audit: "C3",
+    what: "Clerk, expo-notifications and the agent notifications module kept out of Android autolinking",
+    in: "apps/mobile/package.json",
+    pattern:
+      /"android": \{\s*"exclude": \[(?=[^\]]*"@clerk\/expo-native-components")(?=[^\]]*"expo-notifications")(?=[^\]]*"t3-agent-notifications")[^\]]*\]/,
+  },
+  {
+    kind: "absent",
+    audit: "C2",
+    what: "Clerk's config plugin, or its clerk.t3.codes domains, in the mobile app config",
+    in: "apps/mobile/app.config.ts",
+    pattern: /"@clerk\/expo"|clerk\.t3\.codes|relyingParty/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C3",
+    what: "a Google services file, which only Firebase Messaging read, in the mobile app config",
+    in: "apps/mobile/app.config.ts",
+    pattern: /googleServicesFile/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C3",
+    what: "the Agent Activity widget, which only T3 Connect's relay fed",
+    in: "apps/mobile/app.config.ts",
+    pattern: /name: "AgentActivity"|AgentActivityWidget\.tsx/,
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "C3",
+    what: "the APK build failing when Firebase Messaging is back",
+    in: ".github/workflows/android-apk.yml",
+    pattern:
+      /if grep -q 'com\\\.google\\\.firebase:firebase-messaging' <<<"\$dependencies"; then\s*echo "::error::[^"]*"\s*exit 1/,
+  },
+  {
+    kind: "present",
+    audit: "C3",
+    what: "the APK build failing when a Firebase Messaging service is registered",
+    in: ".github/workflows/android-apk.yml",
+    pattern:
+      /if grep -E 'com\\\.google\\\.firebase\\\.MESSAGING_EVENT\|FirebaseMessagingService' <<<"\$manifest"; then\s*echo "::error::[^"]*"\s*exit 1/,
+  },
+  {
+    kind: "present",
+    audit: "C17",
+    what: "the guest links row shown only in builds with T3 Connect",
+    in: "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+    pattern:
+      /\{hasCloudBuildConfig\(\) &&\s*\(hasCloudPublicConfig\(\) \? <GuestLinksRowWithSignIn \/> : <GuestLinksRow \/>\)\}/,
+  },
+  {
+    kind: "present",
+    audit: "C17",
+    what: "the guest links row found by settings search only in builds with T3 Connect",
+    in: "apps/web/src/components/settings/settingsSearch.ts",
+    pattern: /id: "guest-links",[^}]*cloudBuildOnly: true,/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the hosted MCP wizard opened from the command palette only in builds with T3 Connect",
+    in: "apps/web/src/components/CommandPalette.tsx",
+    pattern:
+      /if \(hasCloudBuildConfig\(\)\)\s*actionItems\.push\(\{\s*kind: "action",\s*value: "action:use-in-another-app",/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the hosted MCP wizard opened from Settings only in builds with T3 Connect",
+    in: "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
+    pattern:
+      /\{hasCloudBuildConfig\(\) && \(\s*<Button size="xs" variant="outline" onClick=\{\(\) => openUseInAnotherApp\(environmentId\)\}>/,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a relay scope offered or listed in the permission pickers",
+    in: "packages/shared/src/authScopeOptions.ts",
+    pattern: /scope: AuthRelay\w*Scope/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "a webhook address note that points to T3 Connect",
+    in: "packages/client-runtime/src/webhookAddress.ts",
+    pattern: /T3 Connect/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "`t3 up --connect` hidden from the CLI's help without T3 Connect",
+    in: "apps/server/src/cli/up.ts",
+    pattern: /\(flag\) => \(hasCloudPublicConfig \? flag : Flag\.withHidden\(flag\)\),/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "`t3 auth connect-device` left out of the CLI without T3 Connect",
+    in: "apps/server/src/cli/auth.ts",
+    pattern: /\.\.\.\(hasCloudPublicConfig \? \[connectDeviceCommand\] : \[\]\),/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the T3 Connect policy control left out of the admin templates without T3 Connect",
+    in: "apps/server/src/policy/policyTemplates.ts",
+    pattern: /\.\.\.\(hasCloudPublicConfig\s*\?\s*\[\s*\{\s*id: "Connect",/,
+  },
 ];
 
 export const GUARDS: ReadonlyArray<Guard> = [
