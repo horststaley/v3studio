@@ -32,6 +32,7 @@ const CANARY = "connection-check.invalid";
 // The emulator reaches the machine it runs on at this address.
 const HOST_ALIAS = "10.0.2.2";
 const STEP_TIMEOUT_MS = 60_000;
+const WINDOW_DUMP = "/data/local/tmp/window.xml";
 
 interface Options {
   readonly apk: string;
@@ -76,6 +77,9 @@ const sleep = (ms: number) => NodeTimersPromises.setTimeout(ms);
 const secrets: Array<string> = [];
 const redact = (text: string) =>
   secrets.reduce((out, secret) => out.replaceAll(secret, "<redacted>"), text);
+// `v3studio serve` also prints the pairing link as a QR code in block characters.
+const withoutQrCode = (text: string) =>
+  text.replaceAll(/^[ █▀▄]*[█▀▄][ █▀▄]*$/gmu, "<QR code redacted>");
 
 function adb(args: ReadonlyArray<string>, timeout = STEP_TIMEOUT_MS): string {
   return NodeChildProcess.execFileSync("adb", args, {
@@ -198,8 +202,9 @@ let lastXml = "";
 async function readScreen(): Promise<Array<UiNode>> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      shell("uiautomator dump /sdcard/window.xml", 30_000);
-      lastXml = adb(["exec-out", "cat", "/sdcard/window.xml"]);
+      // Not /sdcard, which other apps can read: the dump holds the Code field as typed.
+      shell(`uiautomator dump ${WINDOW_DUMP}`, 30_000);
+      lastXml = adb(["exec-out", "cat", WINDOW_DUMP]);
       return parseUi(lastXml);
     } catch (error) {
       // An animating screen can keep uiautomator from settling; try again.
@@ -387,17 +392,34 @@ async function startFlowCapture(pkg: string, children: Array<NodeChildProcess.Ch
           resolve();
         }
       });
-    capture.on("exit", () => reject(new Error(`tcpdump exited: ${flowOutput}`)));
+    capture.on("exit", () => {
+      if (flowCapture === "on") flowCapture = "died";
+      reject(new Error(`tcpdump exited: ${flowOutput}`));
+    });
   });
+  flowCapture = "on";
   log(`recording the flows of ${pkg} (uid ${uid}).`);
 }
 
 let flowOutput = "";
+let flowCapture: "off" | "on" | "stopped" | "died" = "off";
 
 /** Stops tcpdump on the device, so it prints what it holds, and waits for the last lines. */
 async function stopFlowCapture() {
+  if (flowCapture !== "on") return;
+  flowCapture = "stopped";
   shell("pkill -INT tcpdump || true");
   await sleep(3000);
+}
+
+/** Why the flows can't be trusted to hold every flow the app made, if they can't. */
+function flowCaptureProblem(): string | undefined {
+  if (flowCapture === "died") return "tcpdump stopped before the run ended.";
+  if (flowCapture !== "stopped") return undefined;
+  const dropped = /(\d+) packets? dropped by kernel/.exec(flowOutput)?.[1];
+  if (dropped === undefined) return "tcpdump printed no totals when stopped.";
+  if (dropped !== "0") return `tcpdump says the kernel dropped ${dropped} packets.`;
+  return undefined;
 }
 
 // The app, used as a new user would.
@@ -561,6 +583,10 @@ async function main(): Promise<number> {
   } finally {
     try {
       await stopFlowCapture();
+    } catch (error) {
+      failure ??= error;
+    }
+    try {
       rawLog = await collectNetworkLog();
     } catch (error) {
       failure ??= error;
@@ -575,7 +601,10 @@ async function main(): Promise<number> {
   }
   NodeFS.writeFileSync(NodePath.join(options.artifactsDir, "network.jsonl"), rawLog);
   NodeFS.writeFileSync(NodePath.join(options.artifactsDir, "flows.txt"), flowOutput);
-  NodeFS.writeFileSync(NodePath.join(options.artifactsDir, "server.log"), redact(serverOutput));
+  NodeFS.writeFileSync(
+    NodePath.join(options.artifactsDir, "server.log"),
+    redact(withoutQrCode(serverOutput)),
+  );
   NodeFS.writeFileSync(
     NodePath.join(options.artifactsDir, "logcat.txt"),
     redact(Buffer.concat(logcatChunks).toString()),
@@ -594,6 +623,10 @@ async function main(): Promise<number> {
     (event) => event.package !== pkg && !(event.package === HELPER && isCanary(event)),
   );
   if (networkLog.loggingEnabled !== true) problems.push("Android didn't turn the network log on.");
+  if (networkLog.lostBatches > 0)
+    problems.push(`Android no longer had ${networkLog.lostBatches} of the network log's batches.`);
+  const captureProblem = flowCaptureProblem();
+  if (captureProblem !== undefined) problems.push(`The flows are incomplete: ${captureProblem}`);
   if (!events.some((event) => event.package === HELPER && isCanary(event)))
     problems.push(`The log lacks the helper's canary lookup of ${CANARY}, so it can't be trusted.`);
   // The app's own connection to the server it paired with proves the flows are its.

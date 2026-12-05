@@ -63,6 +63,14 @@ describe("parseNetworkLog", () => {
     assert.throws(() => parseNetworkLog('{"type":"surprise"}'), /line 1/);
   });
 
+  it("counts a batch Android no longer had as lost", () => {
+    const log = parseNetworkLog(
+      ['{"type":"batch","events":-1}', '{"type":"batch","events":0}'].join("\n"),
+    );
+    assert.strictEqual(log.batches, 2);
+    assert.strictEqual(log.lostBatches, 1);
+  });
+
   it("leaves logging unknown when the helper never started", () => {
     assert.strictEqual(parseNetworkLog("").loggingEnabled, undefined);
   });

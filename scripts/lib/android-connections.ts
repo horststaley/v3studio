@@ -28,6 +28,8 @@ export interface NetworkLog {
   readonly events: ReadonlyArray<NetworkEvent>;
   /** Batches the helper wrote; each ends with a `batch` line. */
   readonly batches: number;
+  /** Batches Android no longer had when the helper asked for them, whose events are lost. */
+  readonly lostBatches: number;
   /** The helper's line once it turned logging on: whether Android said logging is on. */
   readonly loggingEnabled: boolean | undefined;
 }
@@ -41,6 +43,7 @@ export function plainAddress(address: string): string {
 export function parseNetworkLog(text: string): NetworkLog {
   const events: Array<NetworkEvent> = [];
   let batches = 0;
+  let lostBatches = 0;
   let loggingEnabled: boolean | undefined;
   for (const [index, line] of text.split("\n").entries()) {
     if (line.trim() === "") continue;
@@ -79,6 +82,7 @@ export function parseNetworkLog(text: string): NetworkLog {
         break;
       case "batch":
         batches += 1;
+        if (typeof value.events !== "number" || value.events < 0) lostBatches += 1;
         break;
       case "started":
         loggingEnabled = value.logging === true;
@@ -89,7 +93,7 @@ export function parseNetworkLog(text: string): NetworkLog {
         return fail();
     }
   }
-  return { events, batches, loggingEnabled };
+  return { events, batches, lostBatches, loggingEnabled };
 }
 
 // `tcpdump -q -n -tt` of the first packet of each flow: `<time> IP[6] <source>.<port> > <dest>.<port>: tcp 0`,
