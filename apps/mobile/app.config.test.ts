@@ -95,3 +95,11 @@ it.each(["development", "preview", "production"])(
     expect(config.plugins).toContain("./plugins/withAndroidNoDatatransportUpload.cjs");
   },
 );
+
+it.each(["development", "preview", "production"])(
+  "lets Kotlin read ML Kit's speech library without Clerk for APP_VARIANT=%j",
+  async (variant) => {
+    const config = await loadConfig(variant);
+    expect(config.plugins).toContain("./plugins/withAndroidKotlinMetadataCheck.cjs");
+  },
+);

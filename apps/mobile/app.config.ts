@@ -478,6 +478,8 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
+    // Clerk's Android module used to skip this check for every project; ML Kit's speech library needs it.
+    "./plugins/withAndroidKotlinMetadataCheck.cjs",
     "./plugins/withAndroidNoDocumentScanner.cjs",
     // Discards ML Kit's usage log unsent; the QR scanner and voice input still work.
     "./plugins/withAndroidNoDatatransportUpload.cjs",
