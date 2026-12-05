@@ -39,7 +39,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
@@ -302,8 +301,6 @@ export const AntigravityDriver: ProviderDriver<
       Effect.map((current) => current.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
     );
-    // A release the user asked to check for is offered even with update checks off.
-    let offerRequestedRelease = false;
     const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
       "AntigravityDriver.updateManagedRuntime",
     )(function* (onProgress) {
@@ -336,11 +333,17 @@ export const AntigravityDriver: ProviderDriver<
       Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
     );
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.map(([catalog, state, checksEnabled]) =>
+      Effect.all([
+        currentCatalog,
+        managedRuntimeState,
+        updateChecksEnabled,
+        // A release the user asked to check for is offered even with update checks off.
+        installation.askedReleaseOffered,
+      ]).pipe(
+        Effect.map(([catalog, state, checksEnabled, asked]) =>
           withVersionAdvisory(
             stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
-            checksEnabled || offerRequestedRelease ? state : undefined,
+            checksEnabled || asked ? state : undefined,
             updateManagedRuntime,
           ),
         ),
@@ -697,7 +700,6 @@ export const AntigravityDriver: ProviderDriver<
       // Rate-limited and gated on the update-checks setting inside the installation. Runs before
       // resolution, so a runtime this release refuses is still offered its update.
       if ((yield* managedRuntimeState)?.installedVersion != null) {
-        if (yield* ProviderLatestVersions.UpdateCheckRequested) offerRequestedRelease = true;
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(

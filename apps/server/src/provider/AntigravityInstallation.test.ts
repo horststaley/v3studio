@@ -463,6 +463,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("offers what the user's check found until an automatic check finds another", () =>
+    Effect.gen(function* () {
+      let checksEnabled = false;
+      const options = {
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32" as NodeJS.Platform,
+        updateChecksEnabled: Effect.sync(() => checksEnabled),
+        nativeVersion: "1.5.7",
+      };
+      const { installation } = yield* makeHarness(options);
+      yield* installation.checkForUpdate;
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect((yield* installation.state).version).toBe("1.5.7");
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+
+      // Update checks on: finding the same release keeps it, finding a newer one replaces it.
+      checksEnabled = true;
+      yield* installation.invalidateUpdateCheck;
+      yield* installation.checkForUpdate;
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+      options.nativeVersion = "1.5.8";
+      yield* installation.invalidateUpdateCheck;
+      yield* installation.checkForUpdate;
+      expect((yield* installation.state).version).toBe("1.5.8");
+
+      // With update checks off again, neither is offered until the user checks.
+      checksEnabled = false;
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+    }),
+  );
+
+  it.effect("forgets what the user's check found once another version is installed", () =>
+    Effect.gen(function* () {
+      const { installation } = yield* makeHarness({
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+        previous: true,
+        updateChecksEnabled: Effect.succeed(false),
+      });
+      yield* installation.resolve();
+      expect((yield* installation.state).installedVersion).toBe(previousVersion);
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+
+      yield* installation.start;
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect((yield* installation.state).installedVersion).toBe("1.5.7");
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+    }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;

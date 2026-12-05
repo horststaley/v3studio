@@ -201,6 +201,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 
   const installState = yield* SubscriptionRef.make(options.installState ?? noManagedRuntime);
   const updateChecked = yield* Deferred.make<void>();
+  // Stands in for the installation's record of a release the user's check found.
+  const asked = { offered: false };
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
@@ -211,7 +213,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ? Stream.fromIterable(installSteps)
         : SubscriptionRef.changes(installState),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
-    checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
+    checkForUpdate: Effect.gen(function* () {
+      if (yield* ProviderLatestVersions.UpdateCheckRequested) asked.offered = true;
+      yield* Deferred.succeed(updateChecked, undefined);
+    }),
+    askedReleaseOffered: Effect.sync(() => asked.offered),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
@@ -338,6 +344,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     controls,
     installState,
     updateChecked,
+    asked,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
     releases,
@@ -823,14 +830,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
         );
         yield* Deferred.await(h.updateChecked);
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
-          "behind_latest",
-        );
-        // A later status check keeps offering it.
+        // A later status check offers it.
         yield* h.instance.snapshot.refresh;
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
           "1.5.18",
         );
+
+        // Once the installation forgets it (another version installed, or an automatic check
+        // finding another release), it is no longer offered with update checks off.
+        h.asked.offered = false;
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
       }),
   );
 
@@ -1004,6 +1014,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               managedDirectory: config.stateDir,
               state: Effect.succeed(noManagedRuntime),
               changes: Stream.make(noManagedRuntime),
+              askedReleaseOffered: Effect.succeed(false),
               invalidateUpdateCheck: Effect.void,
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),

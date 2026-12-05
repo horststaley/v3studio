@@ -490,7 +490,7 @@ its destination; entries don't repeat that.
 - **Code:** `apps/server/src/provider/ModelManifest.ts:28` (URL), `:239` (refresh), `:254` (setting
   gate), `:257` (fetch); refreshed by `apps/server/src/provider/Drivers/CodexDriver.ts:277`,
   `apps/server/src/provider/Drivers/ClaudeDriver.ts:297`,
-  `apps/server/src/provider/Drivers/AntigravityDriver.ts:681` and
+  `apps/server/src/provider/Drivers/AntigravityDriver.ts:692` and
   `apps/server/src/provider/ProviderRegistry.ts:697` (the hourly refresh on every provider snapshot
   sync and at boot, called at `:726`, `:1138`), `:965`, `:1430`, `:1457`; compatibility policy
   `apps/server/src/provider/providerCompatibility.ts`.
@@ -547,7 +547,7 @@ its destination; entries don't repeat that.
   `apps/server/src/ws.ts:2761`) runs `checkForUpdate`: for a V3 Studio-managed Codex install,
   `apps/server/src/provider/CodexInstallation.ts:356`, `:329` (npm's latest and the release's
   checksum list from `github.com/openai/codex/releases`, `:41`, `:337`, at most hourly, `:38`); for
-  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1556`, `:1228` (the Cloud Run
+  Antigravity, `apps/server/src/provider/AntigravityInstallation.ts:1576`, `:1240` (the Cloud Run
   manifest, hourly, with no installed check).
   Check agents now (GEN-37): `server.refreshProviders` with `checkForUpdates`
   (`apps/server/src/ws.ts:2545`), sent only by the button's press
@@ -559,7 +559,7 @@ its destination; entries don't repeat that.
   (`packages/provider-core/src/server/maintenanceResolver.ts:1620`) and Muse's
   (`packages/provider-muse/src/server/maintenance.ts:134`) then look the version up once, and
   Antigravity's and a managed Codex install's release checks run past their hourly limit
-  (`apps/server/src/provider/AntigravityInstallation.ts:1232`, one lookup for instances checked
+  (`apps/server/src/provider/AntigravityInstallation.ts:1245`, one lookup for instances checked
   together; `apps/server/src/provider/CodexInstallation.ts:363`, started from the probe at
   `apps/server/src/provider/Drivers/CodexManagedProvider.ts:80`). A plain refresh arriving while a
   check is still under way waits for its answer, and what it found is still offered. Same hosts and package managers as
