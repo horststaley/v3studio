@@ -783,24 +783,25 @@ its destination; entries don't repeat that.
   the owner kept it, listed in `docs/user/telemetry.md`. On GEN-15 the owner chose upstream's
   `cloudflared` again over building one without Sentry, so the fork's builds keep it.
 
-  **Removed by GEN-33 (#33).** V3 Studio has no T3 Connect: no build or server can turn it on, whatever
-  settings it is given. The server's relay URL and CLI sign-in settings always fail
-  (`apps/server/src/cloud/publicConfig.ts`, which no longer reads `T3CODE_RELAY_URL` or the Clerk
-  variables), and builds drop the relay URL and every Clerk setting from the environment and the
-  `.env` files before anything reads them (`scripts/lib/public-config.ts`), so no web, desktop or
-  mobile build has them either; `.env.example` holds none. The running server's managed policy
-  always says no to Connect (`apps/server/src/policy/ManagedPolicy.ts`, `connectRemoved`), so a
-  link stored in the secrets folder, for example one copied from T3 Code, is removed at startup
-  without contacting anyone, and the services that would use it (publishing agent activity, waking
-  held webhooks, the relay's webhook URL and its delivery proof, the tunnel reachability check) read none of it even if it stays
-  (`apps/server/src/cloud/secretsWithoutConnect.ts`). Linking is refused, no connector or `cloudflared` is installed or
-  started, and Connect-paired sessions are revoked. The CLI has no `connect` command. The relay
-  service (`infra/relay`) and the workflows that deployed and previewed it are deleted, and the
-  upstream sync keeps them out. A server started with the relay and Clerk settings, and with a
-  stored link, all pointing at local stand-ins contacted none of them, and pairing still worked.
-  `scripts/lib/privacy-check.ts` fails if any of this comes back, and its bundle scan fails on the
-  relay's or Clerk's host, or upstream's Clerk key, in a built bundle. T3 Connect's code stays in
-  the source, unused, so upstream's changes still merge.
+  **Removed by GEN-33 (#33).** V3 Studio has no T3 Connect: no build or server can turn it on,
+  whatever settings it is given. The server's relay URL and CLI sign-in settings always fail without
+  reading `T3CODE_RELAY_URL` or the Clerk variables (`apps/server/src/cloud/publicConfig.ts`; the
+  factories there that still read them are only for tests), and builds drop the relay URL and every
+  Clerk setting from the environment and the `.env` files before anything reads them
+  (`scripts/lib/public-config.ts`), so no web, desktop or mobile build has them either;
+  `.env.example` holds none. The running server's managed policy always says no to Connect
+  (`apps/server/src/policy/ManagedPolicy.ts`, `connectRemoved`), so a link stored in the secrets
+  folder, for example one copied from T3 Code, is removed at startup without contacting anyone, and
+  the services that would use it (publishing agent activity, waking held webhooks, the relay's
+  webhook URL and its delivery proof, the tunnel reachability check) read none of it even if it
+  stays (`apps/server/src/cloud/secretsWithoutConnect.ts`). Linking is refused, no connector or
+  `cloudflared` is installed or started, and Connect-paired sessions are revoked. The CLI has no
+  `connect` command. The relay service (`infra/relay`) and the workflows that deployed and previewed
+  it are deleted, and the upstream sync keeps them out. A server started with the relay and Clerk
+  settings, and with a stored link, all pointing at local stand-ins contacted none of them, and
+  pairing still worked. `scripts/lib/privacy-check.ts` fails if any of this comes back, and its
+  bundle scan fails on the relay's or Clerk's host, or upstream's Clerk key, in a built bundle. T3
+  Connect's code stays in the source, unused, so upstream's changes still merge.
 
 #### C2. Clerk loaded at startup
 
