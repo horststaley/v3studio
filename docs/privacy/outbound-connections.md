@@ -528,14 +528,14 @@ its destination; entries don't repeat that.
   the user's environment (`packages/provider-core/src/server/maintenanceResolver.ts:416`): `brew
   info --json=v2` (`:1164`), `mise latest` (`:815`), `choco search` (`:926`), `pnpm outdated -g`
   (`:491`), `npm outdated -g` (`:543`), `npm pack --dry-run` (`:654`), `bun outdated -g` (`:685`),
-  `npm view` (`:1332`). Per provider: `apps/server/src/provider/CodexInstallation.ts:39`
+  `npm view` (`:1332`). Per provider: `apps/server/src/provider/CodexInstallation.ts:40`
   (`registry.npmjs.org/@openai/codex`), `apps/server/src/provider/Drivers/CodexDriver.ts:108`
   (`releases.openai.com`), `apps/server/src/provider/Drivers/ClaudeMaintenance.ts:21`
   (`downloads.claude.ai`), `apps/server/src/provider/antigravityCliRelease.ts:4`, `:43` (a Google
   Cloud Run manifest service and `storage.googleapis.com`),
   `packages/provider-fx/src/server/maintenance.ts:19` (`releases.fx.sh`),
   `packages/provider-muse/src/server/maintenance.ts:104` (`api.meta.ai`, from the status refresh's
-  advisory for an enabled, installed Muse that mise doesn't own, `:143`; until #17, the Muse driver
+  advisory for an enabled, installed Muse that mise doesn't own, `:145`; until #17, the Muse driver
   also asked it on every fresh maintenance lookup, a provider refresh at startup included, Muse
   enabled and installed or not, as GEN-11's Connections job saw; since #17 that fresh lookup asks
   only for an enabled Muse whose launcher was found, since only the launcher's update needs Meta's
@@ -928,7 +928,7 @@ its destination; entries don't repeat that.
   `apps/server/src/provider/ClaudeProvider.ts:479`) and refreshes its model list at server start,
   on settings changes and user refreshes, and every 5 minutes by default
   (`packages/contracts/src/settings.ts:1146`) while a client is in the foreground
-  (`packages/provider-core/src/server/managedProvider.ts:641`,
+  (`packages/provider-core/src/server/managedProvider.ts:711`,
   `apps/server/src/provider/ProviderHostLive.ts:58`,
   `apps/server/src/background/BackgroundPolicy.ts:254`); rate limits are read by default on
   each status check, through the provider's own process for Claude (the SDK's usage request,
@@ -940,7 +940,7 @@ its destination; entries don't repeat that.
   is set (`packages/provider-cursor/src/server/usageLimits.ts:65`, `:71`, `:76`); for a Codex
   instance signed in with ChatGPT through V3 Studio, each status check also reads the model list from
   `api.openai.com/v1/models` with the ChatGPT access token
-  (`apps/server/src/provider/Drivers/CodexManagedProvider.ts:73`, `:148`, `:224`,
+  (`apps/server/src/provider/Drivers/CodexManagedProvider.ts:75`, `:153`, `:229`,
   `apps/server/src/provider/CodexChatGptModels.ts:39`); usage access
   (`packages/contracts/src/providerInstance.ts:85`,
   `packages/provider-core/src/server/usageLimits.ts:146`) gates only V3 Studio's own reads of a
@@ -999,7 +999,7 @@ its destination; entries don't repeat that.
 - **Code:** `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts:53`, `:1023`;
   refreshed at `packages/provider-acp-registry/src/server/driver.ts:888`, `:1007` (index kept
   15 minutes, `:78`; reached from each enabled provider's status refresh,
-  `packages/provider-core/src/server/managedProvider.ts:210`); agent icons
+  `packages/provider-core/src/server/managedProvider.ts:250`); agent icons
   fetched by the clients at `apps/web/src/components/settings/AcpRegistryIcon.tsx:54`,
   `apps/web/src/components/chat/ProviderInstanceIcon.tsx:84`,
   `apps/mobile/src/components/ProviderIcon.tsx:42`, `:59`.
@@ -1397,7 +1397,7 @@ its destination; entries don't repeat that.
 #### C14. Managed provider installs
 
 - **Component:** server.
-- **Code:** `apps/server/src/provider/CodexInstallation.ts:40`, `:82` (Codex packages from
+- **Code:** `apps/server/src/provider/CodexInstallation.ts:41`, `:83` (Codex packages from
   GitHub); `apps/server/src/provider/AntigravityInstallation.ts` with
   `apps/server/src/provider/antigravityCliRelease.ts:4`, `:43` (Antigravity from Google); the
   Update provider action (`apps/server/src/ws.ts:2820`,

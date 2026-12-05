@@ -97,7 +97,7 @@ function shellQuote(word: string) {
 
 export const latestMuseVersion = Effect.fn("latestMuseVersion")(function* (
   environment: NodeJS.ProcessEnv,
-  options?: { readonly fresh?: boolean },
+  options?: { readonly fresh?: boolean; readonly fallbackToStale?: boolean },
 ) {
   const channel = environment.MUSE_CHANNEL || "muse-stable";
   if (!MUSE_CHANNELS.has(channel)) return null;
@@ -118,7 +118,7 @@ export const latestMuseVersion = Effect.fn("latestMuseVersion")(function* (
       Effect.timeout(4_000),
       Effect.orElseSucceed(() => null),
     ),
-    { ...options, fallbackToStale: options?.fresh !== true },
+    { ...options, fallbackToStale: options?.fresh !== true && options?.fallbackToStale !== false },
   );
 });
 
@@ -130,8 +130,8 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
 }) {
   const { snapshot } = input;
   const options = { enableProviderUpdateChecks: input.enableProviderUpdateChecks };
-  const checksEnabled =
-    input.enableProviderUpdateChecks || (yield* ProviderLatestVersions.UpdateCheckRequested);
+  const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+  const checksEnabled = input.enableProviderUpdateChecks || requested;
   // Mise names the version it would install, so its answer alone counts.
   if (input.maintenanceCapabilities.lookupLatestVersion) {
     return yield* enrichProviderSnapshotWithVersionAdvisory(
@@ -142,7 +142,7 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
   }
   const latestVersion =
     checksEnabled && snapshot.enabled && snapshot.installed && snapshot.version
-      ? yield* latestMuseVersion(input.environment)
+      ? yield* latestMuseVersion(input.environment, { fallbackToStale: !requested })
       : null;
   return yield* enrichProviderSnapshotWithVersionAdvisory(
     snapshot,

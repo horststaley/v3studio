@@ -925,6 +925,71 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
+    "with update checks off, doesn't offer an automatic answer when the user's check fails",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const latest = yield* Ref.make<string | null>("2.0.0");
+          // A local stand-in for the npm registry; null stands for a failed lookup.
+          const registry = HttpClient.make((request) =>
+            Ref.get(latest).pipe(
+              Effect.map((version) =>
+                HttpClientResponse.fromWeb(
+                  request,
+                  version === null
+                    ? new Response("unavailable", { status: 503 })
+                    : Response.json({ version }),
+                ),
+              ),
+            ),
+          );
+          const latestVersions = yield* ProviderLatestVersions.make();
+          const settings = yield* Ref.make({ enableProviderUpdateChecks: true });
+          const provider = yield* makeManagedServerProvider<{
+            readonly enableProviderUpdateChecks: boolean;
+          }>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Ref.get(settings),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(refreshedSnapshot),
+            awaitEnrichmentOnRefresh: true,
+            enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, registry),
+                Effect.provideService(
+                  ProviderLatestVersions.ProviderLatestVersions,
+                  latestVersions,
+                ),
+                Effect.flatMap(publishSnapshot),
+              ),
+            refreshInterval: "1 hour",
+          });
+
+          // With checks on, an automatic check finds 2.0.0.
+          const automatic = yield* provider.refresh;
+          assert.strictEqual(automatic.versionAdvisory?.latestVersion, "2.0.0");
+
+          // Checks off, and the user's check can't reach the registry.
+          yield* Ref.set(settings, { enableProviderUpdateChecks: false });
+          yield* Ref.set(latest, null);
+          const checked = yield* latestVersions.invalidateAll.pipe(
+            Effect.andThen(provider.refresh),
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          );
+          assert.isNull(checked.versionAdvisory?.latestVersion ?? null);
+
+          // Nor does the automatic answer come back as the user's afterwards.
+          const later = yield* provider.refresh;
+          assert.isNull(later.versionAdvisory?.latestVersion ?? null);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
     "takes only the first answer of the user's check, not later ones from an enrichment that keeps watching",
     () =>
       Effect.scoped(
