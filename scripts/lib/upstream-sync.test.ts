@@ -194,6 +194,8 @@ describe("KEPT_OUT_MENTION", () => {
       "vp run --filter apps/{docs,marketing}... build",
       "cd apps/{docs,web} && pnpm build",
       "cp -r ./apps/{marketing,web} out/",
+      "vp run --filter apps/{{web,mobile},docs}... build",
+      "cp -r apps/{web,{marketing,mobile}} out/",
       'dependsOn: ["@t3tools/marketing"],',
       "packaging/aur",
     ])
@@ -231,6 +233,8 @@ describe("KEPT_OUT_MENTION", () => {
       "apps/{web,mobile}/vercel.ts",
       "apps/{web,docs-site}/x.ts",
       "apps/{marketing2,web}/x.ts",
+      "apps/{web,mobile}/a.ts,docs/b.md",
+      "apps/{{web,mobile},docs-site}/x.ts",
       "../myapps/docs/x.ts",
       "https://example.com/apps/marketing",
       "verify `https://<frontend-api>/.well-known/apple-app-site-association` includes the team",
