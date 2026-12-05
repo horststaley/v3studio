@@ -154,8 +154,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
-  // Whether that fiber serves a check the user asked for, which a plain refresh must not cut short.
+  // Whether that fiber serves a check the user asked for, which a plain refresh must not cut short,
+  // and its first answer, which such a refresh waits for.
   const enrichmentRequestedRef = yield* Ref.make(false);
+  const enrichmentAnsweredRef = yield* Ref.make<Deferred.Deferred<void> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
     readonly generation: number;
     readonly done: Deferred.Deferred<void>;
@@ -235,6 +237,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ? { generation, done: yield* Deferred.make<void>() }
         : null;
     const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+    const answered = yield* Deferred.make<void>();
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Publish the replacement barrier before interrupting the previous fiber so callers waiting
@@ -247,9 +250,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? Effect.void
             : Deferred.succeed(previousBarrier.done, undefined).pipe(Effect.asVoid);
         const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
-        // A plain refresh lets the user's check finish; its answer then joins the newer snapshot.
+        // A plain refresh waits for the user's check to answer before replacing it; the answer then
+        // joins the newer snapshot.
         const previousRequested = yield* Ref.getAndSet(enrichmentRequestedRef, requested);
-        if (previousFiber && (requested || !previousRequested)) {
+        const previousAnswered = yield* Ref.getAndSet(enrichmentAnsweredRef, answered);
+        if (previousFiber) {
+          if (previousRequested && !requested && previousAnswered) {
+            yield* restore(
+              Deferred.await(previousAnswered).pipe(
+                Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
+              ),
+            );
+          }
           yield* restore(Fiber.interrupt(previousFiber).pipe(Effect.ignore)).pipe(
             Effect.ensuring(releasePrevious),
           );
@@ -271,13 +283,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-            publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
+            publishSnapshot: (nextSnapshot) =>
+              publishEnrichedSnapshot(generation, nextSnapshot).pipe(
+                Effect.ensuring(Deferred.succeed(answered, undefined)),
+              ),
             signalEnriched,
           }),
         ).pipe(
           Effect.onExit((exit) =>
             (Exit.hasInterrupts(exit) ? Effect.void : publishPendingSnapshot(generation)).pipe(
               Effect.ensuring(Deferred.succeed(barrier.done, undefined)),
+              Effect.ensuring(Deferred.succeed(answered, undefined)),
             ),
           ),
           Effect.ignoreCause({ log: true }),

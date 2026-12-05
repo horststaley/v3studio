@@ -863,7 +863,7 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
-    "with update checks off, still offers what the user's check finds after a plain refresh overtakes it",
+    "with update checks off, still offers what the user's check finds when a plain refresh arrives during it",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -913,16 +913,108 @@ describe("makeManagedServerProvider", () => {
             Effect.forkChild({ startImmediately: true }),
           );
           yield* Deferred.await(lookupStarted);
-          const plain = yield* provider.refresh;
-          assert.isNull(plain.versionAdvisory?.latestVersion ?? null);
+          const plain = yield* provider.refresh.pipe(Effect.forkChild({ startImmediately: true }));
 
+          // That refresh waits for the check's answer, and shows it.
           yield* Deferred.succeed(answer, undefined);
           const shown = yield* Fiber.join(offered);
+          assert.strictEqual((yield* Fiber.join(plain)).versionAdvisory?.latestVersion, "2.0.0");
           assert.strictEqual(shown._tag, "Some");
           const snapshot = yield* provider.getSnapshot;
           assert.strictEqual(snapshot.versionAdvisory?.status, "behind_latest");
           assert.strictEqual(snapshot.versionAdvisory?.latestVersion, "2.0.0");
           assert.isTrue(snapshot.versionAdvisory?.canUpdate);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
+    "stops a watching check a plain refresh waited for once it answers, and never brings back its older version",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const latest = yield* Ref.make("2.0.0");
+          const lookupStarted = yield* Deferred.make<void>();
+          const answer = yield* Deferred.make<void>();
+          // A local stand-in for the npm registry; the first answer waits for the test.
+          const registry = HttpClient.make((request) =>
+            Deferred.succeed(lookupStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.andThen(Ref.get(latest)),
+              Effect.map((version) =>
+                HttpClientResponse.fromWeb(request, Response.json({ version })),
+              ),
+            ),
+          );
+          const latestVersions = yield* ProviderLatestVersions.make();
+          // Like OpenCode's, each enrichment keeps watching for changes after its first answer.
+          const catalogChanges = yield* PubSub.unbounded<void>();
+          const watching = yield* Ref.make(0);
+          const provider = yield* makeManagedServerProvider<{
+            readonly enableProviderUpdateChecks: boolean;
+          }>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enableProviderUpdateChecks: false }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(refreshedSnapshot),
+            awaitEnrichmentOnRefresh: true,
+            enrichSnapshot: ({ settings, snapshot, publishSnapshot, signalEnriched }) =>
+              Effect.gen(function* () {
+                yield* Ref.update(watching, (count) => count + 1);
+                const changes = yield* PubSub.subscribe(catalogChanges);
+                const enriched = yield* enrichProviderSnapshotWithVersionAdvisory(
+                  snapshot,
+                  maintenanceCapabilities,
+                  { enableProviderUpdateChecks: settings.enableProviderUpdateChecks },
+                ).pipe(
+                  Effect.provideService(HttpClient.HttpClient, registry),
+                  Effect.provideService(
+                    ProviderLatestVersions.ProviderLatestVersions,
+                    latestVersions,
+                  ),
+                );
+                yield* publishSnapshot(enriched);
+                yield* signalEnriched;
+                yield* Stream.fromSubscription(changes).pipe(
+                  Stream.runForEach(() => publishSnapshot(enriched)),
+                );
+              }).pipe(Effect.ensuring(Ref.update(watching, (count) => count - 1)), Effect.scoped),
+            refreshInterval: "1 hour",
+          });
+          const check = latestVersions.invalidateAll.pipe(
+            Effect.andThen(provider.refresh),
+            Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          );
+          const offered = (version: string) =>
+            provider.streamChanges.pipe(
+              Stream.filter((snapshot) => snapshot.versionAdvisory?.latestVersion === version),
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+
+          // The user checks; while npm is slow, a plain refresh arrives.
+          const first = yield* offered("2.0.0");
+          yield* Effect.forkChild(check, { startImmediately: true });
+          yield* Deferred.await(lookupStarted);
+          const plain = yield* provider.refresh.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(answer, undefined);
+          yield* Fiber.join(first);
+          yield* Fiber.join(plain);
+          // The check stopped once it answered; only the plain refresh's enrichment still watches.
+          assert.strictEqual(yield* Ref.get(watching), 1);
+
+          // A newer release, found by a second check, is not replaced by the first one's.
+          yield* Ref.set(latest, "3.0.0");
+          const second = yield* offered("3.0.0");
+          yield* check;
+          yield* Fiber.join(second);
+          yield* PubSub.publish(catalogChanges, undefined);
+          const later = yield* provider.refresh;
+          assert.strictEqual(later.versionAdvisory?.latestVersion, "3.0.0");
+          // The second check had answered, so that refresh stopped it as usual.
+          assert.strictEqual(yield* Ref.get(watching), 1);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

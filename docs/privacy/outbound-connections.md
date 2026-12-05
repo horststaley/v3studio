@@ -562,7 +562,7 @@ its destination; entries don't repeat that.
   (`apps/server/src/provider/AntigravityInstallation.ts:1232`, one lookup for instances checked
   together; `apps/server/src/provider/CodexInstallation.ts:363`, started from the probe at
   `apps/server/src/provider/Drivers/CodexManagedProvider.ts:80`). A plain refresh arriving while a
-  check is still under way lets it finish, and what it found is still offered. Same hosts and package managers as
+  check is still under way waits for its answer, and what it found is still offered. Same hosts and package managers as
   the advisory and the install-state subscriptions; no others.
 - **Destination:** `registry.npmjs.org`, `github.com` and each vendor's release endpoint above;
   for the package managers, whatever registries and services they use by themselves, which is
@@ -582,8 +582,10 @@ its destination; entries don't repeat that.
   off.
 - **Data sent:** the package or channel name.
 - **User's control:** the provider update checks setting (Settings → Maintenance), off by default
-  since GEN-36; with it off, only Check agents now asks. A value a user saved stays as they set it; the server stores only values that differ
-  from the default, so a server where it was never changed (or set back to on) now has it off.
+  since GEN-36; with it off, only the user's own requests ask: Check agents now, and the update
+  runner's version checks around Update now or Update all. A value a user saved stays as they set
+  it; the server stores only values that differ from the default, so a server where it was never
+  changed (or set back to on) now has it off.
 - **Category:** update check.
 - **Risk:** low: version lookups that name only the package or channel.
 - **Recommendation:** keep. Since #5, the provider CLIs' own update checks are off where the
