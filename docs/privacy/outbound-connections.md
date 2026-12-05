@@ -1918,12 +1918,14 @@ its destination; entries don't repeat that.
   `genai-common` and `genai-speech-recognition` (C8's voice input); Play services'
   `code-scanner`, `mlkit-barcode-scanning` and `mlkit-document-scanner`, with `auth`, `fido`,
   `identity-credentials` and `cloud-messaging`; and Firebase's `messaging`, `installations` and
-  `datatransport`. The document scanner came from `expo-camera`, which links it unless the Gradle
-  property `expo.camera.document-scanner-enabled` is `false`, and the app never opened it. As the
-  owner chose (GEN-15), `apps/mobile/plugins/withAndroidNoDocumentScanner.cjs` sets that property,
-  so later APKs leave `play-services-mlkit-document-scanner` out. The merged
-  manifest's intent filters name only the app's own `io.github.horststaley.v3studio.*` callback
-  hosts. The provider CLIs and SDKs the app runs
+  `datatransport`. The document scanner came from `expo-camera`, and the app never opened it.
+  `expo-camera` links it unless the Gradle property `expo.camera.document-scanner-enabled` is
+  `false`, but only when it is built from source: its prebuilt library always lists the scanner.
+  As the owner chose (GEN-15), `apps/mobile/plugins/withAndroidNoDocumentScanner.cjs` sets that
+  property and `apps/mobile/package.json` builds `expo-camera` from source
+  (`expo.autolinking.buildFromSource`), so later APKs leave `play-services-mlkit-document-scanner`
+  out. The merged manifest's intent filters name only the app's own
+  `io.github.horststaley.v3studio.*` callback hosts. The provider CLIs and SDKs the app runs
   (Codex, Claude Code, Cursor and the rest) send their own telemetry under their own settings, as
   can the forge CLIs C7 runs and the package managers U3 and C14 run; for those third-party CLIs the
   doc records which ones the app starts and when. The forge CLIs' own telemetry was checked
