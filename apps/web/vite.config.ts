@@ -1,4 +1,5 @@
 import * as NodeZlib from "node:zlib";
+import * as NodeURL from "node:url";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
@@ -424,8 +425,6 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
-        "@clerk/clerk-js",
-        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -457,6 +456,18 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+      // V3 Studio ships without T3 Connect, so builds leave the Clerk SDK out; tests keep the real one.
+      alias:
+        command === "build"
+          ? [
+              {
+                find: /^@clerk\/(react|electron\/react|electron\/passkeys)$/,
+                replacement: NodeURL.fileURLToPath(
+                  new URL("./src/cloud/clerkRemoved.tsx", import.meta.url),
+                ),
+              },
+            ]
+          : [],
     },
     experimental: {
       bundledDev,

@@ -111,6 +111,8 @@
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // @clerk/electron/react imports clerk-js; builds leave Clerk out (GEN-33), dev and tests keep it.
+      "ignoreDependencies": ["@clerk/clerk-js"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -121,6 +123,9 @@
         "scripts/generate-device-stream.mts",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
+        // Metro resolves the SDKs V3 Studio leaves out to these (GEN-33).
+        "src/features/cloud/clerkRemoved.tsx!",
+        "src/features/agent-awareness/expoNotificationsRemoved.ts!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
