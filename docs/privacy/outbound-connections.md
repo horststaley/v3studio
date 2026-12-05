@@ -553,7 +553,7 @@ its destination; entries don't repeat that.
   (`apps/server/src/ws.ts:2545`), sent only by the button's press
   (`apps/web/src/components/settings/CheckAgentsNowRow.tsx`,
   `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx`), refreshes each
-  enabled, installed provider with `UpdateCheckRequested`
+  enabled provider (its own check finds whether it is installed) with `UpdateCheckRequested`
   (`packages/provider-core/src/server/ProviderLatestVersions.ts:20`, false unless that request sets it)
   set, after clearing the cached versions: the gated advisory above
   (`packages/provider-core/src/server/maintenanceResolver.ts:1620`) and Muse's

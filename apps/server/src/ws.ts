@@ -2543,12 +2543,12 @@ export const layerWsRpc = (
               return { providers: [] };
             }
             if (input.checkForUpdates === true) {
-              // Each instance refreshes on its own: a shared full refresh in flight would not ask.
-              // Clearing the cache first makes each press look every version up again, once.
+              // Each enabled instance refreshes alone (a full refresh in flight would not ask),
+              // after the cache is cleared; its check looks up only an agent it finds installed.
               const providers = yield* providerRegistry.getProviders;
               yield* latestVersions.invalidateAll;
               yield* Effect.forEach(
-                providers.filter((provider) => provider.enabled && provider.installed),
+                providers.filter((provider) => provider.enabled),
                 (provider) => providerRegistry.refreshInstance(provider.instanceId),
                 { concurrency: "unbounded", discard: true },
               ).pipe(Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true));

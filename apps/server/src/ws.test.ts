@@ -2136,7 +2136,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
 );
 
 it.effect(
-  "Check agents now refreshes each enabled, installed agent once, asking for versions",
+  "Check agents now refreshes each enabled agent once, asking for versions, even one not yet found installed",
   () =>
     Effect.gen(function* () {
       const make = (id: string, enabled: boolean, installed: boolean): ServerProvider => ({
@@ -2155,7 +2155,8 @@ it.effect(
       const providers = [
         make("ready", true, true),
         make("off", false, true),
-        make("missing", true, false),
+        // Its first status check hasn't finished, or found no CLI: its own check decides.
+        make("unchecked", true, false),
       ];
       const refreshes: Array<readonly [string, boolean]> = [];
       const cleared: Array<number> = [];
@@ -2234,7 +2235,10 @@ it.effect(
         headers: Headers.empty,
       });
       assert.deepEqual(yield* Queue.take(responses), Exit.succeed({ providers: [] }));
-      assert.deepEqual(refreshes, [["ready", true]]);
+      assert.deepEqual(refreshes, [
+        ["ready", true],
+        ["unchecked", true],
+      ]);
       // The cached versions go before the refresh, so the press looks each one up again.
       assert.deepEqual(cleared, [0]);
     }).pipe(

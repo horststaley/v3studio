@@ -954,9 +954,9 @@ export const GUARDS: ReadonlyArray<Guard> = [
       audit: "U3",
       what: `Check agents now's request sent from its button's ${handler}`,
       in: file!,
-      // The handler's opening, then the request, with no other handler between them.
+      // The handler's opening, then the request, before the handler closes (`}}`) or another opens.
       pattern: new RegExp(
-        `${handler}=\\{\\(\\) => \\{(?:(?!=\\{\\(\\) =>)[\\s\\S]){0,600}?input: \\{ checkForUpdates: true \\}`,
+        `${handler}=\\{\\(\\) => \\{(?:(?!=\\{\\(\\) =>|\\}\\s*\\})[\\s\\S]){0,600}?input: \\{ checkForUpdates: true \\}`,
         "g",
       ),
       max: 1,

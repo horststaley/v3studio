@@ -2919,6 +2919,28 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "Check agents now's request sent from its button's onClick",
+    // The handler calls a function declared after it, which runs on load as well.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "onClick={() => {\n            if (checkingRef.current) return;",
+        "onClick={() => {\n            checkAgents();\n          }}\n          onLoad={function checkAgents() {\n            if (checkingRef.current) return;",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onPress",
+    // The handler calls a function declared after it, which runs on layout as well.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "onPress={() => {\n                      if (busy || !canManageProviders) return;",
+        "onPress={() => {\n                      checkAgents();\n                    }}\n                    onLayout={function checkAgents() {\n                      if (busy || !canManageProviders) return;",
+      ),
+    ],
+  },
+  {
     what: "Check agents now's button pressed by code instead of the user",
     // Clicked as it mounts.
     change: [
