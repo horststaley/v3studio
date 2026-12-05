@@ -260,6 +260,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               Deferred.await(previousAnswered).pipe(
                 Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
               ),
+            ).pipe(
+              // A refresh cancelled while it waits still stops the check it was replacing.
+              Effect.onInterrupt(() =>
+                Effect.forkIn(
+                  Fiber.interrupt(previousFiber).pipe(Effect.ensuring(releasePrevious)),
+                  scope,
+                ),
+              ),
             );
           }
           yield* restore(Fiber.interrupt(previousFiber).pipe(Effect.ignore)).pipe(

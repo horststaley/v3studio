@@ -304,6 +304,13 @@ const CHECK_AGENTS_PLUMBING: ReadonlyArray<readonly [string, string, RegExp]> = 
   ],
   ["apps/server/src/ws.ts", "read by the server", /\bif \(input\.checkForUpdates === true\) \{/g],
 ];
+// The desktop app's own updater (U1) names its check the same; each file keeps the mentions it has.
+const DESKTOP_UPDATER_CHECKS: ReadonlyArray<readonly [string, number]> = [
+  ["apps/desktop/src/electron/ElectronUpdater.ts", 3],
+  ["apps/desktop/src/updates/DesktopUpdates.ts", 8],
+  ["apps/desktop/src/updates/updatesTestHarness.ts", 3],
+  ["apps/desktop/src/window/DesktopApplicationMenu.ts", 1],
+];
 const CLERK_MOUNTS = [
   "apps/web/src/components/clerk/BrowserManagedAuthShell.tsx",
   "apps/web/src/components/clerk/ElectronManagedAuthShell.tsx",
@@ -905,13 +912,20 @@ export const GUARDS: ReadonlyArray<Guard> = [
       CHECK_AGENTS_WEB,
       CHECK_AGENTS_MOBILE,
       ...CHECK_AGENTS_PLUMBING.map(([file]) => file),
-      "apps/desktop/src/electron/ElectronUpdater.ts",
-      "apps/desktop/src/updates/DesktopUpdates.ts",
-      "apps/desktop/src/updates/updatesTestHarness.ts",
-      "apps/desktop/src/window/DesktopApplicationMenu.ts",
+      ...DESKTOP_UPDATER_CHECKS.map(([file]) => file),
     ]),
     code: true,
   },
+  // No more mentions there than the updater's own, so none of them can be Check agents now's request.
+  ...DESKTOP_UPDATER_CHECKS.map(([file, mentions]): Present => ({
+    kind: "present",
+    audit: "U3",
+    what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, and no more`,
+    in: file,
+    pattern: /\bcheckForUpdates\b/g,
+    count: 0,
+    max: mentions,
+  })),
   // The request's field, as declared, as keyed on the client and as read by the server, and nothing more.
   ...CHECK_AGENTS_PLUMBING.flatMap(([file, role, line]): Present[] => [
     {

@@ -1019,6 +1019,75 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("stops the user's check when a plain refresh waiting for it is cancelled", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lookupStarted = yield* Deferred.make<void>();
+        // A local stand-in for the npm registry that never answers.
+        const registry = HttpClient.make(() =>
+          Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        );
+        const latestVersions = yield* ProviderLatestVersions.make();
+        const startupProbed = yield* Deferred.make<void>();
+        const plainProbed = yield* Deferred.make<void>();
+        const checkStopped = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<{
+          readonly enableProviderUpdateChecks: boolean;
+        }>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enableProviderUpdateChecks: false }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          // Marks the startup probe and the plain refresh's: the probes not asked for, before and
+          // after the user's lookup starts.
+          checkProvider: Effect.gen(function* () {
+            if (!(yield* ProviderLatestVersions.UpdateCheckRequested)) {
+              const probed = (yield* Deferred.isDone(lookupStarted)) ? plainProbed : startupProbed;
+              yield* Deferred.succeed(probed, undefined);
+            }
+            return refreshedSnapshot;
+          }),
+          awaitEnrichmentOnRefresh: true,
+          enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+            Effect.gen(function* () {
+              const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+              yield* enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, registry),
+                Effect.provideService(
+                  ProviderLatestVersions.ProviderLatestVersions,
+                  latestVersions,
+                ),
+                Effect.flatMap(publishSnapshot),
+                Effect.onInterrupt(() =>
+                  requested ? Deferred.succeed(checkStopped, undefined) : Effect.void,
+                ),
+              );
+            }),
+          refreshInterval: "1 hour",
+        });
+
+        // The user checks; a plain refresh arrives and waits for the check, then is cancelled.
+        yield* Deferred.await(startupProbed);
+        yield* latestVersions.invalidateAll.pipe(
+          Effect.andThen(provider.refresh),
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(lookupStarted);
+        const plain = yield* provider.refresh.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(plainProbed);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.interrupt(plain);
+
+        // Nothing is left running: the check it was waiting for stops too.
+        yield* Deferred.await(checkStopped);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
     Effect.scoped(
       Effect.gen(function* () {

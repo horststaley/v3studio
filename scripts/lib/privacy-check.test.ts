@@ -2918,6 +2918,49 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       ),
     ],
   },
+  // The desktop updater's own check shares the name; Check agents now's request beside it still fails.
+  {
+    what: "the desktop updater's own checkForUpdates in ElectronUpdater.ts, and no more",
+    change: [
+      edit(
+        "apps/desktop/src/electron/ElectronUpdater.ts",
+        "  checkForUpdates: Effect.suspend(() => {",
+        "  checkAgents: rpc.refreshProviders({ checkForUpdates: true }),\n  checkForUpdates: Effect.suspend(() => {",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopUpdates.ts, and no more",
+    // Asked on every automatic update check.
+    change: [
+      edit(
+        "apps/desktop/src/updates/DesktopUpdates.ts",
+        "    if (!(yield* checkForUpdates(poller))) return;",
+        "    yield* serverRpc.refreshProviders({ checkForUpdates: true });\n    if (!(yield* checkForUpdates(poller))) return;",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, and no more",
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    checkForUpdates: Effect.sync(() => {",
+        "    checkAgents: client.refreshProviders({ checkForUpdates: true }),\n    checkForUpdates: Effect.sync(() => {",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopApplicationMenu.ts, and no more",
+    // Asked as the menu is built, at start.
+    change: [
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        "    const checkForUpdatesClick = () => {",
+        "    void refreshProviders({ input: { checkForUpdates: true } });\n    const checkForUpdatesClick = () => {",
+      ),
+    ],
+  },
   {
     what: "the desktop app's automatic update checks off by default (automaticUpdateChecks)",
     change: [
