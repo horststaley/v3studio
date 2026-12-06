@@ -48,7 +48,7 @@ import {
   useState,
 } from "react";
 
-import { hasCloudBuildConfig, hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -205,8 +205,7 @@ const ROUTE_STYLES: Record<
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
     case "relay":
-      // Builds without T3 Connect show a relay route saved by an earlier T3 Code install as a link.
-      return hasCloudBuildConfig() ? "T3 Connect" : gt`Remote link`;
+      return "T3 Connect";
     case "loopback":
       return gt`This device`;
     case "lan":

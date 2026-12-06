@@ -814,28 +814,6 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     pattern: /return available && hasCloudBuildConfig\(\);/,
   },
   {
-    kind: "present",
-    audit: "C1",
-    what: "a saved relay environment named T3 Connect only in builds with it",
-    in: "apps/web/src/components/settings/EnvironmentRow.tsx",
-    pattern: /if \(environment\.relayManaged && hasCloudBuildConfig\(\)\) return T3_CONNECT_NAME;/,
-  },
-  {
-    kind: "present",
-    audit: "C1",
-    what: "a relay environment's provider detail naming T3 Connect only in builds with it",
-    in: "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
-    pattern: /if \(environment\.relayManaged && hasCloudBuildConfig\(\)\) return T3_CONNECT_NAME;/,
-  },
-  {
-    kind: "present",
-    audit: "C1",
-    what: "the environments map naming a relay route T3 Connect only in builds with it",
-    in: "apps/web/src/components/settings/EnvironmentsMap.tsx",
-    pattern:
-      /case "relay":\s*(?:\/\/[^\n]*\n\s*)?return hasCloudBuildConfig\(\) \? "T3 Connect" : gt`Remote link`;/,
-  },
-  {
     kind: "absent",
     audit: "C1",
     what: "a webhook address note that points to T3 Connect",

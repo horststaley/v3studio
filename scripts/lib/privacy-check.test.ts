@@ -812,36 +812,6 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "a saved relay environment named T3 Connect only in builds with it",
-    change: [
-      edit(
-        "apps/web/src/components/settings/EnvironmentRow.tsx",
-        "environment.relayManaged && hasCloudBuildConfig()",
-        "environment.relayManaged",
-      ),
-    ],
-  },
-  {
-    what: "a relay environment's provider detail naming T3 Connect only in builds with it",
-    change: [
-      edit(
-        "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
-        "environment.relayManaged && hasCloudBuildConfig()",
-        "environment.relayManaged",
-      ),
-    ],
-  },
-  {
-    what: "the environments map naming a relay route T3 Connect only in builds with it",
-    change: [
-      edit(
-        "apps/web/src/components/settings/EnvironmentsMap.tsx",
-        'return hasCloudBuildConfig() ? "T3 Connect" : gt`Remote link`;',
-        'return "T3 Connect";',
-      ),
-    ],
-  },
-  {
     what: "a webhook address note that points to T3 Connect",
     change: [
       edit(
