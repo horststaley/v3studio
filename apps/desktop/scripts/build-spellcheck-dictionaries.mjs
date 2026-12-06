@@ -13,6 +13,8 @@ const LANGUAGES = ["de-DE", "en-US", "es-ES", "fr-FR", "ko", "pl-PL", "pt-BR", "
 const ARCHIVE = "hunspell_dictionaries.zip";
 // The licence texts the dictionaries are under; each one's own notice is in the app's licences.
 const LICENSE = "LICENSE";
+// A download that stalls fails the build instead of hanging it.
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 // The GPL (es-ES, pt-BR) and LGPL (de-DE, sv-SE) dictionaries ship with their source, in `source/`:
 // Chromium builds each .bdic from its .dic, .aff and .dic_delta with convert_dict, as README.chromium
 // says. Pinned at the hunspell_dictionaries commit in the DEPS of this Electron's Chromium.
@@ -63,7 +65,7 @@ if (process.platform !== "darwin" || values.output !== undefined) {
   } catch {}
   if (!current) {
     const url = `https://github.com/electron/electron/releases/download/v${version}/${ARCHIVE}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
     const archive = Buffer.from(await response.arrayBuffer());
     const actual = NodeCrypto.createHash("sha256").update(archive).digest("hex");
@@ -91,7 +93,7 @@ if (process.platform !== "darwin" || values.output !== undefined) {
     NodeFS.mkdirSync(NodePath.join(output, "source"));
     for (const [name, expected] of Object.entries(SOURCES)) {
       const url = `${SOURCE_REPO}/+/${SOURCE_COMMIT}/${name}?format=TEXT`;
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
       if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
       // Gitiles serves a file's bytes base64-encoded.
       const data = Buffer.from(await response.text(), "base64");

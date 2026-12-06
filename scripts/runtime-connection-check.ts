@@ -658,19 +658,25 @@ function checkSpellcheck(home: string, lines: ReadonlyArray<string>): void {
       ? NodeFS.readdirSync(folder).map((file) => NodePath.join(folder, file))
       : [];
   });
-  const copy = copies.find((file) => file.endsWith(".bdic"));
+  const dictionaries = copies.filter((file) => file.endsWith(".bdic"));
+  // Each copy must be the bundle's own file; one the bundle lacks counts as different.
+  const sameAsBundle = (copy: string) => {
+    const bundled = NodePath.join(bundle, NodePath.basename(copy));
+    return (
+      NodeFS.existsSync(bundled) && NodeFS.readFileSync(copy).equals(NodeFS.readFileSync(bundled))
+    );
+  };
   if (
     !lines.some((line) => line.includes("spellcheck dictionary loaded")) ||
     lines.some((line) => line.includes("spellcheck dictionary missing")) ||
-    copy === undefined ||
-    !NodeFS.readFileSync(copy).equals(
-      NodeFS.readFileSync(NodePath.join(bundle, NodePath.basename(copy))),
-    )
+    dictionaries.length === 0 ||
+    !dictionaries.every(sameAsBundle)
   )
     throw new Error(
       `desktop: the spellchecker didn't load a bundled dictionary (log: ${lines.join(" | ") || "none"}; copies: ${copies.join(", ") || "none"}).`,
     );
-  log(`desktop: spellcheck loaded ${NodePath.relative(home, copy)}, the bundle's own file.`);
+  for (const copy of dictionaries)
+    log(`desktop: spellcheck loaded ${NodePath.relative(home, copy)}, the bundle's own file.`);
 }
 
 async function runCanary(): Promise<void> {
