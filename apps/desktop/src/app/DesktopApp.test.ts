@@ -462,8 +462,7 @@ it.effect.each(["linux", "win32", "darwin"] as const)(
         ["languages", ["pl-PL"]],
         ["enabled", true],
       ]);
-      const dictionaries =
-        platform === "win32" ? userDataPath : path.join(userDataPath, "Dictionaries");
+      const dictionaries = path.join(userDataPath, "Dictionaries");
       assert.equal(yield* fs.readFileString(path.join(dictionaries, "pl-PL-3-0.bdic")), "pl");
       assert.isFalse(yield* fs.exists(path.join(dictionaries, "en-US-10-1.bdic")));
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),

@@ -43,18 +43,6 @@ export function spellcheckLanguages(
 }
 
 /**
- * Where Chromium opens a dictionary before it downloads one. On Windows it looks beside the
- * executable, then in the user-data folder, which the app can always write.
- */
-function chromiumDictionaryDirectory(
-  platform: NodeJS.Platform,
-  userDataPath: string,
-  join: (...segments: Array<string>) => string,
-): string {
-  return platform === "win32" ? userDataPath : join(userDataPath, "Dictionaries");
-}
-
-/**
  * Off macOS, copies the bundled dictionaries for the system's languages where Chromium opens them,
  * and returns what each Electron session needs before its checker can fetch anything.
  */
@@ -77,7 +65,9 @@ export const prepare = Effect.fn("desktop.spellcheck.prepare")(function* (userDa
   const languages = spellcheckLanguages(yield* electronApp.preferredSystemLanguages, [
     ...bundled.keys(),
   ]);
-  const target = chromiumDictionaryDirectory(environment.platform, userDataPath, path.join);
+  // Where Chromium opens a dictionary before it downloads one: Electron points it at
+  // `<userData>/Dictionaries` on every platform, Windows too.
+  const target = path.join(userDataPath, "Dictionaries");
   for (const language of languages) {
     const fileName = bundled.get(language)!;
     const source = path.join(bundleDir, fileName);

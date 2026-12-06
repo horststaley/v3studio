@@ -212,6 +212,9 @@
     "freesound.org": {
       "notContacted": "a source link in the bundled third-party license notices, opened only by the user from the open-source licenses view"
     },
+    "fsf.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "ftp.fi.upm.es": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
