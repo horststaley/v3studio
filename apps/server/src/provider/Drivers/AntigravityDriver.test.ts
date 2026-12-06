@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -205,6 +206,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const updateChecked = yield* Deferred.make<void>();
   // Stands in for the installation's record of a release the user's check found.
   const asked = { offered: false };
+  // Whether the stand-in's release lookups fail.
+  const lookup = { fails: false };
   // Whether each update check was one the user asked for.
   const checks = yield* Queue.unbounded<boolean>();
   let updateCheckInvalidations = 0;
@@ -219,7 +222,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Effect.gen(function* () {
       const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
-      if (requested) asked.offered = true;
+      if (requested && !lookup.fails) asked.offered = true;
       yield* Queue.offer(checks, requested);
       yield* Deferred.succeed(updateChecked, undefined);
     }),
@@ -351,6 +354,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     installState,
     updateChecked,
     asked,
+    lookup,
     checks,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
@@ -878,6 +882,61 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           enableProviderUpdateChecks: true,
         });
         expect(yield* Queue.take(h.checks)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "doesn't keep an automatic answer as the user's when the user's check fails",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = { ...(yield* host.settings.get), enableProviderUpdateChecks: true };
+        const settingsRef = yield* SubscriptionRef.make(baseSettings);
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        // With checks on, an automatic check has found 1.5.18.
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
+          "1.5.18",
+        );
+
+        // The user's check can't reach the release manifest.
+        h.lookup.fails = true;
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        let requested = false;
+        while (!requested) requested = yield* Queue.take(h.checks);
+        // A status check after it, which waits for the user's check's snapshot.
+        yield* h.instance.snapshot.refresh;
+
+        // What clients are sent from here on.
+        const offered = yield* Ref.make<string | null | undefined>("1.5.18");
+        yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.runForEach((snapshot) =>
+            Ref.set(offered, snapshot.versionAdvisory?.latestVersion),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        // Checks off: the automatic answer goes, as the user's check found nothing.
+        yield* SubscriptionRef.set(settingsRef, {
+          ...baseSettings,
+          enableProviderUpdateChecks: false,
+        });
+        yield* h.instance.snapshot.refresh;
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+        expect(yield* Ref.get(offered)).toBeUndefined();
       }),
   );
 

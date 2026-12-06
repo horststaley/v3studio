@@ -928,7 +928,7 @@ its destination; entries don't repeat that.
   `apps/server/src/provider/ClaudeProvider.ts:479`) and refreshes its model list at server start,
   on settings changes and user refreshes, and every 5 minutes by default
   (`packages/contracts/src/settings.ts:1146`) while a client is in the foreground
-  (`packages/provider-core/src/server/managedProvider.ts:711`,
+  (`packages/provider-core/src/server/managedProvider.ts:716`,
   `apps/server/src/provider/ProviderHostLive.ts:58`,
   `apps/server/src/background/BackgroundPolicy.ts:254`); rate limits are read by default on
   each status check, through the provider's own process for Claude (the SDK's usage request,
@@ -999,7 +999,7 @@ its destination; entries don't repeat that.
 - **Code:** `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts:53`, `:1023`;
   refreshed at `packages/provider-acp-registry/src/server/driver.ts:888`, `:1007` (index kept
   15 minutes, `:78`; reached from each enabled provider's status refresh,
-  `packages/provider-core/src/server/managedProvider.ts:250`); agent icons
+  `packages/provider-core/src/server/managedProvider.ts:255`); agent icons
   fetched by the clients at `apps/web/src/components/settings/AcpRegistryIcon.tsx:54`,
   `apps/web/src/components/chat/ProviderInstanceIcon.tsx:84`,
   `apps/mobile/src/components/ProviderIcon.tsx:42`, `:59`.

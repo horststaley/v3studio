@@ -124,6 +124,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    * lookup) that explicit `refresh` callers should wait for before publishing.
    */
   readonly awaitEnrichmentOnRefresh?: boolean;
+  /**
+   * Set true when `enrichSnapshot` offers what the user's check found by itself, as Antigravity's
+   * does from its installation's record: its first publish can come before the check answers.
+   */
+  readonly offersRequestedAnswer?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
@@ -252,7 +257,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         : null;
     const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
     const answered = yield* Deferred.make<void>();
-    let awaitingAnswer = requested;
+    let awaitingAnswer = requested && input.offersRequestedAnswer !== true;
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Publish the replacement barrier before interrupting the previous fiber so callers waiting
