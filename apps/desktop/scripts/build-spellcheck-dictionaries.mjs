@@ -31,9 +31,11 @@ if (process.platform !== "darwin" || values.output !== undefined) {
   const output =
     values.output ?? NodeURL.fileURLToPath(new URL("../resources/dictionaries/", import.meta.url));
   const stamp = NodePath.join(output, ".sha256");
+  // A changed language list redoes the extraction even when the archive is the same.
+  const stamped = `${sha256} ${LANGUAGES.join(",")}`;
   let current = false;
   try {
-    current = NodeFS.readFileSync(stamp, "utf8") === sha256;
+    current = NodeFS.readFileSync(stamp, "utf8") === stamped;
   } catch {}
   if (!current) {
     const url = `https://github.com/electron/electron/releases/download/v${version}/${ARCHIVE}`;
@@ -62,7 +64,7 @@ if (process.platform !== "darwin" || values.output !== undefined) {
       if (data === undefined) throw new Error(`${ARCHIVE} has no ${name}.`);
       NodeFS.writeFileSync(NodePath.join(output, name), data);
     }
-    NodeFS.writeFileSync(stamp, sha256);
+    NodeFS.writeFileSync(stamp, stamped);
   }
 }
 
