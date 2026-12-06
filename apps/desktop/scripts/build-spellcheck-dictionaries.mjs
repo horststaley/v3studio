@@ -65,10 +65,8 @@ if (process.platform !== "darwin" || values.output !== undefined) {
   } catch {}
   if (!current) {
     const url = `https://github.com/electron/electron/releases/download/v${version}/${ARCHIVE}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
-    const archive = Buffer.from(await response.arrayBuffer());
-    const actual = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+    const archive = await download(url);
+    const actual = sha256Of(archive);
     if (actual !== sha256)
       throw new Error(`${url} has SHA-256 ${actual}; electron ${version} pins ${sha256}.`);
     const entries = readZip(archive);
@@ -93,16 +91,25 @@ if (process.platform !== "darwin" || values.output !== undefined) {
     NodeFS.mkdirSync(NodePath.join(output, "source"));
     for (const [name, expected] of Object.entries(SOURCES)) {
       const url = `${SOURCE_REPO}/+/${SOURCE_COMMIT}/${name}?format=TEXT`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-      if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
       // Gitiles serves a file's bytes base64-encoded.
-      const data = Buffer.from(await response.text(), "base64");
-      const actual = NodeCrypto.createHash("sha256").update(data).digest("hex");
+      const data = Buffer.from((await download(url)).toString("ascii"), "base64");
+      const actual = sha256Of(data);
       if (actual !== expected) throw new Error(`${url} has SHA-256 ${actual}, not ${expected}.`);
       NodeFS.writeFileSync(NodePath.join(output, "source", name), data);
     }
     NodeFS.writeFileSync(stamp, stamped);
   }
+}
+
+/** A URL's body; an HTTP error or a download that stalls fails the build. */
+async function download(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+function sha256Of(data) {
+  return NodeCrypto.createHash("sha256").update(data).digest("hex");
 }
 
 /** The archive's files by name, each read on demand; stored and deflated entries only. */

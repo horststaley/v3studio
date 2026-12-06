@@ -60,7 +60,6 @@ describe("DesktopSpellcheck", () => {
       yield* fs.writeFileString(path.join(bundleDir, "en-US-10-1.bdic"), "bundled");
       const prepare = DesktopSpellcheck.prepare(userDataPath).pipe(
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-          platform: "linux",
           resolveResourcePathCandidates: () => [path.join(baseDir, "missing"), bundleDir],
         } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
         Effect.provideService(ElectronApp.ElectronApp, {
