@@ -55,8 +55,8 @@ if (process.platform !== "darwin" || values.output !== undefined) {
   const output =
     values.output ?? NodeURL.fileURLToPath(new URL("../resources/dictionaries/", import.meta.url));
   const stamp = NodePath.join(output, ".sha256");
-  // A changed language list redoes the extraction even when the archive is the same.
-  const stamped = `${sha256} ${LANGUAGES.join(",")} ${SOURCE_COMMIT} ${Object.keys(SOURCES).join(",")}`;
+  // A changed language list or source pin redoes the extraction even when the archive is the same.
+  const stamped = `${sha256} ${LANGUAGES.join(",")} ${SOURCE_COMMIT} ${Object.entries(SOURCES).flat().join(",")}`;
   let current = false;
   try {
     current = NodeFS.readFileSync(stamp, "utf8") === stamped;
