@@ -782,6 +782,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the mobile showcase's relay environments only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/features/settings/SettingsEnvironmentsRouteScreen.tsx",
+        "const SHOWCASE_CLOUD = SHOWCASE_ENABLED && hasCloudBuildConfig();",
+        "const SHOWCASE_CLOUD = SHOWCASE_ENABLED;",
+      ),
+    ],
+  },
+  {
     what: "the web app offering Share with guest only in builds with T3 Connect",
     change: [
       edit(

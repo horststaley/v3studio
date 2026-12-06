@@ -793,6 +793,14 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "C1",
+    what: "the mobile showcase's relay environments only in builds with T3 Connect",
+    in: "apps/mobile/src/features/settings/SettingsEnvironmentsRouteScreen.tsx",
+    pattern:
+      /const SHOWCASE_CLOUD = SHOWCASE_ENABLED && hasCloudBuildConfig\(\);[\s\S]*= SHOWCASE_CLOUD\s*\? SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS[\s\S]*\{\.\.\.\(SHOWCASE_CLOUD\s*\?\s*\{\s*showcaseAvailableEnvironments/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
     what: "the web app offering Share with guest only in builds with T3 Connect",
     in: "apps/web/src/components/chat/guestShareAvailability.ts",
     pattern:
