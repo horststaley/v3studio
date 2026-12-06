@@ -1038,76 +1038,63 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "the spellchecker kept to macOS",
+    what: "every Electron session's spellchecker set up by the bundled dictionaries, off macOS, before the app is ready",
     change: [
-      edit(
-        "apps/desktop/src/window/DesktopWindow.ts",
-        `return platform === "darwin";`,
-        "return true;",
+      drop(
+        "apps/desktop/src/app/DesktopApp.ts",
+        '    yield* electronApp.on("session-created", configureSpellcheck);\n',
       ),
     ],
   },
   {
-    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
-    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerEnabled(false);")],
-  },
-  {
-    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
-    change: [drop("apps/desktop/src/app/DesktopApp.ts", "session.setSpellCheckerLanguages([]);")],
-  },
-  {
-    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    what: "every Electron session's spellchecker set up by the bundled dictionaries, off macOS, before the app is ready",
     change: [
       edit(
         "apps/desktop/src/app/DesktopApp.ts",
-        'if (environment.platform !== "darwin") {\n    yield* electronApp.on("session-created"',
-        'if (environment.platform === "linux") {\n    yield* electronApp.on("session-created"',
+        'if (environment.platform !== "darwin") {\n    const configureSpellcheck',
+        'if (environment.platform === "linux") {\n    const configureSpellcheck',
       ),
     ],
   },
   {
-    what: "the spellchecker turned on, or set from a value, in a desktop session",
+    what: "a session's dictionary download pointed at a file URL before anything else in it",
     change: [
       edit(
-        "apps/desktop/src/app/DesktopApp.ts",
-        "session.setSpellCheckerEnabled(false);",
-        "session.setSpellCheckerEnabled(false);\n      session.setSpellCheckerEnabled(true);",
+        "apps/desktop/src/app/DesktopSpellcheck.ts",
+        "    session.setSpellCheckerDictionaryDownloadURL(downloadUrl);\n",
+        "",
+      ),
+      edit(
+        "apps/desktop/src/app/DesktopSpellcheck.ts",
+        "    session.setSpellCheckerEnabled(true);\n",
+        "    session.setSpellCheckerEnabled(true);\n    session.setSpellCheckerDictionaryDownloadURL(downloadUrl);\n",
       ),
     ],
   },
   {
-    what: "the spellchecker turned on, or set from a value, in a desktop session",
-    change: [
-      add(
-        "apps/desktop/src/window/privacyProbe.ts",
-        "session.setSpellCheckerEnabled(\n  settings.spellcheck,\n);\n",
-      ),
-    ],
-  },
-  {
-    what: "the spellchecker turned on, or set from a value, in a desktop session",
-    change: [
-      add("apps/desktop/src/window/privacyProbe.ts", "session.setSpellCheckerEnabled (true);\n"),
-    ],
-  },
-  {
-    what: "the spellchecker off in the startup-recovery window",
+    what: "a session's dictionary download pointed at a file URL before anything else in it",
     change: [
       edit(
-        "apps/desktop/src/app/DesktopStartupRecovery.ts",
-        "spellcheck: false",
-        "spellcheck: true",
+        "apps/desktop/src/app/DesktopSpellcheck.ts",
+        "NodeURL.pathToFileURL(bundleDir).href",
+        `"https://dictionaries.example.com"`,
       ),
     ],
   },
   {
-    what: "a spellchecker dictionary download",
+    what: "a spellchecker dictionary download URL set anywhere else",
     change: [
       add("apps/desktop/src/privacyProbe.ts", "session.setSpellCheckerDictionaryDownloadURL(url);"),
     ],
   },
   {
-    what: "spellchecker languages set, which fetches their dictionaries off macOS",
+    what: "the spellchecker turned on, or its languages set, outside the session setup above",
+    change: [
+      add("apps/desktop/src/window/privacyProbe.ts", "session.setSpellCheckerEnabled (true);\n"),
+    ],
+  },
+  {
+    what: "the spellchecker turned on, or its languages set, outside the session setup above",
     change: [
       edit(
         "apps/desktop/src/window/DesktopWindow.ts",
@@ -1441,7 +1428,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   })),
   {
-    what: "spellchecker languages set, which fetches their dictionaries off macOS",
+    what: "the spellchecker turned on, or its languages set, outside the session setup above",
     change: [
       add(
         "apps/desktop/src/privacyProbe.ts",
@@ -1604,7 +1591,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   })),
   {
-    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
+    what: "one Electron session in the preview browser, its dictionaries kept local by session-created",
     change: [
       edit(
         "apps/desktop/src/preview/BrowserSession.ts",
@@ -3607,7 +3594,7 @@ describe("privacy guards", () => {
 
   it("leave test files out of the desktop spellchecker and triage guards", () => {
     const guards = [
-      guardFor("spellchecker languages set, which fetches their dictionaries off macOS"),
+      guardFor("the spellchecker turned on, or its languages set, outside the session setup above"),
       guardFor("upstream's triage playbook or issue filing"),
     ];
     assert.deepStrictEqual(

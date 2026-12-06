@@ -616,13 +616,9 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect.each([
-    { platform: "darwin", spellcheck: true },
-    { platform: "linux", spellcheck: false },
-    { platform: "win32", spellcheck: false },
-  ] as const)(
-    "checks spelling in the app window only with macOS's own checker, on $platform: spellcheck $spellcheck",
-    ({ platform, spellcheck }) =>
+  it.effect.each(["darwin", "linux", "win32"] as const)(
+    "checks spelling in the app window on %s",
+    (platform) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
         const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
@@ -642,7 +638,7 @@ describe("DesktopWindow", () => {
           yield* desktopWindow.createMainIfBackendReady;
         }).pipe(Effect.provide(layer));
 
-        assert.equal(createdWindowOptions[0]?.webPreferences?.spellcheck, spellcheck);
+        assert.notStrictEqual(createdWindowOptions[0]?.webPreferences?.spellcheck, false);
       }),
   );
 
@@ -1597,8 +1593,7 @@ describe("DesktopWindow", () => {
           assert.deepEqual(webPreferences.additionalArguments, expected);
           assert.isTrue(webPreferences.contextIsolation);
           assert.equal(webPreferences.zoomMode, "isolated");
-          // The test platform is macOS, whose own checker downloads nothing.
-          assert.isTrue(webPreferences.spellcheck);
+          assert.notStrictEqual(webPreferences.spellcheck, false);
           assert.equal(
             webPreferences.preload,
             "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",

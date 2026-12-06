@@ -283,6 +283,7 @@ const optOut = (audit: string, file: string, name: string, value: string): Prese
 });
 
 const CLI_TELEMETRY = "apps/server/src/cliTelemetryOptOuts.ts";
+const SPELLCHECK = "apps/desktop/src/app/DesktopSpellcheck.ts";
 const CLI_UPDATE_CHECKS = "apps/server/src/cliUpdateCheckOptOuts.ts";
 const PROVIDER_UPDATE_CHECKS = "packages/provider-core/src/server/instanceEnvironment.ts";
 const DESKTOP_SETTINGS = "apps/desktop/src/settings/DesktopAppSettings.ts";
@@ -375,7 +376,7 @@ const keptTo = (
 ];
 
 // The preview browser's files, which the session guard leaves out, and how often they name webPreferences: one
-// more set of them, whose partition the line-by-line checks can miss, may make a session with its spellchecker on.
+// more set of them, whose partition the line-by-line checks can miss, may make a new session.
 export const PREVIEW_WEB_PREFERENCES_USES: Readonly<Record<string, number>> = {
   "apps/desktop/src/preview/BrowserSession.ts": 0,
   "apps/desktop/src/ipc/methods/preview.ts": 1,
@@ -1581,40 +1582,34 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "the spellchecker kept to macOS",
-    in: "apps/desktop/src/window/DesktopWindow.ts",
-    pattern:
-      /function spellcheckWithoutDownload\([^)]*\)[^{]*\{\s*return platform === "darwin";\s*\}/,
-  },
-  {
-    kind: "present",
-    audit: "O4",
-    what: "the spellchecker off on every Electron session, off macOS, before the app is ready",
+    what: "every Electron session's spellchecker set up by the bundled dictionaries, off macOS, before the app is ready",
     in: "apps/desktop/src/app/DesktopApp.ts",
     pattern:
-      /if \(environment\.platform !== "darwin"\) \{\s*yield\* electronApp\.on\("session-created",[^{]*\{\s*session\.setSpellCheckerEnabled\(false\);\s*session\.setSpellCheckerLanguages\(\[\]\);[\s\S]*?yield\* electronApp\.whenReady\b/,
-  },
-  {
-    kind: "absent",
-    audit: "O4",
-    what: "the spellchecker turned on, or set from a value, in a desktop session",
-    in: /^apps\/desktop\/src\//,
-    except: /\.test\.ts$/,
-    pattern: /\bsetSpellCheckerEnabled\s*\((?!\s*false\s*\))/,
-    code: true,
+      /if \(environment\.platform !== "darwin"\) \{\s*const configureSpellcheck = yield\* DesktopSpellcheck\.prepare\(userDataPath\);\s*yield\* electronApp\.on\("session-created", configureSpellcheck\);\s*\}[\s\S]*?yield\* electronApp\.whenReady\b/,
   },
   {
     kind: "present",
     audit: "O4",
-    what: "the spellchecker off in the startup-recovery window",
-    in: "apps/desktop/src/app/DesktopStartupRecovery.ts",
-    pattern: /spellcheck: false/,
+    what: "a session's dictionary download pointed at a file URL before anything else in it",
+    in: SPELLCHECK,
+    pattern:
+      /const downloadUrl = `\$\{NodeURL\.pathToFileURL\(bundleDir\)\.href\}\/`;\s*return \(session: Electron\.Session\) => \{\s*session\.setSpellCheckerDictionaryDownloadURL\(downloadUrl\);/,
   },
   {
     kind: "absent",
     audit: "O4",
-    what: "a spellchecker dictionary download",
+    what: "a spellchecker dictionary download URL set anywhere else",
+    except: SPELLCHECK,
     pattern: /setSpellCheckerDictionaryDownloadURL/,
+  },
+  {
+    kind: "absent",
+    audit: "O4",
+    what: "the spellchecker turned on, or its languages set, outside the session setup above",
+    in: /^apps\/desktop\/src\//,
+    except: /^apps\/desktop\/src\/app\/DesktopSpellcheck\.ts$|\.test\.ts$/,
+    pattern: /\bsetSpellChecker(Enabled|Languages)\s*\(/,
+    code: true,
   },
   {
     kind: "absent",
@@ -1623,7 +1618,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern:
       /\b(fromPartition|fromPath)\(|\bpartition:\s*(?!null\b|string\b|Schema\.)\S|\bpartition:\s*$|(?:^|[{,])\s*partition\s*(?:[,}]|$)/,
     in: /^apps\/desktop\/src\//,
-    // The preview browser's session, whose spellchecker session-created turns off, and the IPC method that hands its
+    // The preview browser's session, whose dictionaries session-created keeps local, and the IPC method that hands its
     // partition to the renderer; a diagnostics field; and tests.
     except:
       /^apps\/desktop\/src\/(preview\/BrowserSession|ipc\/methods\/preview|electron\/ElectronWindow)\.ts$|\.test\.ts$/,
@@ -1651,7 +1646,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "O4",
-    what: "one Electron session in the preview browser, its spellchecker turned off by session-created",
+    what: "one Electron session in the preview browser, its dictionaries kept local by session-created",
     in: "apps/desktop/src/preview/BrowserSession.ts",
     pattern: /\b(fromPartition|fromPath)\(/g,
     max: 1,
@@ -1663,15 +1658,6 @@ export const GUARDS: ReadonlyArray<Guard> = [
     in: /^apps\/desktop\/src\/(ipc\/methods\/preview|electron\/ElectronWindow)\.ts$/,
     // A shorthand `partition` too: a webPreferences object the line-by-line checks see only one line of.
     pattern: /\b(fromPartition|fromPath)\(|(?:^|[{,])\s*partition\s*(?:[,}]|$)/,
-    code: true,
-  },
-  {
-    kind: "absent",
-    audit: "O4",
-    what: "spellchecker languages set, which fetches their dictionaries off macOS",
-    pattern: /\bsetSpellCheckerLanguages\((?!\[\]\))/,
-    in: /^apps\/desktop\/src\//,
-    except: /\.test\.ts$/,
     code: true,
   },
   {

@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -89,6 +91,8 @@ interface StubbedDesktop {
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
   readonly onAppEvent?: (eventName: string, listener: (...args: Array<never>) => void) => void;
+  readonly userDataPath?: string;
+  readonly preferredSystemLanguages?: ReadonlyArray<string>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -98,7 +102,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
       .pipe(
         Effect.provide(NodeCrypto.layer),
         Effect.provideService(DesktopAppIdentity.DesktopAppIdentity, {
-          resolveUserDataPath: Effect.succeed("/isolated/userdata"),
+          resolveUserDataPath: Effect.succeed(stub.userDataPath ?? "/isolated/userdata"),
           configure: stub.record("identity"),
         } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
         Effect.provideService(ElectronApp.ElectronApp, {
@@ -106,6 +110,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           on: (eventName: string, listener: (...args: Array<never>) => void) =>
             Effect.sync(() => stub.onAppEvent?.(eventName, listener)),
           whenReady: stub.record("ready"),
+          preferredSystemLanguages: Effect.succeed(stub.preferredSystemLanguages ?? []),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
@@ -117,6 +122,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           stateDir: "/isolated/userdata",
           configuredBackendPort: Option.some(3773),
           defaultDesktopSettings: { serverExposureMode: "local-only" },
+          resolveResourcePathCandidates: (fileName: string) => [`/isolated/resources/${fileName}`],
           ...stub.environment,
         } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
         Effect.provideService(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
@@ -393,16 +399,29 @@ it.effect(
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
 
-it.effect.each(["linux", "darwin"] as const)(
-  "turns off the dictionary-downloading spellchecker on every session before ready, on %s",
+it.effect.each(["linux", "win32", "darwin"] as const)(
+  "points every session's dictionaries at the bundle before ready, off macOS: %s",
   (platform) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
+      const bundleDir = path.join(baseDir, "dictionaries");
+      yield* fs.makeDirectory(bundleDir);
+      yield* fs.writeFileString(path.join(bundleDir, "de-DE-3-0.bdic"), "de");
+      yield* fs.writeFileString(path.join(bundleDir, "en-US-10-1.bdic"), "en");
+      const userDataPath = path.join(baseDir, "userdata");
       const windowStarted = yield* Deferred.make<void>();
       const events: Array<string> = [];
-      const session = { setSpellCheckerEnabled: vi.fn(), setSpellCheckerLanguages: vi.fn() };
+      const calls: Array<readonly [string, unknown]> = [];
+      const session = {
+        availableSpellCheckerLanguages: ["de-DE", "en-US"],
+        on: () => {},
+        setSpellCheckerDictionaryDownloadURL: (url: string) => calls.push(["url", url]),
+        setSpellCheckerLanguages: (languages: Array<string>) =>
+          calls.push(["languages", languages]),
+        setSpellCheckerEnabled: (enabled: boolean) => calls.push(["enabled", enabled]),
+      };
 
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: false,
@@ -412,7 +431,10 @@ it.effect.each(["linux", "darwin"] as const)(
           baseDir,
           serverRoot: path.join(baseDir, "resources", "app.asar"),
           appImagePath: Option.none(),
+          resolveResourcePathCandidates: () => [bundleDir],
         },
+        userDataPath,
+        preferredSystemLanguages: ["de-AT", "de"],
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
         record: (event) => Effect.sync(() => events.push(event)),
         onAppEvent: (eventName, listener) => {
@@ -429,11 +451,19 @@ it.effect.each(["linux", "darwin"] as const)(
 
       if (platform === "darwin") {
         assert.notInclude(events, "session-created");
+        assert.isFalse(yield* fs.exists(userDataPath));
         return;
       }
-      assert.isBelow(events.indexOf("session-created"), events.indexOf("ready"));
       assert.isAtLeast(events.indexOf("session-created"), 0);
-      assert.deepStrictEqual(session.setSpellCheckerEnabled.mock.calls, [[false]]);
-      assert.deepStrictEqual(session.setSpellCheckerLanguages.mock.calls, [[[]]]);
+      assert.isBelow(events.indexOf("session-created"), events.indexOf("ready"));
+      assert.deepStrictEqual(calls, [
+        ["url", `${NodeURL.pathToFileURL(bundleDir).href}/`],
+        ["languages", ["de-DE"]],
+        ["enabled", true],
+      ]);
+      const dictionaries =
+        platform === "win32" ? userDataPath : path.join(userDataPath, "Dictionaries");
+      assert.equal(yield* fs.readFileString(path.join(dictionaries, "de-DE-3-0.bdic")), "de");
+      assert.isFalse(yield* fs.exists(path.join(dictionaries, "en-US-10-1.bdic")));
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

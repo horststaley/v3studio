@@ -98,8 +98,9 @@ With no setting changed and no account signed in:
 - **Android's WebView checks the pages it opens with Google Safe Browsing**, sending short hash
   prefixes of a URL when one matches the device's local list
   ([O11](#o11-android-webview-safe-browsing)). Kept: it warns of phishing and malware pages.
-- **On Windows and Linux, the desktop app's spellchecker** fetches dictionaries from Google
-  ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux)). #5 and #14 turned that spellchecker off.
+- **On Windows and Linux, the desktop app's spellchecker** fetched dictionaries from Google
+  ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux)). #5 and #14 turned it off; GEN-39
+  brought it back with dictionaries the app ships, so it fetches none.
 
 ### Telemetry (removed under GEN-4)
 
@@ -207,9 +208,9 @@ open project's and each thread's pull request in the background and probes each 
 a client opens a thread or the source control views ([C7](#c7-source-control-and-issue-trackers));
 that discovery and the drivers also start whichever forge CLIs are installed (C7); provider status
 checks run in the background on whatever sign-in each installed CLI holds
-([C4](#c4-model-providers)); on Windows and Linux the desktop app's spellchecker fetches
+([C4](#c4-model-providers)); on Windows and Linux the desktop app's spellchecker fetched
 dictionaries from Google ([O4](#o4-spellchecker-dictionaries-on-windows-and-linux); turned off by
-#5 and #14).
+#5 and #14, and back since GEN-39 with dictionaries the app ships).
 
 No exploitable security vulnerability turned up.
 
@@ -1765,29 +1766,29 @@ its destination; entries don't repeat that.
 #### O4. Spellchecker dictionaries on Windows and Linux
 
 - **Component:** desktop (Electron).
-- **Code:** Electron's default on every session; `apps/desktop/src/app/DesktopApp.ts:424`
-  (each session's spellchecker off, its languages emptied, off macOS) and
-  `apps/desktop/src/window/DesktopWindow.ts:70` (windows spellcheck on macOS only); the app never
-  calls `setSpellCheckerDictionaryDownloadURL`.
-- **Destination:** Google's dictionary CDN, Electron's default wherever Chromium uses Hunspell
-  dictionaries.
-- **Trigger:** startup and language changes on Windows and Linux. From Electron's documented
-  defaults, and observed on Linux by Fork CI's Connections job (#14): the desktop app's network
-  service reached `redirector.gvt1.com` and a Google download mirror at startup. Windows may use
-  its native checker instead.
-- **Data sent:** the dictionary language.
-- **User's control:** none.
+- **Code:** `apps/desktop/src/app/DesktopSpellcheck.ts:63` (`prepare` copies the bundled dictionaries
+  for the system's languages to where Chromium opens them, and each session's dictionary download
+  goes to a `file:` URL at `:105`), run by the session-created hook in
+  `apps/desktop/src/app/DesktopApp.ts:423` before the app is ready; the dictionaries come from
+  `apps/desktop/scripts/build-spellcheck-dictionaries.mjs` at build time.
+- **Destination:** none. Electron's default is Google's dictionary CDN (`redirector.gvt1.com`),
+  which Chromium's checker uses when a session's dictionary is missing. The app copies its own
+  first, and points the download at a `file:` URL, which Chromium's downloader can't fetch, so a
+  missing one fails on the machine.
+- **Trigger:** none over the network. At startup each session loads its dictionaries from disk.
+- **Data sent:** nothing.
+- **User's control:** none needed.
 - **Category:** other.
-- **Risk:** low: it names only a dictionary language, but goes to Google without the user
-  asking.
-- **Recommendation:** remove under GEN-1: bundle dictionaries or turn the download off. #5 turned
-  the built-in spellchecker off on Windows and Linux in each window and the preview browser once it
-  had made them, which the Connections job found too late: Chromium starts loading a session's
-  dictionary as soon as the session exists. Since #14 the desktop app turns the spellchecker off,
-  and empties its languages, on every session as Electron creates it, before the app is ready
-  (`apps/desktop/src/app/DesktopApp.ts`), so no dictionary is fetched; its windows keep
-  `spellcheck: false` there too. macOS keeps its own system checker. Bundling dictionaries would
-  bring spellchecking back on Windows and Linux.
+- **Risk:** none.
+- **Recommendation:** done under GEN-39. #5 and #14 had turned the checker off on Windows and Linux,
+  as Chromium fetches a session's dictionary as soon as the session exists: Fork CI's Connections
+  job saw the desktop app reach `redirector.gvt1.com` and a Google download mirror at startup. Since
+  GEN-39 the app ships Chromium's Hunspell dictionaries, from the Electron release it runs on, for
+  each UI language that has one: English (US), German, Spanish, French, Korean, Polish, Portuguese
+  (Brazil), Russian and Swedish (none exists for Japanese or Chinese). It checks the system's
+  languages that have one, or English. On Windows, Chromium may use the system's own checker
+  instead. The Connections job fails if the desktop app loads no bundled dictionary, or reaches a
+  host the inventory doesn't list. macOS keeps its own system checker.
 
 #### O5. Google favicon service
 

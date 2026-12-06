@@ -238,6 +238,23 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["desktop"],
+      "license": "Per dictionary: SCOWL (en-US), LGPL (de-DE), GPL (es-ES), MPL-2.0 (fr-FR), MPL-1.1 OR GPL-2.0 OR LGPL-2.1 (ko), GPL OR LGPL OR MPL OR CC-SA-1.0 (pl-PL), GPL-2.0 (pt-BR), BSD-style (ru-RU), LGPL-3.0 (sv-SE)",
+      "name": "Chromium Hunspell dictionaries",
+      "sourceUrl": "https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries",
+      "noticeFiles": [
+        "third-party-licenses/hunspell-dictionaries/README_en_US.txt",
+        "third-party-licenses/hunspell-dictionaries/README_de_DE_neu.txt",
+        "third-party-licenses/hunspell-dictionaries/README_es_ES.txt",
+        "third-party-licenses/hunspell-dictionaries/README_fr_FR.txt",
+        "third-party-licenses/hunspell-dictionaries/README_ko.txt",
+        "third-party-licenses/hunspell-dictionaries/README_pl_PL.txt",
+        "third-party-licenses/hunspell-dictionaries/README_pt_BR.txt",
+        "third-party-licenses/hunspell-dictionaries/README_ru_RU.txt",
+        "third-party-licenses/hunspell-dictionaries/README_sv_SE.txt"
+      ]
     }
   ],
   "packageOverrides": [
