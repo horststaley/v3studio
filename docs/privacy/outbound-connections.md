@@ -2,8 +2,8 @@
 
 What v3studio sends to third parties, when, and where to. This audit describes `main` at
 commit `71f2b6a06f036abc794cb0bc51529a3f382a80c1`. Every `path:line` below refers to `main` at
-commit `76d237d152fa9cfb4afb255f59b8ac1fb784e53f`, except one to code removed since the audit,
-which still refers to `71f2b6a06f036abc794cb0bc51529a3f382a80c1`, where the audit found it.
+commit `76d237d152fa9cfb4afb255f59b8ac1fb784e53f`, except those to code removed since the audit,
+which still refer to `71f2b6a06f036abc794cb0bc51529a3f382a80c1`, where the audit found it.
 It changes no code. Telemetry is removed under GEN-4
 ([#2](https://github.com/horststaley/v3studio/pull/2) removed T1 to T7; each T entry ends with
 what it changed), other risky calls under GEN-1, and GEN-3 adds checks that keep them out, which
@@ -1597,11 +1597,11 @@ its destination; entries don't repeat that.
   link to upstream's new-issue form with version and platform (`apps/web/src/lib/bootError.ts:5`,
   `:353`).
 - **Destination:** `app.t3.codes` (or `VITE_HOSTED_APP_URL`) thread, pairing and prompt links,
-  `t3.codes` pages (download, mobile app, privacy policy and other legal pages), upstream's GitHub
-  releases page and new-issue form, upstream's app store pages
+  `t3.codes` pages (download until GEN-10, mobile app, privacy policy and other legal pages), the
+  fork's GitHub releases page (upstream's before #7), upstream's new-issue form, upstream's app store pages
   (`apps/web/src/components/settings/MobileAppSettingsRow.tsx:14`, `:20`) and upstream's GitHub docs
   (`apps/web/src/components/settings/MultipleAccountsNote.tsx:10`,
-  `apps/web/src/components/workflows/WorkflowRunsView.tsx:78`,
+  `apps/web/src/components/workflows/WorkflowInbox.tsx:86`,
   `packages/contracts/src/environmentHttp.ts:532`), opened in the user's browser; the mobile app
   loads its legal pages from `t3.codes` inside the app; at install, iOS and Android verify the app's
   link domains against those hosts through Apple's and Google's services, and a signed macOS desktop
@@ -1859,14 +1859,14 @@ its destination; entries don't repeat that.
   that "Remote URLs load as-is"); headless Chrome sends its traffic through a SOCKS proxy that
   refuses every remote host unless "Agent HTML may load remote content" is on
   (`allowAgentHtmlRemoteContent`, default off), and otherwise blocks only local networks
-  (`apps/server/src/htmlRender/headlessChrome.ts:204`,
+  (`apps/server/src/htmlRender/headlessChrome.ts:205`,
   `apps/server/src/htmlRender/publicProxy.ts`), and intercepts only the page and document
   navigations (`headlessChrome.ts:471`); clients show renders and HTML file previews under a
   sandbox CSP that, since #10, allows only inline content and the server's own resources
   (`default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:`) unless the viewer presses
   "Load remote content", which reloads that page with the old CSP (a `remote` key the server
   signs for that page's URL through `assets.htmlRemoteContentKey`, so a page can't grant itself
-  remote content; `apps/server/src/assets/AssetAccess.ts`, `apps/server/src/http.ts:79`), in
+  remote content; `apps/server/src/assets/AssetAccess.ts`, `apps/server/src/http.ts:90`), in
   `apps/web/src/components/files/BrowserDocumentFrame.tsx:324`,
   `apps/web/src/components/chat/HtmlRenderDialog.tsx` and
   `apps/mobile/src/features/threads/HtmlRenderWebView.tsx:99`, and the mobile HTML file preview
