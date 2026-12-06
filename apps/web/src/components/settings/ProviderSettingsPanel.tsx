@@ -98,6 +98,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { CheckAgentsNowRow } from "./CheckAgentsNowRow";
 import { useManagedPolicy } from "~/state/managedPolicy";
+import { hasCloudBuildConfig } from "~/cloud/publicConfig";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
@@ -232,7 +233,8 @@ function providerEnvironmentDetail(
 ): string {
   if (environment.entry.target._tag === "PrimaryConnectionTarget")
     return resolve(msg("Primary device"));
-  if (environment.relayManaged) return T3_CONNECT_NAME;
+  // Builds without T3 Connect name a relay environment saved by an earlier T3 Code install by its address.
+  if (environment.relayManaged && hasCloudBuildConfig()) return T3_CONNECT_NAME;
   if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return resolve(msg("Local device"));
   return environment.displayUrl ?? resolve(msg("Remote device"));

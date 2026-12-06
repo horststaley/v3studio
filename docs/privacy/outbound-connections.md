@@ -828,11 +828,14 @@ its destination; entries don't repeat that.
 
   **Its surface removed by GEN-33 (#36).** Builds without Connect hide the screens and commands
   that still offered it or its services: the guest links row (Settings → Labs, and settings
-  search), the hosted MCP wizard's openers (the command palette, Sharing & access), the relay
-  scopes in the permission lists (`packages/shared/src/authScopeOptions.ts`), `t3 up --connect`,
-  `t3 auth connect-device` and the admin templates' Connect control. The webhook address notes
+  search) and the Share with guest actions, the hosted MCP wizard's openers (the command palette,
+  Sharing & access), the relay scopes in the permission lists
+  (`packages/shared/src/authScopeOptions.ts`), `t3 up --connect`, `t3 auth connect-device` and the
+  admin templates' Connect control. The webhook address notes
   (`packages/client-runtime/src/webhookAddress.ts`), the network-access warning, the manual MCP
-  approval page and the CLI's help text no longer point to it. `scripts/lib/privacy-check.ts` fails if one comes back.
+  approval page and the CLI's help text no longer point to it, and a relay environment saved by an
+  earlier T3 Code install at the same browser origin is labelled by its address.
+  `scripts/lib/privacy-check.ts` fails if one comes back.
 
 #### C2. Clerk loaded at startup
 

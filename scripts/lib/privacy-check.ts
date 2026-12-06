@@ -784,6 +784,51 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     code: true,
   },
   {
+    kind: "present",
+    audit: "C1",
+    what: "the web app offering Share with guest only in builds with T3 Connect",
+    in: "apps/web/src/components/chat/guestShareAvailability.ts",
+    pattern:
+      /return \(\s*(?:\/\/[^\n]*\n\s*)?hasCloudBuildConfig\(\) &&\s*get\(serverEnvironment\.createGuestShare/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the mobile thread rows offering Share with guest only in builds with T3 Connect",
+    in: "apps/mobile/src/state/thread-row-permissions-atom.ts",
+    pattern:
+      /guestSharePermissionAtom: hasCloudBuildConfig\(\)\s*\? serverEnvironment\.createGuestShare\.permissionAtom\s*: \(\) => noGuestShareAtom,/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the mobile app offering Share with guest only in builds with T3 Connect",
+    in: "apps/mobile/src/features/threads/useCanShareWithGuest.ts",
+    pattern: /return available && hasCloudBuildConfig\(\);/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "a saved relay environment named T3 Connect only in builds with it",
+    in: "apps/web/src/components/settings/EnvironmentRow.tsx",
+    pattern: /if \(environment\.relayManaged && hasCloudBuildConfig\(\)\) return T3_CONNECT_NAME;/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "a relay environment's provider detail naming T3 Connect only in builds with it",
+    in: "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+    pattern: /if \(environment\.relayManaged && hasCloudBuildConfig\(\)\) return T3_CONNECT_NAME;/,
+  },
+  {
+    kind: "present",
+    audit: "C1",
+    what: "the environments map naming a relay route T3 Connect only in builds with it",
+    in: "apps/web/src/components/settings/EnvironmentsMap.tsx",
+    pattern:
+      /case "relay":\s*(?:\/\/[^\n]*\n\s*)?return hasCloudBuildConfig\(\) \? "T3 Connect" : gt`Remote link`;/,
+  },
+  {
     kind: "absent",
     audit: "C1",
     what: "a webhook address note that points to T3 Connect",

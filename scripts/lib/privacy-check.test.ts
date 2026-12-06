@@ -772,6 +772,66 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the web app offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/web/src/components/chat/guestShareAvailability.ts",
+        "      hasCloudBuildConfig() &&\n",
+        "",
+      ),
+    ],
+  },
+  {
+    what: "the mobile thread rows offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/state/thread-row-permissions-atom.ts",
+        "guestSharePermissionAtom: hasCloudBuildConfig()\n    ? serverEnvironment.createGuestShare.permissionAtom\n    : () => noGuestShareAtom,",
+        "guestSharePermissionAtom: serverEnvironment.createGuestShare.permissionAtom,",
+      ),
+    ],
+  },
+  {
+    what: "the mobile app offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/features/threads/useCanShareWithGuest.ts",
+        "return available && hasCloudBuildConfig();",
+        "return available;",
+      ),
+    ],
+  },
+  {
+    what: "a saved relay environment named T3 Connect only in builds with it",
+    change: [
+      edit(
+        "apps/web/src/components/settings/EnvironmentRow.tsx",
+        "environment.relayManaged && hasCloudBuildConfig()",
+        "environment.relayManaged",
+      ),
+    ],
+  },
+  {
+    what: "a relay environment's provider detail naming T3 Connect only in builds with it",
+    change: [
+      edit(
+        "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+        "environment.relayManaged && hasCloudBuildConfig()",
+        "environment.relayManaged",
+      ),
+    ],
+  },
+  {
+    what: "the environments map naming a relay route T3 Connect only in builds with it",
+    change: [
+      edit(
+        "apps/web/src/components/settings/EnvironmentsMap.tsx",
+        'return hasCloudBuildConfig() ? "T3 Connect" : gt`Remote link`;',
+        'return "T3 Connect";',
+      ),
+    ],
+  },
+  {
     what: "a webhook address note that points to T3 Connect",
     change: [
       edit(
