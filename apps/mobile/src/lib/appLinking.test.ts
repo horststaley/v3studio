@@ -74,6 +74,7 @@ describe("cloud-only deep links", () => {
     "v3studio-dev://connect-onboarding/?source=x",
     "v3studio://settings/waitlist",
     "v3studio://settings/auth",
+    "v3studio://settings/notifications",
     "exp://192.168.1.2:8081/--/settings/auth",
   ])("ignores %s without cloud config", (url) => {
     expect(shouldHandleAppLink(url, false)).toBe(false);

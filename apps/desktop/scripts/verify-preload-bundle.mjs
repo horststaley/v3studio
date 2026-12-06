@@ -12,7 +12,8 @@ const expectedDesktopBridgeApis = [
   "getPathForFile",
   "pickFolder",
 ];
-const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
+// V3 Studio ships without T3 Connect, so its preload exposes none of Clerk's bridge (GEN-33).
+const isClerkGlobal = (name) => name.startsWith("__clerk");
 const preloadExecutionTimeoutMs = 1_000;
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -143,10 +144,14 @@ export const verifyPreloadBundle = (source) => {
     (api) => typeof desktopBridge?.[api] !== "function",
   );
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
-  if (!exposedGlobals.has(clerkPasskeysGlobal)) missingApis.push(`${clerkPasskeysGlobal} exposure`);
 
   if (missingApis.length > 0) {
     throw new Error(`Desktop preload bundle is missing executable APIs: ${missingApis.join(", ")}`);
+  }
+
+  const clerkGlobals = [...exposedGlobals.keys()].filter(isClerkGlobal);
+  if (clerkGlobals.length > 0) {
+    throw new Error(`Desktop preload bundle exposes Clerk's bridge: ${clerkGlobals.join(", ")}`);
   }
 };
 

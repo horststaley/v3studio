@@ -546,6 +546,321 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       ),
     ],
   },
+  ...["apps/web/package.json", "apps/desktop/package.json", "apps/mobile/package.json"].map(
+    (file) => ({
+      what: "the Clerk SDK kept out of the app's runtime dependencies",
+      in: file,
+      change: [
+        edit(
+          file,
+          `  "dependencies": {\n`,
+          `  "dependencies": {\n    "@clerk/shared": "catalog:",\n`,
+        ),
+      ],
+    }),
+  ),
+  {
+    what: "the web build resolving the Clerk SDK to its stand-in",
+    change: [
+      edit(
+        "apps/web/vite.config.ts",
+        String.raw`find: /^@clerk\/(react|electron\/react|electron\/passkeys)$/,`,
+        String.raw`find: /^@clerk\/(electron\/react|electron\/passkeys)$/,`,
+      ),
+    ],
+  },
+  {
+    what: "the desktop bundles resolving the Clerk SDK to its stand-in",
+    change: [
+      edit(
+        "apps/desktop/vite.config.ts",
+        "plugins: [clerkRemoved(), rebrandPlugin()],",
+        "plugins: [rebrandPlugin()],",
+      ),
+    ],
+  },
+  {
+    what: "the desktop stand-in for the Clerk SDK resolving every @clerk/electron import",
+    change: [
+      edit(
+        "apps/desktop/vite.config.ts",
+        String.raw`return /^@clerk\/electron(\/|$)/.test(id)`,
+        String.raw`return /^@clerk\/electron$/.test(id)`,
+      ),
+    ],
+  },
+  {
+    what: "the desktop preload check failing on Clerk's bridge",
+    change: [
+      edit(
+        "apps/desktop/scripts/verify-preload-bundle.mjs",
+        "if (clerkGlobals.length > 0) {",
+        "if (clerkGlobals.length > 1) {",
+      ),
+    ],
+  },
+  {
+    what: "Clerk's passkey binaries staged into the desktop app",
+    change: [
+      edit(
+        "scripts/build-desktop-artifact.ts",
+        "  yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);",
+        "  yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);\n  yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);",
+      ),
+    ],
+  },
+  {
+    what: "the mobile app resolving @clerk/expo to its stand-in",
+    change: [
+      edit(
+        "apps/mobile/metro.config.js",
+        String.raw`/^@clerk\/expo(\/|$)/.test(moduleName)`,
+        String.raw`/^@clerk\/expo$/.test(moduleName)`,
+      ),
+    ],
+  },
+  {
+    what: "the Android app resolving expo-notifications to its stand-in",
+    change: [
+      edit(
+        "apps/mobile/metro.config.js",
+        `platform === "android" && moduleName === "expo-notifications",`,
+        `platform === "web" && moduleName === "expo-notifications",`,
+      ),
+    ],
+  },
+  {
+    what: "Metro taking the stand-ins before any other resolver",
+    change: [
+      edit(
+        "apps/mobile/metro.config.js",
+        "if (removed !== undefined) return",
+        "if (removed === null) return",
+      ),
+    ],
+  },
+  {
+    what: "Clerk's native components kept out of iOS autolinking",
+    change: [
+      edit(
+        "apps/mobile/package.json",
+        `"@clerk/expo-native-components",\n          "react-native-pdf-jsi"`,
+        `"react-native-pdf-jsi"`,
+      ),
+    ],
+  },
+  {
+    what: "Clerk, expo-notifications and the agent notifications module kept out of Android autolinking",
+    change: [
+      edit(
+        "apps/mobile/package.json",
+        `"expo-notifications",\n          "t3-agent-notifications"`,
+        `"t3-agent-notifications"`,
+      ),
+    ],
+  },
+  {
+    what: "Clerk's config plugin, or its clerk.t3.codes domains, in the mobile app config",
+    change: [
+      edit(
+        "apps/mobile/app.config.ts",
+        `    "expo-web-browser",\n`,
+        `    ["@clerk/expo", { theme: "./clerk-theme.json" }],\n    "expo-web-browser",\n`,
+      ),
+    ],
+  },
+  {
+    what: "a Google services file, which only Firebase Messaging read, in the mobile app config",
+    change: [
+      edit(
+        "apps/mobile/app.config.ts",
+        "    // without them (GEN-33).\n",
+        '    // without them (GEN-33).\n    googleServicesFile: "./google-services.json",\n',
+      ),
+    ],
+  },
+  {
+    what: "the Agent Activity widget, which only T3 Connect's relay fed",
+    change: [
+      edit(
+        "apps/mobile/app.config.ts",
+        "      // No Agent Activity widget:",
+        `      { name: "AgentActivity", displayName: "Agent Activity" },\n      // No Agent Activity widget:`,
+      ),
+    ],
+  },
+  {
+    what: "the APK build failing when Firebase Messaging is back",
+    change: [
+      edit(
+        ".github/workflows/android-apk.yml",
+        String.raw`if grep -q 'com\.google\.firebase:firebase-messaging' <<<"$dependencies"; then`,
+        "if false; then",
+      ),
+    ],
+  },
+  {
+    what: "the APK build failing when a Firebase Messaging service is registered",
+    change: [
+      edit(
+        ".github/workflows/android-apk.yml",
+        String.raw`if grep -E 'com\.google\.firebase\.MESSAGING_EVENT|FirebaseMessagingService' <<<"$manifest"; then`,
+        `if grep -E 'FirebaseMessagingService' <<<"$manifest"; then`,
+      ),
+    ],
+  },
+  {
+    what: "the mobile app's notification settings left unopenable by a link without T3 Connect",
+    change: [
+      edit("apps/mobile/src/lib/appLinking.ts", "auth|notifications|waitlist", "auth|waitlist"),
+    ],
+  },
+  {
+    what: "the guest links row shown only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/web/src/components/settings/LabsSettingsPanel.tsx",
+        "{hasCloudBuildConfig() &&\n          (hasCloudPublicConfig()",
+        "{(hasCloudPublicConfig()",
+      ),
+    ],
+  },
+  {
+    what: "the guest links row found by settings search only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/web/src/components/settings/settingsSearch.ts",
+        `watch t3 connect tunnel")],\n    cloudBuildOnly: true,\n`,
+        `watch t3 connect tunnel")],\n`,
+      ),
+    ],
+  },
+  {
+    what: "the hosted MCP wizard opened from the command palette only in builds with T3 Connect",
+    change: [
+      edit("apps/web/src/components/CommandPalette.tsx", "  if (hasCloudBuildConfig())\n", ""),
+    ],
+  },
+  {
+    what: "the hosted MCP wizard opened from Settings only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
+        "{hasCloudBuildConfig() && (",
+        "{(",
+      ),
+    ],
+  },
+  {
+    what: "a relay scope offered or listed in the permission pickers",
+    change: [
+      edit(
+        "packages/shared/src/authScopeOptions.ts",
+        "  // V3 Studio ships without T3 Connect, so its relay scopes are neither shown nor offered.\n",
+        `  { scope: AuthRelayReadScope, title: msg("View relay"), description: msg("Inspect it.") },\n`,
+      ),
+    ],
+  },
+  {
+    what: "the manual MCP approval sending users to the hidden MCP wizard",
+    change: [
+      edit(
+        "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+        "Get one from Settings → Sharing & access, or",
+        "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or",
+      ),
+    ],
+  },
+  {
+    what: "t3 up --connect's error naming T3 Connect",
+    change: [
+      edit(
+        "apps/server/src/cli/up.ts",
+        'userMessage: "--connect is not available in this build.",',
+        'userMessage: "T3 Connect is unavailable in this build.",',
+      ),
+    ],
+  },
+  {
+    what: "the mobile showcase's relay environments only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/features/settings/SettingsEnvironmentsRouteScreen.tsx",
+        "const SHOWCASE_CLOUD = SHOWCASE_ENABLED && hasCloudBuildConfig();",
+        "const SHOWCASE_CLOUD = SHOWCASE_ENABLED;",
+      ),
+    ],
+  },
+  {
+    what: "the web app offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/web/src/components/chat/guestShareAvailability.ts",
+        "      hasCloudBuildConfig() &&\n",
+        "",
+      ),
+    ],
+  },
+  {
+    what: "the mobile thread rows offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/state/thread-row-permissions-atom.ts",
+        "guestSharePermissionAtom: hasCloudBuildConfig()\n    ? serverEnvironment.createGuestShare.permissionAtom\n    : () => noGuestShareAtom,",
+        "guestSharePermissionAtom: serverEnvironment.createGuestShare.permissionAtom,",
+      ),
+    ],
+  },
+  {
+    what: "the mobile app offering Share with guest only in builds with T3 Connect",
+    change: [
+      edit(
+        "apps/mobile/src/features/threads/useCanShareWithGuest.ts",
+        "return available && hasCloudBuildConfig();",
+        "return available;",
+      ),
+    ],
+  },
+  {
+    what: "a webhook address note that points to T3 Connect",
+    change: [
+      edit(
+        "packages/client-runtime/src/webhookAddress.ts",
+        `msg("Only this computer can call this address.")`,
+        `msg("Only this computer can call this address. Link T3 Connect for a public URL.")`,
+      ),
+    ],
+  },
+  {
+    what: "`t3 up --connect` hidden from the CLI's help without T3 Connect",
+    change: [
+      edit(
+        "apps/server/src/cli/up.ts",
+        "(flag) => (hasCloudPublicConfig ? flag : Flag.withHidden(flag)),",
+        "(flag) => flag,",
+      ),
+    ],
+  },
+  {
+    what: "`t3 auth connect-device` left out of the CLI without T3 Connect",
+    change: [
+      edit(
+        "apps/server/src/cli/auth.ts",
+        "...(hasCloudPublicConfig ? [connectDeviceCommand] : []),",
+        "connectDeviceCommand,",
+      ),
+    ],
+  },
+  {
+    what: "the T3 Connect policy control left out of the admin templates without T3 Connect",
+    change: [
+      edit(
+        "apps/server/src/policy/policyTemplates.ts",
+        "  ...(hasCloudPublicConfig\n    ? [",
+        "  ...(true\n    ? [",
+      ),
+    ],
+  },
   {
     what: "Clerk loaded on the web and desktop only once T3 Connect is started",
     change: [

@@ -198,6 +198,11 @@ jobs:
             echo "${hosts:-(none)}"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          # V3 Studio ships without T3 Connect, whose relay pushes were Firebase Messaging's only use.
+          if grep -q 'com\.google\.firebase:firebase-messaging' <<<"$dependencies"; then
+            echo "::error::Firebase Messaging is back in the release runtime classpath."
+            exit 1
+          fi
 
       - id: apk
         name: Collect APK
@@ -222,6 +227,12 @@ jobs:
             exit 1
           fi
           echo "The APK's manifest registers no Firebase datatransport backend." | tee -a "$GITHUB_STEP_SUMMARY"
+          # Nor a Firebase Messaging service: the app takes no pushes without T3 Connect.
+          if grep -E 'com\.google\.firebase\.MESSAGING_EVENT|FirebaseMessagingService' <<<"$manifest"; then
+            echo "::error::The APK registers a Firebase Messaging service, which only T3 Connect's relay pushes used."
+            exit 1
+          fi
+          echo "The APK's manifest registers no Firebase Messaging service." | tee -a "$GITHUB_STEP_SUMMARY"
           name="${ARTIFACT_PREFIX}-${APP_VARIANT}-${T3CODE_ANDROID_VERSION_CODE}"
           mkdir -p "$RUNNER_TEMP/apk"
           cp "$src" "$RUNNER_TEMP/apk/$name-unsigned.apk"

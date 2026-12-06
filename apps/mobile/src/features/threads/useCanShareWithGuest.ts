@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { hasCloudBuildConfig } from "../cloud/publicConfig";
 import { canShareWithGuest } from "./guestShareAvailability";
 
 /**
@@ -11,7 +12,9 @@ import { canShareWithGuest } from "./guestShareAvailability";
  */
 export function useCanShareWithGuest(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+  const available = useAtomValue(environmentServerConfigsAtom, (configs) =>
     canShareWithGuest(permitted, environmentId === null ? undefined : configs.get(environmentId)),
   );
+  // Builds without T3 Connect offer no guest links, even if the beta was turned on earlier.
+  return available && hasCloudBuildConfig();
 }

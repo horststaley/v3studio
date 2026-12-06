@@ -82,6 +82,8 @@ const config: ShowcaseConfig = {
   // A dedicated port prevents captures from attaching to another dev server's bundle.
   metroPort: 8199,
   settleDelayMs: 2_500,
+  // V3 Studio ships no Agent Activity widget or Android notifications, so no device captures
+  // the agent-activity scene.
   devices: [
     {
       id: "iphone-6.9",
@@ -90,7 +92,7 @@ const config: ShowcaseConfig = {
       simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max",
       appearance: "dark",
       theme: DEFAULT_SHOWCASE_THEME,
-      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "apple",
         directory: "apple/iphone-6.9",
@@ -107,7 +109,7 @@ const config: ShowcaseConfig = {
       simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-14-Plus",
       appearance: "dark",
       theme: DEFAULT_SHOWCASE_THEME,
-      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "apple",
         directory: "apple/iphone-6.5",
@@ -169,7 +171,7 @@ const config: ShowcaseConfig = {
         height: 1920,
         density: 420,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/phone",
@@ -192,7 +194,7 @@ const config: ShowcaseConfig = {
         height: 1920,
         density: 288,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/tablet-7",
@@ -215,7 +217,7 @@ const config: ShowcaseConfig = {
         height: 2560,
         density: 288,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/tablet-10",

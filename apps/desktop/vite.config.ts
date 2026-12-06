@@ -1,5 +1,6 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
@@ -27,6 +28,16 @@ const publicConfigDefine = {
     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
   ),
 };
+
+// V3 Studio ships without T3 Connect, so packed bundles take a stand-in for the Clerk SDK.
+const clerkRemoved = (): Rolldown.Plugin => ({
+  name: "v3studio:clerk-removed",
+  resolveId(id) {
+    return /^@clerk\/electron(\/|$)/.test(id)
+      ? NodeURL.fileURLToPath(new URL("./src/app/clerkRemoved.ts", import.meta.url))
+      : null;
+  },
+});
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
@@ -98,7 +109,7 @@ export default defineConfig({
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
-      plugins: [rebrandPlugin()],
+      plugins: [clerkRemoved(), rebrandPlugin()],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -151,10 +162,7 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
-      deps: {
-        // Sandboxed preloads cannot resolve imports inside ASAR; bundle Clerk's bridge.
-        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
-      },
+      plugins: [clerkRemoved()],
     },
     {
       format: "cjs",

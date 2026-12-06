@@ -84,7 +84,6 @@ const VARIANT_CONFIG = {
     scheme: `${APP_SCHEME}-dev`,
     iosBundleIdentifier: `${APP_ID}.dev`,
     androidPackage: `${APP_ID}.dev`,
-    relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
@@ -92,7 +91,6 @@ const VARIANT_CONFIG = {
     scheme: `${APP_SCHEME}-preview`,
     iosBundleIdentifier: `${APP_ID}.preview`,
     androidPackage: `${APP_ID}.preview`,
-    relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
@@ -100,7 +98,6 @@ const VARIANT_CONFIG = {
     scheme: APP_SCHEME,
     iosBundleIdentifier: APP_ID,
     androidPackage: APP_ID,
-    relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -216,18 +213,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
           initialLayout: "./src/widgets/SubscriptionUsage.android.tsx",
         },
       },
-      {
-        name: "AgentActivity",
-        displayName: "Agent Activity",
-        description: "Shows the current state of active T3 Code agents.",
-        android: null,
-        ios: {
-          supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
-          // Embeds the layout so the gallery preview and a new widget render
-          // before the app has run once; the app replaces it on publish.
-          initialLayout: "./src/widgets/AgentActivityWidget.tsx",
-        },
-      },
+      // No Agent Activity widget: T3 Connect's relay fed it, and V3 Studio ships without Connect.
     ],
   },
 ];
@@ -284,8 +270,8 @@ const config: ExpoConfig = {
     // names a paid team; T3CODE_IOS_PERSONAL_TEAM=1 builds without them.
     ...(appleTeamId === undefined ? {} : { appleTeamId }),
     associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
+      // No Clerk domains: V3 Studio ships without T3 Connect's sign-in, so it claims no passkey
+      // or sign-in links on clerk.t3.codes (GEN-33).
       // No app.t3.codes app links: claiming them makes iOS and Android fetch upstream's
       // association files on install (GEN-1, O1). Pasted app.t3.codes links still read locally.
     ],
@@ -327,9 +313,8 @@ const config: ExpoConfig = {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
     ...(androidVersionCode === undefined ? {} : { versionCode: androidVersionCode }),
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
+    // No Google services file: only T3 Connect's relay pushes used Firebase, and V3 Studio ships
+    // without them (GEN-33).
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
@@ -404,8 +389,7 @@ const config: ExpoConfig = {
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
-    // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
-    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
+    // No Clerk plugin: V3 Studio ships without T3 Connect's sign-in (GEN-33).
     "expo-web-browser",
     [
       "expo-quick-actions",
@@ -494,6 +478,8 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
+    // Clerk's Android module used to skip this check for every project; ML Kit's speech library needs it.
+    "./plugins/withAndroidKotlinMetadataCheck.cjs",
     "./plugins/withAndroidNoDocumentScanner.cjs",
     // Discards ML Kit's usage log unsent; the QR scanner and voice input still work.
     "./plugins/withAndroidNoDatatransportUpload.cjs",

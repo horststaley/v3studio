@@ -53,8 +53,6 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "@clerk/expo": "catalog:",
-    "@clerk/expo-native-components": "0.4.8",
     "@effect/atom-react": "catalog:",
     "@exodus/bytes": "1.15.1",
     "@expo-google-fonts/dm-sans": "^0.4.2",
@@ -145,6 +143,8 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
+    "@clerk/expo": "catalog:",
+    "@clerk/expo-native-components": "0.4.8",
     "@effect/vitest": "catalog:",
     "@generaltranslation/compiler": "2.0.0-samsara.14",
     "@pierre/trees": "catalog:",
@@ -189,7 +189,15 @@
       ],
       "ios": {
         "exclude": [
+          "@clerk/expo-native-components",
           "react-native-pdf-jsi"
+        ]
+      },
+      "android": {
+        "exclude": [
+          "@clerk/expo-native-components",
+          "expo-notifications",
+          "t3-agent-notifications"
         ]
       }
     }

@@ -7,6 +7,7 @@ import {
   WINDOWS_POLICY_VALUES,
 } from "@t3tools/shared/managedPolicyFile";
 
+import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { knownDriverLabels } from "./managedProviders.ts";
 
 type ValueName = keyof typeof WINDOWS_POLICY_VALUES;
@@ -77,7 +78,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Clients",
     title: "Allowed clients",
-    help: "What may connect to T3 Code on this machine.\n\nWithout Remote, T3 Code only listens on this machine, does not create pairing links, signs out devices that paired earlier, and turns T3 Connect off. Check at least one client.\n\nDisabled or Not Configured: no restriction.",
+    help: `What may connect to T3 Code on this machine.\n\nWithout Remote, T3 Code only listens on this machine, does not create pairing links${hasCloudPublicConfig ? ", signs out devices that paired earlier, and turns T3 Connect off" : " and signs out devices that paired earlier"}. Check at least one client.\n\nDisabled or Not Configured: no restriction.`,
     elements: [
       {
         kind: "checkbox",
@@ -102,12 +103,17 @@ const policies = (): ReadonlyArray<Policy> => [
       },
     ],
   },
-  {
-    id: "Connect",
-    title: "Allow T3 Connect",
-    help: "Disabled turns T3 Connect off and unlinks this machine. Other remote access still follows Allowed clients.\n\nEnabled or Not Configured leaves T3 Connect available.",
-    toggle: "Connect",
-  },
+  // Builds without T3 Connect offer no control for it; the policy reader still accepts the value.
+  ...(hasCloudPublicConfig
+    ? [
+        {
+          id: "Connect",
+          title: "Allow T3 Connect",
+          help: "Disabled turns T3 Connect off and unlinks this machine. Other remote access still follows Allowed clients.\n\nEnabled or Not Configured leaves T3 Connect available.",
+          toggle: "Connect",
+        } satisfies Policy,
+      ]
+    : []),
   {
     id: "WebhookTasks",
     title: "Allow webhook tasks",
