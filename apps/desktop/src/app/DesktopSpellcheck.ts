@@ -107,9 +107,9 @@ export const prepare = Effect.fn("desktop.spellcheck.prepare")(function* (userDa
     session.on("spellcheck-dictionary-download-failure", (_event, language) => {
       runFork(logWarning("spellcheck dictionary missing", { language }));
     });
-    session.setSpellCheckerLanguages(
-      languages.filter((language) => session.availableSpellCheckerLanguages.includes(language)),
-    );
+    // Every bundled dictionary's name is one Chromium knows: it reads `pl-PL` as its `pl`, which
+    // is all `availableSpellCheckerLanguages` lists, so the bundled names go in unfiltered.
+    session.setSpellCheckerLanguages([...languages]);
     // Earlier versions saved the checker as off in each session's preferences.
     session.setSpellCheckerEnabled(true);
   };

@@ -1596,6 +1596,14 @@ export const GUARDS: ReadonlyArray<Guard> = [
       /const downloadUrl = `\$\{NodeURL\.pathToFileURL\(bundleDir\)\.href\}\/`;\s*return \(session: Electron\.Session\) => \{\s*session\.setSpellCheckerDictionaryDownloadURL\(downloadUrl\);/,
   },
   {
+    kind: "present",
+    audit: "O4",
+    what: "one dictionary download URL in the session setup",
+    in: SPELLCHECK,
+    pattern: /\bsetSpellCheckerDictionaryDownloadURL\b/g,
+    max: 1,
+  },
+  {
     kind: "absent",
     audit: "O4",
     what: "a spellchecker dictionary download URL set anywhere else",

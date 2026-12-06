@@ -1082,6 +1082,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "one dictionary download URL in the session setup",
+    change: [
+      edit(
+        "apps/desktop/src/app/DesktopSpellcheck.ts",
+        "    session.setSpellCheckerEnabled(true);\n",
+        '    session.setSpellCheckerEnabled(true);\n    session.setSpellCheckerDictionaryDownloadURL("https://dictionaries.example.com/");\n',
+      ),
+    ],
+  },
+  {
     what: "a spellchecker dictionary download URL set anywhere else",
     change: [
       add("apps/desktop/src/privacyProbe.ts", "session.setSpellCheckerDictionaryDownloadURL(url);"),

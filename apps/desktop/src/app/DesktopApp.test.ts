@@ -408,14 +408,15 @@ it.effect.each(["linux", "win32", "darwin"] as const)(
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
       const bundleDir = path.join(baseDir, "dictionaries");
       yield* fs.makeDirectory(bundleDir);
-      yield* fs.writeFileString(path.join(bundleDir, "de-DE-3-0.bdic"), "de");
+      yield* fs.writeFileString(path.join(bundleDir, "pl-PL-3-0.bdic"), "pl");
       yield* fs.writeFileString(path.join(bundleDir, "en-US-10-1.bdic"), "en");
       const userDataPath = path.join(baseDir, "userdata");
       const windowStarted = yield* Deferred.make<void>();
       const events: Array<string> = [];
       const calls: Array<readonly [string, unknown]> = [];
       const session = {
-        availableSpellCheckerLanguages: ["de-DE", "en-US"],
+        // As Chromium lists them: Polish as `pl`, never `pl-PL`.
+        availableSpellCheckerLanguages: ["de-DE", "en-US", "pl", "ru", "sv"],
         on: () => {},
         setSpellCheckerDictionaryDownloadURL: (url: string) => calls.push(["url", url]),
         setSpellCheckerLanguages: (languages: Array<string>) =>
@@ -434,7 +435,7 @@ it.effect.each(["linux", "win32", "darwin"] as const)(
           resolveResourcePathCandidates: () => [bundleDir],
         },
         userDataPath,
-        preferredSystemLanguages: ["de-AT", "de"],
+        preferredSystemLanguages: ["pl-PL", "pl"],
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
         record: (event) => Effect.sync(() => events.push(event)),
         onAppEvent: (eventName, listener) => {
@@ -458,12 +459,12 @@ it.effect.each(["linux", "win32", "darwin"] as const)(
       assert.isBelow(events.indexOf("session-created"), events.indexOf("ready"));
       assert.deepStrictEqual(calls, [
         ["url", `${NodeURL.pathToFileURL(bundleDir).href}/`],
-        ["languages", ["de-DE"]],
+        ["languages", ["pl-PL"]],
         ["enabled", true],
       ]);
       const dictionaries =
         platform === "win32" ? userDataPath : path.join(userDataPath, "Dictionaries");
-      assert.equal(yield* fs.readFileString(path.join(dictionaries, "de-DE-3-0.bdic")), "de");
+      assert.equal(yield* fs.readFileString(path.join(dictionaries, "pl-PL-3-0.bdic")), "pl");
       assert.isFalse(yield* fs.exists(path.join(dictionaries, "en-US-10-1.bdic")));
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
