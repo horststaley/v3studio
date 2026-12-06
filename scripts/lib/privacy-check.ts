@@ -784,6 +784,13 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     code: true,
   },
   {
+    kind: "absent",
+    audit: "C1",
+    what: "t3 up --connect's error naming T3 Connect",
+    in: "apps/server/src/cli/up.ts",
+    pattern: /userMessage: "T3 Connect/,
+  },
+  {
     kind: "present",
     audit: "C1",
     what: "the web app offering Share with guest only in builds with T3 Connect",

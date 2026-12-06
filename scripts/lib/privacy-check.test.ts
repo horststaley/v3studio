@@ -772,6 +772,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "t3 up --connect's error naming T3 Connect",
+    change: [
+      edit(
+        "apps/server/src/cli/up.ts",
+        'userMessage: "--connect is not available in this build.",',
+        'userMessage: "T3 Connect is unavailable in this build.",',
+      ),
+    ],
+  },
+  {
     what: "the web app offering Share with guest only in builds with T3 Connect",
     change: [
       edit(
