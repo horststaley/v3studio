@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   ProviderDriverKind,
   type ProviderInstallState,
@@ -356,7 +357,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     .withPermitsIfAvailable(1)(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        if (upstreamCheckedAt === null || now - upstreamCheckedAt >= UPDATE_CHECK_INTERVAL_MS) {
+        if (
+          upstreamCheckedAt === null ||
+          now - upstreamCheckedAt >= UPDATE_CHECK_INTERVAL_MS ||
+          (yield* ProviderLatestVersions.UpdateCheckRequested)
+        ) {
           // A failed lookup counts too, and keeps whatever release was offered before.
           upstreamCheckedAt = now;
           upstream = yield* lookupUpstream.pipe(

@@ -1615,8 +1615,9 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(snapshot.driver);
   const currentVersion =
     snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+  const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
   const shouldResolveLatestVersion =
-    options?.enableProviderUpdateChecks !== false &&
+    (options?.enableProviderUpdateChecks !== false || requested) &&
     snapshot.enabled &&
     snapshot.installed &&
     Boolean(currentVersion);
@@ -1632,8 +1633,9 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     };
   }
 
+  // A press answers only from a live lookup, never from what an earlier check found.
   const latestVersion = yield* resolveLatestProviderVersion(capabilities, {
-    fallbackToStale: options?.fallbackToStale !== false,
+    fallbackToStale: options?.fallbackToStale !== false && !requested,
   });
   return {
     ...snapshot,

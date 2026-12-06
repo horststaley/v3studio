@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -706,6 +707,21 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
       installedVersion: upstreamVersion,
     });
     expect(restarted.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("looks OpenAI's release up again within the hour only when the user checks", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ responses: upstreamResponses("f".repeat(64)) });
+    yield* h.installation.checkForUpdate;
+    const first = h.downloads();
+    expect(first).toBeGreaterThan(0);
+    yield* h.installation.checkForUpdate;
+    expect(h.downloads()).toBe(first);
+    yield* h.installation.checkForUpdate.pipe(
+      Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+    );
+    expect(h.downloads()).toBe(first * 2);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

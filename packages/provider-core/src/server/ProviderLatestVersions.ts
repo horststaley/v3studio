@@ -12,6 +12,16 @@ import * as Ref from "effect/Ref";
 const FOUND_TTL = Duration.hours(1);
 const MISSING_TTL = Duration.minutes(1);
 
+/**
+ * True while serving the user's own request to check agent versions now. Lookups then run even
+ * with provider update checks off. The request clears the cache first, so it makes its own lookups,
+ * once each.
+ */
+export const UpdateCheckRequested = Context.Reference<boolean>(
+  "@t3tools/provider-core/server/UpdateCheckRequested",
+  { defaultValue: () => false },
+);
+
 interface Entry {
   readonly expiresAt: number;
   readonly version: string | null;

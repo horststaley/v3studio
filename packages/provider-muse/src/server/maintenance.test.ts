@@ -77,6 +77,38 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
     }),
   );
 
+  it.effect("answers the user's check only from the channel, not an earlier answer", () =>
+    Effect.gen(function* () {
+      const enrich = (response: Response) =>
+        enrichMuseSnapshot({
+          snapshot,
+          maintenanceCapabilities,
+          enableProviderUpdateChecks: false,
+          environment: {},
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, response)),
+            ),
+          ),
+        );
+      const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+
+      const found = yield* enrich(Response.json({ version: "1.1.1-R2514.1" })).pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(found.versionAdvisory?.latestVersion).toBe("1.1.1-R2514.1");
+
+      // The next check can't reach the channel, so it has nothing to offer.
+      yield* latestVersions.invalidateAll;
+      const failed = yield* enrich(new Response("unavailable", { status: 503 })).pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(failed.versionAdvisory?.latestVersion ?? null).toBeNull();
+    }).pipe(Effect.provide(ProviderLatestVersions.layer)),
+  );
+
   it.effect("updates only a recognized launcher at the resolved instance path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

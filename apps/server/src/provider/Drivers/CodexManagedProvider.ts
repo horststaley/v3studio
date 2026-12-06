@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -41,6 +42,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+  const scope = yield* Effect.scope;
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
     enabled,
@@ -74,6 +76,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     const base = yield* pending;
     if (!enabled) return base;
     const executable = yield* runtime.installation.resolve().pipe(Effect.option);
+    // Only the user's Check agents now looks up a release from here; setup does otherwise.
+    if (Option.isSome(executable) && (yield* ProviderLatestVersions.UpdateCheckRequested))
+      yield* Effect.forkIn(runtime.installation.checkForUpdate, scope);
     if (Option.isNone(executable))
       return {
         ...base,

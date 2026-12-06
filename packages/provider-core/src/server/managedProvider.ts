@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderHost from "./ProviderHost.ts";
+import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
@@ -48,17 +49,18 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+const installedVersionOf = (snapshot: ServerProvider) =>
+  snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
   const known = previous.versionAdvisory;
-  const currentVersion =
-    probed.installedVersion !== undefined ? probed.installedVersion : probed.version;
   return probed.enabled &&
     probed.installed &&
     known?.latestVersion &&
     !probed.versionAdvisory?.latestVersion &&
-    known.currentVersion === currentVersion
+    known.currentVersion === installedVersionOf(probed)
     ? { ...probed, versionAdvisory: known }
     : probed;
 }
@@ -122,6 +124,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    * lookup) that explicit `refresh` callers should wait for before publishing.
    */
   readonly awaitEnrichmentOnRefresh?: boolean;
+  /**
+   * Set true when `enrichSnapshot` offers what the user's check found by itself, as Antigravity's
+   * does from its installation's record: its first publish can come before the check answers.
+   */
+  readonly offersRequestedAnswer?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
@@ -153,10 +160,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
+  // Whether that fiber serves a check the user asked for, which a plain refresh must not cut short,
+  // and its first answer, which such a refresh waits for.
+  const enrichmentRequestedRef = yield* Ref.make(false);
+  const enrichmentAnsweredRef = yield* Ref.make<Deferred.Deferred<void> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
     readonly generation: number;
     readonly done: Deferred.Deferred<void>;
   } | null>(null);
+  // The version a check the user asked for found stays offered, with update checks off too,
+  // until the installed version changes.
+  const requestedAdvisoryRef = yield* Ref.make<ServerProvider["versionAdvisory"]>(undefined);
   const scope = yield* Effect.scope;
   const awaitEnrichmentOnRefresh =
     input.enrichSnapshot !== undefined && input.awaitEnrichmentOnRefresh === true;
@@ -174,11 +188,42 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
-    nextSnapshot: ServerProvider,
+    enrichedSnapshot: ServerProvider,
+    // The user's check's own answer, not a later one from an enrichment that keeps watching.
+    found: boolean,
   ) {
+    const latestVersion = enrichedSnapshot.versionAdvisory?.latestVersion;
+    if (found) yield* Ref.set(requestedAdvisoryRef, enrichedSnapshot.versionAdvisory);
+    // A different answer found since, unasked, supersedes the user's; like any automatic answer,
+    // it is not kept once update checks are off.
+    else if (latestVersion)
+      yield* Ref.update(requestedAdvisoryRef, (saved) =>
+        saved !== undefined && saved.latestVersion !== latestVersion ? undefined : saved,
+      );
+    // What the user's check found holds for the version it was found against; once another is
+    // installed, it is gone, even if that version comes back.
+    const installed = installedVersionOf(enrichedSnapshot);
+    const requestedAdvisory = yield* Ref.updateAndGet(requestedAdvisoryRef, (saved) =>
+      saved !== undefined && typeof installed === "string" && saved.currentVersion !== installed
+        ? undefined
+        : saved,
+    );
+    const nextSnapshot = requestedAdvisory
+      ? keepKnownLatestVersion(
+          { ...enrichedSnapshot, versionAdvisory: requestedAdvisory },
+          enrichedSnapshot,
+        )
+      : enrichedSnapshot;
     const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
       if (state.enrichmentGeneration !== generation) {
-        return [null, state] as const;
+        if (!found || requestedAdvisory === undefined) return [null, state] as const;
+        // A newer refresh overtook the user's check: what the check found joins the current snapshot.
+        const current = keepKnownLatestVersion(
+          { ...state.snapshot, versionAdvisory: requestedAdvisory },
+          state.snapshot,
+        );
+        if (current === state.snapshot) return [null, state] as const;
+        return [state.published ? current : null, { ...state, snapshot: current }] as const;
       }
       // Enrichment must not revert usage updates newer than its input snapshot.
       const merged = withUsageLimits(
@@ -210,6 +255,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       input.enrichSnapshot && snapshot.enabled
         ? { generation, done: yield* Deferred.make<void>() }
         : null;
+    const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+    const answered = yield* Deferred.make<void>();
+    let awaitingAnswer = requested && input.offersRequestedAnswer !== true;
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Publish the replacement barrier before interrupting the previous fiber so callers waiting
@@ -222,7 +270,26 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? Effect.void
             : Deferred.succeed(previousBarrier.done, undefined).pipe(Effect.asVoid);
         const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
+        // A plain refresh waits for the user's check to answer before replacing it; the answer then
+        // joins the newer snapshot.
+        const previousRequested = yield* Ref.getAndSet(enrichmentRequestedRef, requested);
+        const previousAnswered = yield* Ref.getAndSet(enrichmentAnsweredRef, answered);
         if (previousFiber) {
+          if (previousRequested && !requested && previousAnswered) {
+            yield* restore(
+              Deferred.await(previousAnswered).pipe(
+                Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
+              ),
+            ).pipe(
+              // A refresh cancelled while it waits still stops the check it was replacing.
+              Effect.onInterrupt(() =>
+                Effect.forkIn(
+                  Fiber.interrupt(previousFiber).pipe(Effect.ensuring(releasePrevious)),
+                  scope,
+                ),
+              ),
+            );
+          }
           yield* restore(Fiber.interrupt(previousFiber).pipe(Effect.ignore)).pipe(
             Effect.ensuring(releasePrevious),
           );
@@ -244,13 +311,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-            publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
+            publishSnapshot: (nextSnapshot) =>
+              Effect.suspend(() => {
+                // Only the first version the user's check publishes is its answer.
+                const found =
+                  awaitingAnswer && Boolean(nextSnapshot.versionAdvisory?.latestVersion);
+                if (found) awaitingAnswer = false;
+                return publishEnrichedSnapshot(generation, nextSnapshot, found);
+              }).pipe(Effect.ensuring(Deferred.succeed(answered, undefined))),
             signalEnriched,
           }),
         ).pipe(
           Effect.onExit((exit) =>
             (Exit.hasInterrupts(exit) ? Effect.void : publishPendingSnapshot(generation)).pipe(
               Effect.ensuring(Deferred.succeed(barrier.done, undefined)),
+              Effect.ensuring(Deferred.succeed(answered, undefined)),
             ),
           ),
           Effect.ignoreCause({ log: true }),

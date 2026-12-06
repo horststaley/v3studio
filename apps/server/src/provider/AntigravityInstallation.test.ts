@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -425,6 +426,100 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.start;
         expect((yield* terminalState(installation)).phase).toBe("succeeded");
       }),
+  );
+
+  it.effect("looks the release up once for checks the user asks for together", () =>
+    Effect.gen(function* () {
+      const manifestEntered = yield* Deferred.make<void>();
+      const releaseManifest = yield* Deferred.make<void>();
+      // Update checks off, as by default; two instances share this installation.
+      const { installation, requests } = yield* makeHarness({
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+        updateChecksEnabled: Effect.succeed(false),
+        beforeManifest: Deferred.succeed(manifestEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseManifest)),
+        ),
+      });
+      const check = installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const first = yield* check;
+      yield* Deferred.await(manifestEntered);
+      const second = yield* check;
+      yield* Deferred.succeed(releaseManifest, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      expect(requests.filter((url) => url.includes("/manifests/"))).toHaveLength(1);
+      expect((yield* installation.state).version).toBe("1.5.7");
+
+      // A later press looks it up again.
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(requests.filter((url) => url.includes("/manifests/"))).toHaveLength(2);
+    }),
+  );
+
+  it.effect("offers what the user's check found until an automatic check finds another", () =>
+    Effect.gen(function* () {
+      let checksEnabled = false;
+      const options = {
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32" as NodeJS.Platform,
+        updateChecksEnabled: Effect.sync(() => checksEnabled),
+        nativeVersion: "1.5.7",
+      };
+      const { installation } = yield* makeHarness(options);
+      yield* installation.checkForUpdate;
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect((yield* installation.state).version).toBe("1.5.7");
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+
+      // Update checks on: finding the same release keeps it, finding a newer one replaces it.
+      checksEnabled = true;
+      yield* installation.invalidateUpdateCheck;
+      yield* installation.checkForUpdate;
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+      options.nativeVersion = "1.5.8";
+      yield* installation.invalidateUpdateCheck;
+      yield* installation.checkForUpdate;
+      expect((yield* installation.state).version).toBe("1.5.8");
+
+      // With update checks off again, neither is offered until the user checks.
+      checksEnabled = false;
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+    }),
+  );
+
+  it.effect("forgets what the user's check found once another version is installed", () =>
+    Effect.gen(function* () {
+      const { installation } = yield* makeHarness({
+        native: true,
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+        previous: true,
+        updateChecksEnabled: Effect.succeed(false),
+      });
+      yield* installation.resolve();
+      expect((yield* installation.state).installedVersion).toBe(previousVersion);
+      yield* installation.checkForUpdate.pipe(
+        Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+      );
+      expect(yield* installation.askedReleaseOffered).toBe(true);
+
+      yield* installation.start;
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect((yield* installation.state).installedVersion).toBe("1.5.7");
+      expect(yield* installation.askedReleaseOffered).toBe(false);
+    }),
   );
 
   it.effect("keeps withdrawn native releases from activating or launching", () =>

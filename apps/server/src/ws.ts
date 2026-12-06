@@ -193,6 +193,7 @@ import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -1498,6 +1499,7 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -2538,6 +2540,18 @@ export const layerWsRpc = (
                 ],
                 { concurrency: "unbounded", discard: true },
               );
+              return { providers: [] };
+            }
+            if (input.checkForUpdates === true) {
+              // Each enabled instance refreshes alone (a full refresh in flight would not ask),
+              // after the cache is cleared; its check looks up only an agent it finds installed.
+              const providers = yield* providerRegistry.getProviders;
+              yield* latestVersions.invalidateAll;
+              yield* Effect.forEach(
+                providers.filter((provider) => provider.enabled),
+                (provider) => providerRegistry.refreshInstance(provider.instanceId),
+                { concurrency: "unbounded", discard: true },
+              ).pipe(Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true));
               return { providers: [] };
             }
             if (input.refreshModels) {

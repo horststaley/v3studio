@@ -333,11 +333,17 @@ export const AntigravityDriver: ProviderDriver<
       Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
     );
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.map(([catalog, state, checksEnabled]) =>
+      Effect.all([
+        currentCatalog,
+        managedRuntimeState,
+        updateChecksEnabled,
+        // A release the user asked to check for is offered even with update checks off.
+        installation.askedReleaseOffered,
+      ]).pipe(
+        Effect.map(([catalog, state, checksEnabled, asked]) =>
           withVersionAdvisory(
             stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
-            checksEnabled ? state : undefined,
+            checksEnabled || asked ? state : undefined,
             updateManagedRuntime,
           ),
         ),
@@ -760,33 +766,45 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const updateChecksChanges = host.settings.changes.pipe(
+      Stream.map((current) => current.enableProviderUpdateChecks),
+      Stream.changes,
+    );
+    // Watched apart from the snapshot's enrichment, which may be serving the user's check: a lookup
+    // that turning update checks on starts is not one the user asked for.
+    yield* updateChecksChanges.pipe(
+      Stream.runForEach((checksEnabled) =>
+        checksEnabled
+          ? managedRuntimeState.pipe(
+              Effect.flatMap((state) =>
+                state?.installedVersion != null
+                  ? Effect.forkIn(installation.checkForUpdate, driverScope)
+                  : Effect.void,
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.forkIn(driverScope),
+    );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       resolveMaintenance,
       snapshotInputChanges: Stream.merge(
         installation.changes.pipe(
+          // A user's check may find the release already held, so whether it is offered can change
+          // alone.
+          Stream.mapEffect((state) =>
+            Effect.map(installation.askedReleaseOffered, (asked) => ({ state, asked })),
+          ),
           Stream.changesWith(
             (previous, next) =>
-              previous.version === next.version &&
-              previous.installedVersion === next.installedVersion,
+              previous.state.version === next.state.version &&
+              previous.state.installedVersion === next.state.installedVersion &&
+              previous.asked === next.asked,
           ),
         ),
-        host.settings.changes.pipe(
-          Stream.map((current) => current.enableProviderUpdateChecks),
-          Stream.changes,
-          Stream.tap((checksEnabled) =>
-            checksEnabled
-              ? managedRuntimeState.pipe(
-                  Effect.flatMap((state) =>
-                    state?.installedVersion != null
-                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
-        ),
+        updateChecksChanges,
       ),
       probe,
       probeUsage: usage.probe,

@@ -84,6 +84,9 @@ const HTTP = "apps/server/src/http.ts";
 const PREVIEW_BROWSER = "apps/server/src/preview/PreviewBrowser.ts";
 const BROWSER_SESSION = "apps/desktop/src/preview/BrowserSession.ts";
 const CONNECT_ONBOARDING = "apps/web/src/components/cloud/ConnectOnboardingDialog.tsx";
+const CHECK_AGENTS_WEB = "apps/web/src/components/settings/CheckAgentsNowRow.tsx";
+const CHECK_AGENTS_MOBILE =
+  "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx";
 const ANDROID_MANIFEST =
   "apps/mobile/modules/t3-agent-notifications/android/src/main/AndroidManifest.xml";
 const lockfileWith = (key: string) =>
@@ -2706,6 +2709,424 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
         "apps/server/src/provider/AntigravityInstallation.ts",
         "Effect.map((value) => value.enableProviderUpdateChecks),\n          Effect.orElseSucceed(() => false),",
         "Effect.map((value) => value.enableProviderUpdateChecks),\n          Effect.orElseSucceed(() => true),",
+      ),
+    ],
+  },
+  // GEN-37: Check agents now wired to run without the user's press.
+  {
+    what: "the agents' on-request version check off unless a request turns it on",
+    change: [
+      edit(
+        "packages/provider-core/src/server/ProviderLatestVersions.ts",
+        "{ defaultValue: () => false }",
+        "{ defaultValue: () => true }",
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    change: [
+      serverProbe(
+        `yield* providerRegistry.refresh().pipe(\n  Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // The data-last form, with no comma after the reference.
+    change: [
+      serverProbe(
+        `yield* providerRegistry.refresh().pipe(\n  Effect.provideService(ProviderLatestVersions.UpdateCheckRequested)(true),\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // Named once, then provided under another name.
+    change: [
+      serverProbe(
+        `const asked = ProviderLatestVersions.UpdateCheckRequested;\nyield* providerRegistry.refresh().pipe(Effect.provideService(asked, true));`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on outside Check agents now's request",
+    // A second reference under the same key, on by default: every read now sees it on.
+    change: [
+      serverProbe(
+        `export const UpdateCheckRequested = Context.Reference<boolean>(\n  "@t3tools/provider-core/server/UpdateCheckRequested",\n  { defaultValue: () => true },\n);`,
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check only defined where it is defined",
+    // Turned on in the file that defines it, which the absence guard leaves to this one.
+    change: [
+      edit(
+        "packages/provider-core/src/server/ProviderLatestVersions.ts",
+        "  { defaultValue: () => false },\n);\n",
+        "  { defaultValue: () => false },\n);\nexport const askedLayer = Layer.succeed(UpdateCheckRequested, true);\n",
+      ),
+    ],
+  },
+  {
+    what: "the agents' on-request version check turned on only for Check agents now's request",
+    change: [
+      edit("apps/server/src/ws.ts", "input.checkForUpdates === true", "input.limitsOnly !== true"),
+    ],
+  },
+  {
+    what: "one place turning the agents' on-request version check on",
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "                  : providerRegistry.refresh();",
+        "                  : providerRegistry\n                      .refresh()\n                      .pipe(Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true));",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from anywhere but its button",
+    change: [
+      add(
+        "apps/web/src/privacyProbe.ts",
+        "void refreshProviders({ environmentId, input: { checkForUpdates: true } });",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from anywhere but its button",
+    // Shorthand, with whatever value a variable holds.
+    change: [
+      add(
+        "apps/web/src/privacyProbe.ts",
+        "const checkForUpdates = true;\nvoid refreshProviders({ environmentId, input: { checkForUpdates } });",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field declared, optional and with no default",
+    // Every refresh asks, unless its sender says otherwise.
+    change: [
+      edit(
+        "packages/contracts/src/rpc.ts",
+        "checkForUpdates: Schema.optional(Schema.Boolean),",
+        "checkForUpdates: Schema.optional(Schema.Boolean).pipe(Schema.withDecodingDefault(() => true)),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field kept apart from plain refreshes on the client, and named nowhere else there",
+    // The client asks on every refresh.
+    change: [
+      edit(
+        "packages/client-runtime/src/state/server.ts",
+        "          workspaceSnapshotsOnDemand: true,",
+        "          workspaceSnapshotsOnDemand: true,\n          checkForUpdates: true,",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field declared, optional and with no default, and named nowhere else there",
+    // A second request kind carrying the field, asking on a plain refresh.
+    change: [
+      edit(
+        "packages/contracts/src/rpc.ts",
+        "checkForUpdates: Schema.optional(Schema.Boolean),",
+        "checkForUpdates: Schema.optional(Schema.Boolean),\n    refreshAll: Schema.optional(Schema.Struct({ checkForUpdates: Schema.Literal(true) })),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field kept apart from plain refreshes on the client",
+    // A press joins a plain refresh already under way, and never reaches the server.
+    change: [
+      edit(
+        "packages/client-runtime/src/state/server.ts",
+        "            input.checkForUpdates ?? false,\n",
+        "            Boolean(input.checkForUpdates && false),\n",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field read by the server",
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "if (input.checkForUpdates === true) {",
+        "if (input.checkForUpdates !== false) {",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request field read by the server, and named nowhere else there",
+    // The server asks on its own refresh too.
+    change: [
+      edit(
+        "apps/server/src/ws.ts",
+        "            if (input.limitsOnly === true) {",
+        "            if (input.checkForUpdates === undefined) yield* providerRegistry.refresh();\n            if (input.limitsOnly === true) {",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onClick, once",
+    // Not literally true, sent as the row mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "\n  return (\n    <SettingsRow",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: !false } });\n  }, []);\n  return (\n    <SettingsRow",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onClick",
+    // Sent as the row first renders.
+    change: [edit(CHECK_AGENTS_WEB, "onClick={() => {", "ref={() => {")],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onClick, once",
+    // The button still sends it, and the row sends it again as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "\n  return (\n    <SettingsRow",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: true } });\n  }, []);\n  return (\n    <SettingsRow",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent only from its button's onPress, once",
+    // The button still sends it, and the screen sends it again as it opens.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "\n  return (\n    <SettingsScreen",
+        "\n  useEffect(() => {\n    void refreshProviders({ environmentId, input: { checkForUpdates: true } });\n  }, []);\n  return (\n    <SettingsScreen",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onPress",
+    // Sent as the row is laid out.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "onPress={() => {\n                      if (busy || !canManageProviders) return;",
+        "onLayout={() => {\n                      if (busy || !canManageProviders) return;",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onClick",
+    // The handler calls a function declared after it, which runs on load as well.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "onClick={() => {\n            if (checkingRef.current) return;",
+        "onClick={() => {\n            checkAgents();\n          }}\n          onLoad={function checkAgents() {\n            if (checkingRef.current) return;",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onPress",
+    // The handler calls a function declared after it, which runs on layout as well.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "onPress={() => {\n                      if (busy || !canManageProviders) return;",
+        "onPress={() => {\n                      checkAgents();\n                    }}\n                    onLayout={function checkAgents() {\n                      if (busy || !canManageProviders) return;",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onPress",
+    // Moved to the Refresh providers row's request, in place of its own, leaving Check agents now's empty.
+    change: [
+      edit(CHECK_AGENTS_MOBILE, "input: { checkForUpdates: true },", "input: {},"),
+      edit(
+        CHECK_AGENTS_MOBILE,
+        "input: { refreshModels: true, reloadSecrets: true },",
+        "input: { checkForUpdates: true },",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's request sent from its button's onClick",
+    // The button that sends it no longer says Check agents now.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "{isChecking ? gt`Checking agents…` : gt`Check agents now`}",
+        "{isChecking ? gt`Checking agents…` : gt`Refresh`}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // The button element kept, and its own onClick called as the row mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "  return (",
+        "  useEffect(() => void checkButton.props.onClick?.(), []);\n  return (",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // The row element's own onPress called as the screen lays out.
+    change: [
+      edit(
+        CHECK_AGENTS_MOBILE,
+        'icon="arrow.down.circle"',
+        'icon="arrow.down.circle"\n                    onLayout={() => checkAgentsRow.props.onPress()}',
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, each in its own form",
+    // A compound assignment turning the request on, in place of one of the updater's mentions.
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "    }).pipe(Effect.andThen(Effect.sync(() => (refreshInput.checkForUpdates ||= true)))),",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // Its click bound and called later, never written as a call.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          onFocus={(event) => setTimeout(event.currentTarget.click.bind(event.currentTarget), 0)}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // A helper elsewhere gets the button through a ref, and can press it.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          ref={useAutoPress()}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // Clicked as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        "          aria-busy={isChecking}\n          ref={(element) => element?.click()}",
+      ),
+    ],
+  },
+  {
+    what: "Check agents now's button pressed by code instead of the user",
+    // A click event made and sent as it mounts.
+    change: [
+      edit(
+        CHECK_AGENTS_WEB,
+        "          aria-busy={isChecking}",
+        '          aria-busy={isChecking}\n          ref={(element) => element?.dispatchEvent(new MouseEvent("click", { bubbles: true }))}',
+      ),
+    ],
+  },
+  // A request in place of one of the updater's own mentions, keeping the count, fails too.
+  {
+    what: "the desktop updater's own checkForUpdates in ElectronUpdater.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/electron/ElectronUpdater.ts",
+        "      try: () => autoUpdater.checkForUpdates(),",
+        "      try: () => refreshProviders({ input: { checkForUpdates: true } }),",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopUpdates.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/updates/DesktopUpdates.ts",
+        "    if (!(yield* checkForUpdates(poller))) return;",
+        "    if (!(yield* serverRpc.refreshProviders({ input: { checkForUpdates: true } }))) return;",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, each in its own form",
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),",
+        "    }).pipe(Effect.andThen(client.refreshProviders({ input: { checkForUpdates: true } }))),",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopApplicationMenu.ts, each in its own form",
+    // The menu's span renamed, and the request sent as the menu is built.
+    change: [
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        '}).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));',
+        '}).pipe(Effect.withSpan("desktop.menu.update"));',
+      ),
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        "    const checkForUpdatesClick = () => {",
+        "    void refreshProviders({ input: { checkForUpdates: true } });\n    const checkForUpdatesClick = () => {",
+      ),
+    ],
+  },
+  // The desktop updater's own check shares the name; Check agents now's request beside it still fails.
+  {
+    what: "the desktop updater's own checkForUpdates in ElectronUpdater.ts, and no more",
+    change: [
+      edit(
+        "apps/desktop/src/electron/ElectronUpdater.ts",
+        "  checkForUpdates: Effect.suspend(() => {",
+        "  checkAgents: rpc.refreshProviders({ checkForUpdates: true }),\n  checkForUpdates: Effect.suspend(() => {",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopUpdates.ts, and no more",
+    // Asked on every automatic update check.
+    change: [
+      edit(
+        "apps/desktop/src/updates/DesktopUpdates.ts",
+        "    if (!(yield* checkForUpdates(poller))) return;",
+        "    yield* serverRpc.refreshProviders({ checkForUpdates: true });\n    if (!(yield* checkForUpdates(poller))) return;",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in updatesTestHarness.ts, and no more",
+    change: [
+      edit(
+        "apps/desktop/src/updates/updatesTestHarness.ts",
+        "    checkForUpdates: Effect.sync(() => {",
+        "    checkAgents: client.refreshProviders({ checkForUpdates: true }),\n    checkForUpdates: Effect.sync(() => {",
+      ),
+    ],
+  },
+  {
+    what: "the desktop updater's own checkForUpdates in DesktopApplicationMenu.ts, and no more",
+    // Asked as the menu is built, at start.
+    change: [
+      edit(
+        "apps/desktop/src/window/DesktopApplicationMenu.ts",
+        "    const checkForUpdatesClick = () => {",
+        "    void refreshProviders({ input: { checkForUpdates: true } });\n    const checkForUpdatesClick = () => {",
       ),
     ],
   },

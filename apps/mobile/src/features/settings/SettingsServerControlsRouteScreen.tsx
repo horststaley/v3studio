@@ -550,7 +550,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       "enableProviderUpdateChecks",
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Look up newer provider CLI versions on npm and vendors' sites. Off: no notice of new versions or security fixes until you turn it on.`,
+                        : gt`Look up newer provider CLI versions on npm, vendors' sites or their package manager. Off: no notice of new versions or security fixes until you turn it on or check agents now.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
                     disabled={disabledFor("enableProviderUpdateChecks")}

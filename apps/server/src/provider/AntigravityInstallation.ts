@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -16,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -121,6 +123,8 @@ interface AntigravityInstallationService {
   readonly state: Effect.Effect<ProviderInstallState>;
   readonly changes: Stream.Stream<ProviderInstallState>;
   readonly checkForUpdate: Effect.Effect<void>;
+  /** Whether the release in `state` is one a check the user asked for found, still current. */
+  readonly askedReleaseOffered: Effect.Effect<boolean>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
@@ -1221,15 +1225,53 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   let lastUpdateCheck: number | undefined;
+  interface ReleaseLookup {
+    readonly done: Deferred.Deferred<void>;
+    asked: boolean;
+    answered: boolean;
+  }
+  // The lookup under way, which a check arriving meanwhile waits for instead of repeating.
+  let releaseLookup: ReleaseLookup | undefined;
+  // What a check the user asked for found, against the version installed then. It is offered with
+  // update checks off until another version is installed or a check finds a different release.
+  let askedRelease:
+    | { readonly installedVersion: string | null; readonly version: string | null }
+    | undefined;
   const refreshRelease = Effect.fn("AntigravityInstallation.refreshRelease")(function* (
     explicit = false,
   ) {
     if (options.releaseAsset !== undefined || !supported) return;
-    if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
+    const asked = yield* ProviderLatestVersions.UpdateCheckRequested;
+    const requested = explicit || asked;
+    if (!requested && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
     const now = yield* Clock.currentTimeMillis;
-    if (!explicit && lastUpdateCheck !== undefined && now - lastUpdateCheck < UPDATE_CHECK_INTERVAL)
+    if (
+      !requested &&
+      lastUpdateCheck !== undefined &&
+      now - lastUpdateCheck < UPDATE_CHECK_INTERVAL
+    )
       return;
     lastUpdateCheck = now;
+    const running = releaseLookup;
+    // One already answered can't answer the user's check, which looks again.
+    if (running !== undefined && !(asked && running.answered)) {
+      if (asked) running.asked = true;
+      return yield* Deferred.await(running.done);
+    }
+    const lookup: ReleaseLookup = { done: yield* Deferred.make<void>(), asked, answered: false };
+    releaseLookup = lookup;
+    yield* lookUpRelease(lookup).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (releaseLookup === lookup) releaseLookup = undefined;
+          return Deferred.succeed(lookup.done, undefined);
+        }),
+      ),
+    );
+  });
+  const lookUpRelease = Effect.fn("AntigravityInstallation.lookUpRelease")(function* (
+    lookup: ReleaseLookup,
+  ) {
     const musl =
       platform === "linux" &&
       (yield* fs.exists(
@@ -1257,11 +1299,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               value.installedVersion !== null &&
               compareSemverVersions(value.installedVersion, latest.version) > 0 &&
               !(yield* isWithdrawn(value.installedVersion));
-            return {
-              ...value,
-              version: keepInstalled ? value.installedVersion : latest.version,
-              totalBytes: null,
-            };
+            const version = keepInstalled ? value.installedVersion : latest.version;
+            // Recorded before the new state is seen, so the offer and the release arrive together.
+            lookup.answered = true;
+            if (lookup.asked) askedRelease = { installedVersion: value.installedVersion, version };
+            else if (askedRelease?.version !== version) askedRelease = undefined;
+            return { ...value, version, totalBytes: null };
           }),
     );
   });
@@ -1531,6 +1574,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     checkForUpdate: refreshRelease().pipe(Effect.ignore),
+    askedReleaseOffered: SubscriptionRef.get(state).pipe(
+      Effect.map((value) => {
+        // Forgotten for good once seen against another installed version.
+        if (askedRelease?.installedVersion !== value.installedVersion) askedRelease = undefined;
+        return askedRelease !== undefined && askedRelease.version === value.version;
+      }),
+    ),
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
     }),

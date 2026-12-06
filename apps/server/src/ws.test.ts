@@ -2136,6 +2136,124 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
 );
 
 it.effect(
+  "Check agents now refreshes each enabled agent once, asking for versions, even one not yet found installed",
+  () =>
+    Effect.gen(function* () {
+      const make = (id: string, enabled: boolean, installed: boolean): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled,
+        installed,
+        version: installed ? "1.0.0" : null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-05T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      });
+      const providers = [
+        make("ready", true, true),
+        make("off", false, true),
+        // Its first status check hasn't finished, or found no CLI: its own check decides.
+        make("unchecked", true, false),
+      ];
+      const refreshes: Array<readonly [string, boolean]> = [];
+      const cleared: Array<number> = [];
+      const record = (id: string) =>
+        Effect.gen(function* () {
+          refreshes.push([id, yield* ProviderLatestVersions.UpdateCheckRequested]);
+          return providers;
+        });
+      const responses = yield* Queue.unbounded<unknown>();
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({
+          invalidateAll: Effect.sync(() => void cleared.push(refreshes.length)),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(providers),
+          refresh: () => record("all"),
+          refreshInstance: (instanceId) => record(instanceId),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([]),
+          refresh: Effect.void,
+        }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(responses, response.exit) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("check-agents-test"),
+              subject: "check-agents-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services)),
+        ),
+      );
+
+      // A plain refresh, as on opening Settings or on a timer, asks for no version.
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("refresh"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: {},
+        headers: Headers.empty,
+      });
+      assert.isTrue(Exit.isSuccess((yield* Queue.take(responses)) as Exit.Exit<unknown, unknown>));
+      assert.deepEqual(refreshes, [["all", false]]);
+      assert.deepEqual(cleared, []);
+
+      refreshes.length = 0;
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("check"),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { checkForUpdates: true },
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), Exit.succeed({ providers: [] }));
+      assert.deepEqual(refreshes, [
+        ["ready", true],
+        ["unchecked", true],
+      ]);
+      // The cached versions go before the refresh, so the press looks each one up again.
+      assert.deepEqual(cleared, [0]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(PreviewBrowser.PreviewBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "worktree requests run a project's layout commands only for a session that may run commands",
   () =>
     Effect.gen(function* () {

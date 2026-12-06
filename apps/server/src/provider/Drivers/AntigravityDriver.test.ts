@@ -26,7 +26,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -51,6 +54,7 @@ import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -200,6 +204,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 
   const installState = yield* SubscriptionRef.make(options.installState ?? noManagedRuntime);
   const updateChecked = yield* Deferred.make<void>();
+  // Stands in for the installation's record of a release the user's check found.
+  const asked = { offered: false };
+  // Whether the stand-in's release lookups fail.
+  const lookup = { fails: false };
+  // Whether each update check was one the user asked for.
+  const checks = yield* Queue.unbounded<boolean>();
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
@@ -210,7 +220,13 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ? Stream.fromIterable(installSteps)
         : SubscriptionRef.changes(installState),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
-    checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
+    checkForUpdate: Effect.gen(function* () {
+      const requested = yield* ProviderLatestVersions.UpdateCheckRequested;
+      if (requested && !lookup.fails) asked.offered = true;
+      yield* Queue.offer(checks, requested);
+      yield* Deferred.succeed(updateChecked, undefined);
+    }),
+    askedReleaseOffered: Effect.sync(() => asked.offered),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
@@ -337,6 +353,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     controls,
     installState,
     updateChecked,
+    asked,
+    lookup,
+    checks,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
     releases,
@@ -810,6 +829,145 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "offers the update at once when the user's check finds the release already known",
+    () =>
+      Effect.gen(function* () {
+        // Checks off, with a release an earlier automatic check found still held.
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime });
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh;
+        const offered = yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.versionAdvisory?.latestVersion === "1.5.18"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        // Let the snapshot's watchers take in what they start from.
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+
+        // The user's check answers later with that same release.
+        h.asked.offered = true;
+        yield* SubscriptionRef.set(h.installState, { ...outdatedManagedRuntime });
+        expect(Option.isSome(yield* Fiber.join(offered))).toBe(true);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "doesn't take the check that turning update checks on starts for one the user asked for",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = { ...(yield* host.settings.get), enableProviderUpdateChecks: false };
+        const settingsRef = yield* SubscriptionRef.make(baseSettings);
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        // Past start-up's own check, to the one the user asked for.
+        let requested = false;
+        while (!requested) requested = yield* Queue.take(h.checks);
+
+        // While the snapshot from that check is still current, the user turns update checks on.
+        yield* SubscriptionRef.set(settingsRef, {
+          ...baseSettings,
+          enableProviderUpdateChecks: true,
+        });
+        expect(yield* Queue.take(h.checks)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "doesn't keep an automatic answer as the user's when the user's check fails",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = { ...(yield* host.settings.get), enableProviderUpdateChecks: true };
+        const settingsRef = yield* SubscriptionRef.make(baseSettings);
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        // With checks on, an automatic check has found 1.5.18.
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
+          "1.5.18",
+        );
+
+        // The user's check can't reach the release manifest.
+        h.lookup.fails = true;
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        let requested = false;
+        while (!requested) requested = yield* Queue.take(h.checks);
+        // A status check after it, which waits for the user's check's snapshot.
+        yield* h.instance.snapshot.refresh;
+
+        // What clients are sent from here on.
+        const offered = yield* Ref.make<string | null | undefined>("1.5.18");
+        yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.runForEach((snapshot) =>
+            Ref.set(offered, snapshot.versionAdvisory?.latestVersion),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        // Checks off: the automatic answer goes, as the user's check found nothing.
+        yield* SubscriptionRef.set(settingsRef, {
+          ...baseSettings,
+          enableProviderUpdateChecks: false,
+        });
+        yield* h.instance.snapshot.refresh;
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+        expect(yield* Ref.get(offered)).toBeUndefined();
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "with update checks off, offers the managed runtime's update once the user checks",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime });
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
+
+        yield* h.instance.snapshot.refresh.pipe(
+          Effect.provideService(ProviderLatestVersions.UpdateCheckRequested, true),
+        );
+        yield* Deferred.await(h.updateChecked);
+        // A later status check offers it.
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.latestVersion).toBe(
+          "1.5.18",
+        );
+
+        // Once the installation forgets it (another version installed, or an automatic check
+        // finding another release), it is no longer offered with update checks off.
+        h.asked.offered = false;
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "checks for an update and offers it when the managed runtime cannot resolve",
     () =>
       withUpdateChecks(
@@ -979,6 +1137,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               managedDirectory: config.stateDir,
               state: Effect.succeed(noManagedRuntime),
               changes: Stream.make(noManagedRuntime),
+              askedReleaseOffered: Effect.succeed(false),
               invalidateUpdateCheck: Effect.void,
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),
