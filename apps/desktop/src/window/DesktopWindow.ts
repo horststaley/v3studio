@@ -66,11 +66,6 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 const MACOS_WORKSPACE_TOPBAR_HEIGHT = 52;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
 
-// Off macOS, Chromium's checker downloads its dictionaries from Google's CDN; macOS uses its own.
-function spellcheckWithoutDownload(platform: NodeJS.Platform): boolean {
-  return platform === "darwin";
-}
-
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   let url: URL;
   try {
@@ -513,7 +508,6 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
         webviewTag: true,
-        spellcheck: spellcheckWithoutDownload(environment.platform),
         // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
         // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
         disableHtmlFullscreenWindowResize: true,
@@ -654,7 +648,6 @@ export const make = Effect.gen(function* () {
       webPreferences.nodeIntegrationInSubFrames = false;
       webPreferences.contextIsolation = true;
       webPreferences.disableHtmlFullscreenWindowResize = true;
-      webPreferences.spellcheck = spellcheckWithoutDownload(environment.platform);
       // Default mode keys zoom by host across the partition and resets it to app zoom on every
       // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
       webPreferences.zoomMode = "isolated";

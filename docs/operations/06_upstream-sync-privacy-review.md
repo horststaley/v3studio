@@ -92,8 +92,8 @@ of that file that launches it, verbatim; the check fails once that file no longe
    `scripts/lib/privacy-check.test.ts` in the sync PR, and say why in its description. Some checks count: the
    files that may name upstream's hosted app, by its constant or its address (`HOSTED_APP_URL_USES`,
    `HOSTED_APP_LITERAL_USES`), and `webPreferences` in the preview browser's files, fail on one more mention.
-   Raise a count only once the new mention sends nothing to upstream, or makes no session with its
-   spellchecker on, and say which in the description. The web and mobile apps' calls to the remote image
+   Raise a count only once the new mention sends nothing to upstream, or makes no new Electron session,
+   and say which in the description. The web and mobile apps' calls to the remote image
    gate (`WEB_IMAGE_GATE_USE_COUNT`, `MOBILE_IMAGE_GATE_USE_COUNT`), and the places the mobile app hands the
    gate's answer on to a helper (`MOBILE_IMAGE_GATE_HANDOFF_COUNT`), fail on one fewer: lower a count only once
    no view that showed remote images lost its gate. A view the sync adds needs its own call, which no count

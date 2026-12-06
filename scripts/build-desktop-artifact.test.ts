@@ -50,6 +50,7 @@ import {
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
+  stageSpellcheckDictionaries,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -1280,6 +1281,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     );
   });
+
+  it.effect.each(["linux", "win", "mac"] as const)(
+    "stages spellcheck dictionaries for Chromium's own checker, not macOS's: %s",
+    (platform) => {
+      const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+        [];
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          commands.push(command as unknown as (typeof commands)[number]);
+          return Effect.succeed(mockProcess(0));
+        }),
+      );
+
+      return Effect.gen(function* () {
+        yield* stageSpellcheckDictionaries({
+          repoRoot: "/repo",
+          stageResourcesDir: "/stage/resources",
+          platform,
+          verbose: false,
+        });
+        assert.deepStrictEqual(
+          commands.map(({ command, args }) => [command, ...args]),
+          platform === "mac"
+            ? []
+            : [
+                [
+                  "node",
+                  "/repo/apps/desktop/scripts/build-spellcheck-dictionaries.mjs",
+                  "--output",
+                  "/stage/resources/dictionaries",
+                ],
+              ],
+        );
+      }).pipe(Effect.provide(spawnerLayer));
+    },
+  );
 
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];

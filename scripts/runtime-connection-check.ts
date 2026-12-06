@@ -425,6 +425,7 @@ function waitForLine(
   name: string,
   pattern: RegExp,
   what: string,
+  onLine?: (line: string) => void,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -436,6 +437,7 @@ function waitForLine(
       reject(new Error(`${name} exited (code ${code}, signal ${signal}) before ${what} showed.`));
     });
     saveOutput(child, name, (line) => {
+      onLine?.(line);
       const match = pattern.exec(line);
       if (match?.[1]) {
         clearTimeout(timer);
@@ -615,11 +617,15 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
     env,
   );
   children.push(app);
+  const spellcheck: Array<string> = [];
   const endpoint = await waitForLine(
     app,
     "desktop",
     /DevTools listening on (ws:\/\/\S+)/,
     "DevTools",
+    (line) => {
+      if (/spellcheck dictionary (loaded|missing)/.test(line)) spellcheck.push(line);
+    },
   );
   let browser: Browser | undefined;
   let page: Page | undefined;
@@ -632,12 +638,45 @@ async function runDesktop(children: Array<NodeChildProcess.ChildProcess>): Promi
     log(`desktop: idle on the seeded thread for ${options.idleMs / 1000}s.`);
     await NodeTimersPromises.setTimeout(options.idleMs);
     await stillUp("desktop", app, browser, page);
+    checkSpellcheck(home, spellcheck);
   } catch (error) {
     await screenshot(page, "desktop");
     throw error;
   } finally {
     await browser?.close().catch(() => {});
   }
+}
+
+// The checker loads its dictionary as the app starts, which off macOS would go to Google without
+// the app's own; the run counts only if it loaded one, from the copy of the bundled file.
+function checkSpellcheck(home: string, lines: ReadonlyArray<string>): void {
+  const bundle = NodePath.join(NodePath.resolve(options.app!), "resources/dictionaries");
+  const config = NodePath.join(home, ".config");
+  const copies = NodeFS.readdirSync(config).flatMap((dir) => {
+    const folder = NodePath.join(config, dir, "Dictionaries");
+    return NodeFS.existsSync(folder)
+      ? NodeFS.readdirSync(folder).map((file) => NodePath.join(folder, file))
+      : [];
+  });
+  const dictionaries = copies.filter((file) => file.endsWith(".bdic"));
+  // Each copy must be the bundle's own file; one the bundle lacks counts as different.
+  const sameAsBundle = (copy: string) => {
+    const bundled = NodePath.join(bundle, NodePath.basename(copy));
+    return (
+      NodeFS.existsSync(bundled) && NodeFS.readFileSync(copy).equals(NodeFS.readFileSync(bundled))
+    );
+  };
+  if (
+    !lines.some((line) => line.includes("spellcheck dictionary loaded")) ||
+    lines.some((line) => line.includes("spellcheck dictionary missing")) ||
+    dictionaries.length === 0 ||
+    !dictionaries.every(sameAsBundle)
+  )
+    throw new Error(
+      `desktop: the spellchecker didn't load a bundled dictionary (log: ${lines.join(" | ") || "none"}; copies: ${copies.join(", ") || "none"}).`,
+    );
+  for (const copy of dictionaries)
+    log(`desktop: spellcheck loaded ${NodePath.relative(home, copy)}, the bundle's own file.`);
 }
 
 async function runCanary(): Promise<void> {

@@ -2479,6 +2479,31 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+export const stageSpellcheckDictionaries = Effect.fn("stageSpellcheckDictionaries")(
+  function* (input: {
+    readonly repoRoot: string;
+    readonly stageResourcesDir: string;
+    readonly platform: typeof BuildPlatform.Type;
+    readonly verbose: boolean;
+  }) {
+    // macOS checks spelling with its own system checker.
+    if (input.platform === "mac") return;
+    const path = yield* Path.Path;
+    yield* runCommand(
+      ChildProcess.make(
+        "node",
+        [
+          path.join(input.repoRoot, "apps/desktop/scripts/build-spellcheck-dictionaries.mjs"),
+          "--output",
+          path.join(input.stageResourcesDir, "dictionaries"),
+        ],
+        { cwd: input.repoRoot },
+      ),
+      { label: "stage spellcheck dictionaries", verbose: input.verbose },
+    );
+  },
+);
+
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
@@ -3883,6 +3908,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageSpellcheckDictionaries({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
     verbose: options.verbose,
   });
 

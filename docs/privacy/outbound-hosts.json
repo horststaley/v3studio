@@ -76,6 +76,9 @@
     "api2.cursor.sh": {
       "audit": ["C4", "C5"]
     },
+    "app.aspell.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "app.codecov.io": {
       "audit": ["O2"]
     },
@@ -119,6 +122,9 @@
     "chatgpt.com": {
       "audit": ["C4", "C5", "C14", "C16"]
     },
+    "chromium.googlesource.com": {
+      "notContacted": "a source link in the bundled third-party license notices, opened only by the user from the open-source licenses view"
+    },
     "cla-assistant.io": {
       "audit": ["O2"]
     },
@@ -151,6 +157,9 @@
     },
     "cognition.ai": {
       "notContacted": "a namespace in ACP capability metadata, never fetched"
+    },
+    "creativecommons.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "cubic.dev": {
       "audit": ["O2"]
@@ -185,14 +194,29 @@
     "downloads.cursor.com": {
       "notContacted": "named in an install hint or command the user runs themselves"
     },
+    "dsso.googlecode.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "duckduckgo.com": {
       "audit": ["C9"]
+    },
+    "extensions.services.openoffice.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "fmg-www.cs.ucla.edu": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "forgejopullrequestprovider.page": {
       "notContacted": "a span name in code, not a host"
     },
     "freesound.org": {
       "notContacted": "a source link in the bundled third-party license notices, opened only by the user from the open-source licenses view"
+    },
+    "fsf.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "ftp.fi.upm.es": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "gateway.example.ts.net": {
       "notContacted": "a placeholder in an input field"
@@ -266,6 +290,9 @@
     "linear.app": {
       "notContacted": "a page the user opens from a link or button"
     },
+    "lists.sourceforge.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "login.tailscale.com": {
       "notContacted": "the Tailscale admin page an error message tells the user to open to enable HTTPS"
     },
@@ -298,6 +325,9 @@
     },
     "objects.githubusercontent.com": {
       "audit": ["C7", "O2"]
+    },
+    "oldrus-ispell.sourceforge.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "open-vsx.org": {
       "audit": ["C11"]
@@ -383,6 +413,9 @@
     "schemas.openxmlformats.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
     },
+    "scon155.phys.msu.su": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "search.brave.com": {
       "audit": ["C9"]
     },
@@ -394,6 +427,9 @@
     },
     "source.tanstack.com": {
       "audit": ["C7"]
+    },
+    "spellcheck-ko.googlecode.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "ssh-askpass.sh": {
       "notContacted": "a script file name, not a host"
@@ -437,6 +473,9 @@
     "tailwindcss.com": {
       "notContacted": "a source comment or generated doc string"
     },
+    "tkltrans.sf.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "type.googleapis.com": {
       "notContacted": "a type URL and error domain in a provider's error payload, matched, never fetched"
     },
@@ -458,6 +497,9 @@
     "webkit.org": {
       "notContacted": "a source comment or generated doc string"
     },
+    "wordlist.sourceforge.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "workers.cloudflare.com": {
       "audit": ["O2"]
     },
@@ -476,11 +518,20 @@
     "www.daisy.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
     },
+    "www.dicollecte.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "www.ecosia.org": {
       "audit": ["C9"]
     },
+    "www.fsf.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "www.github.com": {
       "audit": ["C7", "O2"]
+    },
+    "www.gnu.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "www.google.com": {
       "audit": ["C9"]
@@ -488,14 +539,35 @@
     "www.idpf.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
     },
+    "www.ime.usp.br": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "www.jsonrpc.org": {
       "notContacted": "a source comment or generated doc string"
+    },
+    "www.kurnik.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "www.kurnik.pl": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "www.luziusschneider.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "www.meta.com": {
       "notContacted": "documentation the user opens from a link"
     },
+    "www.mozilla.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "www.nayuki.io": {
       "notContacted": "a source comment or generated doc string"
+    },
+    "www.orthographe-recommandee.info": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "www.renouvo.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "www.w3.org": {
       "notContacted": "an XML, SVG or document-format namespace or DTD identifier"
