@@ -1572,6 +1572,15 @@ export const GUARDS: ReadonlyArray<Guard> = [
   ),
   {
     kind: "absent",
+    audit: "O1",
+    // An editor fetches the schema a t3.json names; the fork's copy is packages/shared/schema/t3.schema.json.
+    what: "upstream's hosted t3.json schema",
+    in: /^(?!\.repos\/)/,
+    except: AUDIT_PATH,
+    pattern: /t3\.codes\/schema/,
+  },
+  {
+    kind: "absent",
     audit: "O3",
     what: "upstream's triage playbook or issue filing",
     in: /^(\.github\/triage\/|apps\/server\/src\/triage\/|apps\/server\/src\/cli\/triage\.ts$)/,

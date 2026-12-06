@@ -13,11 +13,15 @@ Settings that `t3.json` can declare resolve in this order (first non-inherited v
 
 ## Schema reference
 
-Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and validation (the schema is upstream T3 Code's, hosted on its site; V3 Studio hosts none of its own):
+V3 Studio's JSON Schema for `t3.json` is [`packages/shared/schema/t3.schema.json`](../../packages/shared/schema/t3.schema.json) in its repository. V3 Studio hosts no copy of it online.
+
+For editor autocomplete and validation, copy that file into your repository, for example as `.t3/t3.schema.json`, and point `$schema` at it with a path relative to `t3.json`. Your editor then reads the schema from disk and fetches nothing. Copy it again after updating V3 Studio to pick up new fields.
+
+Without `$schema`, the editor neither validates the file nor fetches anything. If `$schema` is an `https://` URL, an editor with JSON schema support fetches it from that site when you open the file.
 
 ```json
 {
-  "$schema": "https://t3.codes/schema/t3.json",
+  "$schema": "./.t3/t3.schema.json",
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",

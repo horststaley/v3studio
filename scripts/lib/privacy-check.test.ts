@@ -89,6 +89,7 @@ const CHECK_AGENTS_MOBILE =
   "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx";
 const ANDROID_MANIFEST =
   "apps/mobile/modules/t3-agent-notifications/android/src/main/AndroidManifest.xml";
+const UPSTREAM_SCHEMA_URL = ["https://t3.codes", "schema/t3.json"].join("/");
 const lockfileWith = (key: string) =>
   edit(
     "pnpm-lock.yaml",
@@ -1697,6 +1698,20 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       add("apps/web/src/privacyProbe.ts", 'const url = new URL("https://app.t3.codes/pair");\n'),
     ],
   },
+  // Split, so this file doesn't name the URL its guard looks for.
+  ...[
+    edit("t3.json", "./packages/shared/schema/t3.schema.json", UPSTREAM_SCHEMA_URL),
+    edit(
+      "docs/user/t3-json.md",
+      '"$schema": "./.t3/t3.schema.json"',
+      `"$schema": "${UPSTREAM_SCHEMA_URL}"`,
+    ),
+    edit(
+      "packages/contracts/src/t3ProjectFile.ts",
+      'such as "./.t3/t3.schema.json"',
+      `such as "${UPSTREAM_SCHEMA_URL}"`,
+    ),
+  ].map((change) => ({ what: "upstream's hosted t3.json schema", change: [change] })),
   ...[
     {
       path: "apps/desktop/src/electron/ElectronWindow.ts",
@@ -3623,6 +3638,18 @@ describe("privacy guards", () => {
           ),
         ),
         guards,
+      ),
+      [],
+    );
+  });
+
+  it("let the audit record upstream's hosted t3.json schema", () => {
+    assert.deepStrictEqual(
+      checkGuards(
+        treeWith(
+          edit(AUDIT_PATH, "## Method\n", `## Method\n\nUpstream named ${UPSTREAM_SCHEMA_URL}.\n`),
+        ),
+        [guardFor("upstream's hosted t3.json schema")],
       ),
       [],
     );
