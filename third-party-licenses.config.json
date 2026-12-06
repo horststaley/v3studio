@@ -253,7 +253,8 @@
         "third-party-licenses/hunspell-dictionaries/README_pl_PL.txt",
         "third-party-licenses/hunspell-dictionaries/README_pt_BR.txt",
         "third-party-licenses/hunspell-dictionaries/README_ru_RU.txt",
-        "third-party-licenses/hunspell-dictionaries/README_sv_SE.txt"
+        "third-party-licenses/hunspell-dictionaries/README_sv_SE.txt",
+        "third-party-licenses/hunspell-dictionaries/SOURCE.txt"
       ]
     }
   ],

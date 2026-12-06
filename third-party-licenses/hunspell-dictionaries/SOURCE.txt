@@ -1,0 +1,8 @@
+Source of the GPL and LGPL dictionaries
+
+The German (de-DE), Spanish (es-ES), Portuguese (Brazil) (pt-BR) and Swedish (sv-SE) dictionaries are
+under the GPL or the LGPL. Their source ships with the app, next to the dictionaries: the .dic, .aff and
+.dic_delta files each .bdic file is built from, unmodified from Chromium's hunspell_dictionaries
+repository at commit cccf64a8acc951afe3f47fee023908e55699bc58. They are in
+apps/desktop/resources/dictionaries/source inside the app's resources/app.asar archive. README.chromium
+there says how Chromium builds each .bdic file from them with its convert_dict tool.

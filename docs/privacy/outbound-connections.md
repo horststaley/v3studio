@@ -1766,11 +1766,12 @@ its destination; entries don't repeat that.
 #### O4. Spellchecker dictionaries on Windows and Linux
 
 - **Component:** desktop (Electron).
-- **Code:** `apps/desktop/src/app/DesktopSpellcheck.ts:63` (`prepare` copies the bundled dictionaries
+- **Code:** `apps/desktop/src/app/DesktopSpellcheck.ts:61` (`prepare` copies the bundled dictionaries
   for the system's languages to where Chromium opens them, and each session's dictionary download
-  goes to a `file:` URL at `:105`), run by the session-created hook in
+  goes to a `file:` URL at `:103`), run by the session-created hook in
   `apps/desktop/src/app/DesktopApp.ts:423` before the app is ready; the dictionaries come from
-  `apps/desktop/scripts/build-spellcheck-dictionaries.mjs` at build time.
+  `apps/desktop/scripts/build-spellcheck-dictionaries.mjs` at build time, with the source of the
+  GPL and LGPL ones from Chromium's dictionary repository, which ships next to them.
 - **Destination:** none. Electron's default is Google's dictionary CDN (`redirector.gvt1.com`),
   which Chromium's checker uses when a session's dictionary is missing. The app copies its own
   first, and points the download at a `file:` URL, which Chromium's downloader can't fetch, so a
