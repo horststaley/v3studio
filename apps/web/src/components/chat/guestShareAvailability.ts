@@ -2,6 +2,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { hasCloudBuildConfig } from "~/cloud/publicConfig";
 import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 
@@ -14,6 +15,8 @@ export const canShareWithGuestAtom = Atom.family((environmentId: EnvironmentId) 
   Atom.make((get) => {
     const serverConfig = get(environmentPresentations.serverConfigsAtom).get(environmentId);
     return (
+      // Builds without T3 Connect offer no guest links, even if the beta was turned on earlier.
+      hasCloudBuildConfig() &&
       get(serverEnvironment.createGuestShare.permissionAtom(environmentId)) &&
       serverConfig?.settings.guestSharingEnabled === true &&
       managedCapabilityDenial(serverConfig.managedPolicy, "connect") === undefined
