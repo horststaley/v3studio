@@ -149,6 +149,10 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
+      - name: Check generated t3.json schema
+        if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
+        run: vp run --filter @t3tools/shared generate --check
+
       - name: Check i18n catalogs
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: vp run i18n:check

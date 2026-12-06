@@ -7,8 +7,6 @@ import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.t
 
 export const T3_PROJECT_FILE_NAME = "t3.json";
 
-const T3_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/t3.json";
-
 const T3_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const T3_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
 const T3_PROJECT_FILE_MAX_SCRIPTS = 50;
@@ -79,7 +77,8 @@ export type T3ProjectFileScript = typeof T3ProjectFileScript.Type;
 export const T3ProjectFile = Schema.Struct({
   $schema: Schema.optionalKey(
     Schema.String.annotate({
-      description: `URL of the JSON Schema for this file, typically "${T3_PROJECT_FILE_SCHEMA_URL}".`,
+      description:
+        'Path of the JSON Schema for this file, for editor autocomplete and validation, such as "./.t3/t3.schema.json" for a copy kept in the repository.',
     }),
   ),
   iconPath: Schema.optionalKey(

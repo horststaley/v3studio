@@ -1,7 +1,9 @@
 # Outbound connections audit
 
 What v3studio sends to third parties, when, and where to. This audit describes `main` at
-commit `71f2b6a06f036abc794cb0bc51529a3f382a80c1`; every `path:line` below refers to that commit.
+commit `71f2b6a06f036abc794cb0bc51529a3f382a80c1`. Every `path:line` below refers to `main` at
+commit `76d237d152fa9cfb4afb255f59b8ac1fb784e53f`, except one to code removed since the audit,
+which still refers to `71f2b6a06f036abc794cb0bc51529a3f382a80c1`, where the audit found it.
 It changes no code. Telemetry is removed under GEN-4
 ([#2](https://github.com/horststaley/v3studio/pull/2) removed T1 to T7; each T entry ends with
 what it changed), other risky calls under GEN-1, and GEN-3 adds checks that keep them out, which
@@ -181,15 +183,17 @@ fork's own releases ([U1](#u1-desktop-auto-update)), and the provider CLI versio
    links carry the prompt text to upstream's site ([O1](#o1-hosted-web-app-links)). #7 uses the
    bundled manifest and playbook, files no issues, and points pairing, prompt and thread links at
    the environment's own origin.
-3. **Update paths point at upstream's releases.** `v3studio update`, `v3studio up`, `v3studio service install`, server
+3. **Update paths pointed at upstream's releases.** `v3studio update`, `v3studio up`, `v3studio service install`, server
    updates started from a client on a background-service server (a desktop-served one updates
    through its own feed, [U1](#u1-desktop-auto-update)), the release lookups in Settings and the
    mobile app, the mobile app's over-the-air updates, the runtime the desktop app installs on an SSH
-   host, and the `t3` npm launcher and install scripts all resolve upstream's builds, so following
-   them would replace the fork's code with upstream's ([I1](#i1-installing-the-t3-cli),
+   host, and the `t3` npm launcher and install scripts all resolved upstream's builds, so following
+   them would have replaced the fork's code with upstream's ([I1](#i1-installing-the-t3-cli),
    [U4](#u4-v3studio-cli-release-lookups-and-v3studio-update), [U5](#u5-mobile-environment-update-check),
    [U6](#u6-mobile-over-the-air-updates), [U7](#u7-ssh-host-runtime-download)). #7 points them
-   at the fork's own releases, drops the npm lookups and removes over-the-air updates.
+   at the fork's own releases, drops the npm lookups and removes over-the-air updates. The fork
+   publishes its releases from its own repository with `fork-release.yml`
+   (`docs/operations/03_release.md`).
 
 Lower risks worth knowing: Clerk loads at startup in Connect-enabled builds before anyone signs in
 ([C2](#c2-clerk-loaded-at-startup); #5 defers it to the first T3 Connect sign-in); with agent
@@ -291,7 +295,7 @@ its destination; entries don't repeat that.
   in T1. Nothing goes from the client to a third party directly.
 - **Trigger:** each connection a client makes to an environment; on by default.
 - **Data sent:** `hashTelemetryId` (unsalted SHA-256,
-  `packages/shared/src/telemetryId.ts:8`) of the T3 Connect account ID when signed in, and of a
+  `packages/shared/src/telemetryId.ts:9`) of the T3 Connect account ID when signed in, and of a
   random device ID kept for the life of the browser profile or app install; the client props.
 - **User's control:** none on the client; T1's switches stop the forwarding.
 - **Category:** telemetry.
@@ -307,7 +311,7 @@ its destination; entries don't repeat that.
 - **Code:** `apps/server/src/feedback/FeedbackStore.ts:92` (mode rule), `:225` (`deliver`,
   recorded through T1 as `agent.feedback`); scrubbing in
   `apps/server/src/feedback/scrubFeedback.ts`; setting default `off` at
-  `packages/contracts/src/settings.ts:1454`.
+  `packages/contracts/src/settings.ts:1470`.
 - **Destination:** `ingest.t3.codes`, through T1, each report alone and without the install ID.
 - **Trigger:** off by default. In "When I ask" mode, a report the user approves; in "Auto", an
   agent's report.
@@ -352,9 +356,9 @@ its destination; entries don't repeat that.
   instance ID; runtime attributes; client surface; span attributes, among them the environment
   ID (`environment.id`, `connection.environment.id`), the relay client ID and scopes, connection
   attempt and retry counts, and failure tags
-  (`packages/client-runtime/src/connection/supervisor.ts:628`,
-  `packages/client-runtime/src/connection/resolver.ts:290`,
-  `packages/client-runtime/src/relay/managedRelay.ts:634`, `:760`). Error messages, stacks,
+  (`packages/client-runtime/src/connection/supervisor.ts:807`,
+  `packages/client-runtime/src/connection/resolver.ts:271`,
+  `packages/client-runtime/src/relay/managedRelay.ts:633`, `:759`). Error messages, stacks,
   request URLs and addresses, and span events are stripped
   (`packages/shared/src/relayTracing.ts:73`, `:113`, `:120`).
 - **User's control:** the environment variables and managed policy above; a build without the
@@ -445,16 +449,16 @@ its destination; entries don't repeat that.
 #### U1. Desktop auto-update
 
 - **Component:** desktop, through `electron-updater`.
-- **Code:** `apps/desktop/src/updates/DesktopUpdates.ts:65`, `:66` (15 s delay, 4 h poll), `:1094`,
-  `:1109`, `:1349` (mirror from a managed policy), `:1372` (no automatic download);
+- **Code:** `apps/desktop/src/updates/DesktopUpdates.ts:69`, `:70` (15 s delay, 1 h poll), `:1243`,
+  `:1246`, `:1512` (mirror from a managed policy), `:1535` (no automatic download);
   `apps/desktop/src/electron/ElectronUpdater.ts`; the release-key check before a download at
-  `:810`, `apps/desktop/src/updates/DesktopReleaseVerifier.ts`; feed baked into `app-update.yml` by
-  `scripts/build-desktop-artifact.ts:2731` from `T3CODE_DESKTOP_UPDATE_REPOSITORY` or
+  `:818`, `apps/desktop/src/updates/DesktopReleaseVerifier.ts`; feed baked into `app-update.yml` by
+  `scripts/build-desktop-artifact.ts:2710` from `T3CODE_DESKTOP_UPDATE_REPOSITORY` or
   `GITHUB_REPOSITORY`; remote update requests from a client,
   `apps/server/src/cloud/selfUpdate.ts:158`, `:185` to
   `apps/server/src/desktopUpdate/DesktopAppUpdate.ts:154`, `:177`, run by
-  `apps/desktop/src/updates/DesktopRemoteUpdates.ts:284` (check), `:295` (download), `:512`
-  (install), `:231` (channel switch), listening from `apps/desktop/src/app/DesktopApp.ts:434`.
+  `apps/desktop/src/updates/DesktopRemoteUpdates.ts:288` (check), `:304` (download), `:521`
+  (install), `:235` (channel switch), listening from `apps/desktop/src/app/DesktopApp.ts:443`.
 - **Destination:** GitHub releases (`github.com`, `api.github.com`, release asset downloads) of
   the repository the build was published from, so a fork's build checks the fork's releases.
 - **Trigger:** packaged builds, 15 seconds after start, then every 4 hours; on by default. An upstream
@@ -470,8 +474,8 @@ its destination; entries don't repeat that.
   an environment the desktop app serves, a client's Update server or Update everything action, or
   the mobile app's update action, from any paired device, has the desktop app check, download and
   install through this feed, and may switch its update channel
-  (`apps/web/src/components/ServerUpdateAction.tsx:294`, `:339`;
-  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:137`, `:156`).
+  (`apps/web/src/components/ServerUpdateAction.tsx:294`, `:331`;
+  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:147`, `:166`).
 - **Data sent:** the request for the release feed, and before a download, GETs for the release's
   `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. The updater never downloads on its own
   (`setAutoDownload(false)`); a download starts when the user, on the desktop or from a paired
@@ -489,30 +493,30 @@ its destination; entries don't repeat that.
 
 - **Component:** server.
 - **Code:** `apps/server/src/provider/ModelManifest.ts:28` (URL), `:239` (refresh), `:254` (setting
-  gate), `:257` (fetch); refreshed by `apps/server/src/provider/Drivers/CodexDriver.ts:277`,
+  gate), `:257` (fetch); refreshed by `apps/server/src/provider/Drivers/CodexDriver.ts:281`,
   `apps/server/src/provider/Drivers/ClaudeDriver.ts:297`,
   `apps/server/src/provider/Drivers/AntigravityDriver.ts:692` and
   `apps/server/src/provider/ProviderRegistry.ts:697` (the hourly refresh on every provider snapshot
-  sync and at boot, called at `:726`, `:1138`), `:965`, `:1430`, `:1457`; compatibility policy
+  sync and at boot, called at `:726`, `:1146`), `:973`, `:1438`, `:1465`; compatibility policy
   `apps/server/src/provider/providerCompatibility.ts`.
 - **Destination:** `raw.githubusercontent.com`, the file
   `apps/server/src/provider/model-manifest.json` on upstream's (`pingdotgg/t3code`) `main`.
 - **Trigger:** provider status checks, at most hourly once a fetch is accepted (every 5 minutes when
   a user opens the model list, `apps/web/src/components/chat/ProviderModelPicker.tsx:149`,
-  `apps/mobile/src/features/threads/ThreadSettingsSheet.tsx:1163`, `apps/server/src/ws.ts:2655`); a
+  `apps/mobile/src/features/threads/ThreadSettingsSheet.tsx:1163`, `apps/server/src/ws.ts:2532`); a
   failed, undecodable or older response is retried after 5 minutes
   (`apps/server/src/provider/ModelManifest.ts:37`, `:249`, `:265`); at once, bypassing those limits,
   after a provider update through V3 Studio or a provider refresh the user starts (`forceRefresh`, `:285`);
   on by default.
 - **Data sent:** a plain GET.
 - **User's control:** the provider update checks setting (`enableProviderUpdateChecks`,
-  default on, `packages/contracts/src/settings.ts:1457`; off by default since GEN-36).
+  default on, `packages/contracts/src/settings.ts:1474`; off by default since GEN-36).
 - **Category:** update check.
 - **Risk:** meaningful. Upstream's `main` changes, without a release, which models the fork's
   app lists and its compatibility policy. A `broken` status stops the app opening provider
   sessions (`apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts:85`), and the policy
   refuses provider updates and names the version a targeted update installs
-  (`apps/server/src/provider/providerMaintenanceRunner.ts:508`).
+  (`apps/server/src/provider/providerMaintenanceRunner.ts:565`).
 - **Recommendation:** remove under GEN-1: use the bundled manifest, or point at the fork's own.
   Done by #7, with the bundled manifest only: `ModelManifest.layer` serves the manifest built
   into the release and fetches nothing, so models and the compatibility policy change with a
@@ -522,15 +526,15 @@ its destination; entries don't repeat that.
 #### U3. Provider version checks
 
 - **Component:** server and provider packages.
-- **Code:** npm lookup `packages/provider-core/src/server/maintenanceResolver.ts:1506`, gated at
-  `:1610`, through `resolveLatestProviderVersion` (`:1543`) on each status check (cached an hour
+- **Code:** npm lookup `packages/provider-core/src/server/maintenanceResolver.ts:1515`, gated at
+  `:1620`, through `resolveLatestProviderVersion` (`:1552`) on each status check (cached an hour
   when found, a minute when not, `packages/provider-core/src/server/ProviderLatestVersions.ts:12`,
   `:13`); for a CLI installed through a package manager, the resolver runs that package manager in
   the user's environment (`packages/provider-core/src/server/maintenanceResolver.ts:416`): `brew
   info --json=v2` (`:1164`), `mise latest` (`:815`), `choco search` (`:926`), `pnpm outdated -g`
   (`:491`), `npm outdated -g` (`:543`), `npm pack --dry-run` (`:654`), `bun outdated -g` (`:685`),
   `npm view` (`:1332`). Per provider: `apps/server/src/provider/CodexInstallation.ts:40`
-  (`registry.npmjs.org/@openai/codex`), `apps/server/src/provider/Drivers/CodexDriver.ts:108`
+  (`registry.npmjs.org/@openai/codex`), `apps/server/src/provider/Drivers/CodexDriver.ts:112`
   (`releases.openai.com`), `apps/server/src/provider/Drivers/ClaudeMaintenance.ts:21`
   (`downloads.claude.ai`), `apps/server/src/provider/antigravityCliRelease.ts:4`, `:43` (a Google
   Cloud Run manifest service and `storage.googleapis.com`),
@@ -630,44 +634,44 @@ its destination; entries don't repeat that.
 - **Component:** server and CLI.
 - **Code:** `apps/server/src/cloud/npmRelease.ts:66` (and `npm view t3@<spec>` at `:90`), queried by
   the update track dialog through `packages/client-runtime/src/state/server.ts:1706` (refreshed
-  every 5 minutes while open); `apps/server/src/cli/update.ts:121` and
-  `packages/shared/src/cliRelease.ts:6`, `:135` (`v3studio update`);
-  `apps/server/src/cloud/pinnedRuntime.ts:153` (the pinned runtime the background service and server
+  every 5 minutes while open); `apps/server/src/cli/update.ts:123` and
+  `packages/shared/src/cliRelease.ts:4`, `:136` (`v3studio update`);
+  `apps/server/src/cloud/pinnedRuntime.ts:159` (the pinned runtime the background service and server
   self-update install); server self-update `apps/server/src/cloud/selfUpdate.ts:148` (release base
-  URL: a managed mirror or `T3CODE_RELEASE_BASE_URL`, else upstream's,
-  `packages/shared/src/cliRelease.ts:45`), `apps/server/src/cloud/selfUpdate.ts:217` (download),
+  URL: a managed mirror or `T3CODE_RELEASE_BASE_URL`, else the fork's, upstream's before #7,
+  `packages/shared/src/cliRelease.ts:46`), `apps/server/src/cloud/selfUpdate.ts:217` (download),
   reached, on a background-service server (a desktop-served one hands off to U1 at
-  `apps/server/src/cloud/selfUpdate.ts:185`), through `apps/server/src/ws.ts:2874`, `:2876` from
+  `apps/server/src/cloud/selfUpdate.ts:185`), through `apps/server/src/ws.ts:2763`, `:2765` from
   `apps/web/src/components/ServerUpdateAction.tsx:148`,
-  `apps/web/src/components/sidebar/useUpdateEverything.ts:213` and
-  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:156`, and from the
+  `apps/web/src/components/sidebar/useUpdateEverything.ts:239` and
+  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:166`, and from the
   outdated-host update (`packages/client-runtime/src/connection/outdatedHostUpdate.ts:82`, offered
-  at `apps/web/src/components/ServerUpdateAction.tsx:430` from
-  `apps/web/src/components/settings/SavedEnvironmentRows.tsx:403` and at
-  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:220`); `v3studio service
-  install` at `apps/server/src/cloud/bootService.ts:1320`, also reached from `v3studio up` and `v3studio
-  connect` (`apps/server/src/cli/up.ts:396`, `:495`) and the deprecated `v3studio service update`
+  at `apps/web/src/components/ServerUpdateAction.tsx:422` from
+  `apps/web/src/components/settings/SavedEnvironmentRows.tsx:404` and at
+  `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:242`); `v3studio service
+  install` at `apps/server/src/cloud/bootService.ts:1321`, also reached from `v3studio up` and `v3studio
+  connect` (`apps/server/src/cli/up.ts:396`, `:501`) and the deprecated `v3studio service update`
   (`apps/server/src/cli/service.ts:281`) through `reconcileService`
   (`apps/server/src/cli/service.ts:111`, `:145`).
-- **Destination:** `registry.npmjs.org` (package `t3`, upstream's) and `api.github.com` /
-  `github.com` releases of `pingdotgg/t3code`.
+- **Destination:** `api.github.com` / `github.com` releases of the fork, `horststaley/v3studio`;
+  before #7, `registry.npmjs.org` (package `t3`, upstream's) and the releases of `pingdotgg/t3code`.
 - **Trigger:** opening the update track dialog; running `v3studio update`; a client's Update server or
   Update everything action; `v3studio service install`, `v3studio up` or `v3studio connect`, which download the
   runtime only when this version's isn't already pinned
-  (`apps/server/src/cloud/pinnedRuntime.ts:525`). Not in the background.
+  (`apps/server/src/cloud/pinnedRuntime.ts:557`). Not in the background.
 - **Data sent:** the version or channel. `v3studio update` sends a GitHub token to `api.github.com`
   when the user passes one, and otherwise `GH_TOKEN` or `GITHUB_TOKEN` from the environment if
-  set (`apps/server/src/cli/update.ts:85`).
+  set (`apps/server/src/cli/update.ts:87`).
 - **User's control:** these run only on those actions. `T3CODE_RELEASE_BASE_URL` repoints the
   runtime download of `v3studio update`, server self-update and `v3studio service install` (with `v3studio up` and
-  `v3studio connect`) (`apps/server/src/cli/update.ts:576`, `apps/server/src/cloud/bootService.ts:828`),
-  though `v3studio update` still looks up the version on upstream's GitHub
-  (`apps/server/src/cli/update.ts:472`); a managed policy mirror repoints `v3studio update`'s lookup and
-  download (`apps/server/src/cli/update.ts:443`, `:473`) and the self-update download, but not the
+  `v3studio connect`) (`apps/server/src/cli/update.ts:581`, `apps/server/src/cloud/bootService.ts:829`),
+  though `v3studio update` still looks up the version on GitHub, in the fork's releases (upstream's
+  before #7) (`apps/server/src/cli/update.ts:477`); a managed policy mirror repoints `v3studio update`'s lookup and
+  download (`apps/server/src/cli/update.ts:448`, `:478`) and the self-update download, but not the
   service install's.
 - **Category:** update check.
-- **Risk:** meaningful for a fork: they install or offer upstream's builds in place of the
-  fork's.
+- **Risk:** meaningful for a fork until #7: they installed or offered upstream's builds in place
+  of the fork's.
 - **Recommendation:** remove under GEN-1, or point them at the fork's own releases. Done by #7,
   pointed at the fork: the one release-repository constant (`CLI_RELEASE_REPOSITORY`,
   `packages/shared/src/cliRelease.ts`) is `horststaley/v3studio`, so `v3studio update`, the pinned
@@ -685,14 +689,14 @@ its destination; entries don't repeat that.
 - **Component:** mobile.
 - **Code:** `apps/mobile/src/features/settings/environment-maintenance.ts:59`, `:67`;
   `apps/mobile/src/features/settings/environmentUpdateCheck.ts:45`.
-- **Destination:** GitHub releases of `pingdotgg/t3code` (release page, Atom feed,
-  `api.github.com`).
+- **Destination:** GitHub releases of the fork, `horststaley/v3studio` (release page, Atom feed,
+  `api.github.com`); of `pingdotgg/t3code` before #7.
 - **Trigger:** opening an environment's update screen.
 - **Data sent:** the request; the environment's version decides which releases it reads.
 - **User's control:** runs only on that screen.
 - **Category:** update check.
-- **Risk:** meaningful for a fork: it offers upstream's versions, and accepting the offer makes a
-  background-service server install upstream's build through U4's self-update (a desktop-served
+- **Risk:** meaningful for a fork until #7: it offered upstream's versions, and accepting the offer
+  made a background-service server install upstream's build through U4's self-update (a desktop-served
   environment installs what its own feed offers, U1).
 - **Recommendation:** remove under GEN-1, or point it at the fork's releases. Done by #7: it
   reads `CLI_RELEASES_PAGE_URL`, now the fork's.
@@ -700,7 +704,7 @@ its destination; entries don't repeat that.
 #### U6. Mobile over-the-air updates
 
 - **Component:** mobile, through `expo-updates`.
-- **Code:** `apps/mobile/app.config.ts:255` (`url: https://u.expo.dev/d763fcb8-…`, upstream's
+- **Code:** `apps/mobile/app.config.ts:261` (`url: https://u.expo.dev/d763fcb8-…`, upstream's
   EAS project, `checkAutomatically: "ON_LOAD"`); project ID again at `:514`, owner `pingdotgg`
   at `:518`. The app's own update code: `apps/mobile/src/features/updates/app-updates.ts:499`
   (`installAppUpdateChecks`), `:481` (recheck after 15 minutes away), `:228`
@@ -733,17 +737,17 @@ its destination; entries don't repeat that.
 - **Code:** `apps/desktop/src/ssh/DesktopSshEnvironment.ts:96` (asks for the desktop app's own
   version, release base URL only from `T3CODE_RELEASE_BASE_URL`), `packages/ssh/src/tunnel.ts:1190`
   (base URL from `cliReleaseDownloadBaseUrl`), `:575` (the remote script fetches `SHA256SUMS` and
-  `SHA256SUMS.sig`, checks the signature with `ssh-keygen`, then fetches the archive and runs it); default base URL `packages/shared/src/cliRelease.ts:45`.
-- **Destination:** `github.com` release downloads of `pingdotgg/t3code`, fetched by the remote
-  host with `curl` or `wget`.
+  `SHA256SUMS.sig`, checks the signature with `ssh-keygen`, then fetches the archive and runs it); default base URL `packages/shared/src/cliRelease.ts:46`.
+- **Destination:** `github.com` release downloads of the fork, `horststaley/v3studio` (of
+  `pingdotgg/t3code` before #7), fetched by the remote host with `curl` or `wget`.
 - **Trigger:** the user adds or opens an SSH environment whose host has no matching `v3studio`
   runtime.
 - **Data sent:** GETs for the checksum list, its signature and the archive, from the SSH host.
 - **User's control:** `T3CODE_RELEASE_BASE_URL` picks a mirror; installing `v3studio` on the host
   first skips the download.
 - **Category:** update check (a runtime install).
-- **Risk:** meaningful for a fork: the SSH host runs upstream's build, checked only against a
-  checksum list from the same place.
+- **Risk:** meaningful for a fork until #7: the SSH host ran upstream's build, checked only against
+  a checksum list from the same place.
 - **Recommendation:** remove under GEN-1, or point it at the fork's own releases. Done by #7: the
   default base URL follows `CLI_RELEASE_REPOSITORY`, now the fork's.
 
@@ -753,15 +757,15 @@ its destination; entries don't repeat that.
 
 - **Component:** server and CLI, web, desktop, mobile.
 - **Code:** `apps/server/src/cloud/CloudLink.ts`, `apps/server/src/cloud/CliTokenManager.ts`,
-  `apps/server/src/cloud/ManagedEndpointRuntime.ts`, `apps/server/src/cloud/publicConfig.ts:104`
-  (`T3CODE_RELAY_URL`), `:113`, `:118` (hosted app for approvals),
+  `apps/server/src/cloud/ManagedEndpointRuntime.ts`, `apps/server/src/cloud/publicConfig.ts:55`
+  (`T3CODE_RELAY_URL`), `:69`, `:80` (hosted app for approvals),
   `packages/shared/src/relayClient.ts`, `packages/client-runtime/src/relay/managedRelay.ts`;
   reachability `apps/server/src/cloud/ConnectReachability.ts:32` (Cloudflare tunnel edge hosts),
   `:39` (`https://1.1.1.1/dns-query`); `cloudflared` download
   `packages/shared/src/relayClient.ts:34` (`T3CODE_CLOUDFLARED_PATH`), `:103` (pinned release
   URLs and SHA-256s), `:481` (download), `:602` (install), wired at
-  `apps/server/src/cli/connect.ts:548` and `apps/server/src/server.ts:358` (gated by the managed
-  policy at `:359`); configuration in `.env.example`.
+  `apps/server/src/cli/connect.ts:542` and `apps/server/src/server.ts:356` (gated by the managed
+  policy at `:357`); configuration in `.env.example`.
 - **Destination:** the relay (`relay.t3.codes` in upstream's builds and `.env.example`), Clerk
   (`clerk.t3.codes`), Cloudflare (managed tunnel via `cloudflared`, `*.argotunnel.com`, and
   Cloudflare's DNS-over-HTTPS at `1.1.1.1`), `github.com` release downloads of
@@ -776,7 +780,7 @@ its destination; entries don't repeat that.
 - **Data sent:** account sign-in with Clerk, and on mobile with the identity provider the user
   picks: Apple, or Google through its native SDK in builds with the Google client IDs, contacted
   from the phone (`apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx:56`,
-  `apps/mobile/app.config.ts:395`, `:504`; SDK behaviour, not observed); environment ID, signing
+  `apps/mobile/app.config.ts:395`, `:506`; SDK behaviour, not observed); environment ID, signing
   keys, link and tunnel requests to the relay; the tunnel hostname to Cloudflare's DNS; client
   traffic to the environment goes through the Cloudflare tunnel; webhook requests for scheduled
   tasks go through the relay ([C17](#c17-scheduled-task-webhooks-through-the-relay)); an outside MCP
@@ -787,7 +791,7 @@ its destination; entries don't repeat that.
   the deployment; a build without them has no Connect; `T3CODE_CLOUDFLARED_PATH` uses an
   installed `cloudflared`, whose download is otherwise checked against a SHA-256 pinned in the
   source. `cloudflared` runs with `--no-autoupdate`
-  (`apps/server/src/cloud/ManagedEndpointRuntime.ts:797`), so it makes no update checks of its
+  (`apps/server/src/cloud/ManagedEndpointRuntime.ts:830`), so it makes no update checks of its
   own. It does carry its own crash reporting: in the pinned `cloudflared` 2026.10.4's source
   (read, not run), `tunnel run` initialises Sentry with a `sentry.io` DSN
   (`cmd/cloudflared/tunnel/cmd.go:50`, `:330`) and reports some recovered panics
@@ -843,14 +847,14 @@ its destination; entries don't repeat that.
   key and relay URL), `apps/web/src/components/clerk/BrowserManagedAuthShell.tsx`,
   `apps/web/src/components/clerk/ElectronManagedAuthShell.tsx`; desktop CSP allows Clerk and
   `challenges.cloudflare.com` (Turnstile) at `apps/desktop/src/electron/ElectronProtocol.ts:73`.
-  Mobile mounts `ClerkProvider` in `apps/mobile/src/features/cloud/CloudAuthProvider.tsx:28`
+  Mobile mounts `ClerkProvider` in `apps/mobile/src/features/cloud/CloudAuthProvider.tsx:54`
   when it has cloud config.
 - **Destination:** `clerk.t3.codes`, Clerk's Frontend API for upstream's instance (decoded from
   the publishable key); the browser build also loads Clerk's script from it.
 - **Trigger:** every start of a build with the Connect config, before the user signs in: the
   desktop app and mobile always; a browser only for the hosted web app on the Clerk key's domain
   over HTTPS, since a production key is skipped on other origins
-  (`apps/web/src/cloud/publicConfig.ts:97`).
+  (`apps/web/src/cloud/publicConfig.ts:45`).
 - **Data sent:** Clerk's environment and client requests, with Clerk's client cookie.
 - **User's control:** none, short of a build without the config.
 - **Category:** other.
@@ -886,7 +890,7 @@ its destination; entries don't repeat that.
 #### C3. Agent activity publishing and push notifications
 
 - **Component:** server, mobile, relay.
-- **Code:** `apps/server/src/relay/AgentAwarenessRelay.ts:508` (reads the preference), `:563`
+- **Code:** `apps/server/src/relay/AgentAwarenessRelay.ts:507` (reads the preference), `:562`
   (posts; publishes when `PUBLISH_AGENT_ACTIVITY_SECRET` is `"true"`,
   `apps/server/src/cloud/config.ts:43`); off by default when linking from the web or desktop app
   since #10 (`apps/web/src/components/cloud/ConnectOnboardingDialog.tsx:117`, toggle `:381`,
@@ -949,7 +953,7 @@ its destination; entries don't repeat that.
   fx, ACP agents).
 - **Code:** `apps/server/src/provider/` and `packages/provider-*/`; direct calls include
   `apps/server/src/provider/CodexChatGptModels.ts:39` (`api.openai.com/v1/models`),
-  `apps/server/src/provider/CodexChatGptAuth.ts:39` (`auth.openai.com`),
+  `apps/server/src/provider/CodexChatGptAuth.ts:35` (`auth.openai.com`),
   `apps/server/src/provider/claudeResetCredits.ts:15` (`api.anthropic.com`),
   `packages/provider-cursor/src/server/apiKey.ts:7`,
   `packages/provider-cursor/src/server/CursorSdkCatalog.ts:111`,
@@ -964,14 +968,14 @@ its destination; entries don't repeat that.
   its CLI or SDK (for Claude, `apps/server/src/provider/Drivers/ClaudeDriver.ts:297` and
   `apps/server/src/provider/ClaudeProvider.ts:479`) and refreshes its model list at server start,
   on settings changes and user refreshes, and every 5 minutes by default
-  (`packages/contracts/src/settings.ts:1146`) while a client is in the foreground
+  (`packages/contracts/src/settings.ts:1163`) while a client is in the foreground
   (`packages/provider-core/src/server/managedProvider.ts:716`,
   `apps/server/src/provider/ProviderHostLive.ts:58`,
   `apps/server/src/background/BackgroundPolicy.ts:254`); rate limits are read by default on
   each status check, through the provider's own process for Claude (the SDK's usage request,
   `apps/server/src/provider/ClaudeProvider.ts:550`,
   `apps/server/src/provider/Drivers/ClaudeDriver.ts:338`), Codex (its CLI,
-  `apps/server/src/provider/CodexProvider.ts:796`, `:972`) and OpenCode v2 (its server,
+  `apps/server/src/provider/CodexProvider.ts:794`, `:993`) and OpenCode v2 (its server,
   `packages/provider-opencode/src/server/driver.ts:581`), and for Cursor with the user's API key
   or a `CURSOR_AUTH_TOKEN` from the server's environment, which goes to a custom endpoint if one
   is set (`packages/provider-cursor/src/server/usageLimits.ts:65`, `:71`, `:76`); for a Codex
@@ -1003,13 +1007,13 @@ its destination; entries don't repeat that.
   interval while a client is in the foreground), `apps/server/src/usage/cliproxyApi.ts:121`
   (`cli-chat-proxy.grok.com`), `:230` (`chatgpt.com/backend-api/wham`), `:374`
   (`api.anthropic.com/api/oauth/usage`); `apps/server/src/usage/UsageService.ts:77`, `:79`, `:313`
-  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:3015`, from
+  (LiteLLM price table); the Usage screen (`apps/server/src/ws.ts:2904`, from
   `apps/web/src/state/usage.ts:70` and `apps/mobile/src/state/usage.ts:68`) reads Cursor's billed
   usage history for instances with usage access allowed
   (`apps/server/src/usage/UsageService.ts:388`,
   `packages/provider-cursor/src/server/CursorUsageAccounts.ts:269`), exchanging the API key at
   `packages/provider-cursor/src/server/apiKey.ts:15` and paging `DashboardService` at
-  `packages/provider-cursor/src/server/accountUsage.ts:128`, `:190`.
+  `packages/provider-cursor/src/server/accountUsage.ts:129`, `:191`.
 - **Destination:** a CLIProxyAPI hub the user configures and the providers' usage endpoints with
   that hub's accounts; `raw.githubusercontent.com` (`BerriAI/litellm`), falling back to
   `api.github.com`; `api2.cursor.sh` for Cursor's usage history.
@@ -1017,7 +1021,7 @@ its destination; entries don't repeat that.
   the price table when a usage report is read (the Usage screen) and the saved copy is over a day
   old (`apps/server/src/usage/UsageService.ts:306`, `:985`; no background timer), and sooner when
   the user refreshes the Usage screen
-  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:3016`) or a usage
+  (`packages/client-runtime/src/state/usage.ts:101`, `apps/server/src/ws.ts:2905`) or a usage
   report meets a model the table doesn't list (`apps/server/src/usage/UsageService.ts:340`,
   `:1094`), at least a minute apart (`:84`); opening the Usage screen, for
   each Cursor instance with usage access allowed.
@@ -1034,8 +1038,8 @@ its destination; entries don't repeat that.
 
 - **Component:** `packages/provider-acp-registry`, web, mobile.
 - **Code:** `packages/provider-acp-registry/src/server/AcpRegistrySupport.ts:53`, `:1023`;
-  refreshed at `packages/provider-acp-registry/src/server/driver.ts:888`, `:1007` (index kept
-  15 minutes, `:78`; reached from each enabled provider's status refresh,
+  refreshed at `packages/provider-acp-registry/src/server/driver.ts:889`, `:1008` (index kept
+  15 minutes, `:79`; reached from each enabled provider's status refresh,
   `packages/provider-core/src/server/managedProvider.ts:255`); agent icons
   fetched by the clients at `apps/web/src/components/settings/AcpRegistryIcon.tsx:54`,
   `apps/web/src/components/chat/ProviderInstanceIcon.tsx:84`,
@@ -1067,39 +1071,39 @@ its destination; entries don't repeat that.
   `packages/source-control-forgejo/src/server/ForgejoCli.ts`, GitLab and Azure DevOps through their
   CLIs, `packages/issue-tracker-linear/src/server/LinearApi.ts:57`,
   `packages/issue-tracker-jira/src/server/JiraApi.ts`. Automatic fetch:
-  `apps/server/src/vcs/VcsStatusBroadcaster.ts:873`, `:899`,
-  `apps/server/src/vcs/GitVcsDriverCore.ts:3059`, `:1898` (`git fetch`), interval from
+  `apps/server/src/vcs/VcsStatusBroadcaster.ts:887`, `:913`,
+  `apps/server/src/vcs/GitVcsDriverCore.ts:3151`, `:1919` (`git fetch`), interval from
   `apps/server/src/vcs/VcsAutomaticFetchInterval.ts:21`, default
-  `packages/contracts/src/settings.ts:1145` (30 s) and
+  `packages/contracts/src/settings.ts:1162` (30 s) and
   `packages/shared/src/backgroundActivitySettings.ts:26`, `:37`, `:48` (15 s, 30 s, off by profile).
-  Auto-pull: `apps/server/src/serverRuntimeStartup.ts:191` (`autoPullProjects`), `:224` (pull),
-  `:581` (at startup and on each fetch interval); default off
-  (`packages/contracts/src/settings.ts:1490`). Storage cleanup's hourly sweep
-  `apps/server/src/storageCleanup.ts:2349`, `:1810` (`git ls-remote`), `:1831` (fetch), `:1870`,
-  `:1893` (`branchPullRequest` for the on-merge rule); its worktree rules default off
-  (`packages/contracts/src/settings.ts:1399`–`:1405`; gate
-  `apps/server/src/storageCleanup.ts:128`).
+  Auto-pull: `apps/server/src/serverRuntimeStartup.ts:157` (`autoPullProjects`), `:190` (pull),
+  `:547` (at startup and on each fetch interval); default off
+  (`packages/contracts/src/settings.ts:1517`). Storage cleanup's hourly sweep
+  `apps/server/src/storageCleanup.ts:2400`, `:1860` (`git ls-remote`), `:1881` (fetch), `:1920`,
+  `:1943` (`branchPullRequest` for the on-merge rule); its worktree rules default off
+  (`packages/contracts/src/settings.ts:1414`–`:1420`; gate
+  `apps/server/src/storageCleanup.ts:129`).
   Automatic pull request lookups: `apps/server/src/orchestration-v2/ThreadPullRequestService.ts:612`
   (backfill at start), `:617` (every minute while a client is in the foreground,
   `apps/server/src/background/BackgroundPolicy.ts:114`), `ThreadPullRequestService.ts:337`
   (`git.branchPullRequest` for each unsettled thread, reaching `provider.listChangeRequests` at
-  `apps/server/src/git/GitManager.ts:2385`, `:2420`);
-  `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:970` (re-reads linked pull requests
+  `apps/server/src/git/GitManager.ts:2470`, `:2505`);
+  `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:983` (re-reads linked pull requests
   every minute); current-branch lookup in each remote status refresh
-  `apps/server/src/git/GitManager.ts:1829`, `:1733` (`lookupStatusPr`), cached `:297` (60 s with an
-  open pull request), `:298` (5 minutes otherwise, closed and merged included, `:1678`), `:1746` (a
+  `apps/server/src/git/GitManager.ts:1910`, `:1814` (`lookupStatusPr`), cached `:306` (60 s with an
+  open pull request), `:307` (5 minutes otherwise, closed and merged included, `:1759`), `:1827` (a
   turn's refresh clears the "no pull request" result), refreshed after each run by
   `apps/server/src/orchestration-v2/RunFinalizationService.ts:196` through
-  `apps/server/src/vcs/VcsStatusBroadcaster.ts:843`, `:856`; forge discovery
-  `apps/server/src/ws.ts:3002`, `apps/server/src/sourceControl/SourceControlDiscovery.ts:140`
+  `apps/server/src/vcs/VcsStatusBroadcaster.ts:857`, `:870`; forge discovery
+  `apps/server/src/ws.ts:2891`, `apps/server/src/sourceControl/SourceControlDiscovery.ts:140`
   (uncached: the 10 s cache at `:86` covers only the login-shell `PATH` re-read; the probes run on
   every request), `apps/server/src/sourceControl/SourceControlProviderRegistry.ts:370`: `gh auth
-  status` (`packages/source-control-github/src/server/GitHubSourceControlProvider.ts:205`) and `GET
-  api.github.com/user` with a saved token, the app sign-in or `GH_TOKEN`/`GITHUB_TOKEN` (`:215`,
-  `:264`, `:277`), `glab auth status`
+  status` (`packages/source-control-github/src/server/GitHubSourceControlProvider.ts:209`) and `GET
+  api.github.com/user` with a saved token, the app sign-in or `GH_TOKEN`/`GITHUB_TOKEN` (`:219`,
+  `:268`, `:281`), `glab auth status`
   (`packages/source-control-gitlab/src/server/GitLabSourceControlProvider.ts:150`), `az --version`
   (`az version --output yaml` since #15) and `az account show`
-  (`packages/source-control-azure-devops/src/server/AzureDevOpsSourceControlProvider.ts:52`, `:53`),
+  (`packages/source-control-azure-devops/src/server/AzureDevOpsSourceControlProvider.ts:53`, `:54`),
   the Forgejo CLI's probes, Bitbucket's `probeAuth`
   (`packages/source-control-bitbucket/src/server/BitbucketSourceControlProvider.ts:224`), TanStack
   Source's `src auth status` and `GET /api/v1/user` to `source.tanstack.com` (only with
@@ -1123,17 +1127,17 @@ its destination; entries don't repeat that.
   by hovering or opening Source control settings
   (`apps/web/src/components/settings/useSettingsSectionPrefetch.ts:26`,
   `apps/web/src/components/settings/SourceControlSettings.tsx:469`), the command palette
-  (`apps/web/src/components/CommandPalette.tsx:797`) and the Git actions row of a thread's details
+  (`apps/web/src/components/CommandPalette.tsx:799`) and the Git actions row of a thread's details
   panel, which mounts the publish dialog's discovery query whether or not the dialog is open
-  (`apps/web/src/components/GitActionsControl.tsx:459`, `:1984`; visible by default,
+  (`apps/web/src/components/GitActionsControl.tsx:463`, `:1995`; visible by default,
   `apps/web/src/components/chat/threadDetailsItems.ts:11`); thread settlement sweep
   `apps/server/src/orchestration-v2/ThreadSettlementService.ts:966` (every minute, started at
-  `apps/server/src/server.ts:684`, no client check), reading the forge at
+  `apps/server/src/server.ts:691`, no client check), reading the forge at
   `ThreadSettlementService.ts:609`, `:633`, `:661`, `:676`; on by default through
   `sidebarAutoSettleOnMerge` and `sidebarAutoSettleAfterDays`
-  (`packages/contracts/src/settings.ts:1568`, `:1527`), branches without a pull request paced by
+  (`packages/contracts/src/settings.ts:1600`, `:1559`), branches without a pull request paced by
   `apps/server/src/orchestration-v2/noPullRequestRechecks.ts:1`, `:4`;
-  `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:50`, `:51`, `:54` (quiet and closed
+  `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:51`, `:52`, `:55` (quiet and closed
   pull requests).
 - **Destination:** the forge or tracker the user signed in to (GitHub, GitLab, Bitbucket, Azure
   DevOps at `dev.azure.com` or an organization's older `<org>.visualstudio.com`, Forgejo or Gitea, GitCafe, TanStack Source, Cursor Origin, Linear, Jira), or whose
@@ -1150,7 +1154,7 @@ its destination; entries don't repeat that.
   (`packages/source-control-bitbucket/src/server/BitbucketApi.ts:44`, `:51`); Forgejo or Gitea and
   Azure DevOps work only through `fj`, `gt` and `az` logins made outside the app
   (`packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts:153`,
-  `packages/source-control-azure-devops/src/server/AzureDevOpsSourceControlProvider.ts:53`); the
+  `packages/source-control-azure-devops/src/server/AzureDevOpsSourceControlProvider.ts:54`); the
   GitHub app sign-in exists only with the `github_app_client_id` feature flag and names upstream's
   "T3 Code for GitHub" app (`packages/source-control-github/src/server/GitHubAppSignIn.ts:105`);
   each open project's git remote; the hosts a repository's `.gitmodules` names, for submodule
@@ -1166,7 +1170,7 @@ its destination; entries don't repeat that.
   not a client has it open; while the server holds credentials for a project's forge, it looks up
   the pull request for each unsettled thread's branch at startup and every minute while a client is
   in the foreground, and re-reads linked pull requests of unsettled threads every minute, with or
-  without a client (`apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:970`); each remote
+  without a client (`apps/server/src/orchestration-v2/PullRequestSyncReactor.ts:983`); each remote
   status refresh (on opening a project, on each fetch interval, and after each agent turn on a
   thread's branch) also asks the forge for the current branch's pull request, so turning automatic
   fetch off still leaves the lookup on opening and after turns. Caches cut the real rate: a branch
@@ -1178,11 +1182,11 @@ its destination; entries don't repeat that.
   no pull request at most 4 per sweep, each at least 30 minutes apart. With a worktree cleanup rule
   on (off by default), the hourly storage cleanup contacts each project's remote for worktrees not
   already due for removal and, for the on-merge rule, asks the forge for the branch's pull request.
-  With the beta workflows setting on (off by default, `packages/contracts/src/settings.ts:1558`),
+  With the beta workflows setting on (off by default, `packages/contracts/src/settings.ts:1590`),
   workflow files in the V3 Studio home that trigger on opened issues or pull requests, or wait on a pull
   request, have the server read the forge or tracker about once a minute from a 15-second sweep,
-  client connected or not (`apps/server/src/workflows/WorkflowEngine.ts:82`, `:87`, `:499`, `:603`,
-  `:885`, `:1327`). Forge discovery runs each installed forge CLI's version and auth status (`gh`,
+  client connected or not (`apps/server/src/workflows/WorkflowEngine.ts:86`, `:91`, `:514`, `:618`,
+  `:900`, `:1350`). Forge discovery runs each installed forge CLI's version and auth status (`gh`,
   `glab`, `az`, the Forgejo CLI `fj` or `gt`, `origin`, `cafe`, and `src` when TanStack Source's
   flag is on; a `gt` on the `PATH` may be another program, such as Graphite's CLI, and is started
   with `gt version` to tell them apart,
@@ -1205,35 +1209,35 @@ its destination; entries don't repeat that.
   (`packages/source-control-gitlab/src/server/GitLabSourceControlProvider.ts:146`, `:150`, `:153`).
   The GitLab and Azure DevOps drivers run `glab` and `az` for a project's pull requests
   (`packages/source-control-gitlab/src/server/GitLabCli.ts:559`,
-  `packages/source-control-azure-devops/src/server/AzureDevOpsCli.ts:572`), including the background
+  `packages/source-control-azure-devops/src/server/AzureDevOpsCli.ts:573`), including the background
   lookups and the settlement sweep with no client connected. Wherever `gh` is installed, the GitHub
   driver runs `gh config get http_unix_socket` when the server builds its source control services at
   start, login or not (`packages/source-control-github/src/server/GitHubHttpClient.ts:20`, wired at
   `packages/source-control-github/src/server/driver.ts:28`), `gh auth status` on discovery
-  (`packages/source-control-github/src/server/GitHubSourceControlProvider.ts:205`) and `gh auth
+  (`packages/source-control-github/src/server/GitHubSourceControlProvider.ts:209`) and `gh auth
   token` for its credential (`packages/source-control-github/src/server/GitHubCredentials.ts:168`).
   The app's git commands use the user's own git credential helper, which may be `gh auth
   git-credential`, whenever the remote asks for credentials; the background fetch's environment
   turns off prompts and leaves git's credential helper in place
-  (`apps/server/src/vcs/GitVcsDriverCore.ts:153`, `:1898`). The forge CLIs' own telemetry has
+  (`apps/server/src/vcs/GitVcsDriverCore.ts:153`, `:1919`). The forge CLIs' own telemetry has
   been checked, and the server turns off `gh`'s ([Telemetry](#telemetry-removed-under-gen-4),
   `docs/user/telemetry.md`), and their update checks under [U3](#u3-provider-version-checks);
   anything else these CLIs send by themselves is outside this audit (see Limits). On web, hovering
   a pull request or issue link in rendered
   Markdown fetches it from the forge for a preview card
-  (`apps/web/src/components/ChatMarkdown.tsx:1576`,
-  `apps/web/src/components/pullRequest/PullRequestLinkPreview.tsx:60`,
+  (`apps/web/src/components/ChatMarkdown.tsx:1628`,
+  `apps/web/src/components/pullRequest/PullRequestLinkPreview.tsx:63`,
   `apps/web/src/components/issue/IssueLinkPreview.tsx:31`). On web, a sidebar row or thread details
   panel showing a thread with linked issues reads each issue from its tracker with the user's
   credentials, at most once per 30 seconds per issue on the server; a link is made by the user or by
-  an agent's `link_issue` tool (`apps/web/src/components/sidebar/SidebarThreadRow.tsx:1283`,
-  `apps/web/src/components/chat/ThreadDetailsIssueRows.tsx:45`, `apps/web/src/state/issues.ts:46`,
-  `apps/server/src/ws.ts:2093`, `apps/server/src/issue/IssueService.ts:66`, `:640`,
+  an agent's `link_issue` tool (`apps/web/src/components/sidebar/SidebarThreadRow.tsx:1291`,
+  `apps/web/src/components/chat/ThreadDetailsIssueRows.tsx:45`, `apps/web/src/state/issues.ts:50`,
+  `apps/server/src/ws.ts:1985`, `apps/server/src/issue/IssueService.ts:66`, `:640`,
   `apps/server/src/mcp/toolkits/issues/tools.ts:351`). Creating a worktree for a thread or a pull
   request in a repository with submodules runs `git submodule init` and `git submodule update --init
   --recursive` by default, cloning every submodule from the URLs its `.gitmodules` names with the
-  user's git credentials (`apps/server/src/vcs/GitVcsDriverCore.ts:6896`, `:6943`, `:6997`, from
-  `apps/server/src/git/GitManager.ts:1094`, `:4243`; default `recursive` at
+  user's git credentials (`apps/server/src/vcs/GitVcsDriverCore.ts:6949`, `:7002`, `:7149`, from
+  `apps/server/src/git/GitManager.ts:1108`, `:4369`; default `recursive` at
   `packages/contracts/src/t3ProjectFile.ts:161`).
 - **Data sent:** the user's credentials and the repository, PR and issue data they act on; the
   user's git credentials for the remote on each fetch that needs them.
@@ -1257,7 +1261,7 @@ its destination; entries don't repeat that.
 - **Component:** server, desktop (`native/apple-speech`), mobile (iOS and Android voice input).
 - **Code:** `apps/server/src/speech/CloudSpeech.ts:31`, `:32`, `:33`, `:35` (OpenRouter's
   transcription model list);
-  `apps/server/src/speech/SpeechModelStore.ts:300`; `native/apple-speech/AppleSpeechEngine.swift`;
+  `apps/server/src/speech/SpeechModelStore.ts:306`; `native/apple-speech/AppleSpeechEngine.swift`;
   `apps/mobile/modules/t3-voice-transcription/android/build.gradle:21` (ML Kit GenAI speech
   recognition) and
   `apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/GoogleVoiceTranscriber.kt:77`
@@ -1296,11 +1300,11 @@ its destination; entries don't repeat that.
   `apps/mobile/src/features/settings/CloudVoiceSection.tsx:197`,
   `apps/server/src/speech/http.ts:121`, `apps/server/src/speech/CloudSpeech.ts:149`). With Clean up
   transcripts on (web, off by default, kept in the browser's local storage;
-  `apps/web/src/components/settings/VoiceSettingsPanel.tsx:1829`,
+  `apps/web/src/components/settings/VoiceSettingsPanel.tsx:1901`,
   `apps/web/src/speech/voiceConsent.ts:125`), each transcript is sent through the server to the
   cleanup model, which follows the text generation model unless one is set
   ([C4](#c4-model-providers); `apps/web/src/speech/voiceInputSession.ts:214`,
-  `apps/server/src/speech/http.ts:245`, `apps/server/src/speech/postProcessing.ts:44`,
+  `apps/server/src/speech/http.ts:252`, `apps/server/src/speech/postProcessing.ts:44`,
   `packages/shared/src/serverSettings.ts:166`), even when transcription ran on device.
 - **Data sent:** voice audio to the cloud provider; plain GETs for models; with transcript
   cleanup on, the transcript and nearby draft text (never audio) to the cleanup model's provider.
@@ -1312,16 +1316,16 @@ its destination; entries don't repeat that.
 #### C9. Preview browser
 
 - **Component:** server, desktop, mobile, `packages/shared`.
-- **Code:** `apps/server/src/preview/PreviewBrowser.ts:88`; address-bar search templates
-  `packages/shared/src/preview.ts:102`; `v3studio browser setup` (`apps/server/src/cli/browser.ts:106`)
-  runs `apt-get update` and `apt-get install` (`:218`, `:225`, `:235`); page loads through the
-  server's headless browser (`apps/server/src/preview/ServerBrowser.ts:2472`) or the desktop
-  app's Electron session (`apps/desktop/src/preview/Manager.ts:2254`), opened by the user or by
+- **Code:** `apps/server/src/preview/PreviewBrowser.ts:89`; address-bar search templates
+  `packages/shared/src/preview.ts:103`; `v3studio browser setup` (`apps/server/src/cli/browser.ts:114`)
+  runs `apt-get update` and `apt-get install` (`:226`, `:233`, `:243`); page loads through the
+  server's headless browser (`apps/server/src/preview/ServerBrowser.ts:2473`) or the desktop
+  app's Electron session (`apps/desktop/src/preview/Manager.ts:2262`), opened by the user or by
   an agent's `preview_open` and `preview_navigate` tools
   (`apps/server/src/mcp/toolkits/preview/tools.ts:78`, `:105`); a new tab defaults to the user's
   browser profile (`packages/contracts/src/previewAutomation.ts:20`); agents get the browser
-  tools unless agent browser access is off (`packages/contracts/src/settings.ts:1468`, per
-  project `:1487`, applied at `apps/server/src/orchestration-v2/ProviderSessionManager.ts:580`);
+  tools unless agent browser access is off (`packages/contracts/src/settings.ts:1487`, per
+  project `:1514`, applied at `apps/server/src/orchestration-v2/ProviderSessionManager.ts:573`);
   the mobile app's preview webview
   (`apps/mobile/src/features/browser/LocalPreviewRouteScreen.tsx:108`, address bar `:65`,
   `:101`), which sends only loopback through the environment's tunnel
@@ -1344,7 +1348,7 @@ its destination; entries don't repeat that.
   preview sites ask for your location" is on (`browserLocationRequestsEnabled`, default off,
   `apps/desktop/src/preview/BrowserSession.ts`), and then only after the user allows that site.
 - **Data sent:** a plain GET (the archive is checked against a pinned SHA-256,
-  `apps/server/src/preview/PreviewBrowser.ts:231`); the search text to the chosen engine; page
+  `apps/server/src/preview/PreviewBrowser.ts:260`); the search text to the chosen engine; page
   requests from the server's or the desktop's IP, with the chosen profile's cookies and saved
   sessions, or from the phone's IP in the mobile webview.
 - **User's control:** using previews, or an agent's HTML render or preview tools; the headless
@@ -1362,7 +1366,7 @@ its destination; entries don't repeat that.
   `apps/server/src/device/SshDeviceHost.ts`, `apps/server/src/device/SimlockDeviceHost.ts`; device
   tools installed with `npm install` (`apps/server/src/device/DeviceToolchain.ts:15`, `:17`,
   `:104`, `:128`; versions in `apps/server/src/device/deviceToolVersions.json`; on SSH hosts
-  `apps/server/src/device/sshDeviceScript.ts:110`, `:123`).
+  `apps/server/src/device/sshDeviceScript.ts:111`, `:124`).
 - **Destination:** `api.expo.dev` (EAS), or the user's own SSH and device hosts;
   `registry.npmjs.org` for `agent-device@0.21.41` and `expo-device-hub@0.26.1`, locally or on
   the SSH host. A hub set to WebRTC transport (V3 Studio doesn't choose it for hubs it launches) would
@@ -1381,7 +1385,7 @@ its destination; entries don't repeat that.
 #### C11. Open VSX theme search
 
 - **Component:** web.
-- **Code:** `apps/web/src/openVsxThemes.ts:15`, `:281`.
+- **Code:** `apps/web/src/openVsxThemes.ts:16`, `:283`.
 - **Destination:** `open-vsx.org`.
 - **Trigger:** the user searches for or installs an editor theme.
 - **Data sent:** the search text and the extension name.
@@ -1411,16 +1415,16 @@ its destination; entries don't repeat that.
 
 - **Component:** server, desktop.
 - **Code:** `apps/server/src/observability/Observability.ts:59`, `:91`;
-  `apps/desktop/src/app/DesktopObservability.ts:360`;
+  `apps/desktop/src/app/DesktopObservability.ts:386`;
   `apps/desktop/src/app/DesktopConfig.ts:48`;
   `apps/web/src/components/settings/TelemetryExportSettings.tsx`; the endpoint check
-  `apps/server/src/observability/OtlpEndpointCheck.ts:62`, routed at `apps/server/src/ws.ts:3018`.
+  `apps/server/src/observability/OtlpEndpointCheck.ts:62`, routed at `apps/server/src/ws.ts:2907`.
 - **Destination:** OTLP endpoints the user sets (`T3CODE_OTLP_*`, `OTEL_EXPORTER_OTLP_*`, or
   Settings); no default.
 - **Trigger:** off until the user sets an endpoint; opening Diagnostics settings in the web client
   makes the server POST an empty export to each endpoint in use or saved
   (`apps/web/src/components/settings/TelemetryExportSettings.tsx:130`, `:164`, mounted from
-  `apps/web/src/components/settings/DiagnosticsSettings.tsx:1383`), and the Test button does the
+  `apps/web/src/components/settings/DiagnosticsSettings.tsx:1384`), and the Test button does the
   same for a typed URL (`TelemetryExportSettings.tsx:264`); saved headers go only when the URL is
   the one the server is exporting to.
 - **Data sent:** the app's traces, metrics and logs, which can hold paths and other local
@@ -1436,15 +1440,15 @@ its destination; entries don't repeat that.
 - **Code:** `apps/server/src/provider/CodexInstallation.ts:41`, `:83` (Codex packages from
   GitHub); `apps/server/src/provider/AntigravityInstallation.ts` with
   `apps/server/src/provider/antigravityCliRelease.ts:4`, `:43` (Antigravity from Google); the
-  Update provider action (`apps/server/src/ws.ts:2820`,
-  `apps/server/src/provider/providerMaintenanceRunner.ts:414`) for other providers runs bun,
+  Update provider action (`apps/server/src/ws.ts:2709`,
+  `apps/server/src/provider/providerMaintenanceRunner.ts:442`) for other providers runs bun,
   pnpm, yarn, npm, Homebrew, mise, Vite+ or Volta
   (`packages/provider-core/src/server/maintenanceResolver.ts:1018`, `:1038`, `:1052`, `:1078`,
   `:1161`, `:801`, `:995`, `:1063`) or the vendor's updater, such as
   `opencode upgrade --method curl` (`packages/provider-opencode/src/server/driver.ts:134`); the
   Welcome page's install action types the vendor's install script for Claude or Codex into a
   terminal on the server (`apps/web/src/onboarding/providerReadiness.logic.ts:48`,
-  `apps/web/src/components/onboarding/WelcomePage.tsx:552`, `:1491`).
+  `apps/web/src/components/onboarding/WelcomePage.tsx:515`, `:1458`).
 - **Destination:** `github.com/openai/codex` release downloads; the Antigravity manifest service
   and `storage.googleapis.com`; the package registries and vendor download hosts those
   package managers and updaters use; `claude.ai` and `chatgpt.com` install scripts, and whatever
@@ -1480,22 +1484,22 @@ its destination; entries don't repeat that.
 #### C16. MCP event webhooks
 
 - **Component:** server, web.
-- **Code:** `apps/server/src/mcp/McpHttpServer.ts:1859` (only an outside client signed in through
-  MCP OAuth may subscribe), `:1872`, `:1911` (`McpServer.layerEventWebhooks`);
+- **Code:** `apps/server/src/mcp/McpHttpServer.ts:1600` (only an outside client signed in through
+  MCP OAuth may subscribe), `:1613`, `:1652` (`McpServer.layerEventWebhooks`);
   `apps/server/src/mcp/McpWebhookTransport.ts:98` (refuses non-public addresses at subscribe),
   `:102` (and at connect), `:13`
   (`T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS` admits private or plain `http:` hosts); events in
   `apps/server/src/milestones/MilestoneEvents.ts:52` and
   `packages/contracts/src/milestones.ts:32`, `:59`, `:113`, `:130`, `:142`; the "Use in another
-  app" dialog's links (`apps/web/src/components/mcp/mcpApps.ts:57`, `:69`).
+  app" dialog's links (`apps/web/src/components/mcp/mcpApps.ts:59`, `:71`).
 - **Destination:** the webhook URL an outside MCP client registers; public addresses only unless the
   environment variable allows others; `poke.com` and `claude.ai`, which receive the environment's
   MCP URL in the link the user opens from the "Use in another app" dialog, and xAI's Grok Bot app,
   which receives it in the prompt text of a `grokbot://` app link
-  (`apps/web/src/components/mcp/mcpApps.ts:98`, opened at
+  (`apps/web/src/components/mcp/mcpApps.ts:100`, opened at
   `apps/web/src/components/mcp/UseInAnotherAppDialog.tsx:712`, `:714`; the desktop app falls back to
   `x.ai/bot`, and the toast offers it on desktop and in a browser); the dialog's other buttons
-  (`chatgpt.com/plugins`, `muse.ai`, `app.instinct.com`, `mcpApps.ts:82`, `:124`, `:136`) open plain
+  (`chatgpt.com/plugins`, `muse.ai`, `app.instinct.com`, `mcpApps.ts:84`, `:126`, `:138`) open plain
   pages that carry nothing, with the MCP URL, or a message containing it, copied to the clipboard
   instead.
 - **Trigger:** an outside MCP client the user authorized subscribes to milestone events; nothing
@@ -1516,20 +1520,20 @@ its destination; entries don't repeat that.
 #### C17. Scheduled-task webhooks through the relay
 
 - **Component:** server, relay.
-- **Code:** `apps/server/src/scheduledTasks/ScheduledTaskService.ts:125` (relay hook URL),
-  `:398` (`webhookEndpoint`), wired at `apps/server/src/server.ts:618`; relay route
+- **Code:** `apps/server/src/scheduledTasks/ScheduledTaskService.ts:129` (relay hook URL),
+  `:404` (`webhookEndpoint`), wired at `apps/server/src/server.ts:626`; relay route
   `packages/contracts/src/relay.ts:1298`; receiving side
-  `apps/server/src/scheduledTasks/webhookRoute.ts:21` (1 MiB cap), `:97` (relay delivery proof),
+  `apps/server/src/scheduledTasks/webhookRoute.ts:18` (1 MiB cap), `:93` (relay delivery proof),
   `apps/server/src/scheduledTasks/RelayDeliveryProof.ts:19` (24-hour hold); wake call
-  `apps/server/src/relay/HeldHooksWaker.ts:17` (`relay.ts:1279`), wired at `server.ts:744`,
+  `apps/server/src/relay/HeldHooksWaker.ts:17` (`relay.ts:1279`), wired at `server.ts:751`,
   gated by `apps/server/src/cloud/config.ts:98`; hold toggle
-  `apps/web/src/components/settings/SavedEnvironmentRows.tsx:868`; relay side, for context,
+  `apps/web/src/components/settings/SavedEnvironmentRows.tsx:869`; relay side, for context,
   `infra/relay/src/hooks/HookForwarder.ts:341`.
 - **Destination:** the relay (`relay.t3.codes` in upstream's builds), which forwards to the
   environment.
 - **Trigger:** an outside service calls the webhook of a webhook-triggered scheduled task, or a
-  workflow hook (hook IDs starting `wf-`, `apps/server/src/scheduledTasks/webhookRoute.ts:106`,
-  `apps/server/src/workflows/Workflows.ts:23`; workflows are a beta, off by default), in an
+  workflow hook (hook IDs starting `wf-`, `apps/server/src/scheduledTasks/webhookRoute.ts:96`,
+  `apps/server/src/workflows/Workflows.ts:24`; workflows are a beta, off by default), in an
   environment linked to T3 Connect with a managed tunnel; with "Hold webhook requests while this
   environment is offline" on (off by default), the server asks the relay for held requests on
   each tunnel connect.
@@ -1550,10 +1554,10 @@ its destination; entries don't repeat that.
 
 - **Component:** server, web, mobile, `packages/client-runtime`.
 - **Code:** `/feedback` parsed at `packages/client-runtime/src/state/threadFeedback.ts:25` (toast
-  at `:39`); sent from `apps/web/src/components/chat/useComposerSend.ts:906`, `:920` and
+  at `:39`); sent from `apps/web/src/components/chat/useComposerSend.ts:905`, `:919` and
   `apps/mobile/src/state/use-thread-composer-state.ts:796`, `:809`; handled at
-  `apps/server/src/ws.ts:2772`, `:2803`; `feedback/upload` with `classification: "bug"` and
-  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:9721`.
+  `apps/server/src/ws.ts:2661`, `:2692`; `feedback/upload` with `classification: "bug"` and
+  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:9771`.
 - **Destination:** OpenAI, through the Codex CLI and its sign-in.
 - **Trigger:** the user types `/feedback [reason]` in a Codex thread; there is no confirmation
   step.
@@ -1567,28 +1571,28 @@ its destination; entries don't repeat that.
 #### O1. Hosted web app links
 
 - **Component:** server, web, mobile, desktop.
-- **Code:** `packages/shared/src/connectAuth.ts:10`, `apps/server/src/auth/McpOAuth.ts:624`,
-  `apps/desktop/src/app/DesktopStartupRecovery.ts:23`, `apps/web/src/branding.ts:33`, `:35`,
+- **Code:** `packages/shared/src/connectAuth.ts:10`, `apps/server/src/auth/McpOAuth.ts:626`,
+  `apps/desktop/src/app/DesktopStartupRecovery.ts:23`, `apps/web/src/branding.ts:34`, `:36`,
   `apps/web/src/legalLinks.ts:1`; mobile legal pages
   `apps/mobile/src/features/settings/lib/legal-document-url.ts:1`, rendered in a `WebView` at
   `apps/mobile/src/features/settings/components/SettingsLegalDocumentRouteScreen.tsx:100`;
   mobile associated domains and verified app links for `clerk.t3.codes` and `app.t3.codes`
-  (`apps/mobile/app.config.ts:268`, `:324`; hosts at `:86`, `:122`); thread links with the
-  environment and thread IDs in the path (`packages/shared/src/threadLinks.ts:177`; the
-  `formatThreadLink` fallback at `:267`; mobile "Copy thread link" at
+  (`apps/mobile/app.config.ts:272`, `:324`; hosts at `:86`, `:122`); thread links with the
+  environment and thread IDs in the path (`packages/shared/src/threadLinks.ts:223`; the
+  `formatThreadLink` fallback at `:332`; mobile "Copy thread link" at
   `apps/mobile/src/features/threads/ThreadFeed.tsx:3635`); pairing
   links and QR codes for HTTPS endpoints, `/pair?host=<environment URL>&label=…#token=<pairing
   credential>` (`apps/web/src/hostedPairing.ts:13`, `:71`, `:77`, `:84`,
   `apps/web/src/components/settings/pairingUrls.ts:10`, chosen at
   `apps/web/src/components/settings/ConnectionsSettings.logic.ts:443` and
-  `apps/web/src/components/settings/AuthorizedClientsSettings.tsx:178`, `:217`; the token in the
-  fragment, `packages/shared/src/remote.ts:169`, read by the hosted app's script at
+  `apps/web/src/components/settings/AuthorizedClientsSettings.tsx:178`, `:213`; the token in the
+  fragment, `packages/shared/src/remote.ts:171`, read by the hosted app's script at
   `apps/web/src/components/auth/PairingRouteSurface.tsx:145`); prompt links,
   `/new?prompt=<text>&repo=<owner/name>&provider=…&model=…`
-  (`packages/shared/src/promptLinks.ts:194`, `:201`, `:202`, `:204`, from
-  `apps/web/src/components/promptLinks/copyPromptLink.ts:41`,
+  (`packages/shared/src/promptLinks.ts:195`, `:203`, `:204`, `:206`, from
+  `apps/web/src/components/promptLinks/copyPromptLink.ts:45`,
   `apps/web/src/components/chat/TimelineUserMessageRow.tsx:361`,
-  `apps/web/src/components/CommandPalette.tsx:1595` and
+  `apps/web/src/components/CommandPalette.tsx:1597` and
   `apps/mobile/src/features/prompt-links/prompt-link-actions.ts:49`); the boot-failure page's
   link to upstream's new-issue form with version and platform (`apps/web/src/lib/bootError.ts:5`,
   `:353`).
@@ -1598,15 +1602,15 @@ its destination; entries don't repeat that.
   (`apps/web/src/components/settings/MobileAppSettingsRow.tsx:14`, `:20`) and upstream's GitHub docs
   (`apps/web/src/components/settings/MultipleAccountsNote.tsx:10`,
   `apps/web/src/components/workflows/WorkflowRunsView.tsx:78`,
-  `packages/contracts/src/environmentHttp.ts:531`), opened in the user's browser; the mobile app
+  `packages/contracts/src/environmentHttp.ts:532`), opened in the user's browser; the mobile app
   loads its legal pages from `t3.codes` inside the app; at install, iOS and Android verify the app's
   link domains against those hosts through Apple's and Google's services, and a signed macOS desktop
   build with passkeys declares `webcredentials:` for the Clerk host
-  (`scripts/build-desktop-artifact.ts:1364`, `:1388`), which macOS verifies the same way (documented
+  (`scripts/build-desktop-artifact.ts:1375`, `:1399`), which macOS verifies the same way (documented
   platform behaviour, not observed here).
 - **Trigger:** someone follows a link, scans a pairing QR code or opens a legal page; ChatGPT
   sign-in from the hosted app, whose return address the desktop app or the server's callback page
-  redirects to (`packages/shared/src/codexAuthHandoff.ts:97`,
+  redirects to (`packages/shared/src/codexAuthHandoff.ts:98`,
   `packages/shared/src/codexAuthCallback.ts:47`, `apps/desktop/src/app/DesktopClerk.ts:173`,
   `apps/server/src/provider/CodexAuthCallbackPage.ts:17`, read at
   `apps/web/src/providerAuthDelivery.ts:20`); app install for the link verification.
@@ -1617,21 +1621,21 @@ its destination; entries don't repeat that.
   platform (the boot-failure issue link), or, for ChatGPT sign-in started from the hosted app,
   the return address: on `/settings` returns the machine, project, checkout, environment and
   instance IDs in its query (a `/welcome` return keeps only `#agents:<environment ID>`,
-  `packages/shared/src/providerAuthReturnUrl.ts:20`); on the desktop app's redirect only, the
+  `packages/shared/src/providerAuthReturnUrl.ts:22`); on the desktop app's redirect only, the
   one-time OAuth callback in its fragment, which the hosted app's script reads and hands to the
   environment; the server's callback page consumes the code itself and sends the return address
-  alone (`apps/server/src/provider/CodexChatGptAuth.ts:527`).
+  alone (`apps/server/src/provider/CodexChatGptAuth.ts:431`).
 - **User's control:** sharing and following links. The hosted app URL is set in these places:
   `VITE_HOSTED_APP_URL` at build time, for web and desktop; `T3CODE_HOSTED_APP_URL` at run time
-  for the server (`apps/server/src/cloud/publicConfig.ts:113`, `:124`), which governs the CLI's
-  Connect sign-in page (`apps/server/src/cloud/CliTokenManager.ts:514`), thread links for outside
-  MCP clients (`apps/server/src/auth/McpOAuth.ts:622`,
-  `apps/server/src/mcp/McpInvocationContext.ts:186`) and the approval redirect
+  for the server (`apps/server/src/cloud/publicConfig.ts:69`, `:86`), which governs the CLI's
+  Connect sign-in page (`apps/server/src/cloud/CliTokenManager.ts:515`), thread links for outside
+  MCP clients (`apps/server/src/auth/McpOAuth.ts:623`,
+  `apps/server/src/mcp/McpInvocationContext.ts:187`) and the approval redirect
   (`apps/server/src/auth/mcpOAuthHttp.ts:83`); and the constant `DEFAULT_HOSTED_APP_URL`
   (`packages/shared/src/connectAuth.ts:10`, `apps/mobile/src/App.tsx:147`), which mobile prompt and
   thread links and the `formatThreadLink` fallback always use; the literal in the ChatGPT
-  sign-in return check (`packages/shared/src/providerAuthReturnUrl.ts:10`); the nightly approval
-  default `NIGHTLY_HOSTED_APP_URL` (`apps/server/src/cloud/publicConfig.ts:118`); and the mobile
+  sign-in return check (`packages/shared/src/providerAuthReturnUrl.ts:12`); the nightly approval
+  default `NIGHTLY_HOSTED_APP_URL` (`apps/server/src/cloud/publicConfig.ts:80`); and the mobile
   app-link domain `HOSTED_APP_HOST` (`apps/mobile/app.config.ts:122`). The mobile composer also
   recognises pasted `https://app.t3.codes/threads/` links by a literal (recognition only, no
   request:
@@ -1670,8 +1674,11 @@ its destination; entries don't repeat that.
     no longer opens it.
   - The boot-failure page's issue link names the fork's tracker, and its triage command is `v3studio
     triage`.
+  - The desktop app's could-not-start window opens the fork's releases page
+    (`CLI_RELEASES_PAGE_URL`), not upstream's.
 
-  Kept, as the owner chose: the legal, download and docs links, T3 Connect's sign-in page and its
+  Kept, as the owner chose: the legal and docs links, the download link, which GEN-10 (#11) then
+  pointed at the fork's releases page (`CLI_RELEASES_PAGE_URL`), T3 Connect's sign-in page and its
   agent approval page (C1; unreachable since GEN-33 removed T3 Connect), and the recognition of `app.t3.codes` links, which makes no request.
   The ChatGPT sign-in return check and the `formatThreadLink` fallback for ids a `t3-thread://`
   link cannot hold (written into Markdown the app itself parses) are unchanged. GEN-33 (#36)
@@ -1686,18 +1693,18 @@ its destination; entries don't repeat that.
 #### O2. Favicons and remote images
 
 - **Component:** web, desktop, mobile, `packages/shared`.
-- **Code:** `packages/shared/src/favicon.ts:3`, `:18`;
-  `apps/mobile/src/features/threads/ThreadMarkdownImage.tsx:54`;
+- **Code:** `packages/shared/src/favicon.ts:1`, `:16`;
+  `apps/mobile/src/features/threads/ThreadMarkdownImage.tsx:58`;
   `apps/web/src/components/ChatMarkdown.tsx:1826` (Markdown images in web);
   `apps/web/src/components/pullRequest/PullRequestMarkdown.tsx:100`, `:233` (videos on their own
   line in PR and issue bodies and comments, from the forge or another site);
-  `apps/web/src/components/chat/TimelineToolActivityIcon.tsx:91` (tool favicons, sent with
-  `referrerPolicy="no-referrer"` at `:207`), `:105` (provider-supplied logos); provider logos
+  `apps/web/src/components/chat/TimelineToolActivityIcon.tsx:96` (tool favicons, sent with
+  `referrerPolicy="no-referrer"` at `:215`), `:110` (provider-supplied logos); provider logos
   from Claude MCP connectors' `icon_url`
-  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:4986`,
+  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:4983`,
   `packages/provider-core/src/server/mcpToolPresentation.ts:52`) and Codex app logos and page
   favicons (`apps/server/src/provider/CodexToolPresentation.ts:114`, `:159`); mobile tool icons
-  `apps/mobile/src/features/threads/thread-work-log.tsx:1700`, `:1713`; the mobile gate
+  `apps/mobile/src/features/threads/thread-work-log.tsx:1705`, `:1718`; the mobile gate
   `apps/mobile/src/native/remoteImageGate.tsx`, applied to every Markdown view in
   `apps/mobile/src/native/EnrichedMarkdownText.tsx`; PR and issue author
   avatars `apps/web/src/components/pullRequest/pullRequestPresentation.tsx:487`,
@@ -1744,9 +1751,9 @@ its destination; entries don't repeat that.
 - **Component:** CLI (`v3studio triage`) and server (in-app triage).
 - **Code:** `apps/server/src/triage/triagePrompt.ts:37` (fetch a newer playbook from upstream's
   `main` and follow it), `:101` (search upstream's issues), `:138` (file an issue on upstream's
-  repository with the user's `gh`); `apps/server/src/cli/triage.ts:172`; in-app triage
-  (`apps/server/src/ws.ts:3020`) has the server fetch upstream's source with `git`
-  (`apps/server/src/triage/TriageService.ts:19`, `:100`).
+  repository with the user's `gh`); `apps/server/src/cli/triage.ts:174`; in-app triage
+  (`apps/server/src/ws.ts:2909`) has the server fetch upstream's source with `git`
+  (`apps/server/src/triage/TriageService.ts:21`, `:102`).
 - **Destination:** `raw.githubusercontent.com` and `github.com` / `api.github.com`, upstream's
   `pingdotgg/t3code`.
 - **Trigger:** the user runs `v3studio triage` or starts triage in the app; the agent asks before
@@ -1795,12 +1802,12 @@ its destination; entries don't repeat that.
 - **Code:** `packages/shared/src/favicon.ts:74` (`faviconUrlForOrigin` builds
   `https://www.google.com/s2/favicons?domain=<host>`); called for each external link the web
   client renders as Markdown, except known forge hosts, which get a built-in icon
-  (`apps/web/src/components/chat/MarkdownExternalLink.tsx:15`, `:25`), and links without text or
-  pull request autolinks (`apps/web/src/components/ChatMarkdown.tsx:1562`, rendered at `:1563`),
+  (`apps/web/src/components/chat/MarkdownExternalLink.tsx:11`, `:25`), and links without text or
+  pull request autolinks (`apps/web/src/components/ChatMarkdown.tsx:1614`, rendered at `:1615`),
   which
   covers chat, Markdown file previews
   (`apps/web/src/components/files/FileMarkdownPreview.tsx:30`) and PR and issue bodies
-  (`apps/web/src/components/pullRequest/PullRequestMarkdown.tsx:151`), and as the fallback icon
+  (`apps/web/src/components/pullRequest/PullRequestMarkdown.tsx:165`), and as the fallback icon
   of preview-browser tabs (`apps/web/src/components/RightPanelTabs.tsx:666`).
 - **Destination:** `www.google.com` (`/s2/favicons`).
 - **Trigger:** rendering a chat message, a Markdown file preview, a PR or issue body, or a
@@ -1854,16 +1861,16 @@ its destination; entries don't repeat that.
   (`allowAgentHtmlRemoteContent`, default off), and otherwise blocks only local networks
   (`apps/server/src/htmlRender/headlessChrome.ts:204`,
   `apps/server/src/htmlRender/publicProxy.ts`), and intercepts only the page and document
-  navigations (`headlessChrome.ts:470`); clients show renders and HTML file previews under a
+  navigations (`headlessChrome.ts:471`); clients show renders and HTML file previews under a
   sandbox CSP that, since #10, allows only inline content and the server's own resources
   (`default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:`) unless the viewer presses
   "Load remote content", which reloads that page with the old CSP (a `remote` key the server
   signs for that page's URL through `assets.htmlRemoteContentKey`, so a page can't grant itself
   remote content; `apps/server/src/assets/AssetAccess.ts`, `apps/server/src/http.ts:79`), in
-  `apps/web/src/components/files/BrowserDocumentFrame.tsx:270`,
+  `apps/web/src/components/files/BrowserDocumentFrame.tsx:324`,
   `apps/web/src/components/chat/HtmlRenderDialog.tsx` and
-  `apps/mobile/src/features/threads/HtmlRenderWebView.tsx:97`, and the mobile HTML file preview
-  `apps/mobile/src/features/files/WorkspaceFileWebPreview.tsx:62`.
+  `apps/mobile/src/features/threads/HtmlRenderWebView.tsx:99`, and the mobile HTML file preview
+  `apps/mobile/src/features/files/WorkspaceFileWebPreview.tsx:71`.
 - **Destination:** any host the page references (CDNs and the like).
 - **Trigger:** an agent calls `html_preview` or `html_render`, or the user opens an HTML file;
   since #10 the server loads remote content only with "Agent HTML may load remote content"
@@ -1889,11 +1896,11 @@ its destination; entries don't repeat that.
 - **Component:** server, web, mobile.
 - **Code:** CSP builder `packages/shared/src/mcpApp.ts:168` (domain filter `:45`, `:60`);
   snapshot `apps/server/src/mcpApps/McpAppSnapshot.ts:78`, `:82`, served at
-  `apps/server/src/http.ts:196`; web `apps/web/src/components/chat/McpAppFrame.tsx:84`, `:507`,
+  `apps/server/src/http.ts:214`; web `apps/web/src/components/chat/McpAppFrame.tsx:84`, `:507`,
   from `apps/web/src/components/chat/TimelineAssistantRows.tsx:392`; mobile
   `apps/mobile/src/features/threads/McpAppWebView.tsx:499`, `:572`; providers
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1136`, `:9669`,
-  `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:8678`.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1135`, `:9686`,
+  `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:8698`.
 - **Destination:** the origins an MCP server declares for its app (`resourceDomains`,
   `connectDomains`, `frameDomains`); with none declared, only inline, `data:` and `blob:`
   resources load and `connect-src` is `'none'`.
@@ -1963,26 +1970,29 @@ its destination; entries don't repeat that.
 
 - **Component:** the `t3` npm package and the install scripts.
 - **Code:** the published `t3` package is a launcher with no dependencies
-  (`scripts/build-npm-launcher.ts:34`); on first run it downloads `SHA256SUMS` and the platform
+  (`scripts/build-npm-launcher.ts:38`); on first run it downloads `SHA256SUMS` and the platform
   archive and checks one against the other (`scripts/npm-launcher/t3.mjs:79`).
-  `scripts/install.sh:20`, `:197`, `:202` and `scripts/install.ps1:20`, `:159`, `:164` do the
-  same; the app shows them as `curl -fsSL https://t3.codes/install.sh | sh` and
-  `irm https://t3.codes/install.ps1 | iex` (`apps/server/src/cli/install.ts:62`,
-  `apps/web/src/components/InstallT3Commands.tsx:20`).
-- **Destination:** the npm registry (the launcher); `t3.codes` (the install scripts, served by
-  upstream's site); `github.com` release downloads of `pingdotgg/t3code`, and the install scripts'
-  version lookup on `github.com` (stable, `scripts/install.sh:197`) or `api.github.com` (nightly
-  and preview, `:202`).
+  `scripts/install.sh:20`, `:200`, `:205` and `scripts/install.ps1:23`, `:162`, `:167` do the
+  same; the app shows them as `curl -fsSL <script URL> | sh` and `irm <script URL> | iex`
+  (`apps/server/src/cli/install.ts:54`, `apps/web/src/components/InstallT3Commands.tsx:24`), with
+  the fork's scripts on GitHub since #7, and upstream's `https://t3.codes/install.sh` and
+  `https://t3.codes/install.ps1` before.
+- **Destination:** the npm registry (the launcher); `raw.githubusercontent.com` (the install
+  scripts, from the fork's repository); `github.com` release downloads of the fork,
+  `horststaley/v3studio`, and the install scripts' version lookup on `github.com` (stable,
+  `scripts/install.sh:200`) or `api.github.com` (nightly and preview, `:205`). Before #7, the
+  install scripts came from `t3.codes`, upstream's site, and the releases from `pingdotgg/t3code`.
 - **Trigger:** `npm i -g t3` or `npx t3` and the launcher's first run of a version; running an
   install script.
 - **Data sent:** package and release downloads.
 - **User's control:** `T3CODE_RELEASE_BASE_URL` repoints the launcher's and the install scripts'
-  downloads; the install scripts still look up the version on upstream's GitHub unless
-  `T3CODE_VERSION` is set (`scripts/install.sh:186`, `scripts/install.ps1:148`); the user's npm
+  downloads; the install scripts still look up the version on GitHub, in the fork's releases
+  (upstream's before #7), unless
+  `T3CODE_VERSION` is set (`scripts/install.sh:189`, `scripts/install.ps1:151`); the user's npm
   configuration.
 - **Category:** install-time.
-- **Risk:** meaningful for a fork: every documented CLI install path fetches upstream's builds,
-  checked only against a checksum list from the same place. The launcher itself runs no install
+- **Risk:** meaningful for a fork until #7: every documented CLI install path fetched upstream's
+  builds, checked only against a checksum list from the same place. The launcher itself runs no install
   scripts. A from-source install runs `node-pty`'s install script, which only reads its bundled
   prebuilds unless none fits and `node-gyp` fetches Node headers from `nodejs.org`; of the
   server's other runtime dependencies checked (`ffi-rs`, `@ff-labs/fff-node`, `transcribe-cpp`,
@@ -2035,7 +2045,7 @@ its destination; entries don't repeat that.
   and what `expo-observe` collects.
   The translation libraries (`gt-*`) load committed catalogs through `loadTranslations` with no
   project ID or API key (`apps/web/src/i18n/initializeI18n.ts`,
-  `apps/mobile/src/i18n/I18nProvider.tsx:12`, `apps/desktop/src/i18n/messages.ts:36`).
+  `apps/mobile/src/i18n/I18nProvider.tsx:13`, `apps/desktop/src/i18n/messages.ts:36`).
 
 ### Limits
 
@@ -2043,8 +2053,8 @@ its destination; entries don't repeat that.
   audited, and behaviour that depends on vendor services (Clerk, Expo, Firebase, `expo-observe`,
   `electron-updater`) is described from their source or documentation, not observed. The Android
   app's pairing QR scanner (`expo-camera` with `barcodeScannerEnabled`,
-  `apps/mobile/app.config.ts:409`, scanning on
-  `apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx:333`) links Google's ML Kit
+  `apps/mobile/app.config.ts:422`, scanning on
+  `apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx:343`) links Google's ML Kit
   barcode scanner (`com.google.mlkit:barcode-scanning` 17.3.0 and
   `com.google.android.gms:play-services-code-scanner` 16.1.0, per `expo-camera` 58.0.14's Android
   build file), whose usage logging, like C8's, is Google's documented SDK behaviour with no switch
