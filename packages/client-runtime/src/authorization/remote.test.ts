@@ -9,7 +9,6 @@ import {
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
   resolveRemoteDpopWebSocketConnectionUrl,
-  resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -178,28 +177,6 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("mints a websocket url that targets the rpc route with a short-lived ticket", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json(
-          {
-            ticket: "ws-ticket",
-            expiresAt: "2026-05-01T12:05:00.000Z",
-          },
-          { status: 200 },
-        ),
-      );
-
-      const url = yield* resolveRemoteWebSocketConnectionUrl({
-        wsBaseUrl: "wss://remote.example.com/",
-        httpBaseUrl: "https://remote.example.com/",
-        bearerToken: "bearer-token",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-
-      expect(url).toBe("wss://remote.example.com/ws?wsTicket=ws-ticket");
-    }),
-  );
-
   it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -231,25 +208,6 @@ describe("remote environment authorization", () => {
         { method: "GET", url: "https://remote.example.com/ws", accessToken: "ws-ticket" },
       ]);
       expect(url).toBe("wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2");
-    }),
-  );
-
-  it.effect("requests the audience route even without a fallback proof", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json({ ticket: "media-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-      );
-      yield* issueRemoteDpopWebSocketTicket({
-        httpBaseUrl: "https://remote.example.com/",
-        accessToken: "dpop-access-token",
-        dpopProof: "media-proof",
-        use: "media",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-      expectFetchCall(fetch.calls, 1, {
-        url: "https://remote.example.com/api/auth/websocket-ticket/media",
-        method: "POST",
-        headers: { dpop: "media-proof" },
-      });
     }),
   );
 

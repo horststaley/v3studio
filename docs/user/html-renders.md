@@ -6,7 +6,7 @@ Agents can render self-contained HTML visuals (charts, diagrams, tables, image c
 
 Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of these screenshots"). The rendered page appears above the agent's reply, adapts to your light/dark theme, and runs sandboxed away from your V3 Studio session.
 
-- **Local images**: Embedded when published so they stay intact even if the original files move or are deleted.
+- **Local images**: Embedded when published so they stay intact even if the original files move or are deleted. Only threads with Full access can reference a local image by path; other threads embed it as a `data:` URI.
 - **Preview browser**: Before publishing, agents verify their visual with V3 Studio's headless Chromium, shared with [remote browser tabs](./remote-access.md#browser-host-setup). It is a ~120 MB download from Google that V3 Studio makes only when you press **Download** in **Settings → Browser** (or on a server preview), or after you turn on **Download the headless browser when needed**. Until then, an agent's preview fails and says so; a render still shows the page.
 - **Remote content**: Pages load only inline content and files from your V3 Studio server. Scripts, styles, fonts and images from other sites are blocked, so agents inline what they need. Press **Load remote content** on a page to load them for that page, and turn on **Settings → Browser → Agent HTML may load remote content** to let the server's preview load them too. Even then, the server's preview blocks private/local-network IPs; if Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
 

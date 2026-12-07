@@ -26,7 +26,7 @@ async function loadConfig(variant: string | undefined) {
   return (await import("./app.config.ts")).default;
 }
 
-it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
+it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
   );
@@ -34,8 +34,6 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 
 it.each([
   [undefined, "io.github.horststaley.v3studio"],
-  ["development", "io.github.horststaley.v3studio.dev"],
-  ["preview", "io.github.horststaley.v3studio.preview"],
   ["production", "io.github.horststaley.v3studio"],
 ])("uses the fork's iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);

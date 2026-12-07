@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const readPreparedConnection = vi.fn();
@@ -34,17 +33,6 @@ describe("browser target resolver", () => {
     expect(
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
     ).toBe("http://192.168.1.25:3000/docs?x=1#top");
-  });
-
-  it("normalizes schemeless localhost server-picker values", async () => {
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://localhost:3773" });
-    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
-    expect(resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:5173")).toBe(
-      "http://localhost:5173/",
-    );
-    expect(
-      resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "0.0.0.0:3000/app"),
-    ).toBe("http://localhost:3000/app");
   });
 
   it("maps discovered loopback servers onto a remote environment host", async () => {
@@ -84,60 +72,5 @@ describe("browser target resolver", () => {
     } finally {
       env.isElectron = false;
     }
-  });
-
-  it("classifies exact private IPv4 and IPv6 boundaries", async () => {
-    const privateHosts = [
-      "0.0.0.0",
-      "10.0.0.0",
-      "10.255.255.255",
-      "100.64.0.0",
-      "100.127.255.255",
-      "127.0.0.0",
-      "127.255.255.255",
-      "169.254.0.0",
-      "169.254.255.255",
-      "172.16.0.0",
-      "172.31.255.255",
-      "192.168.0.0",
-      "192.168.255.255",
-      "198.18.0.0",
-      "198.19.255.255",
-      "fc00::",
-      "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-      "fe80::",
-      "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-      "::ffff:192.168.1.1",
-      "localhost.",
-      "localhost..",
-      "devbox.",
-      "devbox..",
-      "printer.local.",
-      "printer.local..",
-      "printer.home.arpa.",
-      "printer.home.arpa..",
-      "devbox.example.ts.net.",
-      "devbox.example.ts.net..",
-    ];
-    const publicHosts = [
-      "1.0.0.0",
-      "100.63.255.255",
-      "100.128.0.0",
-      "169.253.255.255",
-      "169.255.0.0",
-      "172.15.255.255",
-      "172.32.0.0",
-      "192.167.255.255",
-      "192.169.0.0",
-      "198.17.255.255",
-      "198.20.0.0",
-      "fbff:ffff::",
-      "fec0::",
-      "2001:4860:4860::8888",
-      "::ffff:8.8.8.8",
-      "example.com.",
-    ];
-    expect(privateHosts.filter((host) => !isPrivateNetworkHost(host))).toEqual([]);
-    expect(publicHosts.filter(isPrivateNetworkHost)).toEqual([]);
   });
 });

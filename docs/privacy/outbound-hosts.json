@@ -38,7 +38,7 @@
       "notContacted": "a macOS app bundle name in a source comment, not a host"
     },
     "antigravity.google": {
-      "audit": ["C4"]
+      "audit": ["C4", "C14"]
     },
     "api.anthropic.com": {
       "audit": ["C4", "C5"]
@@ -48,6 +48,9 @@
     },
     "api.cursor.com": {
       "audit": ["C4", "C7"]
+    },
+    "api.elevenlabs.io": {
+      "audit": ["C8"]
     },
     "api.expo.dev": {
       "audit": ["C10"]
@@ -100,11 +103,11 @@
     "atlassian.net": {
       "audit": ["C7"]
     },
-    "aurora-gpu.t3.sh": {
-      "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
-    },
     "auth.openai.com": {
       "audit": ["C4"]
+    },
+    "axiom.co": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
     },
     "azcliprod.blob.core.windows.net": {
       "audit": ["U3"],
@@ -145,6 +148,9 @@
     },
     "cloudcode-pa.googleapis.com": {
       "notContacted": "a type URL and error domain in a provider's error payload, matched, never fetched"
+    },
+    "co.uk": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
     },
     "codeberg.org": {
       "audit": ["C7"]
@@ -200,6 +206,12 @@
     "duckduckgo.com": {
       "audit": ["C9"]
     },
+    "elevenlabs.io": {
+      "notContacted": "the source of ElevenLabs' mark, in a code comment"
+    },
+    "example.co.uk": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
+    },
     "extensions.services.openoffice.org": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
@@ -243,13 +255,16 @@
       "audit": ["O2"]
     },
     "github.com": {
-      "audit": ["U1", "U3", "U4", "U5", "U7", "C7", "C14", "O1", "O2", "O3", "I1"]
+      "audit": ["U1", "U3", "U4", "U5", "U7", "C7", "C8", "C14", "O1", "O2", "O3", "I1"]
     },
     "github.githubassets.com": {
       "audit": ["O2"]
     },
     "gitlab.com": {
       "audit": ["C7"]
+    },
+    "google.com": {
+      "notContacted": "a host-name suffix MCP sign-in compares an authorization server's address with, to ask Google's for offline access; never contacted itself"
     },
     "googlechromelabs.github.io": {
       "notContacted": "a source comment or generated doc string"
@@ -298,6 +313,12 @@
     },
     "machine.tailnet.ts.net": {
       "notContacted": "a placeholder in an input field"
+    },
+    "mcp.axiom.co": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
+    },
+    "mcp.example.co.uk": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
     },
     "media.githubusercontent.com": {
       "audit": ["C7", "O2"]
@@ -457,6 +478,9 @@
     },
     "storage.googleapis.com": {
       "audit": ["U3", "C9", "C14", "O2"]
+    },
+    "studio-gpu.t3.sh": {
+      "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
     },
     "support.google.com": {
       "notContacted": "documentation the user opens from a link"

@@ -1019,7 +1019,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "C4",
     what: "the Cursor SDK's analytics events dropped (its Bun build)",
     in: { patchOf: "@cursor/sdk" },
-    pattern: /^\+.*\bfunction M1e\(e,t,r\)\{\}async function AMe\(/m,
+    pattern: /^\+.*\bfunction w0e\(e,t,r\)\{\}async function kqe\(/m,
   },
   ...["apps/server/src/textGeneration/CodexTextGeneration.ts", "apps/server/src/cli/triage.ts"].map(
     (file): Guard => ({
@@ -1096,7 +1096,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     what: "the install-state subscriptions' release lookup gated on the setting",
     in: "apps/server/src/provider/providerInstallation.ts",
     pattern:
-      /\bcurrent\.enableProviderUpdateChecks\s*\?\s*Effect\.forkDetach\(installation\.checkForUpdate\)\s*:\s*Effect\.void/,
+      /\bcurrent\.enableProviderUpdateChecks\s*\?\s*Effect\.forkDetach\(route\.checkForUpdate\)\s*:\s*Effect\.void/,
   },
   {
     kind: "present",
@@ -2627,6 +2627,37 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern:
       /\bsetAutoInitEnabled\(\s*true\b|\bisAutoInitEnabled\s*=\s*true\b|firebase_messaging_auto_init_enabled\b.*\btrue\b/,
     code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C19",
+    what: "MCP server icon lookups, which fetch a server's favicon or open an MCP session for its icon (GEN-54)",
+    pattern: /\bLayer\.(provide|provideMerge|merge|mergeAll)\([^)]*\bMcpServerIcons\.layer\b/,
+    code: true,
+  },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "MCP servers asked for their sign-in status only while the gateway can sign them in (GEN-54)",
+    in: "apps/server/src/mcpApps/McpSignIn.ts",
+    pattern:
+      /Option\.isNone\(oauth\) \|\| unavailable !== undefined\s*\?\s*undefined\s*:\s*yield\* oauth\.value\.status\(/,
+  },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "no MCP sign-in status check beyond the two gated ones (GEN-54)",
+    in: "apps/server/src/mcpApps/McpSignIn.ts",
+    // The second, after a server is saved, is split across lines and gated by `gatewayCandidate`.
+    pattern: /\boauth\.value\s*\.\s*status\(/g,
+    max: 2,
+  },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "a saved server asked for its sign-in status only while the gateway is on (GEN-54)",
+    in: "apps/server/src/mcp/mcpGatewayPolicy.ts",
+    pattern: /if \(!settings\.mcpGatewayEnabled \|\| thread === null\) return undefined;/,
   },
   ...CONNECT_REMOVED,
 ];
