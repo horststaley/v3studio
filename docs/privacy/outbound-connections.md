@@ -1320,8 +1320,9 @@ its destination; entries don't repeat that.
   `apps/mobile/src/features/settings/ReadAloudSection.tsx:186`; the word timing model has a
   Download of its own, `ReadAloudSettingsSection.tsx:288`), or points Use existing at a model file
   of their own (`ReadAloudSettingsSection.tsx:389`, `apps/server/src/speech/http.ts:279`); the
-  server then fetches the runtime once, then the files that model lacks (for Use existing, only
-  the runtime and voices, `apps/server/src/speech/LocalSpeechSynthesis.ts:1665`). Signing in with OpenRouter starts only from its Sign in button; opening OpenRouter's speech settings has the server fetch OpenRouter's
+  server then fetches the runtime once, then the files that model lacks (for Use existing, the
+  runtime and whatever of the model's voices, voice clips and eSpeak data, Kokoro's for one, isn't
+  in place yet, `apps/server/src/speech/LocalSpeechSynthesis.ts:1665`). Signing in with OpenRouter starts only from its Sign in button; opening OpenRouter's speech settings has the server fetch OpenRouter's
   public transcription catalog, cached 10 minutes, with or without a saved key
   (`apps/web/src/components/settings/CloudVoiceConfiguration.tsx:182`,
   `apps/mobile/src/features/settings/CloudVoiceSection.tsx:197`,
@@ -1643,8 +1644,9 @@ its destination; entries don't repeat that.
   adds or changes an HTTP server with `t3_mcp_server_update`, to ask the user in that thread to
   sign in if it needs one. Discovery is cached for 10 minutes. With the gateway off, or the
   server switched off, V3 Studio contacts no server for its status: it gates the check (upstream
-  runs it from Settings whether or not the gateway is on), and Settings shows no sign-in status
-  for those servers and points to Labs. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a
+  runs it from Settings whether or not the gateway is on). With the gateway off, Settings shows
+  no sign-in status for a server it holds no sign-in for, and points to Labs; a switched-off
+  server's row says Turned off, with or without a saved sign-in. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a
   server gets no request while the gateway is off, from Settings or when an agent adds it, and
   `scripts/lib/privacy-check.ts` fails if either gate goes. With the gateway off, Sign in on a
   thread's card uses the agent's own MCP sign-in instead (`McpSignIn.ts:318`; Claude's
