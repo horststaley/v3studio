@@ -21,6 +21,8 @@ export async function download(
       if (response.ok) return Buffer.from(await response.arrayBuffer());
       failure = `HTTP ${response.status}`;
       retryable = response.status >= 500;
+      // An unread body keeps its connection open until the timeout.
+      await response.body?.cancel().catch(() => {});
     } catch (error) {
       failure = describe(error);
     }
