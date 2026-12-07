@@ -65,7 +65,8 @@ export function identityLines(lines: ReadonlyArray<AddedLine>): Array<AddedLine>
 /**
  * Upstream code the fork leaves out at the owner's choice, beyond what the privacy check guards: every sync drops it
  * again. Why each is out: docs/operations/07_upstream-sync.md (docs and marketing sites, AUR packages and app-link
- * files under GEN-15; T3 Connect's relay service and the workflows that deploy it or carry its settings under GEN-33).
+ * files under GEN-15; T3 Connect's relay service and the workflows that deploy it or carry its settings under GEN-33;
+ * upstream's Nitro UI mobile app, its TestFlight workflow and that workflow's App Store build-number script under GEN-54).
  */
 export const KEPT_OUT: ReadonlyArray<string> = [
   "apps/docs",
@@ -80,15 +81,21 @@ export const KEPT_OUT: ReadonlyArray<string> = [
   ".github/workflows/relay-preview-cleanup.yml",
   ".github/workflows/desktop-macos-preview.yml",
   ".github/workflows/desktop-macos-preview-publish.yml",
+  "apps/mobile-nitro",
+  ".github/workflows/mobile-nitro-cd.yml",
+  ".github/scripts/asc-next-build-number.mjs",
+  ".github/scripts/asc-next-build-number.test.mjs",
 ];
-// The kept-out packages, files and folders, and the docs, marketing and relay paths from the root (after a character no
-// path holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`. It reads words whose
-// brace lists are expanded, so a brace left in one is part of a name (`apps/docs{x}` is another folder).
+// The kept-out packages, files and folders, and the docs, marketing, Nitro and relay paths from the root (after a
+// character no path holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`; and the
+// Nitro UI packages only the Nitro app uses (`nitro-ui-core`, ...). It reads words whose brace lists are expanded, so a
+// brace left in one is part of a name (`apps/docs{x}` is another folder).
 const KEPT_OUT_MENTION = new RegExp(
-  "(@t3tools/(docs|marketing)|packaging/aur|t3code-relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)|copy-docs\\.mjs|" +
-    "(publish-aur|deploy-relay|relay-preview(-cleanup)?|desktop-macos-preview(-publish)?)\\.yml|" +
+  "(@t3tools/(docs|marketing|mobile-nitro)|packaging/aur|t3code-relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)|copy-docs\\.mjs|" +
+    "(publish-aur|deploy-relay|relay-preview(-cleanup)?|desktop-macos-preview(-publish)?|mobile-nitro-cd)\\.yml|" +
+    "asc-next-build-number\\.|(^|[^A-Za-z0-9_-])nitro-ui-[a-z]|" +
     "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.{}-]|$)|" +
-    "(^|[^A-Za-z0-9_./{}-]|-C)(\\./)?(apps/(docs|marketing)|infra/relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)",
+    "(^|[^A-Za-z0-9_./{}-]|-C)(\\./)?(apps/(docs|marketing|mobile-nitro)|infra/relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)",
 );
 
 /**
@@ -97,7 +104,7 @@ const KEPT_OUT_MENTION = new RegExp(
  * `apps/d\ocs`).
  */
 export const KEPT_OUT_CANDIDATE =
-  "docs|marketing|aur|relay|macos-preview|well-known|assetlinks|apple-app-site-association|\\{.*(,|\\.\\.).*\\}|\\\\";
+  "docs|marketing|aur|relay|macos-preview|nitro|asc-next-build-number|well-known|assetlinks|apple-app-site-association|\\{.*(,|\\.\\.).*\\}|\\\\";
 
 // Bash's brace expansion (its braces.c), for one word: no quoting or command substitution, which the check reads through.
 

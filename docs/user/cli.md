@@ -33,12 +33,12 @@ See [Install V3 Studio](./install.md#command-line) for installation (`curl -fsSL
 
 ## Environments, auth, themes, and policy
 
-| Command                | Description                                                                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `v3studio environment` | Link or manage peer environments (`v3studio environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).             |
-| `v3studio auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                        |
-| `v3studio theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                       |
-| `v3studio policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`). |
+| Command                | Description                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `v3studio environment` | Name this environment on every device (`v3studio environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
+| `v3studio auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                                                                          |
+| `v3studio theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                         |
+| `v3studio policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                   |
 
 ## Diagnostics and maintenance
 

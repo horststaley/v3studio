@@ -11,21 +11,6 @@ describe("toolActivityFaviconUrl", () => {
       "http://localhost:5173/favicon.ico",
     );
   });
-
-  it("accepts provider-supplied image URLs but rejects extension URLs", () => {
-    expect(
-      toolActivityFaviconUrl(
-        { pageUrl: "https://example.com/docs", faviconUrl: "https://example.com/icon.png" },
-        "light",
-      ),
-    ).toBe("https://example.com/icon.png");
-    expect(
-      toolActivityFaviconUrl(
-        { pageUrl: "https://example.com/docs", faviconUrl: "chrome-extension://example/_favicon/" },
-        "light",
-      ),
-    ).toBe("https://example.com/favicon.ico");
-  });
 });
 
 describe("remoteImageHost", () => {

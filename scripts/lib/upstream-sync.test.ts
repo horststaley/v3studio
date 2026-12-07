@@ -171,6 +171,28 @@ describe("keptOut", () => {
       ],
     );
   });
+
+  it("finds the Nitro app, its TestFlight workflow and its build-number script, and not the Expo app", () => {
+    assert.deepStrictEqual(
+      keptOut([
+        "apps/mobile-nitro/package.json",
+        "apps/mobile-nitro",
+        "apps/mobile-nitro-old/x.ts",
+        "apps/mobile/package.json",
+        ".github/workflows/mobile-nitro-cd.yml",
+        ".github/workflows/mobile-dev-client.yml",
+        ".github/scripts/asc-next-build-number.mjs",
+        ".github/scripts/asc-next-build-number.test.mjs",
+      ]),
+      [
+        "apps/mobile-nitro/package.json",
+        "apps/mobile-nitro",
+        ".github/workflows/mobile-nitro-cd.yml",
+        ".github/scripts/asc-next-build-number.mjs",
+        ".github/scripts/asc-next-build-number.test.mjs",
+      ],
+    );
+  });
 });
 
 describe("expandBraces", () => {
@@ -345,6 +367,21 @@ describe("mentionsKeptOut", () => {
       counts(text);
   });
 
+  it("finds the Nitro app's package and path, its workflow and script, and the Nitro UI packages", () => {
+    for (const text of [
+      "  - apps/mobile-nitro/Modules/*",
+      "          install-args: --filter=@t3tools/mobile-nitro...",
+      '    "apps/mobile-nitro": {',
+      "          path: apps/mobile-nitro/Modules/T3Markdown/vendor",
+      "    uses: ./.github/workflows/mobile-nitro-cd.yml",
+      "        run: node --test .github/scripts/asc-next-build-number.test.mjs",
+      "  nitro-ui-bundler@0.3.0: patches/nitro-ui-bundler@0.3.0.patch",
+      "  - nitro-ui-core@0.3.0",
+      '    "nitro-ui-renderer": "0.3.0",',
+    ])
+      counts(text);
+  });
+
   it("finds the app-link files and Vercel's rewrite for them", () => {
     for (const text of [
       '      "/.well-known/apple-app-site-association.json",',
@@ -401,6 +438,11 @@ describe("mentionsKeptOut", () => {
       "infra/relay-old/x.ts",
       "../../infra/relay/src/hooks/HookForwarder.ts",
       "relay_client_tracing: false",
+      '"react-native-nitro-modules": "0.37.2",',
+      '"generate:nitro": "cd modules/t3-highlights && nitrogen",',
+      "apps/mobile/src/lib/mobileTheme.ts",
+      '"@t3tools/mobile": "workspace:*",',
+      "apps/mobile-nitro-old/x.ts",
     ])
       assert.isFalse(mentionsKeptOut(text), text);
   });

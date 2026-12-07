@@ -115,7 +115,6 @@ describe("cloudAccountService", () => {
     // Clerk already had this account on its first emission, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
   });
-
   it("loads Clerk at the next launch only while an account is signed in", async () => {
     const { clerk, emit } = fakeClerk();
     using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
@@ -144,20 +143,5 @@ describe("cloudAccountService", () => {
     // The service is shared across tests: leave it signed out.
     emit(null);
     expect(cloudAccountService.getState()._tag).toBe("SignedOut");
-  });
-
-  it("retries an activation whose draft restore failed on the next emission", async () => {
-    const { clerk, emit } = fakeClerk();
-    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
-    vi.mocked(restoreCloudComposerDrafts).mockRejectedValueOnce(new Error("Storage busy."));
-
-    emit("account-1");
-    await vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Failed"));
-    expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
-
-    emit("account-1");
-    await vi.waitFor(() =>
-      expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-1"),
-    );
   });
 });

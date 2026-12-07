@@ -156,7 +156,7 @@ Connections the user asked for: model providers they configured
 ([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C18). T3 Connect
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18, C19). T3 Connect
 ([C1](#c1-t3-connect)), its agent activity publishing
 ([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
 ([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
@@ -598,8 +598,9 @@ its destination; entries don't repeat that.
   server starts them, since V3 Studio offers their updates itself: every provider CLI's environment
   (`packages/provider-core/src/server/instanceEnvironment.ts`) carries Claude Code's
   `DISABLE_AUTOUPDATER=1`, `OPENCODE_DISABLE_AUTOUPDATE=true`, Pi's `PI_SKIP_VERSION_CHECK=1` and
-  Kiro's `KIRO_NO_AUTO_UPDATE=1` (documented for Windows), unless the user set them. A terminal
-  opened for a provider is the user's own shell and gets none of them. Codex's
+  Kiro's `KIRO_NO_AUTO_UPDATE=1` (documented for Windows), unless the user set them; so do the
+  vendor install scripts the Welcome page's Set up runs (GEN-54, [C14](#c14-managed-provider-installs)).
+  A terminal opened for a provider is the user's own shell and gets none of them. Codex's
   `check_for_update_on_startup` covers only its interactive TUI, not the `app-server` the server
   runs. Muse already ran with `MUSE_NO_AUTO_UPDATE=1`; the Cursor SDK, Antigravity, fx and the ACP
   registry agents document no switch.
@@ -964,7 +965,9 @@ its destination; entries don't repeat that.
   configured, with its password),
   `apps/server/src/textGeneration/textGeneratorDrivers.ts` (OpenAI-compatible generators).
 - **Destination:** the providers the user configured (OpenAI, Anthropic, Cursor, Google, xAI,
-  Meta and others, or a base URL the user gives).
+  Meta and others, or a base URL the user gives). Installing a provider's CLI (the Welcome page's
+  Set up included) is [C14](#c14-managed-provider-installs); MCP servers signed in to through V3
+  Studio are [C19](#c19-mcp-server-sign-in-and-gateway).
 - **Trigger:** using a provider; for each installed, enabled provider, the status check starts
   its CLI or SDK (for Claude, `apps/server/src/provider/Drivers/ClaudeDriver.ts:297` and
   `apps/server/src/provider/ClaudeProvider.ts:479`) and refreshes its model list at server start,
@@ -1259,16 +1262,29 @@ its destination; entries don't repeat that.
 
 #### C8. Speech
 
-- **Component:** server, desktop (`native/apple-speech`), mobile (iOS and Android voice input).
-- **Code:** `apps/server/src/speech/CloudSpeech.ts:31`, `:32`, `:33`, `:35` (OpenRouter's
-  transcription model list);
-  `apps/server/src/speech/SpeechModelStore.ts:306`; `native/apple-speech/AppleSpeechEngine.swift`;
+- **Component:** server, desktop (`native/apple-speech`), mobile (iOS and Android voice input),
+  `packages/audio-cpp` (local read-aloud voices).
+- **Code:** transcription: `apps/server/src/speech/CloudSpeech.ts:134` to `:137`, `:149`
+  (OpenRouter's transcription model list); read aloud (GEN-54): `:416`, `:420` (ElevenLabs' models
+  and voices), `:574` (ElevenLabs' speech), `:441`, `:504` (xAI's voices and speech), `:464`, `:539`
+  (OpenRouter's speech models and speech); OpenRouter sign-in:
+  `apps/server/src/speech/OpenRouterSignIn.ts:20`, `:21`; local voices:
+  `packages/audio-cpp/src/runtime.ts:28`, `:89` (the audio.cpp runtime and its eSpeak data),
+  `apps/server/src/speech/LocalSpeechSynthesis.ts:108`, `:135`, `:1229` (voices, voice clips and
+  the word timing model);
+  `apps/server/src/speech/SpeechModelStore.ts:312`; `native/apple-speech/AppleSpeechEngine.swift`;
   `apps/mobile/modules/t3-voice-transcription/android/build.gradle:21` (ML Kit GenAI speech
   recognition) and
   `apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/GoogleVoiceTranscriber.kt:77`
   (model download).
-- **Destination:** `api.openai.com`, `api.x.ai` or `openrouter.ai` for cloud transcription;
-  `huggingface.co` for local model downloads; Google Play services for the ML Kit model on
+- **Destination:** `api.openai.com`, `api.x.ai`, `openrouter.ai` or `api.elevenlabs.io` for cloud
+  transcription; `api.x.ai`, `openrouter.ai` or `api.elevenlabs.io` for read aloud; `openrouter.ai`
+  for signing in with OpenRouter (its `/auth` page in the user's browser, then `/api/v1/auth/keys`
+  from the server); `huggingface.co` for local transcription models and local read-aloud models,
+  voices and the word timing model (Meta's MMS forced aligner, 205 MB); GitHub releases
+  (`github.com/pingdotgg/audio.cpp/releases`, upstream's build of audio.cpp, which GitHub serves
+  from its release-asset host) for the audio.cpp runtime for the host's platform, its eSpeak data and
+  voice clips. Every local file is pinned by size and SHA-256 and checked before use; Google Play services for the ML Kit model on
   Android; Apple, for the on-device speech model's assets on macOS and iOS
   (`native/apple-speech/AppleSpeechEngine.swift:54`,
   `apps/mobile/modules/t3-voice-transcription/ios/AppleSpeechEngine.swift`). Transcription itself
@@ -1295,7 +1311,15 @@ its destination; entries don't repeat that.
   backend found elsewhere, or a client of its own), and what Google Play services logs on its own.
   Voice input wasn't observed, since its model doesn't run on the emulator.
 - **Trigger:** the user picks a cloud speech provider with a key, downloads a local model, or uses
-  voice input on Android; opening OpenRouter's speech settings has the server fetch OpenRouter's
+  voice input on Android. Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
+  `packages/contracts/src/readAloud.ts`). With xAI, OpenRouter or ElevenLabs picked, reading a
+  message sends its text to that provider; opening their read-aloud settings lists xAI's and
+  ElevenLabs' models and voices with the saved key, and OpenRouter's speech models without one.
+  Nothing downloads for local voices until the user picks a local voice and presses its Download
+  (`apps/web/src/components/settings/ReadAloudSettingsSection.tsx:120`,
+  `apps/mobile/src/features/settings/ReadAloudSection.tsx:186`; the word timing model has a
+  Download of its own, `ReadAloudSettingsSection.tsx:288`); the server then fetches the runtime
+  once, then that model's files. Signing in with OpenRouter starts only from its Sign in button; opening OpenRouter's speech settings has the server fetch OpenRouter's
   public transcription catalog, cached 10 minutes, with or without a saved key
   (`apps/web/src/components/settings/CloudVoiceConfiguration.tsx:182`,
   `apps/mobile/src/features/settings/CloudVoiceSection.tsx:197`,
@@ -1307,12 +1331,22 @@ its destination; entries don't repeat that.
   ([C4](#c4-model-providers); `apps/web/src/speech/voiceInputSession.ts:214`,
   `apps/server/src/speech/http.ts:252`, `apps/server/src/speech/postProcessing.ts:44`,
   `packages/shared/src/serverSettings.ts:166`), even when transcription ran on device.
-- **Data sent:** voice audio to the cloud provider; plain GETs for models; with transcript
-  cleanup on, the transcript and nearby draft text (never audio) to the cleanup model's provider.
-- **User's control:** the speech settings; the Clean up transcripts switch and the cleanup model.
+- **Data sent:** voice audio to the cloud provider; the text being read aloud (code blocks
+  skipped by default) to the read-aloud provider, with the user's key (ElevenLabs' `xi-api-key`
+  header, a bearer token for xAI and OpenRouter); plain GETs for models, voices and the runtime;
+  OpenRouter's sign-in puts in the address it opens a PKCE challenge, a callback address when the
+  client has one, and a name for the new key, "V3 Studio (<environment>)", where the environment is
+  its name in Settings or else the machine's name (`apps/server/src/speech/http.ts:320`), then
+  sends the code and verifier and saves the key it returns like a pasted one; with transcript cleanup on,
+  the transcript and nearby draft text (never audio) to the cleanup model's provider.
+- **User's control:** the speech settings; the Read aloud setting (off by default), its provider
+  and each local model's Download and Delete; the Clean up transcripts switch and the cleanup
+  model.
 - **Category:** user-requested service.
-- **Risk:** none beyond the choice of provider.
-- **Recommendation:** keep.
+- **Risk:** low: beyond the choice of provider, a local voice runs a native library downloaded
+  from upstream's GitHub releases, pinned by SHA-256.
+- **Recommendation:** keep (the owner brought read aloud, its cloud providers and OpenRouter's
+  sign-in in under GEN-54).
 
 #### C9. Preview browser
 
@@ -1447,22 +1481,33 @@ its destination; entries don't repeat that.
   (`packages/provider-core/src/server/maintenanceResolver.ts:1018`, `:1038`, `:1052`, `:1078`,
   `:1161`, `:801`, `:995`, `:1063`) or the vendor's updater, such as
   `opencode upgrade --method curl` (`packages/provider-opencode/src/server/driver.ts:134`); the
-  Welcome page's install action types the vendor's install script for Claude or Codex into a
-  terminal on the server (`apps/web/src/onboarding/providerReadiness.logic.ts:48`,
-  `apps/web/src/components/onboarding/WelcomePage.tsx:515`, `:1458`).
+  vendor install scripts for Claude, Codex and Antigravity
+  (`packages/shared/src/vendorCliInstall.ts:8`, `:14`, `:19`), which the server runs for the
+  Welcome page's Set up and an agent's Install in Settings (GEN-54:
+  `apps/server/src/provider/VendorCliInstallation.ts:234`, through
+  `apps/server/src/provider/providerInstallation.ts:226`, routed at `apps/server/src/ws.ts:3418`;
+  `apps/web/src/components/onboarding/WelcomeAgentSetup.tsx:161`,
+  `apps/web/src/components/settings/ProviderSetupSection.tsx:134`,
+  `apps/web/src/components/settings/CodexSetupSection.tsx:170`; Codex's managed setup downloads
+  from GitHub instead), or the Welcome page types into a terminal on the server
+  (`apps/web/src/components/onboarding/WelcomePage.tsx:457`).
 - **Destination:** `github.com/openai/codex` release downloads; the Antigravity manifest service
   and `storage.googleapis.com`; the package registries and vendor download hosts those
-  package managers and updaters use; `claude.ai` and `chatgpt.com` install scripts, and whatever
-  they download.
-- **Trigger:** the user installs or updates a provider through V3 Studio, or presses Enter on the
-  command the Welcome page types in; no provider updates on its own.
+  package managers and updaters use; the `claude.ai`, `chatgpt.com` and `antigravity.google`
+  install scripts, and whatever they download.
+- **Trigger:** the user installs or updates a provider through V3 Studio (Set up on the Welcome
+  page, Install in the agent's settings), or presses Enter on the command the Welcome page types
+  in; no
+  provider installs or updates on its own. The scripts run with the provider CLIs' update-check
+  switches (`PROVIDER_UPDATE_CHECK_OPT_OUTS`, [U3](#u3-provider-version-checks)) in their
+  environment, so a CLI they install starts with its own update check off.
 - **Data sent:** plain GETs; what the package managers and updaters send by themselves is outside
   this audit (see Limits).
 - **User's control:** installing through V3 Studio, or installing the CLI another way.
 - **Category:** user-requested service.
-- **Risk:** low: the Welcome page's install scripts are piped to a shell with no checksum,
-  though only after the user presses Enter; the other installs are plain downloads.
-- **Recommendation:** keep.
+- **Risk:** low: the vendors' install scripts are piped to a shell with no checksum, though only
+  after the user presses Set up, Install or Enter; the other installs are plain downloads.
+- **Recommendation:** keep (the owner brought the vendor installer in under GEN-54).
 
 #### C15. 1Password secret lookups
 
@@ -1568,6 +1613,32 @@ its destination; entries don't repeat that.
 - **Category:** user-requested service (crash or error reporting).
 - **Risk:** low: the upload includes the thread and logs without a preview.
 - **Recommendation:** keep.
+
+#### C19. MCP server sign-in and gateway
+
+- **Component:** server.
+- **Code:** `apps/server/src/mcp/McpClientOAuth.ts` (sign-in: OAuth discovery, client registration,
+  token exchange and refresh); `apps/server/src/mcp/McpGatewayHttp.ts` (the gateway, `/mcp/up/<name>`);
+  `apps/server/src/mcpApps/McpSignIn.ts`; the switch `mcpGatewayEnabled`
+  (`packages/contracts/src/settings.ts:1610`, off by default) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
+- **Destination:** an HTTP MCP server the user added, and the authorization server it names: its
+  protected-resource and authorization-server metadata, its client registration and token endpoints.
+- **Trigger:** with the gateway switched on (Labs, off by default), the user presses Sign in for an
+  MCP server; a saved token is refreshed when an agent's request needs it. Agents then reach that
+  server through the user's own V3 Studio server, which adds the server's token on the last hop.
+- **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
+  callback URL; the code and PKCE verifier; the refresh token); then the agent's own MCP requests,
+  byte for byte, with the server's token. Tokens stay in the server's secret store and reach no
+  provider config, log, transcript or tool output.
+- **User's control:** the gateway switch; which MCP servers to add and sign in to; Sign out.
+- **Category:** user-requested service.
+- **Risk:** low: it reaches only servers the user added, after they sign in.
+- **Recommendation:** keep, off by default (the owner brought it in under GEN-54). The owner left
+  out upstream's MCP server icons (`apps/server/src/mcp/McpServerIcons.ts`), which fetch each
+  HTTP server's favicon, or open an MCP session with the server's token to read the icon it
+  advertises, for Settings and tool rows: the server doesn't provide their layer, so both lookups
+  return none and Settings shows generic icons. `scripts/lib/privacy-check.ts` fails if the layer
+  comes back.
 
 #### O1. Hosted web app links
 
@@ -2087,11 +2158,11 @@ its destination; entries don't repeat that.
   ([Telemetry](#telemetry-removed-under-gen-4), `docs/user/telemetry.md`), and so were their update
   checks ([U3](#u3-provider-version-checks)); anything else they send by themselves, and what the
   provider CLIs, SDKs and package managers send, is outside this audit.
-  One bundled SDK is known: the bundled `@cursor/sdk@1.5.4` carries an analytics client
+  One bundled SDK is known: the bundled `@cursor/sdk@1.5.5` carries an analytics client
   (`aiserver.v1.AnalyticsService` with `TrackEvents`, a SHA-256 prompt hash module) and Statsig's
   client (`statsigapi.net`, `featureassets.org`, `prodregistryv2.org`, `api.statsigcdn.com`, and
   `cloudflare-dns.com` for a DNS-over-HTTPS TXT lookup of `featureassets.org` from its fallback
-  resolver), as `patches/@cursor__sdk@1.5.4.patch` shows. V3 Studio loads that SDK only for a Cursor
+  resolver), as `patches/@cursor__sdk@1.5.5.patch` shows. V3 Studio loads that SDK only for a Cursor
   provider with the user's API key (C4), through `createRequire`
   (`packages/provider-cursor/src/server/sdk.ts`), so the package's `require` entry,
   `dist/cjs/index.js`, kept outside the server's bundle (`scripts/lib/cli-external-packages.ts`).
@@ -2101,10 +2172,10 @@ its destination; entries don't repeat that.
   architecture, the model, the prompt's length and SHA-256 hash, error codes and request ids, to
   `TrackEvents` on Cursor's backend (`CURSOR_BACKEND_URL`, or `api2.cursor.sh`), batched every 3
   seconds with an access token for the user's API key; no setting turns it off, so #17 empties the
-  function every event goes through (`tt` in the `require` and `import` builds, `M1e` in the Bun
-  build) in `patches/@cursor__sdk@1.5.4.patch`: no event is queued, batched or sent, and the
+  function every event goes through (`tt` in the `require` and `import` builds, `w0e` in the Bun
+  build) in `patches/@cursor__sdk@1.5.5.patch`: no event is queued, batched or sent, and the
   Privacy check guards all three. The Statsig client
-  never reaches Statsig: the SDK builds it (`dist/cjs/614.js`) with
+  never reaches Statsig: the SDK builds it (`dist/cjs/977.js`) with
   `networkConfig.preventAllNetworkTraffic`, `disableLogging` and `disableStorage`, and hands it the
   configuration it fetches from Cursor's own `AnalyticsService/BootstrapStatsig`;
   `@statsig/client-core` 3.31.0 returns before every GET and POST and every error report when

@@ -333,11 +333,13 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
+// Escapes brackets and stray backslashes so the label shows as written; a written label's escapes stay.
+const LABEL_ESCAPE = new RegExp(String.raw`(${ESCAPED_CHARACTER})|[[\]\\]`, "g");
 const linkLabel = (label: string | undefined) =>
   label
-    ?.replace(/[[\]\\\r\n]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .replace(LABEL_ESCAPE, (character, escaped?: string) => escaped ?? `\\${character}`);
 
 /** An in-app link keeps ids as written, so a parenthesis would end a bare destination early. */
 const markdownDestination = (href: string) => (/[()]/.test(href) ? `<${href}>` : href);

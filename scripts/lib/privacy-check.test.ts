@@ -152,7 +152,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (Android)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "telemetryEnabled = false",
         "telemetryEnabled = true",
       ),
@@ -162,7 +162,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs' telemetry turned on in a patch",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "telemetryEnabled = false)\n",
         "telemetryEnabled = false)\n+        if (BuildConfig.DEBUG) options.telemetryEnabled = true\n",
       ),
@@ -172,12 +172,12 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (iOS)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
@@ -187,7 +187,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the Cursor SDK's analytics events dropped (its require and import builds)",
     change: [
       edit(
-        "patches/@cursor__sdk@1.5.4.patch",
+        "patches/@cursor__sdk@1.5.5.patch",
         "function tt(t,r,e){}async function rt(",
         "function tt(t,r,e){const n=(0,V.Lc)(t);}async function rt(",
       ),
@@ -197,9 +197,9 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the Cursor SDK's analytics events dropped (its Bun build)",
     change: [
       edit(
-        "patches/@cursor__sdk@1.5.4.patch",
-        "function M1e(e,t,r){}async function AMe(",
-        "function M1e(e,t,r){let n=kg(e);}async function AMe(",
+        "patches/@cursor__sdk@1.5.5.patch",
+        "function w0e(e,t,r){}async function kqe(",
+        "function w0e(e,t,r){let n=Bg(e);}async function kqe(",
       ),
     ],
   },
@@ -1253,7 +1253,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (Android)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "+        val options = ClerkConfigurationOptions(",
         "+        // val options = ClerkConfigurationOptions(",
       ),
@@ -1262,11 +1262,11 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
   {
     what: "the native Clerk SDKs started with telemetry off (Android)",
     change: [
-      add("patches/@clerk__expo-native-components@0.4.9.patch", "+export const version = 9;\n"),
+      add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `"@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch`,
-        `"@clerk/expo-native-components@0.4.9": patches/@clerk__expo-native-components@0.4.9.patch`,
+        `"@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch`,
+        `"@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch`,
       ),
     ],
   },
@@ -1274,7 +1274,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "the native Clerk SDKs started with telemetry off (iOS)",
     change: [
       edit(
-        "patches/@clerk__expo-native-components@0.4.8.patch",
+        "patches/@clerk__expo-native-components@1.0.0.patch",
         "telemetryEnabled: false,\n",
         "telemetryEnabled: true,\n",
       ),
@@ -1339,12 +1339,12 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
   ].map((what) => ({
     what,
     change: [
-      add("patches/@clerk__expo-native-components@0.4.9.patch", "+export const version = 9;\n"),
+      add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `  "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch\n`,
-        `  "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch\n` +
-          `  "@clerk/expo-native-components@0.4.9": patches/@clerk__expo-native-components@0.4.9.patch\n`,
+        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n`,
+        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n` +
+          `  "@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch\n`,
       ),
     ],
   })),
@@ -1354,13 +1354,13 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
   ].map((what) => ({
     what,
     change: [
-      add("patches/@clerk__expo-native-components@0.4.9.patch", "+export const version = 9;\n"),
+      add("patches/@clerk__expo-native-components@1.0.1.patch", "+export const version = 9;\n"),
       edit(
         "pnpm-workspace.yaml",
-        `  "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch\n`,
-        `  "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch\n` +
+        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n`,
+        `  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch\n` +
           `# The next release, pinned while it settles.\n` +
-          `  "@clerk/expo-native-components@0.4.9": patches/@clerk__expo-native-components@0.4.9.patch\n`,
+          `  "@clerk/expo-native-components@1.0.1": patches/@clerk__expo-native-components@1.0.1.patch\n`,
       ),
     ],
   })),
@@ -2789,8 +2789,8 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [
       edit(
         "apps/web/src/components/files/AttachmentFilePreview.tsx",
-        "withHtmlLocalContentPolicy(new Uint8Array(page))",
-        "new Uint8Array(page)",
+        "withHtmlLocalContentPolicy(new Uint8Array(bytes))",
+        "new Uint8Array(bytes)",
       ),
     ],
   },
@@ -3001,6 +3001,20 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
       ),
     ],
   },
+  // GEN-54: upstream's MCP server icons stay out.
+  ...[
+    "      Layer.provideMerge(McpServerIcons.layer),\n",
+    "      Layer.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),\n",
+  ].map((line) => ({
+    what: "MCP server icon lookups, which fetch a server's favicon or open an MCP session for its icon (GEN-54)",
+    change: [
+      edit(
+        "apps/server/src/server.ts",
+        "      Layer.provideMerge(AgentMcpServers.layer),\n",
+        `      Layer.provideMerge(AgentMcpServers.layer),\n${line}`,
+      ),
+    ],
+  })),
 
   // GEN-36's defaults.
   {
@@ -3834,7 +3848,7 @@ describe("privacy guards", () => {
   });
 
   it("skip a block comment that a patch adds at the start of its lines", () => {
-    const patch = "patches/@clerk__expo-native-components@0.4.8.patch";
+    const patch = "patches/@clerk__expo-native-components@1.0.0.patch";
     const line =
       "+        val options = ClerkConfigurationOptions(proxyUrl = proxyUrl, telemetryEnabled = false)\n";
     assert.lengthOf(

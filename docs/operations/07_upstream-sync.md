@@ -103,6 +103,18 @@ it's in: Knip's entry, the release smoke test's line, a `patchedDependencies` en
 `relay_client_tracing: false`, as `release-build.yml`'s do). The privacy check guards the rest of Connect's removal;
 see [06](06_upstream-sync-privacy-review.md).
 
+The owner also left out upstream's second mobile app (GEN-54): `apps/mobile-nitro`, a trial of the app on Nitro UI,
+with the workflow that uploads it to upstream's TestFlight and builds its release APK (`mobile-nitro-cd.yml`, which
+starts on its own on pushes to `main`) and that workflow's App Store build-number script
+(`.github/scripts/asc-next-build-number.mjs` and its test), which name upstream's App Store app.
+V3 Studio's mobile app is `apps/mobile`. `merge` deletes them again, and lists any line that names the
+`apps/mobile-nitro` path from the repository root, its package (`@t3tools/mobile-nitro`), the workflow, the script or a
+Nitro UI package (`nitro-ui-core`, `nitro-ui-renderer`, ...), which only that app uses; `report` fails while any is
+back. Take each out with what it's in: the workspace's `apps/mobile-nitro/Modules/*` glob, the Nitro UI patches, their
+`patchedDependencies`, `allowBuilds` and catalog entries, the `nitro` builds in `mobile-dev-client.yml`, CI's change
+map and script tests, Knip's, Vite's, the release smoke test's and the i18n scripts' entries, the mobile catalog's
+source globs (`apps/mobile/gt.config.json`), and `scripts/mobile-native-client.ts`'s `--app nitro`.
+
 ## Resolving conflicts
 
 Most conflicts are upstream changing what the fork removed, renamed or switched off. Resolve each so that:

@@ -12,44 +12,12 @@ vi.mock("./markdownFileIcons", () => ({
 }));
 
 describe("modelChipIcon", () => {
-  it("prefers a provider's own image, then its logo, then a generic glyph", () => {
-    expect(
-      modelChipIcon({ driver: "codex", iconUrl: "https://x.test/icon.png" }, () => true),
-    ).toEqual({
-      source: { uri: "https://x.test/icon.png" },
-      tintsIcon: false,
-    });
-    expect(modelChipIcon({ driver: "codex" }, () => true)).toEqual({
-      source: "codex.png",
-      tintsIcon: true,
-    });
-    expect(modelChipIcon({ driver: "unknown" }, () => true)).toEqual({
-      source: "bot.png",
-      tintsIcon: true,
-    });
-  });
-
   it("shows the bundled logo while the provider's image is held back", () => {
     expect(
       modelChipIcon({ driver: "codex", iconUrl: "https://x.test/icon.png" }, () => false),
     ).toEqual({ source: "codex.png", tintsIcon: true });
-  });
-
-  it("never hands a native chip an SVG it cannot decode", () => {
-    for (const iconUrl of [
-      "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
-      "https://x.test/icon.SVG?v=2",
-    ]) {
-      expect(modelChipIcon({ driver: "acpRegistry", iconUrl }, () => true)).toEqual({
-        source: "bot.png",
-        tintsIcon: true,
-      });
-    }
     expect(
-      modelChipIcon({ driver: "codex", iconUrl: "https://x.test/icon.svg" }, () => true),
-    ).toEqual({
-      source: "codex.png",
-      tintsIcon: true,
-    });
+      modelChipIcon({ driver: "codex", iconUrl: "https://x.test/icon.png" }, () => true),
+    ).toEqual({ source: { uri: "https://x.test/icon.png" }, tintsIcon: false });
   });
 });

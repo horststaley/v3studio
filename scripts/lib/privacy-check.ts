@@ -1019,7 +1019,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "C4",
     what: "the Cursor SDK's analytics events dropped (its Bun build)",
     in: { patchOf: "@cursor/sdk" },
-    pattern: /^\+.*\bfunction M1e\(e,t,r\)\{\}async function AMe\(/m,
+    pattern: /^\+.*\bfunction w0e\(e,t,r\)\{\}async function kqe\(/m,
   },
   ...["apps/server/src/textGeneration/CodexTextGeneration.ts", "apps/server/src/cli/triage.ts"].map(
     (file): Guard => ({
@@ -1096,7 +1096,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     what: "the install-state subscriptions' release lookup gated on the setting",
     in: "apps/server/src/provider/providerInstallation.ts",
     pattern:
-      /\bcurrent\.enableProviderUpdateChecks\s*\?\s*Effect\.forkDetach\(installation\.checkForUpdate\)\s*:\s*Effect\.void/,
+      /\bcurrent\.enableProviderUpdateChecks\s*\?\s*Effect\.forkDetach\(route\.checkForUpdate\)\s*:\s*Effect\.void/,
   },
   {
     kind: "present",
@@ -2626,6 +2626,13 @@ export const GUARDS: ReadonlyArray<Guard> = [
     what: "Android's Firebase auto-init turned on",
     pattern:
       /\bsetAutoInitEnabled\(\s*true\b|\bisAutoInitEnabled\s*=\s*true\b|firebase_messaging_auto_init_enabled\b.*\btrue\b/,
+    code: true,
+  },
+  {
+    kind: "absent",
+    audit: "C19",
+    what: "MCP server icon lookups, which fetch a server's favicon or open an MCP session for its icon (GEN-54)",
+    pattern: /\bLayer\.(provide|provideMerge|merge|mergeAll)\([^)]*\bMcpServerIcons\.layer\b/,
     code: true,
   },
   ...CONNECT_REMOVED,
