@@ -6,6 +6,8 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
+import { download } from "./download.mjs";
+
 // Chromium's Hunspell dictionaries for the app's UI languages that have one (Japanese and Chinese
 // have none), taken from the Electron release the app runs on and checked against the SHA-256 the
 // electron package pins. The app copies them where Chromium looks, so it never downloads one.
@@ -13,8 +15,11 @@ const LANGUAGES = ["de-DE", "en-US", "es-ES", "fr-FR", "ko", "pl-PL", "pt-BR", "
 const ARCHIVE = "hunspell_dictionaries.zip";
 // The licence texts the dictionaries are under; each one's own notice is in the app's licences.
 const LICENSE = "LICENSE";
-// A download that stalls fails the build instead of hanging it.
-const DOWNLOAD_TIMEOUT_MS = 120_000;
+// Each download is kept here under its pinned SHA-256, which CI caches between runs. A kept file
+// passes the same check as a downloaded one.
+const DOWNLOADS = NodeURL.fileURLToPath(
+  new URL("../node_modules/.cache/spellcheck-dictionaries/", import.meta.url),
+);
 // The GPL (es-ES, pt-BR) and LGPL (de-DE, sv-SE) dictionaries ship with their source, in `source/`:
 // Chromium builds each .bdic from its .dic, .aff and .dic_delta with convert_dict, as README.chromium
 // says. Pinned at the hunspell_dictionaries commit in the DEPS of this Electron's Chromium.
@@ -64,11 +69,10 @@ if (process.platform !== "darwin" || values.output !== undefined) {
     current = NodeFS.readFileSync(stamp, "utf8") === stamped;
   } catch {}
   if (!current) {
-    const url = `https://github.com/electron/electron/releases/download/v${version}/${ARCHIVE}`;
-    const archive = await download(url);
-    const actual = sha256Of(archive);
-    if (actual !== sha256)
-      throw new Error(`${url} has SHA-256 ${actual}; electron ${version} pins ${sha256}.`);
+    const archive = await pinned(
+      `https://github.com/electron/electron/releases/download/v${version}/${ARCHIVE}`,
+      sha256,
+    );
     const entries = readZip(archive);
     const names = [
       ...LANGUAGES.map((language) => {
@@ -90,22 +94,37 @@ if (process.platform !== "darwin" || values.output !== undefined) {
     }
     NodeFS.mkdirSync(NodePath.join(output, "source"));
     for (const [name, expected] of Object.entries(SOURCES)) {
-      const url = `${SOURCE_REPO}/+/${SOURCE_COMMIT}/${name}?format=TEXT`;
       // Gitiles serves a file's bytes base64-encoded.
-      const data = Buffer.from((await download(url)).toString("ascii"), "base64");
-      const actual = sha256Of(data);
-      if (actual !== expected) throw new Error(`${url} has SHA-256 ${actual}, not ${expected}.`);
+      const data = await pinned(
+        `${SOURCE_REPO}/+/${SOURCE_COMMIT}/${name}?format=TEXT`,
+        expected,
+        (text) => Buffer.from(text.toString("ascii"), "base64"),
+      );
       NodeFS.writeFileSync(NodePath.join(output, "source", name), data);
     }
     NodeFS.writeFileSync(stamp, stamped);
   }
 }
 
-/** A URL's body; an HTTP error or a download that stalls fails the build. */
-async function download(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`Downloading ${url} failed: HTTP ${response.status}.`);
-  return Buffer.from(await response.arrayBuffer());
+/** The file with SHA-256 `expected`: the kept copy, or else the URL's body, decoded and kept. */
+async function pinned(url, expected, decode = (data) => data) {
+  const kept = NodePath.join(DOWNLOADS, expected);
+  if (NodeFS.existsSync(kept)) {
+    const data = NodeFS.readFileSync(kept);
+    const actual = sha256Of(data);
+    if (actual !== expected)
+      throw new Error(`${kept}, kept from ${url}, has SHA-256 ${actual}: delete it.`);
+    return data;
+  }
+  console.log(`Downloading ${url}`);
+  const data = decode(await download(url));
+  const actual = sha256Of(data);
+  if (actual !== expected) throw new Error(`${url} has SHA-256 ${actual}, not ${expected}.`);
+  NodeFS.mkdirSync(DOWNLOADS, { recursive: true });
+  // Renamed into place, so an interrupted write leaves no partial file to be read next time.
+  NodeFS.writeFileSync(`${kept}.partial`, data);
+  NodeFS.renameSync(`${kept}.partial`, kept);
+  return data;
 }
 
 function sha256Of(data) {
