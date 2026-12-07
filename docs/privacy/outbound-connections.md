@@ -1623,32 +1623,34 @@ its destination; entries don't repeat that.
   token exchange and refresh); `apps/server/src/mcp/McpGatewayHttp.ts` (the gateway, `/mcp/up/<name>`);
   `apps/server/src/mcpApps/McpSignIn.ts` (the status check at `:524`, `McpClientOAuth.ts:751`,
   asked for by `apps/web/src/components/settings/ToolsSettingsPanel.tsx:194` and
-  `apps/web/src/components/chat/McpSignInCard.tsx:40`); the switch `mcpGatewayEnabled`
+  `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:522`);
+  the switch `mcpGatewayEnabled`
   (`packages/contracts/src/settings.ts:1610`, off by default) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
 - **Destination:** an HTTP MCP server the user added, and the authorization server it names: its
   protected-resource and authorization-server metadata, its client registration and token endpoints.
 - **Trigger:** with the gateway switched on (Labs, off by default), the user presses Sign in for an
   MCP server; a saved token is refreshed when an agent's request needs it. Agents then reach that
   server through the user's own V3 Studio server, which adds the server's token on the last hop.
-  Separately, whether or not the gateway is on, opening Settings → Tools (or a thread's card asking
-  to sign in to a server an agent added) checks each HTTP server the user added for which
-  V3 Studio holds no sign-in: it fetches the server's OAuth metadata from its `/.well-known/`
-  addresses (or, failing those, from the address named in the challenge to a GET of the server's
-  own address) and its authorization server's, and if none answers, sends a HEAD request to the
-  server's address. Settings uses the answer to show which servers need a sign-in, and to point to Labs
-  when the gateway is off. Discovery is cached for 10 minutes; servers that run as a command, or use
-  plain HTTP to another machine, are not checked.
+  With the gateway on, opening Settings → Tools (or a thread's card asking to sign in to a server
+  an agent added) also checks each switched-on HTTP server the user added for which V3 Studio
+  holds no sign-in, to show which need one: it fetches the server's OAuth metadata from its
+  `/.well-known/` addresses (or, failing those, from the address named in the challenge to a GET
+  of the server's own address) and its authorization server's, and if none answers, sends a HEAD
+  request to the server's address. Discovery is cached for 10 minutes. With the gateway off, or
+  the server switched off, nothing contacts it: V3 Studio gates the check (upstream runs it
+  whether or not the gateway is on), Settings shows no sign-in status for those servers and
+  points to Labs. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no
+  request while the gateway is off, and `scripts/lib/privacy-check.ts` fails if the gate goes.
 - **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
   callback URL; the code and PKCE verifier; the refresh token); then the agent's own MCP requests,
   byte for byte, with the server's token. Tokens stay in the server's secret store and reach no
   provider config, log, transcript or tool output. The status check sends unauthenticated GET and
   HEAD requests with no token and no body.
-- **User's control:** the gateway switch; which MCP servers to add and sign in to; Sign out;
-  not opening Settings → Tools (the status check doesn't depend on the gateway switch).
+- **User's control:** the gateway switch; which MCP servers to add, switch on and sign in to; Sign
+  out.
 - **Category:** user-requested service.
-- **Risk:** low: it reaches only servers the user added (and the authorization servers they name),
-  which the user's agents reach anyway; the token goes only to a server the user signed in to. The
-  status check reaches them even with the gateway off.
+- **Risk:** low: only once the user turns the gateway on, and only servers the user added (and the
+  authorization servers they name); the token goes only to a server the user signed in to.
 - **Recommendation:** keep, off by default (the owner brought it in under GEN-54). The owner left
   out upstream's MCP server icons (`apps/server/src/mcp/McpServerIcons.ts`), which fetch each
   HTTP server's favicon, or open an MCP session with the server's token to read the icon it

@@ -83,7 +83,10 @@ export function mcpServerNote(
       return { kind: "local", tone: "ready" };
     case "insecure-address":
       return { kind: "insecure", tone: "warning" };
+    // V3 Studio: with the gateway off the server isn't asked whether it needs a sign-in, so
+    // there is nothing to say about it; the section points to Labs (GEN-54).
     case "labs-off":
+      return null;
     default:
       if (server.signIn === "unreachable") {
         return { kind: "unreachable", tone: "error" };
@@ -155,7 +158,8 @@ export function gatewayOffImpact(
   for (const server of servers) {
     if (server.unavailable !== "labs-off") continue;
     if (server.signIn === "signed-in") hasSignedIn = true;
-    else if (server.signIn === "signed-out") hasSignedOut = true;
+    // V3 Studio: not asked while the gateway is off, so any server may need a sign-in (GEN-54).
+    else hasSignedOut = true;
   }
   if (hasSignedIn && hasSignedOut) return "sign-in-and-use";
   if (hasSignedOut) return "sign-in";

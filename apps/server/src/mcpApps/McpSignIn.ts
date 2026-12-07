@@ -515,11 +515,11 @@ const make = Effect.gen(function* () {
             Option.isSome(oauth) &&
             server.transport.type === "http" &&
             (yield* oauth.value.holdsToken(server));
+          // V3 Studio asks a server for its status only while the gateway can sign it in: with
+          // the gateway off, or the server switched off, nothing contacts it (GEN-54).
           const signIn = holds
             ? ("signedIn" as const)
-            : Option.isNone(oauth) ||
-                unavailable === "runs-locally" ||
-                unavailable === "insecure-address"
+            : Option.isNone(oauth) || unavailable !== undefined
               ? undefined
               : yield* oauth.value.status(server).pipe(
                   Effect.timeoutOption(GATEWAY_STATUS_WAIT),

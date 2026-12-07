@@ -3016,6 +3016,28 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   })),
 
+  // GEN-54: no MCP server is asked for its sign-in status while the gateway is off.
+  {
+    what: "MCP servers asked for their sign-in status only while the gateway can sign them in (GEN-54)",
+    change: [
+      edit(
+        "apps/server/src/mcpApps/McpSignIn.ts",
+        "Option.isNone(oauth) || unavailable !== undefined",
+        'Option.isNone(oauth) || unavailable === "runs-locally"',
+      ),
+    ],
+  },
+  {
+    what: "no second, ungated MCP sign-in status check (GEN-54)",
+    change: [
+      edit(
+        "apps/server/src/mcpApps/McpSignIn.ts",
+        "          const icon = yield* iconOf(server, holds);\n          // The icon's",
+        "          yield* oauth.value.status(server);\n          const icon = yield* iconOf(server, holds);\n          // The icon's",
+      ),
+    ],
+  },
+
   // GEN-36's defaults.
   {
     what: "the agents' version checks off by default (enableProviderUpdateChecks)",

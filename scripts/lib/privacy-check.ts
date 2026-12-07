@@ -2635,6 +2635,22 @@ export const GUARDS: ReadonlyArray<Guard> = [
     pattern: /\bLayer\.(provide|provideMerge|merge|mergeAll)\([^)]*\bMcpServerIcons\.layer\b/,
     code: true,
   },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "MCP servers asked for their sign-in status only while the gateway can sign them in (GEN-54)",
+    in: "apps/server/src/mcpApps/McpSignIn.ts",
+    pattern:
+      /Option\.isNone\(oauth\) \|\| unavailable !== undefined\s*\?\s*undefined\s*:\s*yield\* oauth\.value\.status\(/,
+  },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "no second, ungated MCP sign-in status check (GEN-54)",
+    in: "apps/server/src/mcpApps/McpSignIn.ts",
+    pattern: /\boauth\.value\.status\(/g,
+    max: 1,
+  },
   ...CONNECT_REMOVED,
 ];
 

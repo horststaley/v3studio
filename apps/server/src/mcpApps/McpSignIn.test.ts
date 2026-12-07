@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeHttp from "node:http";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type McpServerConfig,
@@ -13,6 +18,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -247,6 +254,10 @@ const toolsHarness = (
   options: {
     readonly signOutFails?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
+    /** In place of the usual servers. */
+    readonly servers?: Readonly<Record<string, McpServerConfig>>;
+    /** In place of the OAuth double. */
+    readonly oauth?: Layer.Layer<McpClientOAuth.McpClientOAuth>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
     >["projectSettingsOverrides"];
@@ -257,7 +268,11 @@ const toolsHarness = (
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
   const signedIn = new Set<string>(["old\n"]);
-  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
+  const calls = {
+    serverChanged: [] as Array<string>,
+    notices: [] as Array<string>,
+    status: [] as Array<string>,
+  };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
@@ -272,29 +287,32 @@ const toolsHarness = (
       }),
     ),
     Layer.provide(
-      Layer.mock(McpClientOAuth.McpClientOAuth)({
-        // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
-        status: (server) =>
-          Effect.succeed(
-            server.name === "docs" || server.name === "old"
-              ? undefined
-              : signedIn.has(grantOf(server))
-                ? ("signedIn" as const)
-                : ("signedOut" as const),
-          ),
-        holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
-        start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
-        complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
-        signOut: (server) =>
-          options.signOutFails
-            ? Effect.fail(
-                new McpClientOAuth.McpClientOAuthError({
-                  server: server.name,
-                  detail: `Couldn't sign out of ${server.name}.`,
-                }),
-              )
-            : Effect.sync(() => void signedIn.delete(grantOf(server))),
-      }),
+      options.oauth ??
+        Layer.mock(McpClientOAuth.McpClientOAuth)({
+          // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
+          status: (server) =>
+            Effect.sync(() => void calls.status.push(server.name)).pipe(
+              Effect.as(
+                server.name === "docs" || server.name === "old"
+                  ? undefined
+                  : signedIn.has(grantOf(server))
+                    ? ("signedIn" as const)
+                    : ("signedOut" as const),
+              ),
+            ),
+          holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
+          start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+          complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
+          signOut: (server) =>
+            options.signOutFails
+              ? Effect.fail(
+                  new McpClientOAuth.McpClientOAuthError({
+                    server: server.name,
+                    detail: `Couldn't sign out of ${server.name}.`,
+                  }),
+                )
+              : Effect.sync(() => void signedIn.delete(grantOf(server))),
+        }),
     ),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
@@ -302,7 +320,7 @@ const toolsHarness = (
         ...(options.projectSettingsOverrides === undefined
           ? {}
           : { projectSettingsOverrides: options.projectSettingsOverrides }),
-        mcpServers: {
+        mcpServers: options.servers ?? {
           logs: {
             enabled: true,
             transport: {
@@ -424,6 +442,71 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
       (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",
     );
+  }),
+);
+
+/** A server on this machine that answers every request with a 404 and counts them. */
+const countingServer = Effect.acquireRelease(
+  Effect.promise(
+    () =>
+      new Promise<{ readonly url: string; readonly requests: Array<string>; close: () => void }>(
+        (resolve) => {
+          const requests: Array<string> = [];
+          const server = NodeHttp.createServer((request, response) => {
+            requests.push(`${request.method} ${request.url}`);
+            response.writeHead(404).end();
+          });
+          server.listen(0, "127.0.0.1", () =>
+            resolve({
+              url: `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`,
+              requests,
+              close: () => server.close(),
+            }),
+          );
+        },
+      ),
+  ),
+  (server) => Effect.sync(server.close),
+);
+
+const realOAuth = McpClientOAuth.layer.pipe(
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-sign-in-test-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
+
+it.effect("sends an MCP server no request for its status while the gateway is off", () =>
+  Effect.gen(function* () {
+    // V3 Studio (GEN-54): Settings → Tools and a thread's sign-in card list the servers.
+    const local = yield* countingServer;
+    const servers: Record<string, McpServerConfig> = {
+      remote: { enabled: true, transport: { type: "http", url: local.url, headers: [] } },
+    };
+    const off = yield* toolsHarness(false, { servers, oauth: realOAuth }).signIn;
+    const listed = yield* off.gatewayServers;
+    assert.strictEqual(listed.servers[0]?.unavailable, "labs-off");
+    assert.deepStrictEqual(local.requests, []);
+
+    // On, the same server is asked for its OAuth metadata.
+    const on = yield* toolsHarness(true, { servers, oauth: realOAuth }).signIn;
+    yield* on.gatewayServers;
+    assert.isNotEmpty(local.requests);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks no switched-off server for its sign-in status", () =>
+  Effect.gen(function* () {
+    const off = toolsHarness(false);
+    const listed = yield* (yield* off.signIn).gatewayServers;
+    assert.deepStrictEqual(off.calls.status, []);
+    // `old` still shows the sign-in T3 holds, read from the secret store alone.
+    assert.strictEqual(listed.servers.find((s) => s.name === "old")?.signIn, "signed-in");
+
+    // On, only the switched-on servers T3 can sign in are asked.
+    const on = toolsHarness(true);
+    yield* (yield* on.signIn).gatewayServers;
+    assert.deepStrictEqual(on.calls.status.toSorted(), ["docs", "logs"]);
   }),
 );
 
