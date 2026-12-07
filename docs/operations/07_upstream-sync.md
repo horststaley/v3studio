@@ -109,7 +109,8 @@ starts on its own on pushes to `main`) and that workflow's App Store build-numbe
 (`.github/scripts/asc-next-build-number.mjs` and its test), which name upstream's App Store app.
 V3 Studio's mobile app is `apps/mobile`. `merge` deletes them again, and lists any line that names the
 `apps/mobile-nitro` path from the repository root, its package (`@t3tools/mobile-nitro`), the workflow, the script or a
-Nitro UI package (`nitro-ui-core`, `nitro-ui-renderer`, ...), which only that app uses; `report` fails while any is
+Nitro package only that app uses (`nitro-ui-core`, `nitro-ui-renderer`, ..., `nitro-hermes`, `nitro-mmkv`,
+`nitro-networking`); `report` fails while any is
 back. Take each out with what it's in: the workspace's `apps/mobile-nitro/Modules/*` glob, the Nitro UI patches, their
 `patchedDependencies`, `allowBuilds` and catalog entries, the `nitro` builds in `mobile-dev-client.yml`, CI's change
 map and script tests, Knip's, Vite's, the release smoke test's and the i18n scripts' entries, the mobile catalog's

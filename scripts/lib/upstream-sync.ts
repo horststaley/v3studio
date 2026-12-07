@@ -88,12 +88,12 @@ export const KEPT_OUT: ReadonlyArray<string> = [
 ];
 // The kept-out packages, files and folders, and the docs, marketing, Nitro and relay paths from the root (after a
 // character no path holds, or pnpm's `-C`), ended by a character no name continues with or by pnpm's `...`; and the
-// Nitro UI packages only the Nitro app uses (`nitro-ui-core`, ...). It reads words whose brace lists are expanded, so a
+// Nitro packages only the Nitro app uses (`nitro-ui-core`, ..., `nitro-hermes`, `nitro-mmkv`, `nitro-networking`). It reads words whose brace lists are expanded, so a
 // brace left in one is part of a name (`apps/docs{x}` is another folder).
 const KEPT_OUT_MENTION = new RegExp(
   "(@t3tools/(docs|marketing|mobile-nitro)|packaging/aur|t3code-relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)|copy-docs\\.mjs|" +
     "(publish-aur|deploy-relay|relay-preview(-cleanup)?|desktop-macos-preview(-publish)?|mobile-nitro-cd)\\.yml|" +
-    "asc-next-build-number\\.|(^|[^A-Za-z0-9_-])nitro-ui-[a-z]|" +
+    "asc-next-build-number\\.|(^|[^A-Za-z0-9_-])nitro-(ui-[a-z]|hermes|mmkv|networking)|" +
     "apple-app-site-association\\.json|assetlinks\\.json|public/\\.well-known([^A-Za-z0-9_.{}-]|$)|" +
     "(^|[^A-Za-z0-9_./{}-]|-C)(\\./)?(apps/(docs|marketing|mobile-nitro)|infra/relay)([^A-Za-z0-9_.{}-]|\\.\\.\\.|$)",
 );

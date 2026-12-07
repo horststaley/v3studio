@@ -1318,8 +1318,10 @@ its destination; entries don't repeat that.
   Nothing downloads for local voices until the user picks a local voice and presses its Download
   (`apps/web/src/components/settings/ReadAloudSettingsSection.tsx:120`,
   `apps/mobile/src/features/settings/ReadAloudSection.tsx:186`; the word timing model has a
-  Download of its own, `ReadAloudSettingsSection.tsx:288`); the server then fetches the runtime
-  once, then that model's files. Signing in with OpenRouter starts only from its Sign in button; opening OpenRouter's speech settings has the server fetch OpenRouter's
+  Download of its own, `ReadAloudSettingsSection.tsx:288`), or points Use existing at a model file
+  of their own (`ReadAloudSettingsSection.tsx:389`, `apps/server/src/speech/http.ts:279`); the
+  server then fetches the runtime once, then the files that model lacks (for Use existing, only
+  the runtime and voices, `apps/server/src/speech/LocalSpeechSynthesis.ts:1665`). Signing in with OpenRouter starts only from its Sign in button; opening OpenRouter's speech settings has the server fetch OpenRouter's
   public transcription catalog, cached 10 minutes, with or without a saved key
   (`apps/web/src/components/settings/CloudVoiceConfiguration.tsx:182`,
   `apps/mobile/src/features/settings/CloudVoiceSection.tsx:197`,

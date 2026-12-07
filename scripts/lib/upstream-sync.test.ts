@@ -367,7 +367,7 @@ describe("mentionsKeptOut", () => {
       counts(text);
   });
 
-  it("finds the Nitro app's package and path, its workflow and script, and the Nitro UI packages", () => {
+  it("finds the Nitro app's package and path, its workflow and script, and the Nitro packages", () => {
     for (const text of [
       "  - apps/mobile-nitro/Modules/*",
       "          install-args: --filter=@t3tools/mobile-nitro...",
@@ -378,6 +378,10 @@ describe("mentionsKeptOut", () => {
       "  nitro-ui-bundler@0.3.0: patches/nitro-ui-bundler@0.3.0.patch",
       "  - nitro-ui-core@0.3.0",
       '    "nitro-ui-renderer": "0.3.0",',
+      "  - nitro-hermes@0.3.0",
+      "  - nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7",
+      "  - nitro-mmkv@0.3.0",
+      '    "nitro-networking": "0.3.0",',
     ])
       counts(text);
   });
