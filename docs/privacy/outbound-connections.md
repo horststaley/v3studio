@@ -1635,24 +1635,25 @@ its destination; entries don't repeat that.
 - **Trigger:** with the gateway switched on (Labs, off by default), the user presses Sign in for an
   MCP server; a saved token is refreshed when an agent's request needs it. Agents then reach that
   server through the user's own V3 Studio server, which adds the server's token on the last hop.
-  With the gateway on, opening Settings → Tools (or a thread's card asking to sign in to a server
-  an agent added) also checks each switched-on HTTP server the user added for which V3 Studio
-  holds no sign-in, to show which need one: it fetches the server's OAuth metadata from its
-  `/.well-known/` addresses (or, failing those, from the address named in the challenge to a GET
-  of the server's own address) and its authorization server's, and if none answers, sends a HEAD
-  request to the server's address. The same check runs once, with the gateway on, when an agent
-  adds or changes an HTTP server with `t3_mcp_server_update`, to ask the user in that thread to
-  sign in if it needs one. Discovery is cached for 10 minutes. With the gateway off, or the
-  server switched off, V3 Studio contacts no server for its status: it gates the check (upstream
-  runs it from Settings whether or not the gateway is on). With the gateway off, Settings shows
-  no sign-in status for a server it holds no sign-in for, and points to Labs; a switched-off
-  server's row says Turned off, with or without a saved sign-in. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a
-  server gets no request while the gateway is off, from Settings or when an agent adds it, and
+  With the gateway on, opening Settings → Tools (or a thread's card asking to sign in to a server an
+  agent added) also checks each switched-on HTTPS server the user added (or plain HTTP on this
+  machine; plain HTTP to another machine is never checked) for which V3 Studio holds no sign-in, to
+  show which need one: it fetches the server's OAuth metadata from its `/.well-known/` addresses
+  (or, failing those, from the address named in the challenge to a GET of the server's own address)
+  and its authorization server's, and if none answers, sends a HEAD request to the server's address.
+  The same check runs once, with the gateway on, when an agent adds or changes such a server with
+  `t3_mcp_server_update`, to ask the user in that thread to sign in if it needs one. Discovery is
+  cached for 10 minutes. With the gateway off, or the server switched off, V3 Studio contacts no
+  server for its status: it gates the check (upstream runs it from Settings whether or not the
+  gateway is on). With the gateway off, Settings shows no sign-in status for a server it holds no
+  sign-in for, and points to Labs; a switched-off server's row says Turned off, with or without a
+  saved sign-in. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no request
+  while the gateway is off, from Settings or when an agent adds it, and
   `scripts/lib/privacy-check.ts` fails if either gate goes. With the gateway off, Sign in on a
   thread's card uses the agent's own MCP sign-in instead (`McpSignIn.ts:318`; Claude's
-  `mcpAuthenticate`, for one): the agent contacts the server and its authorization server itself,
-  as it does for any MCP server it uses (its behaviour, see C4), and V3 Studio only opens the page
-  it returns.
+  `mcpAuthenticate`, for one): the agent contacts the server and its authorization server itself, as
+  it does for any MCP server it uses (its behaviour, see C4), and V3 Studio only opens the page it
+  returns.
 - **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
   callback URL; the code and PKCE verifier; the refresh token); then the agent's own MCP requests,
   byte for byte, with the server's token. Tokens stay in the server's secret store and reach no
