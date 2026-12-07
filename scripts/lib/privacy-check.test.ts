@@ -3028,12 +3028,23 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
-    what: "no second, ungated MCP sign-in status check (GEN-54)",
+    what: "no MCP sign-in status check beyond the two gated ones (GEN-54)",
     change: [
       edit(
         "apps/server/src/mcpApps/McpSignIn.ts",
         "          const icon = yield* iconOf(server, holds);\n          // The icon's",
         "          yield* oauth.value.status(server);\n          const icon = yield* iconOf(server, holds);\n          // The icon's",
+      ),
+    ],
+  },
+
+  {
+    what: "a saved server asked for its sign-in status only while the gateway is on (GEN-54)",
+    change: [
+      edit(
+        "apps/server/src/mcp/mcpGatewayPolicy.ts",
+        "if (!settings.mcpGatewayEnabled || thread === null) return undefined;",
+        "if (thread === null) return undefined;",
       ),
     ],
   },

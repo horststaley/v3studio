@@ -2646,10 +2646,18 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "C19",
-    what: "no second, ungated MCP sign-in status check (GEN-54)",
+    what: "no MCP sign-in status check beyond the two gated ones (GEN-54)",
     in: "apps/server/src/mcpApps/McpSignIn.ts",
-    pattern: /\boauth\.value\.status\(/g,
-    max: 1,
+    // The second, after a server is saved, is split across lines and gated by `gatewayCandidate`.
+    pattern: /\boauth\.value\s*\.\s*status\(/g,
+    max: 2,
+  },
+  {
+    kind: "present",
+    audit: "C19",
+    what: "a saved server asked for its sign-in status only while the gateway is on (GEN-54)",
+    in: "apps/server/src/mcp/mcpGatewayPolicy.ts",
+    pattern: /if \(!settings\.mcpGatewayEnabled \|\| thread === null\) return undefined;/,
   },
   ...CONNECT_REMOVED,
 ];

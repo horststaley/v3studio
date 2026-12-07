@@ -1623,7 +1623,9 @@ its destination; entries don't repeat that.
   token exchange and refresh); `apps/server/src/mcp/McpGatewayHttp.ts` (the gateway, `/mcp/up/<name>`);
   `apps/server/src/mcpApps/McpSignIn.ts` (the status check at `:524`, `McpClientOAuth.ts:751`,
   asked for by `apps/web/src/components/settings/ToolsSettingsPanel.tsx:194` and
-  `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:522`);
+  `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:522`;
+  and after a thread saves a server, at `:771`, gated by `gatewayCandidate` in
+  `apps/server/src/mcp/mcpGatewayPolicy.ts:86`);
   the switch `mcpGatewayEnabled`
   (`packages/contracts/src/settings.ts:1610`, off by default) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
 - **Destination:** an HTTP MCP server the user added, and the authorization server it names: its
