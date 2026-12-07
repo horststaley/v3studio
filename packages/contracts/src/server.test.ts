@@ -857,7 +857,8 @@ describe("sparse ServerSettings wire encoding", () => {
       sparseSettings: { defaultAutoPull: true },
     });
     expect(compact.settings.defaultAutoPull).toBe(true);
-    expect(compact.settings.enableProviderUpdateChecks).toBe(true);
+    // V3 Studio turns update checks off by default (GEN-36).
+    expect(compact.settings.enableProviderUpdateChecks).toBe(false);
     expect(compact).not.toHaveProperty("sparseSettings");
   });
 
