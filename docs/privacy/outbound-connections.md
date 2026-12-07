@@ -1643,18 +1643,19 @@ its destination; entries don't repeat that.
   and its authorization server's, and if none answers, sends a HEAD request to the server's address.
   The same check runs once, with the gateway on, when an agent adds or changes such a server for the
   environment with `t3_mcp_server_update` (not a project's own server, which it saves with
-  `projectId` and doesn't check), to ask the user in that thread to sign in if it needs one.
-  Discovery is cached for 10 minutes. With the gateway off, or the server switched off, V3 Studio
-  contacts no server for its status: it gates the check (upstream runs it from Settings whether or
-  not the gateway is on). With the gateway off, Settings shows no sign-in status for a server it
-  holds no sign-in for, and points to Labs; a switched-off server's row says Turned off, with or
-  without a saved sign-in. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no
-  request while the gateway is off, from Settings or when an agent adds it, and
-  `scripts/lib/privacy-check.ts` fails if either gate goes. With the gateway off, Sign in on a
-  thread's card uses the agent's own MCP sign-in instead (`McpSignIn.ts:318`; Claude's
-  `mcpAuthenticate`, for one): the agent contacts the server and its authorization server itself, as
-  it does for any MCP server it uses (its behaviour, see C4), and V3 Studio only opens the page it
-  returns.
+  `projectId` and doesn't check), if that is the server the thread reaches under that name (a
+  project's own server of the same name at another address takes its place, and then nothing is
+  checked), to ask the user in that thread to sign in if it needs one. Discovery is cached for 10
+  minutes. With the gateway off, or the server switched off, V3 Studio contacts no server for its
+  status: it gates the check (upstream runs it from Settings whether or not the gateway is on). With
+  the gateway off, Settings shows no sign-in status for a server it holds no sign-in for, and points
+  to Labs; a switched-off server's row says Turned off, with or without a saved sign-in.
+  `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no request while the gateway
+  is off, from Settings or when an agent adds it, and `scripts/lib/privacy-check.ts` fails if either
+  gate goes. With the gateway off, Sign in on a thread's card uses the agent's own MCP sign-in
+  instead (`McpSignIn.ts:318`; Claude's `mcpAuthenticate`, for one): the agent contacts the server
+  and its authorization server itself, as it does for any MCP server it uses (its behaviour, see
+  C4), and V3 Studio only opens the page it returns.
 - **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
   callback URL; the code and PKCE verifier; the refresh token); then the agent's own MCP requests,
   byte for byte, with the server's token. Tokens stay in the server's secret store and reach no
