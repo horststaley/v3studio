@@ -238,6 +238,15 @@ jobs:
             ~/.cache/electron-builder/7zip@*/7zip-linux-*.tar.gz
           key: electron-builder-linux-tools-${{ inputs.arch }}-${{ hashFiles('node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/out/toolsets/linux.js', 'node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/out/toolsets/7zip.js') }}
 
+      # The spellcheck dictionary script keeps its downloads here and checks
+      # each against its pin. macOS uses its own checker and stages none.
+      - name: Cache spellcheck dictionary downloads
+        if: inputs.platform != 'mac'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/node_modules/.cache/spellcheck-dictionaries
+          key: spellcheck-dictionaries-${{ runner.os }}-${{ hashFiles('apps/desktop/scripts/build-spellcheck-dictionaries.mjs') }}
+
       - name: Ensure Rosetta for macOS x64 bytecode generation
         if: inputs.platform == 'mac' && inputs.arch == 'x64'
         shell: bash
