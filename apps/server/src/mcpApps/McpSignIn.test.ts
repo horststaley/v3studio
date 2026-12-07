@@ -486,6 +486,15 @@ it.effect("sends an MCP server no request for its status while the gateway is of
     const off = yield* toolsHarness(false, { servers, oauth: realOAuth }).signIn;
     const listed = yield* off.gatewayServers;
     assert.strictEqual(listed.servers[0]?.unavailable, "labs-off");
+    // Nor when an agent's thread adds a server, which with the gateway on asks it too.
+    yield* off.saveServer({
+      threadId,
+      name: McpServerName.make("added"),
+      config: {
+        enabled: true,
+        transport: { type: "http", url: `${local.url}/added`, headers: [] },
+      },
+    });
     assert.deepStrictEqual(local.requests, []);
 
     // On, the same server is asked for its OAuth metadata.

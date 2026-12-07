@@ -1624,7 +1624,8 @@ its destination; entries don't repeat that.
   `apps/server/src/mcpApps/McpSignIn.ts` (the status check at `:524`, `McpClientOAuth.ts:751`,
   asked for by `apps/web/src/components/settings/ToolsSettingsPanel.tsx:194` and
   `apps/web/src/components/chat/McpSignInCard.tsx:40`, gated on the switch at `McpSignIn.ts:522`;
-  and after a thread saves a server, at `:771`, gated by `gatewayCandidate` in
+  and after an agent's thread saves a server, at `:771`, from `t3_mcp_server_update`
+  (`apps/server/src/mcp/toolkits/environment/handlers.ts:353`), gated by `gatewayCandidate` in
   `apps/server/src/mcp/mcpGatewayPolicy.ts:86`);
   the switch `mcpGatewayEnabled`
   (`packages/contracts/src/settings.ts:1610`, off by default) and `apps/server/src/mcp/mcpGatewayPolicy.ts`.
@@ -1638,11 +1639,18 @@ its destination; entries don't repeat that.
   holds no sign-in, to show which need one: it fetches the server's OAuth metadata from its
   `/.well-known/` addresses (or, failing those, from the address named in the challenge to a GET
   of the server's own address) and its authorization server's, and if none answers, sends a HEAD
-  request to the server's address. Discovery is cached for 10 minutes. With the gateway off, or
-  the server switched off, nothing contacts it: V3 Studio gates the check (upstream runs it
-  whether or not the gateway is on), Settings shows no sign-in status for those servers and
-  points to Labs. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a server gets no
-  request while the gateway is off, and `scripts/lib/privacy-check.ts` fails if the gate goes.
+  request to the server's address. The same check runs once, with the gateway on, when an agent
+  adds or changes an HTTP server with `t3_mcp_server_update`, to ask the user in that thread to
+  sign in if it needs one. Discovery is cached for 10 minutes. With the gateway off, or the
+  server switched off, V3 Studio contacts no server for its status: it gates the check (upstream
+  runs it from Settings whether or not the gateway is on), and Settings shows no sign-in status
+  for those servers and points to Labs. `apps/server/src/mcpApps/McpSignIn.test.ts` checks that a
+  server gets no request while the gateway is off, from Settings or when an agent adds it, and
+  `scripts/lib/privacy-check.ts` fails if either gate goes. With the gateway off, Sign in on a
+  thread's card uses the agent's own MCP sign-in instead (`McpSignIn.ts:318`; Claude's
+  `mcpAuthenticate`, for one): the agent contacts the server and its authorization server itself,
+  as it does for any MCP server it uses (its behaviour, see C4), and V3 Studio only opens the page
+  it returns.
 - **Data sent:** what the OAuth flow sends (V3 Studio registers as `PRODUCT_NAME`, "V3 Studio", with its
   callback URL; the code and PKCE verifier; the refresh token); then the agent's own MCP requests,
   byte for byte, with the server's token. Tokens stay in the server's secret store and reach no
@@ -1651,8 +1659,9 @@ its destination; entries don't repeat that.
 - **User's control:** the gateway switch; which MCP servers to add, switch on and sign in to; Sign
   out.
 - **Category:** user-requested service.
-- **Risk:** low: only once the user turns the gateway on, and only servers the user added (and the
-  authorization servers they name); the token goes only to a server the user signed in to.
+- **Risk:** low: V3 Studio contacts MCP servers only once the user turns the gateway on, and only
+  servers the user or their agents added (and the authorization servers they name); the token goes
+  only to a server the user signed in to.
 - **Recommendation:** keep, off by default (the owner brought it in under GEN-54). The owner left
   out upstream's MCP server icons (`apps/server/src/mcp/McpServerIcons.ts`), which fetch each
   HTTP server's favicon, or open an MCP session with the server's token to read the icon it
