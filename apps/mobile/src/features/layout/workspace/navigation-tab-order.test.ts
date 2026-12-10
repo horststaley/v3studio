@@ -8,6 +8,7 @@ import {
   selectedNavigationTab,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
+import { workspaceTabOf } from "./workspace-tabs-state";
 
 describe("navigation tab order", () => {
   it("keeps the other shared entry available when its remembered holder is hidden", () => {
@@ -63,6 +64,11 @@ describe("navigation tab order", () => {
     const hidden = effectiveHiddenNavigationTabs(["workflows"], "threads", undefined);
     expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "pullRequests", "usage"]);
     expect(resolveSelectedNavigationTab(undefined, hidden, "workflows")).toBe("threads");
+  });
+
+  it("starts a cold-start workflow link on Workflows", () => {
+    expect(workspaceTabOf("WorkflowRun")).toBe("workflows");
+    expect(workspaceTabOf("Thread")).toBe("threads");
   });
 
   it("fits a phone's four tabs, whichever of PRs and Issues holds the shared slot", () => {
