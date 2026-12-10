@@ -3611,6 +3611,13 @@
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
+  "97c2f81dfd3f97c7": "Arbetsflöden är avstängda",
+  "cc0a023cc43ba340": "Slå på dem under serverns Inställningar → Labs, i skrivbords- eller webbappen.",
+  "a0e48041016cb06a": [
+    "Arbetsflöden är avstängda på ",
+    ["name"],
+    ". Slå på dem under dess Inställningar → Labs, i skrivbords- eller webbappen."
+  ],
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
   "4a5656545d7afcc7": "Alla typer",
   "4ac409f8bf70ce6e": "Övrigt",

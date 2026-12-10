@@ -3634,6 +3634,13 @@
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
   "1f4cbbe2dbf718ea": "Conecte um ambiente para ver as execuções de workflow dele.",
   "fe37795066feca8e": "Nenhuma execução de workflow ainda",
+  "97c2f81dfd3f97c7": "Os workflows estão desativados",
+  "cc0a023cc43ba340": "Ative-os em Configurações → Labs do servidor, no app desktop ou web.",
+  "a0e48041016cb06a": [
+    "Os workflows estão desativados em ",
+    ["name"],
+    ". Ative-os nas Configurações → Labs dele, no app desktop ou web."
+  ],
   "ae256243ff39801c": "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um no seu computador, em Workflows e depois Definições.",
   "4a5656545d7afcc7": "Todos os tipos",
   "4ac409f8bf70ce6e": "Outras",

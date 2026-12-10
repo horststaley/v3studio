@@ -29,6 +29,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -223,6 +224,7 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
+  const configs = useServerConfigs();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -247,10 +249,23 @@ export function WorkflowsScreen() {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
     return {
       environment,
+      // A server with workflows off sends empty lists, not an error; one without them at all fails.
+      off:
+        result?._tag !== "Failure" &&
+        configs.get(environment.environmentId)?.settings.workflowsEnabled === false,
       snapshot: result === undefined ? null : Option.getOrNull(AsyncResult.value(result)),
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
+  if (sections.length > 0 && sections.every(({ off }) => off)) {
+    return (
+      <EmptyState
+        variant="plain"
+        title={gt`Workflows are off`}
+        detail={gt`Turn them on in the server's Settings → Labs, on the desktop or web app.`}
+      />
+    );
+  }
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
@@ -285,17 +300,26 @@ export function WorkflowsScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
-      {sections.flatMap(({ environment, snapshot, error }) =>
-        snapshot === null && error !== null
+      {sections.flatMap(({ environment, snapshot, error, off }) =>
+        off
           ? [
               <Text
-                key={`error:${environment.environmentId}`}
-                className="px-5 py-3 text-sm text-danger-foreground"
+                key={`off:${environment.environmentId}`}
+                className="px-5 py-3 text-sm text-foreground-muted"
               >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                {gt`Workflows are off on ${{ name: environment.label }}. Turn them on in its Settings → Labs, on the desktop or web app.`}
               </Text>,
             ]
-          : [],
+          : snapshot === null && error !== null
+            ? [
+                <Text
+                  key={`error:${environment.environmentId}`}
+                  className="px-5 py-3 text-sm text-danger-foreground"
+                >
+                  {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                </Text>,
+              ]
+            : [],
       )}
       {withRuns.length === 0 ? (
         settled ? (
