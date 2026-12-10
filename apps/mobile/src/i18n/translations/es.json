@@ -3640,6 +3640,13 @@
   "6b3d4937bd201f1a": "Ningún entorno conectado",
   "1f4cbbe2dbf718ea": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",
   "fe37795066feca8e": "Aún no hay ejecuciones de flujos de trabajo",
+  "97c2f81dfd3f97c7": "Los flujos de trabajo están desactivados",
+  "cc0a023cc43ba340": "Actívalos en Ajustes → Experimentos del servidor, desde la app de escritorio o web.",
+  "a0e48041016cb06a": [
+    "Los flujos de trabajo están desactivados en ",
+    ["name"],
+    ". Actívalos en sus Ajustes → Experimentos, desde la app de escritorio o web."
+  ],
   "ae256243ff39801c": "Un flujo de trabajo une agentes, código, programaciones y preguntas para ti en una sola ejecución que sobrevive a los reinicios. Escribe uno en tu ordenador, en Flujos de trabajo y luego Definiciones.",
   "4a5656545d7afcc7": "Todos los tipos",
   "4ac409f8bf70ce6e": "Otras",

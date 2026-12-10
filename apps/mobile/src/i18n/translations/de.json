@@ -3614,6 +3614,13 @@
   "6b3d4937bd201f1a": "Keine Umgebung verbunden",
   "1f4cbbe2dbf718ea": "Verbinde eine Umgebung, um ihre Workflow-Ausführungen zu sehen.",
   "fe37795066feca8e": "Noch keine Workflow-Ausführungen",
+  "97c2f81dfd3f97c7": "Workflows sind aus",
+  "cc0a023cc43ba340": "Schalte sie in der Desktop- oder Web-App unter Einstellungen → Labs des Servers ein.",
+  "a0e48041016cb06a": [
+    "Workflows sind auf ",
+    ["name"],
+    " aus. Schalte sie in der Desktop- oder Web-App unter seinen Einstellungen → Labs ein."
+  ],
   "ae256243ff39801c": "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen auf deinem Computer, unter Workflows, dann Definitionen.",
   "4a5656545d7afcc7": "Alle Arten",
   "4ac409f8bf70ce6e": "Sonstige",

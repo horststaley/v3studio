@@ -3752,6 +3752,13 @@
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflow.",
   "fe37795066feca8e": "Brak uruchomień workflow",
+  "97c2f81dfd3f97c7": "Workflowy są wyłączone",
+  "cc0a023cc43ba340": "Włącz je w Ustawieniach → Laboratorium serwera, w aplikacji desktopowej lub webowej.",
+  "a0e48041016cb06a": [
+    "Workflowy są wyłączone na ",
+    ["name"],
+    ". Włącz je w jego Ustawieniach → Laboratorium, w aplikacji desktopowej lub webowej."
+  ],
   "ae256243ff39801c": "Workflow wiąże agentów, kod, harmonogramy i pytania do Ciebie w jedno uruchomienie, które przeżywa restarty. Napisz go na swoim komputerze, w sekcji Workflows, a potem Definitions.",
   "4a5656545d7afcc7": "Wszystkie rodzaje",
   "4ac409f8bf70ce6e": "Inne",

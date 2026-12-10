@@ -3587,6 +3587,13 @@
   "6b3d4937bd201f1a": "No environment connected",
   "1f4cbbe2dbf718ea": "Connect an environment to see its workflow runs.",
   "fe37795066feca8e": "No workflow runs yet",
+  "97c2f81dfd3f97c7": "Workflows are off",
+  "cc0a023cc43ba340": "Turn them on in the server's Settings → Labs, on the desktop or web app.",
+  "a0e48041016cb06a": [
+    "Workflows are off on ",
+    ["name"],
+    ". Turn them on in its Settings → Labs, on the desktop or web app."
+  ],
   "ae256243ff39801c": "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
   "4a5656545d7afcc7": "All kinds",
   "4ac409f8bf70ce6e": "Other",

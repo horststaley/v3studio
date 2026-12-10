@@ -3658,6 +3658,13 @@
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
+  "97c2f81dfd3f97c7": "Les workflows sont désactivés",
+  "cc0a023cc43ba340": "Activez-les dans Paramètres → Labs du serveur, depuis l’application de bureau ou web.",
+  "a0e48041016cb06a": [
+    "Les workflows sont désactivés sur ",
+    ["name"],
+    ". Activez-les dans ses Paramètres → Labs, depuis l’application de bureau ou web."
+  ],
   "ae256243ff39801c": "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un sur votre ordinateur, dans Workflows, puis Définitions.",
   "4a5656545d7afcc7": "Tous les types",
   "4ac409f8bf70ce6e": "Autres",
