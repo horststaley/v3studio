@@ -249,8 +249,10 @@ export function WorkflowsScreen() {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
     return {
       environment,
-      // A server with workflows off sends empty lists, not an error.
-      off: configs.get(environment.environmentId)?.settings.workflowsEnabled === false,
+      // A server with workflows off sends empty lists, not an error; one without them at all fails.
+      off:
+        result?._tag !== "Failure" &&
+        configs.get(environment.environmentId)?.settings.workflowsEnabled === false,
       snapshot: result === undefined ? null : Option.getOrNull(AsyncResult.value(result)),
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
