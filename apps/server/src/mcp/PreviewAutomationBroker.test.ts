@@ -41,6 +41,11 @@ const scope = {
   issuedAt: 1,
 };
 
+const inThread = (threadId: string) => ({
+  ...scope,
+  thread: { ...scope.thread, threadId: ThreadId.make(threadId) },
+});
+
 const makeHost = (overrides: Partial<PreviewAutomationHost> = {}): PreviewAutomationHost => ({
   clientId: "client-1",
   environmentId: scope.environmentId,
@@ -316,10 +321,7 @@ it.effect("pins a provider session to its initial host despite later focus chang
       focused: true,
     });
 
-    const firstPinnedScope = {
-      ...scope,
-      thread: { ...scope.thread, providerSessionId: "provider-session-first-pinned" },
-    };
+    const firstPinnedScope = inThread("thread-first-pinned");
     expect(
       yield* broker.invoke<string>({ scope: firstPinnedScope, operation: "status", input: {} }),
     ).toBe("first");
@@ -336,10 +338,7 @@ it.effect("pins a provider session to its initial host despite later focus chang
     ).toBe("first");
     expect(
       yield* broker.invoke<string>({
-        scope: {
-          ...scope,
-          thread: { ...scope.thread, providerSessionId: "provider-session-second-pinned" },
-        },
+        scope: inThread("thread-second-pinned"),
         operation: "status",
         input: {},
       }),
@@ -373,6 +372,11 @@ it.effect("prefers the live tab owner for new sessions without moving existing l
       focused: false,
       liveTabs: [
         { threadId: scope.thread.threadId, tabId: PreviewTabId.make("signed-in"), visible: true },
+        {
+          threadId: ThreadId.make("explicit-thread"),
+          tabId: PreviewTabId.make("explicit-tab"),
+          visible: false,
+        },
       ],
     });
     yield* broker.focusHost({
@@ -396,15 +400,15 @@ it.effect("prefers the live tab owner for new sessions without moving existing l
     expect(yield* broker.invoke<string>({ scope, operation: "evaluate", input: {} })).toBe("owner");
     expect(
       yield* broker.invoke<string>({
-        scope: { ...scope, thread: { ...scope.thread, providerSessionId: "explicit-owner" } },
-        tabId: PreviewTabId.make("signed-in"),
+        scope: inThread("explicit-thread"),
+        tabId: PreviewTabId.make("explicit-tab"),
         operation: "snapshot",
         input: {},
       }),
     ).toBe("owner");
     expect(
       yield* broker.invoke<string>({
-        scope: { ...scope, thread: { ...scope.thread, providerSessionId: "other-tab" } },
+        scope: inThread("another-thread"),
         tabId: PreviewTabId.make("different-tab"),
         operation: "evaluate",
         input: {},
@@ -421,7 +425,7 @@ it.effect("prefers the live tab owner for new sessions without moving existing l
     expect(yield* broker.invoke<string>({ scope, operation: "evaluate", input: {} })).toBe("owner");
     expect(
       yield* broker.invoke<string>({
-        scope: { ...scope, thread: { ...scope.thread, providerSessionId: "after-tab-closed" } },
+        scope: inThread("thread-after-tab-closed"),
         operation: "evaluate",
         input: {},
       }),

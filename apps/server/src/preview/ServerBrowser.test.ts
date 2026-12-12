@@ -3419,17 +3419,29 @@ it.effect("the tab the desktop shows is visible and picked for agents without a 
           runtime: "server",
         });
         const tabId = PreviewTabId.make(opened.tabId);
-        yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+          updateCurrentTab: false,
+        });
         return tabId;
       });
       const recentTab = yield* openDesktopTab("http://localhost:5173/recent");
       const shownTab = yield* openDesktopTab("http://localhost:5173/shown");
       // Opened first and used last, so recency or insertion order alone picks it.
-      yield* broker.invoke({ scope, tabId: recentTab, operation: "status", input: {} });
+      yield* broker.invoke({
+        scope,
+        tabId: recentTab,
+        operation: "status",
+        input: {},
+        updateCurrentTab: false,
+      });
 
       shownDesktopTabs.add(shownTab);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
-        scope: asSession("agent-b"),
+        scope,
         operation: "status",
         input: {},
       });
@@ -4170,12 +4182,14 @@ it.effect("a thread's agent still acts on its tab after its credential rotates b
       expect(whileDriving).toMatchObject({ reason: "humanControl" });
       yield* viewer.input({ type: "releaseControl" });
 
-      const status = yield* broker.invoke<PreviewAutomationStatus>({
+      // A plain preview_open reuses the signed-in tab rather than opening a second one.
+      const reopened = yield* broker.invoke<PreviewAutomationStatus>({
         scope: secondTurn.scope,
-        operation: "status",
-        input: {},
+        operation: "open",
+        input: { show: false },
       });
-      expect(status).toMatchObject({ tabId, control: { owner: "agent", ownedByCaller: true } });
+      expect(reopened).toMatchObject({ tabId, control: { owner: "agent", ownedByCaller: true } });
+      expect(contexts).toHaveLength(1);
       expect(
         yield* broker.invoke({
           scope: secondTurn.scope,

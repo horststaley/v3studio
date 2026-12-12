@@ -163,12 +163,8 @@ const selectorDiagnosticsFromInput = (
   return {};
 };
 
-/** Codex/OpenCode share sessions across threads; include thread id to isolate tabs and host leases. */
+/** One agent per thread: its MCP credential rotates between turns, but its tabs and host stay. */
 const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
-  `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
-
-/** Tab ownership outlives a thread's MCP credential, which rotates between turns. */
-const agentSessionId = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
   `${scope.environmentId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);
@@ -655,7 +651,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             threadId: input.scope.thread.threadId,
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
-            agentSessionId: agentSessionId(input.scope),
+            agentSessionId: hostAssignmentKey(input.scope),
             operation: input.operation,
             input: input.input,
             timeoutMs,
