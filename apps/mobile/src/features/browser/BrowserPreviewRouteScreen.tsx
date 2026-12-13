@@ -194,7 +194,14 @@ function BrowserPreviewScreen({
                   tab={tab}
                   streaming={streaming}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
-                  onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
+                  onReleaseControl={
+                    ready
+                      ? () => {
+                          heldControl.current = null;
+                          command({ type: "releaseControl" });
+                        }
+                      : undefined
+                  }
                 />
               ) : null}
             </>

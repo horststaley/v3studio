@@ -326,6 +326,17 @@ describe("retainPreviewStreamControl", () => {
     ).toEqual([false, false]);
   });
 
+  it("waits out the old connection a reconnect still sees holding control", () => {
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [control("another-viewer"), 2],
+        [control("agent"), 3],
+      ]),
+    ).toEqual([false, false, false, true]);
+  });
+
   it("takes control back only once", () => {
     expect(
       follow([

@@ -72,13 +72,14 @@ export const retainPreviewStreamControl = (
     };
   }
   if (control.controller === "you") return { held: { tabId, lostAt: null }, retake: false };
+  // A reconnect can attach before the server drops the old connection, which still holds control.
+  if (control.controller === "another-viewer") return { held, retake: false };
   const retake =
     held !== null &&
     held.tabId === tabId &&
     held.lostAt !== null &&
     now - held.lostAt <= PREVIEW_STREAM_CONTROL_GRACE_MS &&
-    control.canOperate &&
-    control.controller !== "another-viewer";
+    control.canOperate;
   return { held: null, retake };
 };
 
