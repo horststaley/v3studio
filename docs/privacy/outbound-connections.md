@@ -156,7 +156,7 @@ Connections the user asked for: model providers they configured
 ([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C18, C19). T3 Connect
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C20). T3 Connect
 ([C1](#c1-t3-connect)), its agent activity publishing
 ([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
 ([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
@@ -1319,8 +1319,9 @@ its destination; entries don't repeat that.
   on (on by default, `packages/contracts/src/settings.ts:643`) starts the cleanup tagger's download
   in the background; that transcript and any before the tagger is installed keep the word-list
   filler removal. A failed download is retried no sooner than 10 minutes later. The tagger and
-  `onnxruntime-node`, which runs it, work on the machine; `onnxruntime-node`'s install script is off
-  (`pnpm-workspace.yaml`), so installing it downloads nothing. Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
+  `onnxruntime-node`, which runs it, work on the machine; the package and its CPU
+  builds install from npm like any dependency, and its install script, which would download
+  NVIDIA's CUDA provider libraries from NuGet on Linux x64, is off (`pnpm-workspace.yaml`). Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
   `packages/contracts/src/readAloud.ts`). With xAI, OpenRouter or ElevenLabs picked, reading a
   message sends its text to that provider; opening their read-aloud settings lists xAI's and
   ElevenLabs' models and voices with the saved key, and OpenRouter's speech models without one.
@@ -1685,6 +1686,29 @@ its destination; entries don't repeat that.
   advertises, for Settings and tool rows: the server doesn't provide their layer, so both lookups
   return none and Settings shows generic icons. `scripts/lib/privacy-check.ts` fails if the layer
   comes back.
+
+#### C20. Custom frontends on desktop
+
+- **Component:** desktop app.
+- **Code:** `apps/desktop/src/electron/FrontendServer.ts:120` (`openDevFrontend`) and `:160`
+  (`proxySigned`), used from `apps/desktop/src/app/DesktopCustomFrontend.ts:114`.
+- **Destination:** the development server the user pastes in View → Use Custom Frontend…. Only
+  a root `http` or `https` address on a private network host (loopback, LAN, Tailscale) or a
+  `.lan` name is accepted (`frontendOrigin`, `FrontendServer.ts:81`). A build folder is read
+  from disk and contacts nothing.
+- **Trigger:** the user chooses Trust and Use, after comparing the server's key fingerprint
+  for a Tailscale or LAN address; the saved choice reopens at each start, and the window
+  reconnects to it when the server restarts.
+- **Data sent:** GET requests for the frontend's own files, with a random challenge header,
+  no cookies or credentials and no redirects followed (`frontendRequest`, `FrontendServer.ts:75`);
+  each response must be signed by the key the user approved.
+- **User's control:** View → Use Custom Frontend… and View → Restore Bundled Frontend
+  (`docs/user/custom-frontends.md`).
+- **Category:** user-requested service.
+- **Risk:** low: requests go only to a server on the user's own network that they chose and
+  approved. Plain HTTP leaves the frontend's source visible on that network, which the user
+  guide warns about.
+- **Recommendation:** keep (came with upstream under GEN-98).
 
 #### O1. Hosted web app links
 
