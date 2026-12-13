@@ -1319,8 +1319,9 @@ its destination; entries don't repeat that.
   on (on by default, `packages/contracts/src/settings.ts:643`) starts the cleanup tagger's download
   in the background; that transcript and any before the tagger is installed keep the word-list
   filler removal. A failed download is retried no sooner than 10 minutes later. The tagger and
-  `onnxruntime-node`, which runs it, work on the machine; the package and its CPU
-  builds install from npm like any dependency, and its install script, which would download
+  `onnxruntime-node`, which runs it, work on the machine; the package and its prebuilt
+  bindings install from npm like any dependency (the desktop build keeps only the target system
+  and CPU's, and the Windows ones include DirectML), and its install script, which would download
   NVIDIA's CUDA provider libraries from NuGet on Linux x64, is off (`pnpm-workspace.yaml`). Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
   `packages/contracts/src/readAloud.ts`). With xAI, OpenRouter or ElevenLabs picked, reading a
   message sends its text to that provider; opening their read-aloud settings lists xAI's and
