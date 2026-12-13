@@ -2,6 +2,10 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  retainPreviewStreamControl,
+  type PreviewStreamHeldControl,
+} from "@t3tools/client-runtime/preview/server-browser-stream";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
@@ -94,6 +98,7 @@ function BrowserPreviewScreen({
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
+  const heldControl = useRef<PreviewStreamHeldControl | null>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
   const pdfUri =
@@ -211,7 +216,17 @@ function BrowserPreviewScreen({
                 onPictureInPicture={onPictureInPicture}
                 onStreamingChange={setStreaming}
                 onScrollDirection={onScrollDirection}
-                onControl={(control) => setCanControl(control?.controller === "you")}
+                onControl={(control) => {
+                  setCanControl(control?.controller === "you");
+                  const next = retainPreviewStreamControl(
+                    heldControl.current,
+                    tab.tabId,
+                    control,
+                    Date.now(),
+                  );
+                  heldControl.current = next.held;
+                  if (next.retake) command({ type: "takeControl" });
+                }}
               />
             ) : (
               <View className="flex-1" />
