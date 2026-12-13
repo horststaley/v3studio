@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  PREVIEW_STREAM_CONTROL_GRACE_MS,
+  retainPreviewStreamControl,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -223,5 +228,140 @@ describe("preview stream downloads", () => {
       command: "",
       bytes: 132_000_000,
     });
+  });
+});
+
+describe("retainPreviewStreamControl", () => {
+  const control = (controller: PreviewStreamControl["controller"]): PreviewStreamControl => ({
+    canOperate: true,
+    controller,
+    generation: 1,
+    dialog: null,
+  });
+  const follow = (
+    steps: ReadonlyArray<readonly [PreviewStreamControl | null, number, string?]>,
+  ): boolean[] => {
+    let held: Parameters<typeof retainPreviewStreamControl>[0] = null;
+    return steps.map(([next, now, tabId = "tab"]) => {
+      const result = retainPreviewStreamControl(held, tabId, next, now);
+      held = result.held;
+      return result.retake;
+    });
+  };
+
+  it("takes control back when the stream that held it returns", () => {
+    // Holding control, the app leaves to copy a password; the new stream starts with the agent.
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1_000],
+        [null, 2_000],
+        [control("agent"), 30_000],
+      ]),
+    ).toEqual([false, false, false, true]);
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 0],
+        [control("unclaimed"), 5_000],
+      ]),
+    ).toEqual([false, false, true]);
+  });
+
+  it("measures the grace from when the stream dropped, not from when control was taken", () => {
+    const dropped = 10 * PREVIEW_STREAM_CONTROL_GRACE_MS;
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, dropped],
+        [control("agent"), dropped + PREVIEW_STREAM_CONTROL_GRACE_MS],
+      ]),
+    ).toEqual([false, false, true]);
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, dropped],
+        [control("agent"), dropped + PREVIEW_STREAM_CONTROL_GRACE_MS + 1],
+      ]),
+    ).toEqual([false, false, false]);
+  });
+
+  it("leaves control alone after a release, to another viewer, on another tab, or read-only", () => {
+    // Releasing control while connected hands it to the agent without the stream dropping.
+    expect(
+      follow([
+        [control("you"), 0],
+        [control("agent"), 1],
+        [null, 2],
+        [control("agent"), 3],
+      ]),
+    ).toEqual([false, false, false, false]);
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [control("another-viewer"), 2],
+      ]),
+    ).toEqual([false, false, false]);
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [control("agent"), 2, "other"],
+      ]),
+    ).toEqual([false, false, false]);
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [{ ...control("agent"), canOperate: false }, 2],
+      ]),
+    ).toEqual([false, false, false]);
+    // A stream that never held control has nothing to take back.
+    expect(
+      follow([
+        [null, 0],
+        [control("agent"), 1],
+      ]),
+    ).toEqual([false, false]);
+  });
+
+  it("waits out the old connection a reconnect still sees holding control", () => {
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [control("another-viewer"), 2],
+        [control("agent"), 3],
+      ]),
+    ).toEqual([false, false, false, true]);
+  });
+
+  it("keeps a release through late updates and a dropped stream", () => {
+    let held: Parameters<typeof retainPreviewStreamControl>[0] = "released";
+    const steps: Array<readonly [PreviewStreamControl | null, number]> = [
+      [control("you"), 1],
+      [null, 2],
+      [control("agent"), 3],
+    ];
+    expect(
+      steps.map(([next, now]) => {
+        const result = retainPreviewStreamControl(held, "tab", next, now);
+        held = result.held;
+        return result.retake;
+      }),
+    ).toEqual([false, false, false]);
+    expect(held).toBeNull();
+  });
+
+  it("takes control back only once", () => {
+    expect(
+      follow([
+        [control("you"), 0],
+        [null, 1],
+        [control("agent"), 2],
+        [control("agent"), 3],
+      ]),
+    ).toEqual([false, false, true, false]);
   });
 });

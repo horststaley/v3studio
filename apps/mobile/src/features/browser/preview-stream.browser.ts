@@ -137,6 +137,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     post({ type: "status", status });
   };
   const painter = createPreviewFramePainter(canvas, () => {
+    if (canvas.width !== frame.width || canvas.height !== frame.height) layoutFrame();
     if (!streaming && !stopped) reportStatus("streaming");
     sendPictureInPictureFrame();
   });
@@ -244,13 +245,47 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (interactive) send({ type: "resize", ...next });
     const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
     const side = Math.max(next.width, next.height);
+    // A new cap reconnects, which hands control back. The keyboard, the bars and the control row
+    // change only the height, so an interactive cap is as tall as the screen.
+    const tallest = interactive ? Math.max(next.height, screen.width, screen.height) : side;
     const width = Math.round((interactive ? next.width : side) * ratio);
-    const height = Math.round((interactive ? next.height : side) * ratio);
+    const height = Math.round(tallest * ratio);
     if (cap && cap.width >= width && cap.height >= height) return;
     cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
     connect();
   };
+  // The frame keeps its scale while the keyboard or the bars change the height, and starts at the
+  // top like a page, so the page never zooms. Only a new frame size or width rescales it, fit to the
+  // tallest view at this width.
+  const frame = { width: 0, height: 0, boxWidth: 0, boxHeight: 0 };
+  const layoutFrame = () => {
+    const box = container.getBoundingClientRect();
+    const sameFrame = canvas.width === frame.width && canvas.height === frame.height;
+    if (interactive && sameFrame && box.width === frame.boxWidth) {
+      frame.boxHeight = Math.max(frame.boxHeight, box.height);
+      return;
+    }
+    frame.boxHeight =
+      interactive && box.width === frame.boxWidth
+        ? Math.max(frame.boxHeight, box.height)
+        : box.height;
+    frame.boxWidth = box.width;
+    frame.width = canvas.width;
+    frame.height = canvas.height;
+    if (!(box.width > 0 && box.height > 0 && canvas.width > 0 && canvas.height > 0)) return;
+    const fit = Math.min(box.width / canvas.width, frame.boxHeight / canvas.height);
+    const width = canvas.width * fit;
+    const height = canvas.height * fit;
+    const top = interactive ? 0 : (box.height - height) / 2;
+    for (const element of video ? [canvas, video] : [canvas]) {
+      element.style.left = `${(box.width - width) / 2}px`;
+      element.style.top = `${top}px`;
+      element.style.width = `${width}px`;
+      element.style.height = `${height}px`;
+    }
+  };
   const observer = new ResizeObserver(() => {
+    layoutFrame();
     if (resizeTimer !== null) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(measure, size === null ? 0 : RESIZE_DEBOUNCE_MS);
   });
@@ -272,12 +307,8 @@ export function start(configuration: PreviewStreamConfiguration) {
   const showAgentCursor = (pointer: PreviewStreamPointer) => {
     if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller === "you")
       return;
-    const box = { width: canvas.clientWidth, height: canvas.clientHeight };
-    const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    const left = (box.width - width) / 2 + (pointer.x * width) / viewport.width;
-    const top = (box.height - height) / 2 + (pointer.y * height) / viewport.height;
+    const left = canvas.offsetLeft + (pointer.x * canvas.offsetWidth) / viewport.width;
+    const top = canvas.offsetTop + (pointer.y * canvas.offsetHeight) / viewport.height;
     agentCursor.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     agentCursor.style.opacity = "1";
     if (pointer.phase === "click") {
@@ -296,13 +327,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller !== "you")
       return null;
     const rect = canvas.getBoundingClientRect();
-    const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    if (!(width > 0 && height > 0)) return null;
-    const scale = viewport.width / width;
-    const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
-    const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    const scale = viewport.width / rect.width;
+    const x = (clientX - rect.left) * scale;
+    const y = (clientY - rect.top) * (viewport.height / rect.height);
     const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
     if (!inside && !clamp) return null;
     return {
@@ -577,6 +605,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     resetInput();
   };
+  // Sent whole, as the web viewer does, so a pasted password never depends on the sentinel.
+  const onPaste = (event: ClipboardEvent) => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData("text/plain");
+    if (text) send({ type: "text", text });
+  };
   const onCompositionEnd = (event: CompositionEvent) => {
     const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
     if (text) send({ type: "text", text });
@@ -595,6 +629,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
     input.addEventListener("compositionend", onCompositionEnd);
+    input.addEventListener("paste", onPaste);
     input.addEventListener("focus", resetInput);
     // Copying the input would put its sentinel on this device's clipboard.
     input.addEventListener("copy", preventDefault);
