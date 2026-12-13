@@ -188,3 +188,11 @@ it("loads later videos from a site the user always allows", async () => {
   await vi.waitFor(() => expect(sources.naming("second")).toContain(body("second")));
   expect(screen.container.textContent).not.toContain("Always load from this site");
 });
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  // V3 Studio holds a remote image until the user loads it; the gate names it by its label.
+  await expect.element(screen.getByText("Fix & demo")).toBeInTheDocument();
+});

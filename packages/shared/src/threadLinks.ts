@@ -7,6 +7,9 @@ import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
+import { parseUrl } from "./url.ts";
 
 export const THREAD_LINK_PROTOCOL = "t3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
@@ -16,7 +19,8 @@ const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
-const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n])*`;
+// Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
+const LABEL = String.raw`(?:\\[^\n]|[^\\[\]\n<\`])*`;
 const FLAT_LABEL = new RegExp(`^${LABEL}$`);
 const LIST_MARKERS = String.raw`(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*`;
 const QUOTE_PREFIX = new RegExp(String.raw`^([ \t]*${LIST_MARKERS})(>(?:[ \t]*>)+)`, "gm");
@@ -60,6 +64,9 @@ const LINK_TITLE = String.raw`(?:"${titleChars('"')}"|'${titleChars("'")}'|\(${t
 const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
 
+// GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
+const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
+
 /**
  * The scanners for links to threads, hosted at any of `prefixes`: upstream's hosted app's, and the
  * web app's own where a paste names it (GEN-1).
@@ -73,8 +80,9 @@ function threadLinkPatterns(prefixes: ReadonlyArray<string>) {
     // A bare destination is read by readDestination, which balances nested parentheses and escapes.
     String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
     String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${hostedLink})>`,
-    // After a URL character the hosted link is part of a longer URL, such as a redirect target.
-    String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${hostedLink})(?!\.*[\w%/?#-])`,
+    // After a URL character the hosted link is part of a longer URL, such as a redirect target. Before
+    // one, even past trailing punctuation or an entity GFM drops, the URL runs on past the thread ID.
+    String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${hostedLink})(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$-]|&(?![A-Za-z]+;)))`,
   ].join("|");
   return {
     prefixes,
@@ -240,8 +248,8 @@ function copiedThreadLinks(ref: ScopedThreadRef): string {
 
 const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
 
-function parseHostedThreadLink(href: string, prefix: string): ThreadLink | null {
-  const match = HOSTED_PATH.exec(href.slice(prefix.length));
+function parseHostedThreadLinkPath(path: string): ThreadLink | null {
+  const match = HOSTED_PATH.exec(path);
   if (!match) return null;
   try {
     const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(match[1]!)));
@@ -254,16 +262,46 @@ function parseHostedThreadLink(href: string, prefix: string): ThreadLink | null 
   }
 }
 
+// First path segments the web app or its server serve as something other than `/$env/$thread`.
+const NON_THREAD_SEGMENTS = new Set([
+  "api",
+  "assets",
+  "attachments",
+  "draft",
+  "mcp",
+  "oauth",
+  "projects",
+  "settings",
+]);
+
+function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
+  const url = parseUrl(href);
+  // Opaque origins all serialize as "null", so they never name an app.
+  if (!url || url.origin === "null" || url.search || url.hash) return null;
+  if (!appOrigins.some((origin) => parseUrl(origin)?.origin === url.origin)) return null;
+  if (url.pathname.startsWith("/threads/")) {
+    return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
+  }
+  const path = url.pathname.slice(1);
+  return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
+    ? null
+    : parseHostedThreadLinkPath(path);
+}
+
 /**
  * The ids as written. Thread ids can hold percent escapes of their own, so they are not decoded,
- * except in a hosted link, which escapes them itself.
+ * except in a hosted link, which escapes them itself. `appOrigins` are origins serving T3 Code
+ * (the page's own, a self-hosted server's), whose thread routes are hosted links too, and
+ * `prefixes` the hosted links a paste reads (GEN-1).
  */
 export function parseThreadLinkHref(
   href: string,
+  appOrigins: ReadonlyArray<string> = [],
   prefixes: ReadonlyArray<string> = DEFAULT_PATTERNS.prefixes,
 ): ThreadLink | null {
   const prefix = prefixes.find((candidate) => href.startsWith(candidate));
-  if (prefix !== undefined) return parseHostedThreadLink(href, prefix);
+  if (prefix !== undefined) return parseHostedThreadLinkPath(href.slice(prefix.length));
+  if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
   if (href.startsWith(V1_PREFIX)) {
     const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
     return threadId === null ? null : { environmentId: null, threadId };
@@ -333,13 +371,42 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
-// Escapes brackets and stray backslashes so the label shows as written; a written label's escapes stay.
-const LABEL_ESCAPE = new RegExp(String.raw`(${ESCAPED_CHARACTER})|[[\]\\]`, "g");
+// A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
+// markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
+// Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there
+// characters are written as character references instead.
 const linkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()
-    .replace(LABEL_ESCAPE, (character, escaped?: string) => escaped ?? `\\${character}`);
+    .replace(/[[\]\\*_`~<&|$]/g, (character, index: number, text: string) =>
+      UNFINISHED_DRIVE_PATH.test(text.slice(text.lastIndexOf(" ", index) + 1, index))
+        ? `&#${character.charCodeAt(0)};`
+        : `\\${character}`,
+    );
+
+const LABEL_SYNTAX = /[\\&*_`~<[]/;
+const plainText = (node: Nodes): string =>
+  node.type === "break"
+    ? " "
+    : "value" in node
+      ? node.value
+      : "children" in node
+        ? node.children.map(plainText).join("")
+        : "alt" in node
+          ? (node.alt ?? "")
+          : "";
+
+const labelParser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPaths);
+
+/** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
+export function threadLinkLabelText(label: string): string {
+  if (!LABEL_SYNTAX.test(label)) return label;
+  // Parsed as link text, as the renderer reads it, so a label starting `#` or `-` stays inline.
+  const link = labelParser.parse(`[${label}](x)`).children[0];
+  const text = link?.type === "paragraph" ? link.children[0] : undefined;
+  return text?.type === "link" ? plainText(text) : label;
+}
 
 /** An in-app link keeps ids as written, so a parenthesis would end a bare destination early. */
 const markdownDestination = (href: string) => (/[()]/.test(href) ? `<${href}>` : href);
@@ -480,8 +547,7 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
-// Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
-// bare URL touching a masked tag still matches.
+// Masks whole tags, keeping offsets, line breaks, and the `<` that ends a bare URL touching one.
 function maskHtmlTags(markdown: string, prefixes: ReadonlyArray<string>) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
@@ -501,7 +567,7 @@ function maskHtmlTags(markdown: string, prefixes: ReadonlyArray<string>) {
       match[0].startsWith("<") &&
       (match[0].includes("`") || hasThreadLinks(match[0], prefixes))
     ) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/(?!^)[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
@@ -696,7 +762,7 @@ export function replaceThreadLinks(
       ? { environmentId: copiedRef.environmentId, threadId: copiedRef.threadId, hosted: true }
       : href === undefined
         ? null
-        : parseThreadLinkHref(href, patterns.prefixes);
+        : parseThreadLinkHref(href, [], patterns.prefixes);
     const flatLabel = match.groups?.label;
     const label =
       parsed?.label ??

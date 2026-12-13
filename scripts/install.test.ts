@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drives the real shell installer against a local GitHub fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Drives the real shell installer against a local GitHub fixture.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { RELEASE_SIGNING_PUBLIC_KEY } from "@t3tools/shared/releaseSignature";
 import { makeTestReleaseSigner } from "@t3tools/shared/testing/releaseSignature";

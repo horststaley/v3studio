@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off - A one-shot CI check that drives an emulator through adb.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-date -- A one-shot CI check that drives an emulator through adb.
 // Runs the Android app in a running emulator as a new user would, with no account signed in: pairs it
 // by typing the address and code of a server started here, opens the main screens, then idles. A
 // helper app, made device owner, turns on Android's network log, which names the package behind each

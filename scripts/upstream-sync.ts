@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot maintainer script; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot maintainer script; synchronous Node APIs keep it small.
 // Merges upstream t3code into the fork, then prints the sync PR's report. See docs/operations/07_upstream-sync.md.
 //
 //   node scripts/upstream-sync.ts merge [<commit>]   fetch upstream's main and merge it (or <commit>) into the working

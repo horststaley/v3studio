@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The plugin reads catalogs with node:fs; the test sets them up the same way.
+// oxlint-disable effecttsgo/node-builtin-import -- The plugin reads catalogs with node:fs; the test sets them up the same way.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

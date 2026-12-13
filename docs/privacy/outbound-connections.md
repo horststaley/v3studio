@@ -1272,7 +1272,9 @@ its destination; entries don't repeat that.
   `packages/audio-cpp/src/runtime.ts:28`, `:89` (the audio.cpp runtime and its eSpeak data),
   `apps/server/src/speech/LocalSpeechSynthesis.ts:108`, `:135`, `:1229` (voices, voice clips and
   the word timing model);
-  `apps/server/src/speech/SpeechModelStore.ts:312`; `native/apple-speech/AppleSpeechEngine.swift`;
+  `apps/server/src/speech/SpeechModelStore.ts:312`; transcript cleanup tagger (GEN-98):
+  `apps/server/src/speech/cleanup/CleanupTagger.ts:29`, `:108`, used from
+  `apps/server/src/speech/SpeechService.ts:614`; `native/apple-speech/AppleSpeechEngine.swift`;
   `apps/mobile/modules/t3-voice-transcription/android/build.gradle:21` (ML Kit GenAI speech
   recognition) and
   `apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/GoogleVoiceTranscriber.kt:77`
@@ -1284,7 +1286,9 @@ its destination; entries don't repeat that.
   voices and the word timing model (Meta's MMS forced aligner, 205 MB); GitHub releases
   (`github.com/pingdotgg/audio.cpp/releases`, upstream's build of audio.cpp, which GitHub serves
   from its release-asset host) for the audio.cpp runtime for the host's platform, its eSpeak data and
-  voice clips. Every local file is pinned by size and SHA-256 and checked before use; Google Play services for the ML Kit model on
+  voice clips; GitHub releases (`github.com/anomalyco/hex/releases`, Hex's cleanup tagger 3, served
+  from GitHub's release-asset host) for the transcript cleanup tagger, one 26,975,342-byte zip pinned
+  by SHA-256 `e8e468e3e36b45a0c62f6aab136a49ecb0de451e43690f02bffe5303140c42ce`. Every local file is pinned by size and SHA-256 and checked before use; Google Play services for the ML Kit model on
   Android; Apple, for the on-device speech model's assets on macOS and iOS
   (`native/apple-speech/AppleSpeechEngine.swift:54`,
   `apps/mobile/modules/t3-voice-transcription/ios/AppleSpeechEngine.swift`). Transcription itself
@@ -1311,7 +1315,12 @@ its destination; entries don't repeat that.
   backend found elsewhere, or a client of its own), and what Google Play services logs on its own.
   Voice input wasn't observed, since its model doesn't run on the emulator.
 - **Trigger:** the user picks a cloud speech provider with a key, downloads a local model, or uses
-  voice input on Android. Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
+  voice input on Android. The first English transcript from a local model with Remove filler words
+  on (on by default, `packages/contracts/src/settings.ts:643`) starts the cleanup tagger's download
+  in the background; that transcript and any before the tagger is installed keep the word-list
+  filler removal. A failed download is retried no sooner than 10 minutes later. The tagger and
+  `onnxruntime-node`, which runs it, work on the machine; `onnxruntime-node`'s install script is off
+  (`pnpm-workspace.yaml`), so installing it downloads nothing. Read aloud is off by default (`DEFAULT_READ_ALOUD_SETTINGS`,
   `packages/contracts/src/readAloud.ts`). With xAI, OpenRouter or ElevenLabs picked, reading a
   message sends its text to that provider; opening their read-aloud settings lists xAI's and
   ElevenLabs' models and voices with the saved key, and OpenRouter's speech models without one.
@@ -1340,16 +1349,19 @@ its destination; entries don't repeat that.
   OpenRouter's sign-in puts in the address it opens a PKCE challenge, a callback address when the
   client has one, and a name for the new key, "V3 Studio (<environment>)", where the environment is
   its name in Settings or else the machine's name (`apps/server/src/speech/http.ts:320`), then
-  sends the code and verifier and saves the key it returns like a pasted one; with transcript cleanup on,
+  sends the code and verifier and saves the key it returns like a pasted one; for the cleanup
+  tagger, a plain GET of the pinned zip, with nothing about the user, their audio or transcripts;
+  with transcript cleanup on,
   the transcript and nearby draft text (never audio) to the cleanup model's provider.
 - **User's control:** the speech settings; the Read aloud setting (off by default), its provider
-  and each local model's Download and Delete; the Clean up transcripts switch and the cleanup
-  model.
+  and each local model's Download and Delete; Remove filler words (with it off, the cleanup tagger
+  never downloads); the Clean up transcripts switch and the cleanup model.
 - **Category:** user-requested service.
 - **Risk:** low: beyond the choice of provider, a local voice runs a native library downloaded
-  from upstream's GitHub releases, pinned by SHA-256.
+  from upstream's GitHub releases, pinned by SHA-256; the cleanup tagger is a model file from a
+  third party's GitHub release, pinned by size and SHA-256, fetched without the user asking.
 - **Recommendation:** keep (the owner brought read aloud, its cloud providers and OpenRouter's
-  sign-in in under GEN-54).
+  sign-in in under GEN-54, and kept the cleanup tagger's download under GEN-98).
 
 #### C9. Preview browser
 
