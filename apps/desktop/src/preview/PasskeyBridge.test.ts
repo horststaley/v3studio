@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { afterEach, vi } from "vite-plus/test";
 
 import { PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
+import { installPageWorld } from "./PageWorld.ts";
 import { installPasskeyBridge } from "./PasskeyBridge.ts";
 
 const base64Url = (bytes: ReadonlyArray<number>) => Buffer.from(bytes).toString("base64url");
@@ -134,5 +135,150 @@ describe("installPasskeyBridge", () => {
     const error = await pending;
     assert.instanceOf(error, DOMException);
     assert.strictEqual((error as DOMException).name, "AbortError");
+  });
+});
+
+// Chromium's answers on a Mac build without the bridge, where passkey requests never settle.
+const stubUnbridgedMac = () => {
+  const nativeCreate = vi.fn(async (_options?: unknown) => "native-create");
+  const nativeGet = vi.fn((options?: CredentialRequestOptions) =>
+    options?.publicKey ? new Promise(() => {}) : Promise.resolve("native-get"),
+  );
+  class FakeCredentialsContainer {
+    create(options?: unknown) {
+      return nativeCreate(options);
+    }
+    get(options?: CredentialRequestOptions) {
+      return nativeGet(options);
+    }
+  }
+  const FakePublicKeyCredential = {
+    isUserVerifyingPlatformAuthenticatorAvailable: async () => false,
+    isConditionalMediationAvailable: async () => true,
+    getClientCapabilities: async () => ({
+      conditionalGet: true,
+      hybridTransport: true,
+      passkeyPlatformAuthenticator: true,
+      userVerifyingPlatformAuthenticator: false,
+      relatedOrigins: true,
+    }),
+  };
+  vi.stubGlobal("CredentialsContainer", FakeCredentialsContainer);
+  vi.stubGlobal("PublicKeyCredential", FakePublicKeyCredential);
+  return {
+    nativeCreate,
+    nativeGet,
+    credentials: new FakeCredentialsContainer() as unknown as CredentialsContainer,
+    publicKeyCredential: FakePublicKeyCredential as unknown as typeof PublicKeyCredential,
+  };
+};
+
+const errorName = (request: Promise<unknown>) =>
+  request.then(
+    () => "resolved",
+    (error: unknown) => (error instanceof DOMException ? error.name : String(error)),
+  );
+
+const publicKey = { challenge: new Uint8Array([1]), rpId: "example.com", timeout: 6000 };
+
+describe("installPageWorld passkeys", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("refuses passkey requests at once on a Mac without the bridge, and the next call still works", async () => {
+    const { credentials, nativeCreate, nativeGet } = stubUnbridgedMac();
+    installPageWorld({ platform: "darwin" });
+
+    assert.strictEqual(await errorName(credentials.get({ publicKey })), "NotAllowedError");
+    assert.strictEqual(await errorName(credentials.get({ publicKey })), "NotAllowedError");
+    assert.strictEqual(
+      await errorName(
+        credentials.create({
+          publicKey: {
+            challenge: new Uint8Array([1]),
+            rp: { name: "Example" },
+            user: { id: new Uint8Array([2]), name: "user", displayName: "User" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          },
+        }),
+      ),
+      "NotAllowedError",
+    );
+    assert.strictEqual(
+      await errorName(credentials.get({ publicKey, mediation: "conditional" })),
+      "NotAllowedError",
+    );
+    assert.strictEqual(nativeGet.mock.calls.length, 0);
+    assert.strictEqual(nativeCreate.mock.calls.length, 0);
+
+    const controller = new AbortController();
+    controller.abort();
+    assert.strictEqual(
+      await errorName(credentials.get({ publicKey, signal: controller.signal })),
+      "AbortError",
+    );
+  });
+
+  it("leaves password and federated requests to Chromium on a Mac without the bridge", async () => {
+    const { credentials, nativeCreate, nativeGet } = stubUnbridgedMac();
+    installPageWorld({ platform: "darwin" });
+
+    assert.strictEqual(
+      await (credentials.get({ password: true } as CredentialRequestOptions) as Promise<unknown>),
+      "native-get",
+    );
+    assert.strictEqual(
+      await (credentials.create({
+        password: { id: "user", password: "secret" },
+      } as CredentialCreationOptions) as Promise<unknown>),
+      "native-create",
+    );
+    assert.strictEqual(nativeGet.mock.calls.length, 1);
+    assert.strictEqual(nativeCreate.mock.calls.length, 1);
+  });
+
+  it("reports no passkey support on a Mac without the bridge", async () => {
+    const { publicKeyCredential } = stubUnbridgedMac();
+    installPageWorld({ platform: "darwin" });
+
+    assert.isFalse(await publicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+    assert.isFalse(await publicKeyCredential.isConditionalMediationAvailable());
+    assert.deepStrictEqual(await publicKeyCredential.getClientCapabilities(), {
+      conditionalCreate: false,
+      conditionalGet: false,
+      hybridTransport: false,
+      passkeyPlatformAuthenticator: false,
+      userVerifyingPlatformAuthenticator: false,
+      relatedOrigins: true,
+    });
+  });
+
+  it("keeps the bridge when the guest has one", async () => {
+    const { credentials, nativeGet, publicKeyCredential } = stubUnbridgedMac();
+    const invoke = vi.fn(async (_channel: string, _publicKey: unknown) => ({
+      success: false,
+      error: "InvalidStateError",
+    }));
+    installPageWorld({ invokePasskey: invoke });
+
+    assert.strictEqual(await errorName(credentials.get({ publicKey })), "InvalidStateError");
+    assert.strictEqual(invoke.mock.calls[0]?.[0], PASSKEY_GET_CHANNEL);
+    assert.strictEqual(nativeGet.mock.calls.length, 0);
+    assert.isTrue(await publicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  });
+
+  it("leaves other platforms to Chromium", async () => {
+    for (const platform of ["linux", "win32"]) {
+      const { credentials, nativeGet, publicKeyCredential } = stubUnbridgedMac();
+      const nativeGetMethod = CredentialsContainer.prototype.get;
+      installPageWorld({ platform });
+
+      assert.strictEqual(CredentialsContainer.prototype.get, nativeGetMethod);
+      void credentials.get({ publicKey });
+      assert.strictEqual(nativeGet.mock.calls.length, 1);
+      assert.isTrue(await publicKeyCredential.isConditionalMediationAvailable());
+      vi.unstubAllGlobals();
+    }
   });
 });

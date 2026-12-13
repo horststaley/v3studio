@@ -269,3 +269,51 @@ export function installPasskeyBridge(invoke: InvokePasskeyCeremony) {
     }));
   }
 }
+
+/** Without the bridge, Electron's macOS WebAuthn never settles, so tell pages no at once. */
+export function installPasskeyRefusal() {
+  if (typeof CredentialsContainer === "undefined" || typeof PublicKeyCredential === "undefined") {
+    return;
+  }
+  const refuse = async (signal: AbortSignal | undefined): Promise<never> => {
+    throw signal?.aborted ? abortReason(signal) : ceremonyError("NotAllowedError");
+  };
+  const container = CredentialsContainer.prototype;
+  const nativeCreate = container.create;
+  const nativeGet = container.get;
+  const define = (target: object, key: string, value: unknown) =>
+    Object.defineProperty(target, key, { value, configurable: true, writable: true });
+
+  define(
+    container,
+    "create",
+    function create(this: CredentialsContainer, options?: CreationOptions) {
+      return options?.publicKey
+        ? refuse(options.signal)
+        : Reflect.apply(nativeCreate, this, [options]);
+    },
+  );
+  define(
+    container,
+    "get",
+    function get(this: CredentialsContainer, options?: CredentialRequestOptions) {
+      return options?.publicKey
+        ? refuse(options.signal)
+        : Reflect.apply(nativeGet, this, [options]);
+    },
+  );
+
+  define(PublicKeyCredential, "isUserVerifyingPlatformAuthenticatorAvailable", async () => false);
+  define(PublicKeyCredential, "isConditionalMediationAvailable", async () => false);
+  const nativeCapabilities = PublicKeyCredential.getClientCapabilities;
+  if (typeof nativeCapabilities === "function") {
+    define(PublicKeyCredential, "getClientCapabilities", async () => ({
+      ...(await Reflect.apply(nativeCapabilities, PublicKeyCredential, [])),
+      conditionalCreate: false,
+      conditionalGet: false,
+      hybridTransport: false,
+      passkeyPlatformAuthenticator: false,
+      userVerifyingPlatformAuthenticator: false,
+    }));
+  }
+}
