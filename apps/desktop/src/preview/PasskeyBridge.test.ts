@@ -190,7 +190,9 @@ describe("installPageWorld passkeys", () => {
     const { credentials, nativeCreate, nativeGet } = stubUnbridgedMac();
     installPageWorld({ platform: "darwin" });
 
+    const conditional = errorName(credentials.get({ publicKey, mediation: "conditional" }));
     assert.strictEqual(await errorName(credentials.get({ publicKey })), "NotAllowedError");
+    assert.strictEqual(await conditional, "NotAllowedError");
     assert.strictEqual(await errorName(credentials.get({ publicKey })), "NotAllowedError");
     assert.strictEqual(
       await errorName(
@@ -203,10 +205,6 @@ describe("installPageWorld passkeys", () => {
           },
         }),
       ),
-      "NotAllowedError",
-    );
-    assert.strictEqual(
-      await errorName(credentials.get({ publicKey, mediation: "conditional" })),
       "NotAllowedError",
     );
     assert.strictEqual(nativeGet.mock.calls.length, 0);
@@ -229,12 +227,18 @@ describe("installPageWorld passkeys", () => {
       "native-get",
     );
     assert.strictEqual(
+      await (credentials.get({
+        identity: { providers: [{ configURL: "https://idp.example/config.json" }] },
+      } as CredentialRequestOptions) as Promise<unknown>),
+      "native-get",
+    );
+    assert.strictEqual(
       await (credentials.create({
         password: { id: "user", password: "secret" },
       } as CredentialCreationOptions) as Promise<unknown>),
       "native-create",
     );
-    assert.strictEqual(nativeGet.mock.calls.length, 1);
+    assert.strictEqual(nativeGet.mock.calls.length, 2);
     assert.strictEqual(nativeCreate.mock.calls.length, 1);
   });
 
