@@ -194,5 +194,5 @@ it("decodes a media link label's character references as the host does", async (
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
   // V3 Studio holds a remote image until the user loads it; the gate names it by its label.
-  await expect.element(screen.getByText("Fix & demo")).toBeInTheDocument();
+  await expect.element(screen.getByText("Fix & demo from example.com")).toBeInTheDocument();
 });
