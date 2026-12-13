@@ -197,7 +197,7 @@ function BrowserPreviewScreen({
                   onReleaseControl={
                     ready
                       ? () => {
-                          heldControl.current = null;
+                          heldControl.current = "released";
                           command({ type: "releaseControl" });
                         }
                       : undefined

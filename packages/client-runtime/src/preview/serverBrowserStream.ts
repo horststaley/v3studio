@@ -49,11 +49,14 @@ export const previewStreamControlLabel = (
 /** How long after its stream drops a viewer that held control takes it back on return. */
 export const PREVIEW_STREAM_CONTROL_GRACE_MS = 120_000;
 
-export interface PreviewStreamHeldControl {
-  readonly tabId: string;
-  /** When the stream holding control dropped; `null` while it still holds it. */
-  readonly lostAt: number | null;
-}
+/** `"released"` from choosing Release control until control leaves this viewer. */
+export type PreviewStreamHeldControl =
+  | {
+      readonly tabId: string;
+      /** When the stream holding control dropped; `null` while it still holds it. */
+      readonly lostAt: number | null;
+    }
+  | "released";
 
 /**
  * Follows the control a viewer holds across its stream dropping, as when the phone app leaves
@@ -67,14 +70,20 @@ export const retainPreviewStreamControl = (
 ): { readonly held: PreviewStreamHeldControl | null; readonly retake: boolean } => {
   if (control === null) {
     return {
-      held: held?.lostAt === null ? { tabId: held.tabId, lostAt: now } : held,
+      held:
+        typeof held === "object" && held?.lostAt === null
+          ? { tabId: held.tabId, lostAt: now }
+          : held,
       retake: false,
     };
   }
-  if (control.controller === "you") return { held: { tabId, lostAt: null }, retake: false };
+  if (control.controller === "you") {
+    return { held: held === "released" ? held : { tabId, lostAt: null }, retake: false };
+  }
   // A reconnect can attach before the server drops the old connection, which still holds control.
   if (control.controller === "another-viewer") return { held, retake: false };
   const retake =
+    typeof held === "object" &&
     held !== null &&
     held.tabId === tabId &&
     held.lostAt !== null &&

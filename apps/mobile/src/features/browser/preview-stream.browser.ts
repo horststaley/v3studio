@@ -255,10 +255,16 @@ export function start(configuration: PreviewStreamConfiguration) {
     connect();
   };
   // The frame keeps its scale while the keyboard or the bars change the height, and starts at the
-  // top like a page, so the page never zooms. Only a new width, such as turning the phone, rescales.
+  // top like a page, so the page never zooms. Only a new frame size or width rescales it, fit to the
+  // tallest view at this width.
   const frame = { width: 0, height: 0, boxWidth: 0, boxHeight: 0 };
   const layoutFrame = () => {
     const box = container.getBoundingClientRect();
+    const sameFrame = canvas.width === frame.width && canvas.height === frame.height;
+    if (interactive && sameFrame && box.width === frame.boxWidth) {
+      frame.boxHeight = Math.max(frame.boxHeight, box.height);
+      return;
+    }
     frame.boxHeight =
       interactive && box.width === frame.boxWidth
         ? Math.max(frame.boxHeight, box.height)

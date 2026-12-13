@@ -175,7 +175,7 @@ describe("preview stream viewer", () => {
     expect(viewer.frameBox()).toEqual({ top: "0px", width: "390px", height: "700px" });
   });
 
-  it("fits a fixed viewport by the tallest view at this width, and rescales for a new width", async () => {
+  it("keeps a fixed viewport's scale while the height changes, and rescales for a new width", async () => {
     const viewer = viewerFixture();
     await viewer.resize(390, 700);
     viewer.control("you");
@@ -183,6 +183,9 @@ describe("preview stream viewer", () => {
     await viewer.paint(780, 1600);
     expect(viewer.frameBox()).toEqual({ top: "0px", width: "341.25px", height: "700px" });
     await viewer.resize(390, 350);
+    expect(viewer.frameBox()).toEqual({ top: "0px", width: "341.25px", height: "700px" });
+    // The bar shrinks; a fixed viewport doesn't reflow, so the same frame keeps its scale.
+    await viewer.resize(390, 766);
     expect(viewer.frameBox()).toEqual({ top: "0px", width: "341.25px", height: "700px" });
 
     await viewer.resize(844, 390);

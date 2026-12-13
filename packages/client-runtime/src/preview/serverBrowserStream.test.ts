@@ -337,6 +337,23 @@ describe("retainPreviewStreamControl", () => {
     ).toEqual([false, false, false, true]);
   });
 
+  it("keeps a release through late updates and a dropped stream", () => {
+    let held: Parameters<typeof retainPreviewStreamControl>[0] = "released";
+    const steps: Array<readonly [PreviewStreamControl | null, number]> = [
+      [control("you"), 1],
+      [null, 2],
+      [control("agent"), 3],
+    ];
+    expect(
+      steps.map(([next, now]) => {
+        const result = retainPreviewStreamControl(held, "tab", next, now);
+        held = result.held;
+        return result.retake;
+      }),
+    ).toEqual([false, false, false]);
+    expect(held).toBeNull();
+  });
+
   it("takes control back only once", () => {
     expect(
       follow([
