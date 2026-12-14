@@ -79,6 +79,7 @@ import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
+import * as WorkflowRoles from "./workflowRoles.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -1454,7 +1455,8 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () =>
+            isToolRegistrationEnabled(annotations) && WorkflowRoles.callerRoleAllows(tool.name),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -1561,7 +1563,8 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                   const entry = server.tools.find(
                     (candidate) =>
                       candidate.tool.name === name &&
-                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload) &&
+                      WorkflowRoles.callerRoleAllows(name),
                   );
                   if (entry !== undefined) {
                     return Effect.succeed(
@@ -1616,6 +1619,20 @@ const layerDeferredListing = McpServer.visibility(
       }
       return exposure.isListed(providerSessionId, target, mode);
     });
+  }),
+  { global: true },
+);
+
+/**
+ * Hides from a workflow step's thread the tools its role does not allow, and refuses its calls to
+ * them as to a tool that does not exist, whatever modes the thread runs in. A call through
+ * `tool_call` comes back through here under the name it calls.
+ */
+export const layerWorkflowRoles = McpServer.visibility(
+  Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+    if (method !== "tools/list" && method !== "tools/call") return true;
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    return WorkflowRoles.roleAllows(Option.getOrUndefined(scope)?.thread?.workflowRole, target);
   }),
   { global: true },
 );
@@ -1689,5 +1706,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerWorkflowRoles),
 );

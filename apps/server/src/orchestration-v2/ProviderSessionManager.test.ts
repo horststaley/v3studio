@@ -332,6 +332,7 @@ function makeThreadCreatedEvent(input: {
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly workflowRun?: OrchestrationV2AppThread["workflowRun"];
 }) {
   return Effect.gen(function* () {
     const projectId =
@@ -373,6 +374,7 @@ function makeThreadCreatedEvent(input: {
       lastVisitedAt: null,
       deletedAt: null,
       ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+      ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
     };
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -1837,6 +1839,65 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its delegated child's too",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const step = ThreadId.make("thread-provider-session-manager-reviewer");
+        const child = ThreadId.make("thread-provider-session-manager-reviewer-child");
+        const plain = ThreadId.make("thread-provider-session-manager-plain");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: step,
+              now,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment-1"),
+                runId: "run-1",
+                workflow: "review",
+                step: "check",
+                role: "reviewer",
+              },
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: child, now, delegatedBy: step }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: plain, now }),
+          ],
+        });
+        const roles = [];
+        for (const threadId of [step, child, plain]) {
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const captured = (yield* Ref.get(mcpConfigs)).at(-1);
+          const token = captured?.authorizationHeader.replace(/^Bearer\s+/, "") ?? "";
+          const resolved = yield* registry.resolve(token);
+          roles.push([resolved?.thread.threadId, resolved?.thread.workflowRole]);
+          yield* manager.close(providerSessionId);
+        }
+        assert.deepEqual(roles, [
+          [step, "reviewer"],
+          [child, "reviewer"],
+          [plain, undefined],
+        ]);
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
     }),
 );
 

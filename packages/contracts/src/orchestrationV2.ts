@@ -167,6 +167,10 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+/** Which T3 tools a workflow agent step's thread may call. The server enforces it. */
+export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch"]);
+export type WorkflowAgentRole = typeof WorkflowAgentRole.Type;
+
 /**
  * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
  * the run lives, which is another environment for a step that runs through a link.
@@ -176,6 +180,8 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   runId: TrimmedNonEmptyString,
   workflow: TrimmedNonEmptyString,
   step: TrimmedNonEmptyString,
+  /** Unset gives the thread every tool, as any thread has. */
+  role: Schema.optional(WorkflowAgentRole),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 

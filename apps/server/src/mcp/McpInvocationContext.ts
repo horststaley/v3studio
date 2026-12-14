@@ -9,6 +9,7 @@ import {
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
   type ThreadId,
+  type WorkflowAgentRole,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -38,6 +39,8 @@ export interface McpThreadCaller {
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  /** The role of the workflow step it runs, or its root thread runs, which limits its tools. */
+  readonly workflowRole?: WorkflowAgentRole;
 }
 
 export interface McpClientCaller {
