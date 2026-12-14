@@ -332,6 +332,7 @@ function makeThreadCreatedEvent(input: {
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
   readonly forkOf?: ThreadId;
+  readonly createdBy?: OrchestrationV2AppThread["createdBy"];
   readonly toolOverrides?: ThreadToolOverrides;
   readonly workflowRun?: OrchestrationV2AppThread["workflowRun"];
 }) {
@@ -346,7 +347,7 @@ function makeThreadCreatedEvent(input: {
       nativeThreadId: "native-thread",
     });
     const thread: OrchestrationV2AppThread = {
-      createdBy: "user",
+      createdBy: input.createdBy ?? "user",
       creationSource: "web",
       id: input.threadId,
       projectId,
@@ -1850,7 +1851,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its subagents', not its forks'",
+  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its subagents' and agent forks', not the user's forks'",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -1868,6 +1869,7 @@ it.effect(
         const grandchild = ThreadId.make("thread-provider-session-manager-reviewer-grandchild");
         const fork = ThreadId.make("thread-provider-session-manager-reviewer-fork");
         const forkChild = ThreadId.make("thread-provider-session-manager-reviewer-fork-child");
+        const agentFork = ThreadId.make("thread-provider-session-manager-reviewer-agent-fork");
         const orphan = ThreadId.make("thread-provider-session-manager-orphan");
         const plain = ThreadId.make("thread-provider-session-manager-plain");
         yield* eventSink.write({
@@ -1898,6 +1900,14 @@ it.effect(
               now,
               delegatedBy: fork,
             }),
+            // The step's agent forking itself, as t3_thread_transfer does.
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: agentFork,
+              now,
+              forkOf: step,
+              createdBy: "agent",
+            }),
             // Its parent can't be read, so its role can't be either.
             yield* makeThreadCreatedEvent({
               idAllocator,
@@ -1909,7 +1919,16 @@ it.effect(
           ],
         });
         const roles = [];
-        for (const threadId of [step, child, grandchild, fork, forkChild, orphan, plain]) {
+        for (const threadId of [
+          step,
+          child,
+          grandchild,
+          fork,
+          forkChild,
+          agentFork,
+          orphan,
+          plain,
+        ]) {
           const providerSessionId = yield* idAllocator.allocate.providerSession({
             providerInstanceId: modelSelection.instanceId,
             threadId,
@@ -1927,6 +1946,7 @@ it.effect(
           [grandchild, "reviewer"],
           [fork, undefined],
           [forkChild, undefined],
+          [agentFork, "reviewer"],
           [orphan, "reviewer"],
           [plain, undefined],
         ]);

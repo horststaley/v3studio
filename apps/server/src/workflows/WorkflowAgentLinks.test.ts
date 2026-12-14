@@ -20,7 +20,11 @@ interface Call {
 }
 
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
+const peer = (
+  answers: Record<string, ReadonlyArray<unknown>>,
+  disabled?: string,
+  capabilities: Record<string, boolean> = { workflowRoles: true },
+) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -40,7 +44,10 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
+    Layer.mock(PeerLinks.PeerLinks)({
+      disabled,
+      resolve: () => Effect.succeed({ capabilities } as never),
+    }),
   );
   return { calls, layer };
 };
@@ -129,6 +136,51 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     });
     // The link's own access is the ceiling, not a mode narrower than it.
     assert.equal(launch?.runtimeMode, "full-access");
+  }),
+);
+
+it.effect("starts a step with a role only where the machine holds it to the role", () =>
+  Effect.gen(function* () {
+    const reviewer = { ...input, origin: { ...input.origin, role: "reviewer" as const } };
+    const answers = {
+      t3_project_list: [
+        { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
+      ],
+      t3_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+    };
+    const current = peer(answers);
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      current.layer,
+    );
+    assert.deepStrictEqual(current.calls.at(-1)?.arguments.workflowRun, {
+      environmentId: "env-a",
+      runId: "run-1",
+      workflow: "fix",
+      step: "write",
+      role: "reviewer",
+    });
+
+    const older = peer(answers, undefined, {});
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      older.layer,
+    );
+    assert.include(error.reason, 'cannot hold a step to its role "reviewer"');
+    assert.deepStrictEqual(older.calls, []);
+
+    // A step with no role starts there as before.
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      older.layer,
+    );
+    assert.equal(older.calls.at(-1)?.tool, "t3_thread_launch");
   }),
 );
 

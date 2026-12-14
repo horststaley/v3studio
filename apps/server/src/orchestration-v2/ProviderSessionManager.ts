@@ -776,8 +776,9 @@ export const layerWithOptions = (
                 mcpGateway.value.signInRequired(threadId, server),
             };
       /**
-       * The role of the workflow step a thread is, or is a subagent under. A fork or side chat
-       * of a step is the user's own thread and has none. None when a read fails.
+       * The role of the workflow step a thread is, or is a subagent or an agent's fork under.
+       * A fork or side chat the user makes of a step is their own thread and has none, but a
+       * step's agent can't shed its role by forking itself. None when a read fails.
        */
       const workflowRoleOf = Effect.fn("ProviderSessionManagerV2.workflowRoleOf")(function* (
         thread: OrchestrationV2AppThread,
@@ -787,7 +788,10 @@ export const layerWithOptions = (
         for (let depth = 0; depth < 64; depth++) {
           if (current.workflowRun !== undefined) return Option.some(current.workflowRun.role);
           const parentId = current.lineage.parentThreadId;
-          if (current.lineage.relationshipToParent !== "subagent" || parentId === null) {
+          const inherits =
+            current.lineage.relationshipToParent === "subagent" ||
+            (current.lineage.relationshipToParent === "fork" && current.createdBy === "agent");
+          if (!inherits || parentId === null) {
             return Option.some(undefined);
           }
           const parent = yield* projectionStore.getThread(parentId).pipe(Effect.option);
