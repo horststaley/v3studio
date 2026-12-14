@@ -491,7 +491,7 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
 
   // The QR scanner, which runs ML Kit on the camera's frames: the emulator's camera shows no code.
   await tap("Scan QR code", /^Scan QR code$/);
-  await waitFor("the camera running", /^Or enter it$/);
+  await waitFor("the camera running", /^Or enter the address and code$/);
   await sleep(15_000);
   await readScreen();
   saveScreen("scanner");
@@ -509,7 +509,7 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
   else shell("input keyevent KEYCODE_ENTER");
   log("pairing.");
   const deadline = Date.now() + 90_000;
-  while ((await readScreen()).some((node) => matches(node, /^Or enter it$/))) {
+  while ((await readScreen()).some((node) => matches(node, /^Or enter the address and code$/))) {
     if (Date.now() > deadline) {
       saveScreen("pairing-failed");
       throw new Error("The pairing form stayed open for 90 s.");
