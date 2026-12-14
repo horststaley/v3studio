@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- runs a real node:http server to stand in for the MCP server and its OAuth endpoints.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -17,9 +17,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -60,6 +62,7 @@ const harness = (options: {
     reconnected: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
@@ -272,8 +275,10 @@ const toolsHarness = (
     serverChanged: [] as Array<string>,
     notices: [] as Array<string>,
     status: [] as Array<string>,
+    signedOut: [] as Array<ResolvedMcpServer>,
   };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
@@ -311,7 +316,10 @@ const toolsHarness = (
                     detail: `Couldn't sign out of ${server.name}.`,
                   }),
                 )
-              : Effect.sync(() => void signedIn.delete(grantOf(server))),
+              : Effect.sync(() => {
+                  calls.signedOut.push(server);
+                  signedIn.delete(grantOf(server));
+                }),
         }),
     ),
     Layer.provide(
@@ -472,7 +480,7 @@ const countingServer = Effect.acquireRelease(
 const realOAuth = McpClientOAuth.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-sign-in-test-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   Layer.orDie,
 );
 
@@ -586,6 +594,30 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
     const keyed = listed.servers.find((server) => server.name === "keyed");
     assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
+  }),
+);
+
+it.effect("removing a project server signs out only its unshared address", () =>
+  Effect.gen(function* () {
+    const project = ProjectId.make("project-a");
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://old.example/mcp", headers: [] },
+    };
+    const { calls, signIn } = toolsHarness(true, {
+      projectSettingsOverrides: {
+        [project]: { mcpServers: { old: shared, private: shared } },
+      },
+    });
+    const service = yield* signIn;
+    yield* service.gatewaySignOut({ server: "old", removingFrom: project });
+    yield* service.gatewaySignOut({ server: "old", removingFrom: null });
+    assert.strictEqual(
+      (yield* service.gatewayServers).servers.find((s) => s.name === "old")?.signIn,
+      "signed-in",
+    );
+    yield* service.gatewaySignOut({ server: "private", removingFrom: project });
+    assert.deepStrictEqual(calls.signedOut, [{ name: "private", transport: shared.transport }]);
   }),
 );
 

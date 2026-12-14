@@ -1,7 +1,8 @@
-// @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -45,6 +46,52 @@ export const previewStreamControlLabel = (
           : control.controller === "another-viewer"
             ? resolve(msg("Another viewer has control"))
             : resolve(msg({ context: "preview stream status, viewing without control" })`Watching`);
+
+/** How long after its stream drops a viewer that held control takes it back on return. */
+export const PREVIEW_STREAM_CONTROL_GRACE_MS = 120_000;
+
+/** `"released"` from choosing Release control until control leaves this viewer. */
+export type PreviewStreamHeldControl =
+  | {
+      readonly tabId: string;
+      /** When the stream holding control dropped; `null` while it still holds it. */
+      readonly lostAt: number | null;
+    }
+  | "released";
+
+/**
+ * Follows the control a viewer holds across its stream dropping, as when the phone app leaves
+ * to copy a password and the server hands control back, and says when to take it again.
+ */
+export const retainPreviewStreamControl = (
+  held: PreviewStreamHeldControl | null,
+  tabId: string,
+  control: PreviewStreamControl | null,
+  now: number,
+): { readonly held: PreviewStreamHeldControl | null; readonly retake: boolean } => {
+  if (control === null) {
+    return {
+      held:
+        typeof held === "object" && held?.lostAt === null
+          ? { tabId: held.tabId, lostAt: now }
+          : held,
+      retake: false,
+    };
+  }
+  if (control.controller === "you") {
+    return { held: held === "released" ? held : { tabId, lostAt: null }, retake: false };
+  }
+  // A reconnect can attach before the server drops the old connection, which still holds control.
+  if (control.controller === "another-viewer") return { held, retake: false };
+  const retake =
+    typeof held === "object" &&
+    held !== null &&
+    held.tabId === tabId &&
+    held.lostAt !== null &&
+    now - held.lostAt <= PREVIEW_STREAM_CONTROL_GRACE_MS &&
+    control.canOperate;
+  return { held: null, retake };
+};
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -240,11 +287,18 @@ export interface PreviewStreamEvents {
   readonly onUnauthorized: () => void;
   readonly onGone?: () => void;
   readonly onHostSetup?: (setup: PreviewStreamHostSetup) => void;
+  /** The server's browser cannot start; `reason` says why. */
+  readonly onUnavailable?: (reason: string) => void;
 }
 
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;
+  /**
+   * Changes the frame size cap on the open connection, since reconnecting drops control.
+   * False when the server cannot (an older one, or not connected yet): reconnect instead.
+   */
+  readonly setFrameCap: (maxWidth: number, maxHeight: number) => boolean;
   readonly stop: () => void;
 }
 
@@ -256,12 +310,15 @@ export function createPreviewStreamClient(
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
   let paused = target.paused === true;
+  let maxWidth = Math.max(1, Math.round(target.maxWidth));
+  let maxHeight = Math.max(1, Math.round(target.maxHeight));
+  let frameCapSupported = false;
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
       tabId: target.tabId,
-      maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
-      maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
+      maxWidth: String(maxWidth),
+      maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
@@ -293,11 +350,13 @@ export function createPreviewStreamClient(
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
+    frameCapSupported = false;
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
+    let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
@@ -345,9 +404,14 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        message: reason,
       } = message as Record<string, unknown>;
-      if (type === "hostSetup") {
+      if (type === "frameCapSupported") {
+        frameCapSupported = true;
+      } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
+      } else if (type === "unavailable" && typeof reason === "string") {
+        unavailable = reason;
       } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
@@ -451,6 +515,11 @@ export function createPreviewStreamClient(
         events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
         return;
       }
+      if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
+        stopped = true;
+        events.onUnavailable?.(unavailable ?? event.reason);
+        return;
+      }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
       if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
         stopped = true;
@@ -481,6 +550,16 @@ export function createPreviewStreamClient(
       const frame = pausedFrame;
       pausedFrame = null;
       if (!nextPaused && frame) events.onFrame(frame);
+    },
+    setFrameCap: (nextWidth, nextHeight) => {
+      nextWidth = Math.max(1, Math.round(nextWidth));
+      nextHeight = Math.max(1, Math.round(nextHeight));
+      if (stopped || (nextWidth === maxWidth && nextHeight === maxHeight)) return true;
+      maxWidth = nextWidth;
+      maxHeight = nextHeight;
+      if (socket?.readyState !== WebSocket.OPEN || !frameCapSupported) return false;
+      socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+      return true;
     },
     stop: () => {
       stopped = true;

@@ -27,6 +27,8 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
   ),
+  // V3 Studio bundles no T3 Connect config into the desktop app; the web app reads only its own env.
+  __T3CODE_BUILD_CONNECT_CONFIG__: "null",
 };
 
 // V3 Studio ships without T3 Connect, so packed bundles take a stand-in for the Clerk SDK.
@@ -91,11 +93,6 @@ export default defineConfig({
         command: "node scripts/dev-electron.mjs",
         dependsOn: ["t3#build"],
         cache: false,
-      },
-      // A local tsbuildinfo is leftover build state, not a typecheck input.
-      typecheck: {
-        command: "effect-tsgo tsrs --noEmit",
-        cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
       },
     },
   },

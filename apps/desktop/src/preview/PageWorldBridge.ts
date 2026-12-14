@@ -16,7 +16,8 @@ const host: PageWorldHost = process.argv.includes(PASSKEY_BRIDGE_ARGUMENT)
           ? ipcRenderer.invoke(channel, publicKey)
           : Promise.reject(new Error("Unsupported passkey channel.")),
     }
-  : {};
+  : // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the platform in its sandboxed preload process.
+    { platform: process.platform };
 
 /** Installed before any page script runs; calls cross into the page's world and back. */
 export const pageWorld: ReturnType<typeof installPageWorld> = contextBridge.executeInMainWorld({

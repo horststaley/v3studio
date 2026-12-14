@@ -60,6 +60,9 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
             Effect.mapError(() => unreachable),
           );
         const releases = yield* decodeReleaseIndex(body).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("GitHub's release list did not decode.", { cause }),
+          ),
           Effect.mapError(
             () =>
               new ServerNpmReleaseError({ reason: "GitHub returned an unexpected release list." }),
@@ -82,6 +85,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     get: Effect.fn("NpmRelease.get")(function* (input) {
       const { spec } = yield* decodeInput(input).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );

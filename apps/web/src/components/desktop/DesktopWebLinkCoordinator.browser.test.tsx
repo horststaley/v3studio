@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   preview: vi.fn(),
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
+  historyPush: vi.fn((_path: string): void => undefined),
   openScratchProject: vi.fn(async () => null),
   confirm: vi.fn(async (_message: string) => true),
   connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
@@ -26,6 +27,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useNavigate: (() => state.navigate) as never,
   useRouter: (() => ({
     navigate: state.navigate,
+    history: { push: state.historyPush },
     subscribe: () => () => undefined,
     state: { matches: [{ params: state.routeParams }] },
   })) as never,
@@ -90,6 +92,7 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
+    scratchWorkspaceRootFor: () => "/scratch",
     openScratchProject: state.openScratchProject,
   })) as never,
 }));
@@ -222,18 +225,18 @@ it("holds a launch PR link until project discovery settles, then opens the PR vi
 it("holds a launch prompt link to an environment's own address until discovery, then drafts it", async () => {
   setup();
   await using _coordinator = await mount("https://vps.example.com/new?prompt=hi");
-  expect(state.navigate).not.toHaveBeenCalled();
+  expect(state.historyPush).not.toHaveBeenCalled();
   expect(state.openScratchProject).not.toHaveBeenCalled();
 
   state.remoteHttpBaseUrl = "https://vps.example.com/";
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
+  const pushed = new Promise<void>((resolve) => {
+    state.historyPush.mockImplementationOnce(() => resolve());
   });
   await act(async () => {
     appAtomRegistry.set(discoverySettled, true);
-    await navigated;
+    await pushed;
   });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ href: "/new?prompt=hi" });
+  expect(state.historyPush).toHaveBeenCalledExactlyOnceWith("/new?prompt=hi");
   expect(state.openScratchProject).not.toHaveBeenCalled();
 });
 
@@ -274,9 +277,10 @@ it.each([["github.com", "pull/9339/commits"]])(
         "diff",
       );
     });
-    expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
-    ).toMatchObject({ kind: "commit", sha });
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef)).toMatchObject({
+      kind: "commit",
+      sha,
+    });
     expect(state.preview).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: expect.objectContaining({ cwd: "/workspace/effect", commitSha: sha }),
@@ -285,6 +289,14 @@ it.each([["github.com", "pull/9339/commits"]])(
     expect(state.openLink).not.toHaveBeenCalled();
   },
 );
+
+it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
+  setup();
+  state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
+  await using _coordinator = await mount("https://example.com/docs");
+  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
+  expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
+});
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
   setup();

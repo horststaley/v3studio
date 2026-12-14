@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot generator; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot generator; synchronous Node APIs keep it small.
 /**
  * Writes `schema/t3.schema.json`, the JSON Schema of a project's t3.json, from its contract.
  * `--check` writes nothing and fails when the committed file is out of step.

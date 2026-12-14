@@ -16,6 +16,8 @@ export const getClerkInstance = unavailable;
 
 export const tokenCache = undefined;
 
+export const resourceCache = undefined;
+
 export function AuthView() {
   return null;
 }

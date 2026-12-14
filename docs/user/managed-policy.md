@@ -57,8 +57,6 @@ Run `v3studio policy settings` to list every manageable path from `settings.json
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
 
-Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. V3 Studio stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting V3 Studio if the links are still valid and linked environments are enabled.
-
 Key constraints:
 
 - Lock `worktreeCleanup` together with `storageCleanup` worktree rules.
@@ -112,6 +110,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `browserCookieImport: false`: Disables importing cookies from other browsers.
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
 - `worktreeLayoutCommands: false`: Disables `t3.json` `worktreeLayout` `create`/`remove` commands.
+- `linkedEnvironments: false`: Disables [linked environments](remote-access.md), including existing links: V3 Studio stops reading, waiting on, or interrupting threads through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
 - `telemetry`: Accepted so older policy files still load, and ignored. V3 Studio collects no telemetry; see [Telemetry and diagnostics](./telemetry.md).
 
 ### Providers

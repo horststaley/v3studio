@@ -7,8 +7,8 @@
     "2000::": {
       "notContacted": "the start of the global unicast range, a bound the server checks addresses against before connecting"
     },
-    "a.dev": {
-      "notContacted": "a source comment or generated doc string"
+    "3rdpartysource.microsoft.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "accounts.google.com": {
       "audit": ["C4"]
@@ -24,6 +24,9 @@
     },
     "agents-vade-review.vercel.sh": {
       "audit": ["O2"]
+    },
+    "aka.ms": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "altssh.bitbucket.org": {
       "audit": ["C7"]
@@ -173,6 +176,9 @@
     "cursor.com": {
       "audit": ["C7", "O2"]
     },
+    "dawn.googlesource.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "dependabot-badges.githubapp.com": {
       "audit": ["O2"]
     },
@@ -185,8 +191,14 @@
     "developer.mend.io": {
       "audit": ["O2"]
     },
+    "developers.google.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "developers.openai.com": {
       "notContacted": "documentation the user opens from a link"
+    },
+    "docs.microsoft.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "docs.openclaw.ai": {
       "notContacted": "documentation the user opens from a link"
@@ -209,14 +221,17 @@
     "elevenlabs.io": {
       "notContacted": "the source of ElevenLabs' mark, in a code comment"
     },
-    "example.co.uk": {
-      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
+    "en.wikipedia.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "extensions.services.openoffice.org": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "fmg-www.cs.ucla.edu": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "foo.com": {
+      "notContacted": "an example in a source comment on how dictated web addresses are written"
     },
     "forgejopullrequestprovider.page": {
       "notContacted": "a span name in code, not a host"
@@ -260,6 +275,9 @@
     "github.githubassets.com": {
       "audit": ["O2"]
     },
+    "gitlab.arm.com": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "gitlab.com": {
       "audit": ["C7"]
     },
@@ -274,6 +292,9 @@
     },
     "gstatic.com": {
       "audit": ["O2"]
+    },
+    "half.sourceforge.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "hermes-agent.nousresearch.com": {
       "notContacted": "documentation the user opens from a link"
@@ -308,6 +329,9 @@
     "lists.sourceforge.net": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
+    "llvm.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "login.tailscale.com": {
       "notContacted": "the Tailscale admin page an error message tells the user to open to enable HTTPS"
     },
@@ -317,14 +341,14 @@
     "mcp.axiom.co": {
       "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
     },
-    "mcp.example.co.uk": {
-      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
-    },
     "media.githubusercontent.com": {
       "audit": ["C7", "O2"]
     },
     "moonbase.tail9f3a.ts.net": {
       "notContacted": "the mobile showcase's sample environments, shown in screenshots and never connected to"
+    },
+    "mozilla.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "muse.ai": {
       "audit": ["C16"]
@@ -449,6 +473,9 @@
     "source.tanstack.com": {
       "audit": ["C7"]
     },
+    "sourceforge.net": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
     "spellcheck-ko.googlecode.com": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
@@ -508,6 +535,9 @@
     },
     "user-images.githubusercontent.com": {
       "audit": ["O2"]
+    },
+    "vercel.app": {
+      "notContacted": "an example in a code comment on how an MCP server's icon address is chosen"
     },
     "vercel.com": {
       "audit": ["O2"]
@@ -586,6 +616,12 @@
     },
     "www.nayuki.io": {
       "notContacted": "a source comment or generated doc string"
+    },
+    "www.nuget.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
+    },
+    "www.opensource.org": {
+      "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },
     "www.orthographe-recommandee.info": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"

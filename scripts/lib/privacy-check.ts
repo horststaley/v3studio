@@ -766,7 +766,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     what: "the hosted MCP wizard opened from Settings only in builds with T3 Connect",
     in: "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
     pattern:
-      /\{hasCloudBuildConfig\(\) && \(\s*<Button size="xs" variant="outline" onClick=\{\(\) => openUseInAnotherApp\(environmentId\)\}>/,
+      /\{hasCloudBuildConfig\(\) && \(\s*<Button\b[^>]*?\sonClick=\{\(\) => openUseInAnotherApp\(environmentId\)\}\s*>/,
   },
   {
     kind: "absent",
@@ -1355,7 +1355,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     what: "Clerk's native instance attached on mobile only once T3 Connect is started",
     in: "apps/mobile/src/features/cloud/CloudAuthProvider.tsx",
     pattern:
-      /const attach = \(\) => cloudAccountService\.attach\(getClerkInstance\([^)]*\)\);\s*if \(isT3ConnectStarted\(\)\) \{\s*attach\(\);\s*\} else \{\s*const unsubscribe = subscribeT3ConnectStarted\(/,
+      /const attach = \(\) =>\s*cloudAccountService\.attach\(\s*getClerkInstance\([^)]*\),?\s*\);\s*if \(isT3ConnectStarted\(\)\) \{\s*attach\(\);\s*\} else \{\s*const unsubscribe = subscribeT3ConnectStarted\(/,
   },
   {
     kind: "present",

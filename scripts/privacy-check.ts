@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot CI check; synchronous Node APIs keep it small.
 // Fails when telemetry or an outbound connection t3-lite removed comes back, or when shipped source names a host
 // the inventory doesn't list. See docs/operations/06_upstream-sync-privacy-review.md.
 //

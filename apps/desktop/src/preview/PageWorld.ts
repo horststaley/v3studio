@@ -1,10 +1,12 @@
 import { getElementContext } from "react-grab/primitives";
 
-import { installPasskeyBridge } from "./PasskeyBridge.ts";
+import { installPasskeyBridge, installPasskeyRefusal } from "./PasskeyBridge.ts";
 
 export interface PageWorldHost {
   /** Absent when this guest has no passkey bridge. */
   readonly invokePasskey?: Parameters<typeof installPasskeyBridge>[0];
+  /** The guest's `process.platform`. */
+  readonly platform?: string;
 }
 
 /**
@@ -15,6 +17,7 @@ export interface PageWorldHost {
  */
 export function installPageWorld(host: PageWorldHost) {
   if (host.invokePasskey) installPasskeyBridge(host.invokePasskey);
+  else if (host.platform === "darwin") installPasskeyRefusal();
   return {
     elementContext: async (element: Element) => {
       const context = await getElementContext(element);

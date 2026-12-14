@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Host-side device automation.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side device automation.
 
 import { APP_SCHEME } from "@t3tools/shared/brand";
 import * as NodePath from "node:path";

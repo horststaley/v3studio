@@ -61,7 +61,8 @@ export function previewStreamDocument(
   html, body { height: 100%; overflow: hidden; }
   body { margin: 0; }
   body > div { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
-  canvas, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  /* The viewer script sizes and places both over the frame. */
+  canvas, video { position: absolute; left: 0; top: 0; object-fit: contain; }
   canvas { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   video { pointer-events: none; }
   /* The agent's pointer, positioned over the letterboxed frame by the viewer script. */

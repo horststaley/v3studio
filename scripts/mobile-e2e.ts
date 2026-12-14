@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Host-side device automation uses Node subprocess and filesystem APIs directly.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Host-side device automation uses Node subprocess and filesystem APIs directly.
 
 import { APP_SCHEME } from "@t3tools/shared/brand";
 import * as NodeChildProcess from "node:child_process";
