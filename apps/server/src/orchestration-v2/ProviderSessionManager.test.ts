@@ -331,6 +331,7 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly forkOf?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly workflowRun?: OrchestrationV2AppThread["workflowRun"];
 }) {
@@ -358,13 +359,19 @@ function makeThreadCreatedEvent(input: {
       worktreePath: null,
       activeProviderThreadId: providerThreadId,
       lineage:
-        input.delegatedBy === undefined
-          ? { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId }
-          : {
-              parentThreadId: input.delegatedBy,
-              relationshipToParent: "subagent",
-              rootThreadId: input.delegatedBy,
-            },
+        input.forkOf !== undefined
+          ? {
+              parentThreadId: input.forkOf,
+              relationshipToParent: "fork",
+              rootThreadId: input.forkOf,
+            }
+          : input.delegatedBy === undefined
+            ? { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId }
+            : {
+                parentThreadId: input.delegatedBy,
+                relationshipToParent: "subagent",
+                rootThreadId: input.delegatedBy,
+              },
       forkedFrom: null,
       createdAt: input.now,
       updatedAt: input.now,
@@ -1843,7 +1850,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its delegated child's too",
+  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its subagents', not its forks'",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -1858,6 +1865,10 @@ it.effect(
         const now = yield* DateTime.now;
         const step = ThreadId.make("thread-provider-session-manager-reviewer");
         const child = ThreadId.make("thread-provider-session-manager-reviewer-child");
+        const grandchild = ThreadId.make("thread-provider-session-manager-reviewer-grandchild");
+        const fork = ThreadId.make("thread-provider-session-manager-reviewer-fork");
+        const forkChild = ThreadId.make("thread-provider-session-manager-reviewer-fork-child");
+        const orphan = ThreadId.make("thread-provider-session-manager-orphan");
         const plain = ThreadId.make("thread-provider-session-manager-plain");
         yield* eventSink.write({
           events: [
@@ -1874,11 +1885,31 @@ it.effect(
               },
             }),
             yield* makeThreadCreatedEvent({ idAllocator, threadId: child, now, delegatedBy: step }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: grandchild,
+              now,
+              delegatedBy: child,
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: fork, now, forkOf: step }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: forkChild,
+              now,
+              delegatedBy: fork,
+            }),
+            // Its parent can't be read, so its role can't be either.
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: orphan,
+              now,
+              delegatedBy: ThreadId.make("thread-provider-session-manager-missing"),
+            }),
             yield* makeThreadCreatedEvent({ idAllocator, threadId: plain, now }),
           ],
         });
         const roles = [];
-        for (const threadId of [step, child, plain]) {
+        for (const threadId of [step, child, grandchild, fork, forkChild, orphan, plain]) {
           const providerSessionId = yield* idAllocator.allocate.providerSession({
             providerInstanceId: modelSelection.instanceId,
             threadId,
@@ -1893,6 +1924,10 @@ it.effect(
         assert.deepEqual(roles, [
           [step, "reviewer"],
           [child, "reviewer"],
+          [grandchild, "reviewer"],
+          [fork, undefined],
+          [forkChild, undefined],
+          [orphan, "reviewer"],
           [plain, undefined],
         ]);
       });

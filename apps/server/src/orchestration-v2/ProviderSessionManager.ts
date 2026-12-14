@@ -20,6 +20,7 @@ import {
   type RunId,
   type ServerSettings as ServerSettingsValue,
   ThreadId,
+  type WorkflowAgentRole,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -774,6 +775,27 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      /**
+       * The role of the workflow step a thread is, or is a subagent under. A fork or side chat
+       * of a step is the user's own thread and has none. None when a read fails.
+       */
+      const workflowRoleOf = Effect.fn("ProviderSessionManagerV2.workflowRoleOf")(function* (
+        thread: OrchestrationV2AppThread,
+      ) {
+        let current = thread;
+        // Bounded so a broken lineage cannot loop.
+        for (let depth = 0; depth < 64; depth++) {
+          if (current.workflowRun !== undefined) return Option.some(current.workflowRun.role);
+          const parentId = current.lineage.parentThreadId;
+          if (current.lineage.relationshipToParent !== "subagent" || parentId === null) {
+            return Option.some(undefined);
+          }
+          const parent = yield* projectionStore.getThread(parentId).pipe(Effect.option);
+          if (Option.isNone(parent)) return Option.none<WorkflowAgentRole | undefined>();
+          current = parent.value;
+        }
+        return Option.none<WorkflowAgentRole | undefined>();
+      });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -811,16 +833,11 @@ export const layerWithOptions = (
               thread,
               (found) => found.lineage.relationshipToParent === "subagent",
             );
-            // A step's delegated children answer to its role too.
-            const workflowRole = Option.isNone(thread)
-              ? undefined
-              : (thread.value.workflowRun?.role ??
-                (thread.value.lineage.rootThreadId === threadId
-                  ? undefined
-                  : yield* projectionStore.getThread(thread.value.lineage.rootThreadId).pipe(
-                      Effect.map((root) => root.workflowRun?.role),
-                      Effect.orElseSucceed(() => undefined),
-                    )));
+            const roleRead = Option.isNone(thread)
+              ? Option.none<WorkflowAgentRole | undefined>()
+              : yield* workflowRoleOf(thread.value);
+            // The role of the credential a failed read keeps, or that one it would replace.
+            let lastRole: Option.Option<WorkflowAgentRole | undefined> = Option.none();
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -836,6 +853,9 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
+              if (resolved !== undefined && resolved.thread.threadId === threadId) {
+                lastRole = Option.some(resolved.thread.workflowRole);
+              }
               if (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&
@@ -847,7 +867,8 @@ export const layerWithOptions = (
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
-                resolved.thread.workflowRole === workflowRole
+                // A failed read cannot tell that the live credential's role is wrong.
+                (Option.isNone(roleRead) || resolved.thread.workflowRole === roleRead.value)
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -886,6 +907,10 @@ export const layerWithOptions = (
                 ),
                 Effect.uninterruptible,
               );
+            // A role that can't be read stays the last credential's, or is read-only, never wider.
+            const workflowRole = Option.getOrElse(roleRead, () =>
+              Option.getOrElse(lastRole, (): WorkflowAgentRole | undefined => "reviewer"),
+            );
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,
