@@ -1315,8 +1315,12 @@ its destination; entries don't repeat that.
   backend found elsewhere, or a client of its own), and what Google Play services logs on its own.
   Voice input wasn't observed, since its model doesn't run on the emulator.
 - **Trigger:** the user picks a cloud speech provider with a key, downloads a local model, or uses
-  voice input on Android. The first English transcript from a local model with Remove filler words
-  on (on by default, `packages/contracts/src/settings.ts:643`) starts the cleanup tagger's download
+  voice input on Android. The first transcript from a local model that the server knows is English, with Remove filler
+  words on (on by default, `packages/contracts/src/settings.ts:643`), starts the cleanup tagger's
+  download: an English-only model, English picked as the speech language, a model that can't
+  detect languages and falls back to English, or translation to English (`SpeechService.ts:623`, `:791`, `:994`). English a multilingual model detects on its
+  own under the default Automatic language doesn't start it, since the server passes no language
+  then (`effectiveSpeechLanguage`, `packages/shared/src/speech.ts:110`). The download runs
   in the background; that transcript and any before the tagger is installed keep the word-list
   filler removal. A failed download is retried no sooner than 10 minutes later. The tagger and
   `onnxruntime-node`, which runs it, work on the machine; the package and its prebuilt
