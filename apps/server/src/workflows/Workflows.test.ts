@@ -3216,6 +3216,41 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a question asked before answers kept who gave them keeps no sender's word for it either",
+  () =>
+    Effect.gen(function* () {
+      const { boot, database } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("described", {}, { idempotencyKey: "old" });
+          yield* workflows.waitFor(runId, status("waiting"));
+          // As such a question was kept: open to any other field, with no stamp of its own.
+          const sql = yield* Effect.provide(SqlClient.SqlClient, database);
+          const [row] = yield* sql<{ schema_json: string }>`
+            SELECT schema_json FROM workflow_waits WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          const schema = JSON.parse(row!.schema_json);
+          for (const choice of schema.anyOf) {
+            for (const field of Object.keys(claimed)) delete choice.properties[field];
+          }
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${JSON.stringify(schema)}
+            WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          yield* workflows.signal(
+            { runId, wait: "wanted" },
+            { choice: "Yes", ...claimed },
+            { id: "old-signal", answeredBy: "t3 workflow signal" },
+          );
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.deepStrictEqual(done.result, { choice: "Yes" });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 /** What the run's `merge` question was answered with. */
 const mergeAnswer = (steps: ReadonlyArray<{ readonly name: string; readonly result: unknown }>) =>
   steps.find((step) => step.name === "merge")!.result as { readonly answeredAt: string };

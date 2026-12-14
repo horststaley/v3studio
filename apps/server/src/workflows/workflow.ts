@@ -512,8 +512,7 @@ interface WaitOptions<A, I> {
 /**
  * A signal's value as a question's wait receives it: with who sent it and when, as the server saw
  * them. What the value itself says of those is the sender's word and is dropped. Undefined for a
- * wait that is not a question, a value that is no answer, and a question asked before answers
- * kept who gave them, whose closed schema would refuse the stamp.
+ * wait that is not a question and a value that is no answer.
  */
 export const answerStamped = (
   wait: { readonly request: boolean; readonly schemaJson: string },
@@ -523,13 +522,14 @@ export const answerStamped = (
   if (!wait.request || typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
   }
-  if (!wait.schemaJson.includes('"answeredAt"')) return undefined;
   const {
     answeredBy: _by,
     answeredBySession: _session,
     answeredAt: _at,
     ...given
   } = value as Schema.JsonObject;
+  // A question asked before answers kept who gave them has a schema without the stamp.
+  if (!wait.schemaJson.includes('"answeredAt"')) return given;
   return {
     ...given,
     ...(sender.answeredBy === undefined ? {} : { answeredBy: sender.answeredBy }),
