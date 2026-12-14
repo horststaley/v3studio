@@ -218,6 +218,36 @@ it.effect(
     }),
 );
 
+it.effect(
+  "an answer sent by the CLI or another MCP client records no session, whatever the request names",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<unknown> = [];
+      const workflows = {
+        signal: (_address, value, options) =>
+          Effect.sync(() => (sent.push({ value, options }), "delivered" as const)),
+      } satisfies Partial<Workflows.Workflows["Service"]>;
+      const claimed = { answeredBySession: "session-laptop" };
+      for (const label of ["t3 workflow signal", "Claude Desktop"]) {
+        yield* call({
+          action: "signal",
+          runId: "run-1",
+          wait: "review",
+          signalId: label,
+          value: { choice: "yes", ...claimed },
+          ...claimed,
+        }).pipe(Effect.provide(handlersWith(workflows, { client: { ...fullAccess, label } })));
+      }
+      // The client's own MCP session is its credential, not a signed-in app's.
+      expect(sent).toEqual(
+        ["t3 workflow signal", "Claude Desktop"].map((label) => ({
+          value: { choice: "yes", ...claimed },
+          options: { id: label, answeredBy: label },
+        })),
+      );
+    }),
+);
+
 it.effect("a paged list asks for one run more than its limit to say whether more follow", () =>
   Effect.gen(function* () {
     const asked: Array<unknown> = [];

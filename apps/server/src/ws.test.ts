@@ -5155,6 +5155,25 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
+it.effect("an app's answer to a workflow question records the session it was signed in as", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+    );
+
+    yield* client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" });
+    assert.deepEqual(calls, [
+      {
+        answer: ["run-1", "approve"],
+        value: { choice: "yes" },
+        answeredBy: { label: "Pixel 9", sessionId: "workflow-test" },
+      },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
 const omittableShellTags = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,

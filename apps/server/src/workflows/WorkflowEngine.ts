@@ -1244,7 +1244,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       answeredBySession: options.answeredBySession,
       answeredAt: DateTime.formatIso(yield* DateTime.now),
     };
-    let sender = (yield* store.mailSender(options.id)) ?? arrived;
+    // Signal ids are the sender's to choose: a copy kept for another session is not this one's.
+    const keptSender = Effect.map(store.mailSender(options.id), (kept) =>
+      kept?.answeredBySession === arrived.answeredBySession ? kept : undefined,
+    );
+    let sender = (yield* keptSender) ?? arrived;
     // One signal per wait: a wait another signal took first sends this one to the next.
     while (true) {
       const wait = yield* store.waitAt(address);
@@ -1283,7 +1287,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
     // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
-    sender = (yield* store.mailSender(options.id)) ?? sender;
+    sender = (yield* keptSender) ?? sender;
     // The wait may have opened and looked for mail between the look above and this write.
     while (true) {
       const late = yield* store.waitAt(address);
