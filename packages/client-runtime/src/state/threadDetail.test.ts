@@ -93,12 +93,33 @@ function withItem(
   };
 }
 
+function withOpens(
+  projection: OrchestrationV2ThreadProjection,
+  opens: NonNullable<OrchestrationV2ThreadProjection["thread"]["opens"]>,
+): OrchestrationV2ThreadProjection {
+  return { ...projection, thread: { ...projection.thread, opens } };
+}
+
 describe("sameThreadStructure", () => {
   const before = withItem(assistant);
 
   it("sees a new item", () => {
     const next = { ...before, turnItems: [assistant, { ...assistant, id: TurnItemId.make("b") }] };
     expect(sameThreadStructure(before, next)).toBe(false);
+  });
+
+  it("holds through a recorded open", () => {
+    const opened = withOpens(before, { openedAt: 1_000, score: 1, picks: [] });
+    const reopened = withOpens(before, {
+      openedAt: 2_000,
+      scoredAt: 2_000,
+      score: 1.9,
+      picks: [{ query: "bench", at: 2_000 }],
+    });
+    expect(sameThreadStructure(opened, reopened)).toBe(true);
+    // The server answers an open with its visit mark in the same update.
+    const thread = { ...reopened.thread, lastVisitedAt: later, updatedAt: later };
+    expect(sameThreadStructure(opened, { ...reopened, thread })).toBe(true);
   });
 
   it("sees other thread changes", () => {
@@ -521,6 +542,41 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   } as unknown as OrchestrationV2TurnItem;
   registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
   expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(true);
+  registry.dispose();
+});
+
+it("follows a Stop and its unresponsive mark through the quiet thread", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const running = {
+    ...v2Projection,
+    runs: [{ id: "active", ordinal: 1, status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const stop = {
+    id: "stop",
+    runId: "active",
+    type: "run_interrupt_request",
+    status: "running",
+    startedAt: v2Now,
+    updatedAt: v2Now,
+  } as unknown as OrchestrationV2TurnItem;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(running));
+  const runStop = createEnvironmentThreadDetailAtoms(() => stateAtom).runStopAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(runStop);
+  expect(registry.get(runStop)).toBeNull();
+
+  registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
+  expect(registry.get(runStop)?.state).toBe("stopping");
+
+  const unresponsive = {
+    ...stop,
+    unresponsiveAt: later,
+    updatedAt: later,
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...running, turnItems: [unresponsive] }));
+  expect(registry.get(runStop)?.state).toBe("unresponsive");
   registry.dispose();
 });
 

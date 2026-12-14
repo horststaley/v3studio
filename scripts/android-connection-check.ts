@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off - A one-shot CI check that drives an emulator through adb.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-date -- A one-shot CI check that drives an emulator through adb.
 // Runs the Android app in a running emulator as a new user would, with no account signed in: pairs it
 // by typing the address and code of a server started here, opens the main screens, then idles. A
 // helper app, made device owner, turns on Android's network log, which names the package behind each
@@ -491,7 +491,7 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
 
   // The QR scanner, which runs ML Kit on the camera's frames: the emulator's camera shows no code.
   await tap("Scan QR code", /^Scan QR code$/);
-  await waitFor("the camera running", /^Or enter it$/);
+  await waitFor("the camera running", /^Or enter the address and code$/);
   await sleep(15_000);
   await readScreen();
   saveScreen("scanner");
@@ -509,7 +509,7 @@ async function useApp(pkg: string, server: { port: number; code: string }) {
   else shell("input keyevent KEYCODE_ENTER");
   log("pairing.");
   const deadline = Date.now() + 90_000;
-  while ((await readScreen()).some((node) => matches(node, /^Or enter it$/))) {
+  while ((await readScreen()).some((node) => matches(node, /^Or enter the address and code$/))) {
     if (Date.now() > deadline) {
       saveScreen("pairing-failed");
       throw new Error("The pairing form stayed open for 90 s.");

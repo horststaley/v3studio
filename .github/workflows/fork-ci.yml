@@ -1,4 +1,4 @@
-# The fork's own CI: upstream's Linux lint, typecheck, build and tests from ci.yml, on
+# The fork's own CI: upstream's Linux checks, build and tests from ci.yml, on
 # GitHub-hosted runners, with no secrets. Every job runs on every change, since the fork has no
 # task cache and its threads have no other way to run the checks. Upstream's workflows stay in
 # place, since upstream's tests and Knip read them, but on the fork they start by hand only.
@@ -167,41 +167,10 @@ jobs:
             exit 1
           }
 
+      # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
-        run: vp check
-
-  typecheck:
-    name: Typecheck
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-
-      - name: Drop checkout credentials
-        uses: ./.github/actions/drop-checkout-credentials
-
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
-
-      - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
-
-      - name: Typecheck
-        run: vp run typecheck
+        run: vp run check
 
   build:
     name: Build
@@ -877,7 +846,6 @@ jobs:
         workflows,
         privacy,
         lint,
-        typecheck,
         build,
         connections,
         test,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off - A one-shot CI check on raw sockets, /proc and sudo, as the desktop launch check is.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-date -- A one-shot CI check on raw sockets, /proc and sudo, as the desktop launch check is.
 // Runs the built server with the built web client, and the built desktop app, as a new user would
 // (fresh home, no sign-ins, no forge credentials), under strace, with every DNS lookup on the machine
 // sent through a recorder here that names the process behind each. Fails on a host the app's

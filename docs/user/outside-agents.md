@@ -7,7 +7,7 @@ Connect external agents (Claude Code or Codex in your terminal, ChatGPT, or any 
 Copy the environment's MCP address (see below) and add it to your app as shown under [CLI clients and ChatGPT](#cli-clients-and-chatgpt). Upstream T3 Code's **Use in another app (MCP)** wizard and its hosted sign-in go through T3 Connect, which V3 Studio doesn't have, so V3 Studio doesn't offer them.
 
 - Cloud assistants (like ChatGPT or Claude) need an `https://` address for the environment that they can reach from the internet, such as one your own proxy serves.
-- To also reach other machines through the same connection, enable **Settings → Labs → Linked environments** and [link them](./remote-access.md#link-another-environment).
+- To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).
 - To copy the raw MCP endpoint (`https://<environment-address>/mcp`) of the machine you are on, use **MCP URL** in **Settings → Sharing & access**: it is a `localhost` or `https://` address. For a saved remote environment, open its menu in **Settings → Environments → Copy MCP URL**. OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
 ### CLI clients and ChatGPT
@@ -48,8 +48,11 @@ On the server machine itself, drive threads directly without OAuth:
 id=$(v3studio thread start . "Find why the tests are slow")
 v3studio thread send "$id" "Now fix it" --wait
 v3studio thread show "$id"
+v3studio thread configure "$id" --provider codex --model gpt-5.5
 v3studio thread list
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- `v3studio thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
+- `v3studio thread list` shows a thread that asked a question as `needs input`. `v3studio thread send` answers that question instead of queuing a new turn.

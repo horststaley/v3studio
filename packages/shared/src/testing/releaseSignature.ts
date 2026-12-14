@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect's Crypto has no Ed25519 keys or signing.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's Crypto has no Ed25519 keys or signing.
 import * as NodeCrypto from "node:crypto";
 
 import { RELEASE_SIGNATURE_NAMESPACE } from "../releaseSignature.ts";

@@ -15,6 +15,7 @@ vi.mock("@clerk/expo", () => ({
   getClerkInstance: () => ({}),
 }));
 vi.mock("@clerk/expo/token-cache", () => ({ tokenCache: {} }));
+vi.mock("@clerk/expo/resource-cache", () => ({ resourceCache: {} }));
 vi.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: { navigate },
   whenRootNavigationReady: (run: () => void) => run(),

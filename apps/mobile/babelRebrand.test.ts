@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - loads Babel and the plugin the way babel.config.js does.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import { expect, it } from "vite-plus/test";

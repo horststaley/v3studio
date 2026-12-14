@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no Ed25519 verify.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no Ed25519 verify.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 

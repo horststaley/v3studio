@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bundler plugins run inside Vite and tsdown, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Bundler plugins run inside Vite and tsdown, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

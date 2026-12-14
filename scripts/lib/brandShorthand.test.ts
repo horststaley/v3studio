@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the shipped source the way the build does, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the shipped source the way the build does, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -24,7 +24,9 @@ const PAGES = "apps/web/*.html";
 const isPage = (at: string) => at.endsWith(".html");
 // Whose product name the desktop build renames into the app's name.
 const DESKTOP_PACKAGE = "apps/desktop/package.json";
-const NOT_SHIPPED = /\.test\.|\/test\/|\/__tests__\/|testkit|\/fixtures\//;
+// The orchestration story harness is test code: only tests import it.
+const NOT_SHIPPED =
+  /\.test\.|\/test\/|\/__tests__\/|testkit|\/fixtures\/|\/orchestration-v2\/story\//;
 const UNCHECKED = new Set([
   // The swap itself, which spells the names it replaces.
   "packages/shared/src/brand.ts",

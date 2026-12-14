@@ -52,4 +52,4 @@ Open **Settings → Providers** and click **Update now** on individual providers
 
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the V3 Studio home directory.
-- **Desktop won't start**: Use the recovery window's **Update** button (with automatic update checks off, press **Check for a newer version** first), install the linked last-working version, or **Copy details** for a bug report.
+- **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available (with automatic update checks off, press **Check for a newer version** first) or **Copy details** for a bug report.
