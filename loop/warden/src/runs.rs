@@ -125,8 +125,14 @@ fn read_run_by<'a>(
             None => return Err(format!("the run listed {name} but it can't be read")),
         }
     }
-    if let Some(step) = read(&format!("merge/{head}"))? {
-        keep(&mut run, step)?;
+    // A merge question the run lists but that can't be read holds, as it would if read.
+    let merge = format!("merge/{head}");
+    match read(&merge)? {
+        Some(step) => keep(&mut run, step)?,
+        None if names.contains(&merge) => {
+            return Err(format!("the run listed {merge} but it can't be read"));
+        }
+        None => {}
     }
     Ok(run)
 }
@@ -213,16 +219,18 @@ mod tests {
     impl Runs for Listed {
         fn step(&self, _run_id: &str, name: &str) -> Result<Option<StepRead>, String> {
             let names = self.names.as_ref().map_err(Clone::clone)?;
-            Ok((names.contains(&name) && self.unreadable != Some(name)).then(|| StepRead {
-                workflow: "ticket".into(),
-                step: Step {
-                    name: name.into(),
-                    kind: "agent".into(),
-                    status: "completed".into(),
-                    result: Value::Null,
-                    request: Value::Null,
-                },
-            }))
+            Ok(
+                (names.contains(&name) && self.unreadable != Some(name)).then(|| StepRead {
+                    workflow: "ticket".into(),
+                    step: Step {
+                        name: name.into(),
+                        kind: "agent".into(),
+                        status: "completed".into(),
+                        result: Value::Null,
+                        request: Value::Null,
+                    },
+                }),
+            )
         }
 
         fn step_names(&self, _run_id: &str) -> Result<Option<Vec<String>>, String> {
@@ -270,7 +278,12 @@ mod tests {
                 Ok(None)
             }
         }
-        assert!(read_run(&Gone, "r1", &reviewers, "abc").unwrap().steps.is_empty());
+        assert!(
+            read_run(&Gone, "r1", &reviewers, "abc")
+                .unwrap()
+                .steps
+                .is_empty()
+        );
     }
 
     #[test]
@@ -288,8 +301,19 @@ mod tests {
         };
         let why = read_run(&vanished, "r1", &reviewers, "abc").unwrap_err();
         assert!(why.contains("listed review/2/a"), "{why}");
+        let merge_gone = Listed {
+            names: Ok(vec!["review/1/a", "merge/abc"]),
+            unreadable: Some("merge/abc"),
+        };
+        let why = read_run(&merge_gone, "r1", &reviewers, "abc").unwrap_err();
+        assert!(why.contains("listed merge/abc"), "{why}");
         // A configured reviewer's review whose round isn't one could hide the latest round.
-        for odd in ["review/01/a", "review/x/a", "review//a", "review/99999999999999999999/a"] {
+        for odd in [
+            "review/01/a",
+            "review/x/a",
+            "review//a",
+            "review/99999999999999999999/a",
+        ] {
             let why = read_run(&listed(&["review/1/a", odd]), "r1", &reviewers, "abc").unwrap_err();
             assert!(why.contains("isn't a number from 1 up"), "{odd}: {why}");
             assert!(!why.contains(odd), "{why}");

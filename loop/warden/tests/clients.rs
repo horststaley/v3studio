@@ -273,6 +273,42 @@ fn a_gate_token_wider_than_asked_is_revoked_and_never_used() {
 }
 
 #[test]
+fn the_apps_own_id_is_read_once_with_its_jwt() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
+        "/app" => (
+            200,
+            vec![],
+            json!({"id": 1234, "slug": "warden"}).to_string(),
+        ),
+        _ => (404, vec![], "{}".into()),
+    })) else {
+        return;
+    };
+    let client = app(&url, pem);
+    assert_eq!(client.app_id(), Ok(1234));
+    assert_eq!(client.app_id(), Ok(1234));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].path.as_str()),
+        ("GET", "/app")
+    );
+    assert!(seen[0].authorization.starts_with("Bearer ey"));
+    drop(seen);
+
+    // An answer with no id is an error, and isn't kept.
+    let Some(pem) = key() else { return };
+    let Some((url, _)) = serve(Box::new(|_| (200, vec![], "{}".into()))) else {
+        return;
+    };
+    assert!(app(&url, pem).app_id().is_err());
+}
+
+#[test]
 fn the_studio_client_reads_one_step_with_its_token() {
     let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
         "/api/workflows/runs/run-1/steps/merge%2F1111111111111111111111111111111111111111" => (

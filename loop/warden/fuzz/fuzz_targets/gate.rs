@@ -59,6 +59,7 @@ fuzz_target!(|data: &[u8]| {
             state: String::new(),
             app: None,
         }],
+        app: None,
         hold_labels: BTreeSet::from(["loop/hold".to_owned()]),
         run,
         reviewers: BTreeSet::from(["glm".to_owned()]),

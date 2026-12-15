@@ -2,7 +2,7 @@
 //! hour), and the gate's own reads and its `loop/gate` status, with a token of the gate's.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
@@ -118,6 +118,8 @@ pub struct HttpGitHub {
     agent: ureq::Agent,
     /// The gate's tokens, by lowercased repo, with when each expires.
     gate_tokens: Mutex<HashMap<String, (Secret, u64)>>,
+    /// The App's own id, read once.
+    app_id: OnceLock<u64>,
 }
 
 impl HttpGitHub {
@@ -140,6 +142,7 @@ impl HttpGitHub {
             key,
             agent,
             gate_tokens: Mutex::new(HashMap::new()),
+            app_id: OnceLock::new(),
         })
     }
 
@@ -430,6 +433,39 @@ impl Pulls for HttpGitHub {
             (201, _) => Ok(()),
             (status, _) => Err(format!("GitHub answered HTTP {status} to the status")),
         }
+    }
+
+    fn app_id(&self) -> Result<u64, String> {
+        if let Some(id) = self.app_id.get() {
+            return Ok(*id);
+        }
+        // Read with the App's JWT, once: it never changes, and a JWT's calls aren't charged to
+        // the installations' limit.
+        let jwt = self.jwt(crate::server::unix_now())?;
+        let auth = bearer(&jwt)?;
+        let answer = http::call(
+            self.agent
+                .get(&self.api.join("/app"))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", auth.expose_str().unwrap_or_default())
+                .call(),
+            "GitHub",
+        )?;
+        drop(auth);
+        drop(jwt);
+        if answer.status != 200 {
+            return Err(format!(
+                "GitHub answered HTTP {} for the App",
+                answer.status
+            ));
+        }
+        let id = serde_json::from_slice::<Value>(answer.body.expose())
+            .ok()
+            .and_then(|app| app["id"].as_u64())
+            .filter(|id| *id > 0)
+            .ok_or("GitHub's answer for the App has no id")?;
+        Ok(*self.app_id.get_or_init(|| id))
     }
 }
 

@@ -295,6 +295,7 @@ fn facts(case: &Case) -> Facts {
                 app: None,
             })
             .collect(),
+        app: Some(GATE_APP),
         hold_labels: BTreeSet::from(["loop/hold".to_owned()]),
         run: Run {
             run_id: "run-1".into(),

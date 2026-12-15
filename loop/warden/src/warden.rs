@@ -13,7 +13,7 @@ use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
 use crate::digest::sha256_hex;
-use crate::gate::{Facts, decide, gather};
+use crate::gate::{Facts, Gathered, decide, gather};
 use crate::github::{RepoName, format_utc};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{MAX_PAGES, PullRequest, Pulls};
@@ -270,7 +270,13 @@ impl Warden {
             &repo.required_checks,
             &outside.config.reviewers,
         );
-        let (pull, required, checks, run) = match gathered {
+        let Gathered {
+            pull,
+            required,
+            checks,
+            app,
+            run,
+        } = match gathered {
             Ok(gathered) => gathered,
             Err(why) => {
                 record.reasons = vec![clip(&why, MAX_REASON)];
@@ -281,6 +287,7 @@ impl Warden {
             pull,
             required,
             checks,
+            app,
             hold_labels: repo.hold_labels.clone(),
             run,
             reviewers: outside.config.reviewers.clone(),

@@ -41,6 +41,8 @@ pub trait Pulls: Send + Sync {
     fn required_checks(&self, repo: &str, branch: &str) -> Result<Required, String>;
     /// Posts a `loop/gate` success status on `head`.
     fn post_gate(&self, repo: &str, head: &str, description: &str) -> Result<(), String>;
+    /// The id GitHub gives the warden's own App: what a rule names to require a check from it.
+    fn app_id(&self) -> Result<u64, String>;
 }
 
 /// Most pages of check runs, statuses or branch rules read for one gate: what bounds the GitHub

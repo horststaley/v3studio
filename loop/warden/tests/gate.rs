@@ -80,7 +80,14 @@ impl Pulls for FakeGitHub {
             .push((repo.to_owned(), head.to_owned(), description.to_owned()));
         Ok(())
     }
+
+    fn app_id(&self) -> Result<u64, String> {
+        Ok(OWN_APP)
+    }
 }
+
+/// The warden's own App, as the fake GitHub numbers it.
+const OWN_APP: u64 = 99;
 
 #[derive(Default)]
 struct Rereads {
@@ -377,7 +384,7 @@ fn the_head_failing_alone_refuses() {
 
 #[test]
 fn the_checks_failing_alone_refuse() {
-    let cases: [Case<Hub>; 7] = [
+    let cases: [Case<Hub>; 8] = [
         ("failing", |hub| {
             hub.checks[0].passed = false;
             hub.checks[0].state = "completed/failure".into();
@@ -398,13 +405,17 @@ fn the_checks_failing_alone_refuse() {
         }),
         // The gate's own status, required on the branch, doesn't count toward itself.
         ("own", |hub| {
-            hub.required = Required::from([("loop/gate".to_owned(), Some(99))]);
+            hub.required = Required::from([("loop/gate".to_owned(), Some(OWN_APP))]);
             hub.checks.push(passed("loop/gate"));
             hub.checks.retain(|c| c.name != "Lint");
         }),
         // Required from any source, anything that writes statuses could post it instead.
         ("gate-from-anyone", |hub| {
             hub.required.insert("loop/gate".to_owned(), None);
+        }),
+        // Required from another App, that App could post it instead.
+        ("gate-from-another-app", |hub| {
+            hub.required.insert("loop/gate".to_owned(), Some(42));
         }),
     ];
     for (name, edit) in cases {
@@ -418,7 +429,9 @@ fn the_checks_failing_alone_refuse() {
 #[test]
 fn loop_gate_required_from_the_wardens_app_alone_passes() {
     let s = setup("gate-pinned", BASE);
-    s.hub().required.insert("loop/gate".to_owned(), Some(99));
+    s.hub()
+        .required
+        .insert("loop/gate".to_owned(), Some(OWN_APP));
     assert_eq!(s.gate().decision, Verdict::Allow);
 }
 
@@ -503,7 +516,11 @@ fn the_reviews_failing_alone_refuse() {
     });
     let reply = s.gate();
     assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
-    assert!(reply.reasons[2].contains("round 1000"), "{:?}", reply.reasons);
+    assert!(
+        reply.reasons[2].contains("round 1000"),
+        "{:?}",
+        reply.reasons
+    );
 }
 
 #[test]

@@ -18,6 +18,8 @@ pub struct Facts {
     pub pull: PullRequest,
     pub required: Required,
     pub checks: Vec<CheckResult>,
+    /// The warden's own App's id, read when the rules require `loop/gate` from an App.
+    pub app: Option<u64>,
     pub hold_labels: BTreeSet<String>,
     pub run: Run,
     pub reviewers: BTreeSet<String>,
@@ -31,6 +33,15 @@ pub struct Decision {
     pub reasons: Vec<String>,
 }
 
+/// What `gather` reads from GitHub and V3 Studio.
+pub struct Gathered {
+    pub pull: PullRequest,
+    pub required: Required,
+    pub checks: Vec<CheckResult>,
+    pub app: Option<u64>,
+    pub run: Run,
+}
+
 /// Reads what the gate decides on. Any read that fails refuses the gate.
 pub fn gather(
     github: &dyn Pulls,
@@ -39,7 +50,7 @@ pub fn gather(
     gate: &Gate,
     configured: &BTreeSet<String>,
     reviewers: &BTreeSet<String>,
-) -> Result<(PullRequest, Required, Vec<CheckResult>, Run), String> {
+) -> Result<Gathered, String> {
     let pull = github
         .pull(pr)
         .map_err(|e| format!("reading the PR from GitHub: {e}"))?;
@@ -49,12 +60,26 @@ pub fn gather(
     for name in configured {
         require(&mut required, name.clone(), None)?;
     }
+    let app = match required.get(GATE_CONTEXT) {
+        Some(Some(_)) => Some(
+            github
+                .app_id()
+                .map_err(|e| format!("reading the warden's App from GitHub: {e}"))?,
+        ),
+        _ => None,
+    };
     let checks = github
         .checks(&pr.repo, &gate.head)
         .map_err(|e| format!("reading the head's checks from GitHub: {e}"))?;
     let run = read_run(studio, &gate.run, reviewers, &gate.head)
         .map_err(|e| format!("reading run {:?} from V3 Studio: {e}", gate.run))?;
-    Ok((pull, required, checks, run))
+    Ok(Gathered {
+        pull,
+        required,
+        checks,
+        app,
+        run,
+    })
 }
 
 /// Allows only when all four hold: the head is the open PR's head; every required check passed
@@ -98,13 +123,22 @@ fn checks_hold(facts: &Facts) -> Result<String, String> {
     if !held.is_empty() {
         return Err(format!("the PR is held by {held:?}"));
     }
-    // Required from any source, the gate's own status could be posted by anything that writes
-    // statuses, with no gate at all.
-    if facts.required.get(GATE_CONTEXT) == Some(&None) {
-        return Err(format!(
-            "the base branch's rules require {GATE_CONTEXT} from any source, so another status \
-             writer could stand in for the gate; require it from the warden's GitHub App"
-        ));
+    // Required from any source, or from another App, the gate's own status could be posted by
+    // something else, with no gate at all.
+    match facts.required.get(GATE_CONTEXT) {
+        Some(None) => {
+            return Err(format!(
+                "the base branch's rules require {GATE_CONTEXT} from any source, so another \
+                 status writer could stand in for the gate; require it from the warden's GitHub App"
+            ));
+        }
+        Some(Some(app)) if facts.app != Some(*app) => {
+            return Err(format!(
+                "the base branch's rules require {GATE_CONTEXT} from app {app}, not the warden's \
+                 GitHub App, so that app could stand in for the gate; require it from the warden's"
+            ));
+        }
+        _ => {}
     }
     let required: Vec<(&String, &Option<u64>)> = facts
         .required

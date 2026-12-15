@@ -212,6 +212,8 @@ serves. For the gate the warden asks for a token of its own for one repo with on
 memory and minted again ten minutes before it expires. It never hands that token out, and no
 session's token has `statuses`, so a session can't post `loop/gate` itself. Make `loop/gate`
 required from this App alone (see "The gate"), so no other status writer can stand in for it.
+To check a rule that does, the warden reads the App's own id once, with the App's JWT
+(`GET /app`).
 
 **V3 Studio's token** is the one credentials use, with only `orchestration:read`. The gate
 reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs
@@ -259,8 +261,8 @@ warden itself, never taken from the request:
    suite and the latest status of that context. That can refuse a head where an older suite's run
    of a name failed; re-run it or leave the name out of what's required. A check a rule requires
    from one GitHub App counts only when that App ran it. `loop/gate` itself never counts, and
-   if the rules require it from any source rather than from one App, the gate refuses: then
-   anything that writes statuses could post it with no gate at all. With nothing
+   if the rules require it from any source, or from an App other than the warden's own, the
+   gate refuses: then something else could post it with no gate at all. With nothing
    required, the gate refuses: nothing could say the head is green. No hold is set: the PR has
    none of the repo's `hold_labels` (by default `loop/hold`).
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
@@ -285,8 +287,9 @@ warden itself, never taken from the request:
    either way. Where the run has a step named `merge/<head>`, anything there short of the
    owner's `Merge` to that question holds the merge even where a permit allows it: another
    answer, an answer from a session that isn't confirmed, the question still open, or another
-   question or step under the name, or a body other than the one above. Asking anything again under the name drops the earlier
-   answer, so a `Hold` taken away that way still holds.
+   question or step under the name, or a body other than the one above. A `merge/<head>` the
+   run lists but that can't then be read refuses too. Asking anything again under the name
+   drops the earlier answer, so a `Hold` taken away that way still holds.
 
 The warden names every step it reads itself, from the config and the head; the request names
 only the run. So an answer holds within its own run: V3 Studio's one-step route can't list a
@@ -323,8 +326,8 @@ head it gated (GitHub's expected head SHA), and why the base branch should requi
 from the warden's GitHub App alone: in the ruleset's required status checks, set its source to
 that App. Required from any source, a status from any other writer, a CI integration or a token
 with `statuses: write`, would satisfy it. A rule the gate can read that requires it from any
-source refuses every gate; one in the older protection settings it can't read, so set it there
-with the App as its source too.
+source, or from another App, refuses every gate; one in the older protection settings it can't
+read, so set it there with the App as its source too.
 
 ## The owner's answers
 
