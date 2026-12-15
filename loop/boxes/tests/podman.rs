@@ -6,6 +6,7 @@ mod common;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -29,6 +30,17 @@ fn podman() -> Option<PathBuf> {
         return None;
     }
     Some(podman)
+}
+
+/// The test image is shared by every test here but the one that removes it to see a first pull.
+static IMAGE_IN_USE: RwLock<()> = RwLock::new(());
+
+fn shared_image() -> RwLockReadGuard<'static, ()> {
+    IMAGE_IN_USE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn image_alone() -> RwLockWriteGuard<'static, ()> {
+    IMAGE_IN_USE.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn bed(name: &str, podman: PathBuf, time_limit_secs: u64) -> Bed {
@@ -74,6 +86,7 @@ fn started(command: &mut Command) -> Child {
 #[test]
 fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = bed("pass", podman.clone(), 600);
     bed.set("exit-code", "42");
     let args = [
@@ -96,8 +109,36 @@ fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
 }
 
 #[test]
+fn a_first_run_s_stderr_is_the_program_s_alone() {
+    let Some(podman) = podman() else { return };
+    let _image = image_alone();
+    // No image yet, so this run pulls it. Removing one that isn't there fails, which is fine.
+    let _ = Command::new(&podman)
+        .args(["rmi", "--force", IMAGE])
+        .output()
+        .unwrap();
+    let gone = Command::new(&podman)
+        .args(["image", "exists", IMAGE])
+        .status()
+        .unwrap();
+    assert!(!gone.success(), "the image is still here");
+    let bed = bed("first-pull", podman.clone(), 600);
+    let out = run_with(&mut bed.inner_run_as(&run_id("first-pull"), &[]), b"in");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(out.stdout, b"in");
+    assert_eq!(stderr, "to stderr\n");
+    let pulled = Command::new(&podman)
+        .args(["image", "exists", IMAGE])
+        .status()
+        .unwrap();
+    assert!(pulled.success(), "the run didn't pull the image");
+}
+
+#[test]
 fn a_real_box_sees_its_worktree_and_nothing_else() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = bed("walls", podman, 600);
     std::fs::write(bed.root.join("outside.txt"), "host").unwrap();
     let wt = bed.worktree.display();
@@ -170,6 +211,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 #[test]
 fn a_signal_reaches_the_program_in_a_real_box() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = bed("signal", podman, 600);
     bed.set("mode", "wait");
     let child = started(&mut bed.inner_run_as(&run_id("signal"), &[]));
@@ -183,6 +225,7 @@ fn a_signal_reaches_the_program_in_a_real_box() {
 #[test]
 fn the_time_limit_stops_a_real_box() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = bed("time-limit", podman.clone(), 3);
     bed.set("mode", "sleep");
     let run = run_id("time-limit");
@@ -201,6 +244,7 @@ fn the_time_limit_stops_a_real_box() {
 #[test]
 fn clean_stops_and_removes_a_run_s_boxes() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = bed("clean", podman.clone(), 600);
     bed.set("mode", "sleep");
     let run = run_id("clean");
@@ -228,6 +272,7 @@ fn clean_stops_and_removes_a_run_s_boxes() {
 #[test]
 fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
     let Some(podman) = podman() else { return };
+    let _image = shared_image();
     let bed = Bed::with(
         "no-image",
         Options {
