@@ -80,8 +80,9 @@ What makes it append-only:
 - The warden opens it with `O_APPEND` (and `O_NOFOLLOW`), so its writes only ever add to the end,
   and it never opens it for writing any other way. It holds an exclusive `flock` on it, so a second
   warden started on the same log refuses to run rather than interleave records, and it won't
-  replace a socket another warden is still listening on. It locks the policy folder the same way,
-  so no second warden keeps deciding by a set the first one has narrowed.
+  replace a socket another warden is still listening on: it holds a lock on `sock.lock` beside the
+  socket while it checks, replaces and binds it, and as long as it runs. It locks the policy folder
+  the same way, so no second warden keeps deciding by a set the first one has narrowed.
 - The file is mode 0600, in a folder of mode 0700, both owned by `loop-warden`: no other user but
   root can read or change it.
 - The unit's sandbox lets the warden write only its own state folder.

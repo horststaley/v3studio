@@ -119,6 +119,7 @@ fn serves_requests_over_its_socket() {
     assert!(err.contains("another warden has it open"), "{err}");
     let err = start_with(&dir, "other", "other.log").err().unwrap();
     assert!(err.contains("another warden is listening"), "{err}");
+    assert!(dir.join("run/sock.lock").exists());
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
     let push = json!({"op":"check","run":"r1","principal":"a","action":"push",

@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -79,7 +79,7 @@ fn run(options: &Options) -> Result<(), String> {
     if recovered > 0 {
         eprintln!("loop-warden: recorded {recovered} forbid(s) saved without a record");
     }
-    let listener = listen(&options.socket)?;
+    let (listener, _socket_lock) = listen(&options.socket)?;
     eprintln!(
         "loop-warden: listening on {}, policy version {}",
         options.socket.display(),
@@ -137,10 +137,28 @@ fn owned_and_private(path: &Path, meta: &fs::Metadata, forbidden: u32) -> Result
     Ok(())
 }
 
-/// Binds the socket, replacing a stale one, and lets the warden's group connect.
-fn listen(path: &Path) -> Result<UnixListener, String> {
+/// Binds the socket, replacing a stale one, and lets the warden's group connect. Holds a lock
+/// file beside it for as long as the returned file is open, so no second warden can take the
+/// socket between finding it stale and binding its own.
+fn listen(path: &Path) -> Result<(UnixListener, fs::File), String> {
     // Others may read and enter it, so a client in the group can reach the socket.
     private_dir(parent(path), 0o022)?;
+    let mut lock_path = path.as_os_str().to_owned();
+    lock_path.push(".lock");
+    let lock_path = PathBuf::from(lock_path);
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_path)
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    if lock.try_lock().is_err() {
+        return Err(format!(
+            "{}: another warden is listening, or starting to",
+            path.display()
+        ));
+    }
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
             // Only a refused connection shows the socket is stale; any other answer may be a live one.
@@ -162,5 +180,5 @@ fn listen(path: &Path) -> Result<UnixListener, String> {
     let listener = UnixListener::bind(path).map_err(|e| format!("{}: {e}", path.display()))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o660))
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(listener)
+    Ok((listener, lock))
 }
