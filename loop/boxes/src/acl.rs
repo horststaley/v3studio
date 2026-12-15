@@ -194,6 +194,11 @@ impl Walk {
         // One name at a time: a folder of millions of names costs time, not memory.
         let mut names = Dir::new(fd)?;
         while let Some((name, kind)) = names.next()? {
+            // The worktree's `.git` names the owner's repository: the agent gets nothing on it,
+            // and the box sees it read-only.
+            if depth == 0 && name.as_bytes() == b".git" {
+                continue;
+            }
             self.entry(names.fd(), &name, kind, depth)?;
         }
         Ok(())

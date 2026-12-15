@@ -66,6 +66,9 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
             worktree.display()
         );
     };
+    if let Err(e) = git_file(&worktree) {
+        return e;
+    }
     let agent = match uid_of(&config.agent_user) {
         Ok(uid) => uid,
         Err(e) => return e,
@@ -134,6 +137,9 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     let Some(project) = config.project_of(Path::new(&worktree)) else {
         return format!("{worktree} isn't a worktree of a project the config names");
     };
+    if let Err(e) = git_file(Path::new(&worktree)) {
+        return e;
+    }
     let token = match secret_from_env("LOOP_BOX_GITHUB_TOKEN") {
         Ok(v) => v,
         Err(e) => return e,
@@ -287,6 +293,30 @@ fn checked_worktree(text: &str) -> Result<String, String> {
         return Err(format!("{text} isn't a folder"));
     }
     Ok(text.to_string())
+}
+
+/// A worktree's `.git` must be a file of the worktree's owner naming the repository, which the
+/// box sees read-only. A folder there would be a repository the box could write.
+fn git_file(worktree: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let git = worktree.join(".git");
+    let refused = |why: String| {
+        format!(
+            "{} must be a git worktree's .git file, owned by the worktree's owner: {why}",
+            git.display()
+        )
+    };
+    let meta = std::fs::symlink_metadata(&git).map_err(|e| refused(e.to_string()))?;
+    let owner = std::fs::metadata(worktree)
+        .map_err(|e| format!("can't read {}: {e}", worktree.display()))?
+        .uid();
+    if !meta.file_type().is_file() {
+        return Err(refused("it isn't a file".into()));
+    }
+    if meta.uid() != owner {
+        return Err(refused(format!("uid {} owns it", meta.uid())));
+    }
+    Ok(())
 }
 
 /// A variable that may be absent. One that is set must be UTF-8.

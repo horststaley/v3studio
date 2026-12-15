@@ -33,8 +33,10 @@ the launcher's own exits 125, as podman's does.
 
 ## What the box enforces
 
-- **Mounts:** the worktree, read-write, at its own path, and nothing else of the host. The image's
-  root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
+- **Mounts:** the worktree, read-write, at its own path, and nothing else of the host. Its `.git`
+  file, which names the owner's repository, is mounted read-only over itself, so the box can't
+  change, rename or remove it, and a worktree whose `.git` isn't such a file of the worktree's
+  owner starts no box. The image's root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
   tmpfs, counted in its memory.
 - **Network:** none. Every box runs with `--network=none`: a loopback interface and nothing
   else, so it reaches no other box, nothing on the host and nothing outside, the provider's own
@@ -88,7 +90,7 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 
 V3 Studio makes worktrees as the owner, and the box, as `loop-agent`, must write to its own. The
 launcher, running as the owner, gives `loop-agent` read and write on everything the owner owns in
-the one worktree (search on folders, and execute where the owner's file has it), a default ACL on
+the one worktree but its `.git` (search on folders, and execute where the owner's file has it), a default ACL on
 each folder so files either side makes there stay open to the other, and search alone on each
 folder above the worktree that the owner owns and others can't search (the home, `~/.t3`,
 `~/.t3/worktrees`, the project's folder). It does this at every launch, so files the owner made
@@ -180,17 +182,19 @@ config in a test folder:
 - `launch`: with stand-ins for sudo, podman and the provider. Arguments (options, empty, spaces,
   newlines), 300 KB of binary stdin to stdout, stderr, the exit code and SIGTERM pass through; a
   session that isn't a step runs unboxed; a step with no warden, outside a project, or with a bad
-  run starts nothing; the inner half refuses other worktrees, links, `..`, unknown providers,
-  missing tokens, any user but the agent's, and a config others can write.
+  run starts nothing; neither half starts a worktree whose `.git` is missing, a folder or a link;
+  the inner half refuses other worktrees, links, `..`, unknown providers, missing tokens, any user
+  but the agent's, and a config others can write.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
   starts.
 - `acl`: the walk on a real filesystem, and with `sudo -n -u nobody` standing for `loop-agent`,
-  that it writes the worktree and reads nothing a link leads to.
+  that it writes the worktree but its `.git`, and reads nothing a link leads to.
 - `sudoers`: `cvtsudoers` reads the file as one rule for `loop-callers`, as `loop-agent`, with no
   password, for the launcher alone, and `visudo` takes it.
-- `podman`: real boxes: pass-through, the walls (one mount, read-only root, only loopback, the
-  limits, no capabilities), a signal, the time limit, `clean`, and an image podman can't get.
+- `podman`: real boxes: a first run's stderr, pass-through, the walls (the worktree alone, its
+  `.git` read-only, read-only root, only loopback, the limits, no capabilities), a signal, the
+  time limit, `clean`, and an image podman can't get.
 
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and
 say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub's Ubuntu runner,

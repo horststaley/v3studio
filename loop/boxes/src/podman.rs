@@ -60,6 +60,12 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
         format!("--env=HOME={BOX_HOME}"),
         format!("--mount=type=bind,source={0},destination={0}", b.worktree),
+        // Its `.git` names the owner's repository, whose hooks and config the owner's git runs:
+        // read-only, and, as a mountpoint, not to be renamed or removed.
+        format!(
+            "--mount=type=bind,source={0}/.git,destination={0}/.git,ro=true",
+            b.worktree
+        ),
         format!("--workdir={}", b.worktree),
         format!("--memory={}m", limits.memory_mib),
         format!("--memory-swap={}m", limits.memory_mib),
@@ -190,7 +196,6 @@ mod tests {
             "--cap-drop=all",
             "--security-opt=no-new-privileges",
             "--read-only",
-            "--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86",
             "--workdir=/w/p/gen-86",
             "--memory=16384m",
             "--memory-swap=16384m",
@@ -206,10 +211,18 @@ mod tests {
                 "{wanted} missing from {options:?}"
             );
         }
-        // One mount, one network, and no option that would widen the box.
+        // The worktree and its `.git` read-only, one network, and no option that would widen
+        // the box.
+        let mounts: Vec<&&str> = options
+            .iter()
+            .filter(|o| o.starts_with("--mount"))
+            .collect();
         assert_eq!(
-            options.iter().filter(|o| o.starts_with("--mount")).count(),
-            1
+            mounts,
+            [
+                &"--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86",
+                &"--mount=type=bind,source=/w/p/gen-86/.git,destination=/w/p/gen-86/.git,ro=true",
+            ]
         );
         assert_eq!(options.iter().filter(|o| o.starts_with("--net")).count(), 1);
         for never in [

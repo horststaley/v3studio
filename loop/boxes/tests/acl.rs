@@ -53,6 +53,7 @@ fn tree(name: &str) -> Tree {
     let worktree = root.join("home/worktrees/proj/wt");
     fs::create_dir_all(worktree.join("src/deep/er")).unwrap();
     fs::write(worktree.join("README"), "r").unwrap();
+    fs::write(worktree.join(".git"), "gitdir: /repo/.git/worktrees/wt").unwrap();
     fs::write(worktree.join("src/deep/er/main.rs"), "m").unwrap();
     fs::write(worktree.join("run.sh"), "#!/bin/sh").unwrap();
     fs::set_permissions(worktree.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -121,7 +122,11 @@ fn shares_the_worktree_and_nothing_a_link_leads_to() {
             Some(1)
         );
     }
-    // Nothing reached through a link.
+    // Nothing on the worktree's `.git`, and nothing reached through a link.
+    assert_eq!(
+        read(&t.worktree.join(".git"), "system.posix_acl_access"),
+        None
+    );
     assert_eq!(read(&t.secret, "system.posix_acl_access"), None);
     assert_eq!(
         read(&t.root.join("home/private"), "system.posix_acl_access"),
@@ -167,6 +172,7 @@ fn the_agent_writes_the_worktree_and_reads_nothing_else() {
     assert!(as_nobody(&format!(
         "mkdir {wt}/made && echo x > {wt}/made/f"
     )));
+    assert!(!as_nobody(&format!("echo gitdir: . > {wt}/.git")));
     assert!(!as_nobody(&format!("cat {}", t.secret.display())));
     assert!(!as_nobody(&format!("cat {wt}/link-to-secret")));
     assert!(!as_nobody(&format!(

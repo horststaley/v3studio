@@ -90,6 +90,15 @@ impl Bed {
         for dir in [&root, &libexec] {
             fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // As `git worktree add` leaves it: a file naming the repository.
+        fs::write(
+            worktree.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                root.join("repo/.git/worktrees/wt-1").display()
+            ),
+        )
+        .unwrap();
         let bin = libexec.join("loop-box");
         fs::copy(env!("CARGO_BIN_EXE_loop-box"), &bin).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();

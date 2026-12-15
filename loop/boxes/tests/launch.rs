@@ -252,6 +252,40 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
 }
 
 #[test]
+fn a_worktree_without_its_own_git_file_starts_nothing() {
+    let bed = Bed::new("git-file");
+    let git = bed.worktree.join(".git");
+    let elsewhere = bed.root.join("elsewhere-git");
+    fs::write(&elsewhere, "gitdir: .\n").unwrap();
+    // No `.git`, a folder (a repository the box could write), and a link.
+    let cases: [(&str, &dyn Fn()); 3] = [
+        ("missing", &|| fs::remove_file(&git).unwrap()),
+        ("folder", &|| fs::create_dir(&git).unwrap()),
+        ("link", &|| {
+            fs::remove_dir(&git).unwrap();
+            symlink(&elsewhere, &git).unwrap();
+        }),
+    ];
+    for (case, make) in cases {
+        make();
+        let out = bed.inner_run(&[]).output().unwrap();
+        refused(&out, "must be a git worktree's .git file");
+        let out = run_with(
+            bed.provider()
+                .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+                .env("T3CODE_WORKFLOW_STEP", STEP),
+            b"",
+        );
+        refused(&out, "must be a git worktree's .git file");
+        assert!(
+            bed.recorded("podman-run.args").is_none(),
+            "{case}: podman ran"
+        );
+        assert!(bed.recorded("sudo.args").is_none(), "{case}: sudo ran");
+    }
+}
+
+#[test]
 fn the_inner_half_runs_only_as_the_agents_user() {
     let bed = Bed::new("not-agent");
     let config = bed.libexec.join("config.json");

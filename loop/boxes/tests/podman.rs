@@ -162,6 +162,10 @@ say outside "test -e {root}/outside.txt"
 echo "root_mount=$(awk '$5 == "/" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 say root_writable "touch /etc/x"
 say worktree_writable "echo from-box > {wt}/from-box"
+say git_readable "grep -q gitdir {wt}/.git"
+say git_writable "echo 'gitdir: .' > {wt}/.git"
+say git_movable "mv {wt}/.git {wt}/moved-git"
+say git_removable "rm -f {wt}/.git"
 echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
 say ip "timeout 5 wget -q -T 3 -O /dev/null http://1.1.1.1/"
 say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
@@ -191,6 +195,10 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "root_mount=ro".into(),
         "root_writable=no".into(),
         "worktree_writable=yes".into(),
+        "git_readable=yes".into(),
+        "git_writable=no".into(),
+        "git_movable=no".into(),
+        "git_removable=no".into(),
         "interfaces=lo ".into(),
         "ip=no".into(),
         "dns=no".into(),
@@ -200,6 +208,8 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
             "wanted {wanted:?} in:\n{said}"
         );
     }
+    let git = std::fs::read_to_string(bed.worktree.join(".git")).unwrap();
+    assert!(git.starts_with("gitdir: /"), "{git}");
     let made = bed.worktree.join("from-box");
     assert_eq!(std::fs::read_to_string(&made).unwrap(), "from-box\n");
     assert_eq!(
