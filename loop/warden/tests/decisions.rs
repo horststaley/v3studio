@@ -305,3 +305,37 @@ fn a_decision_gives_only_so_many_reasons() {
     assert_eq!(outcome.reasons[MAX_REASONS], "and 5 more");
     assert!(outcome.reasons.iter().all(|r| r.chars().count() <= 501));
 }
+
+/// The densest forbids that fit the folder's cap, and one more, stay under the unit's
+/// `MemoryMax=256M`. It reads the process's peak memory, so it runs alone and in release:
+/// `cargo test --release --test decisions -- --ignored`.
+#[test]
+#[ignore = "measures peak memory; run alone in release"]
+fn a_full_folder_of_dense_forbids_fits_the_units_memory() {
+    fn tree(n: usize) -> String {
+        if n == 1 {
+            "1 + 1 == 2".into()
+        } else {
+            format!("({} && {})", tree(n / 2), tree(n - n / 2))
+        }
+    }
+    fn dense(i: usize) -> String {
+        format!(
+            "forbid (principal, action, resource) when {{ {} }}; // {i}\n",
+            tree(4000)
+        )
+    }
+    let one = dense(0).len();
+    let count = MAX_POLICY_BYTES / one - 1;
+    let files = (0..count).map(|i| (format!("f{i}.cedar"), dense(i)));
+    let mut set = Policies::from_files(files.collect()).unwrap();
+    set.add_forbid(&dense(count)).unwrap();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak_kib: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|v| v.split_whitespace().next())
+        .and_then(|v| v.parse().ok())
+        .unwrap();
+    assert!(peak_kib < 200 * 1024, "peak {peak_kib} KiB");
+}

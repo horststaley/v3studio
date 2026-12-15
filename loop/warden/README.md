@@ -21,9 +21,10 @@ One JSON object per line, answered by one JSON object per line:
 - `forbid` adds one Cedar forbid policy at once, since a forbid can only narrow what's allowed:
   `{"op":"forbid","policy":"forbid (principal, action, resource) when { context.run_id == \"run-41\" };","reason":"stop run-41"}`.
   It's saved to the policy folder, takes effect once its record is written, and lasts across
-  restarts. A permit, a template, more than one
-  policy, or one the validator rejects or warns about is refused, and so is any forbid once the
-  folder holds 1,000 files or would pass 4 MiB of policy in all.
+  restarts. A permit, a template, more than one policy, or one the validator rejects or warns
+  about is refused, and so is any forbid once the folder holds 1,000 files or would pass 1 MiB of
+  policy in all. The validator doesn't evaluate conditions, so a forbid that can never hold, such
+  as `unless { 2 > 1 }`, is accepted and matches nothing: read a forbid before trusting it.
 - `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
@@ -44,8 +45,9 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 
 Policies are the `*.cedar` files in the policy folder, checked in strict mode against the schema
 in `schema/loop.cedarschema`, which names the loop's principals, actions and resources. The
-warden won't start if any file fails to parse or validate, is over 1 MiB, or brings the folder
-over 4 MiB in all. `policies.example/` shows the form.
+warden won't start if any file fails to parse or validate, or if the folder holds over 1 MiB of
+policy in all: a forbid builds a whole new policy set beside the old one, and 1 MiB keeps that
+under the unit's `MemoryMax`. `policies.example/` shows the form.
 
 - Everything is denied unless a permit allows it.
 - A forbid always wins over a permit.

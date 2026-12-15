@@ -663,6 +663,8 @@ jobs:
           cargo build --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          # Peak memory with a full policy folder, alone and in release, as the unit runs it.
+          cargo test --release --locked --test decisions -- --ignored
           cargo fmt --manifest-path fuzz/Cargo.toml -- --check
           cargo clippy --locked --manifest-path fuzz/Cargo.toml -- -D warnings
 

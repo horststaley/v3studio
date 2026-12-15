@@ -23,11 +23,13 @@ pub const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
 const MAX_POLICY_DEPTH: usize = 32;
 /// Most policy files the folder may hold before a forbid request is refused.
 pub const MAX_POLICY_FILES: usize = 1000;
-/// Largest policy file the folder may hold.
-const MAX_POLICY_FILE: u64 = 1024 * 1024;
-/// Most policy text the folder may hold in all. Each forbid rebuilds and revalidates the whole
-/// set, so this bounds the time and memory one forbid takes, and the warden's memory at start.
-pub const MAX_POLICY_BYTES: usize = 4 * 1024 * 1024;
+/// Most policy text the folder may hold in all. Each forbid builds a whole new set beside the
+/// old one, and Cedar's parsed form is far bigger than its source: 1 MiB of the densest
+/// expressions peaks near 150 MiB while a forbid is added, under the unit's `MemoryMax=256M`,
+/// where 2 MiB passes it. So this bounds the time and memory one forbid takes, and at start.
+pub const MAX_POLICY_BYTES: usize = 1024 * 1024;
+/// Largest policy file the folder may hold: no more than the whole folder may.
+const MAX_POLICY_FILE: u64 = MAX_POLICY_BYTES as u64;
 
 /// Takes an exclusive lock on the policy folder, held as long as the returned file is open, so
 /// no second warden loads the same folder and keeps deciding by a set the first one has narrowed.
