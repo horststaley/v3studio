@@ -3,7 +3,6 @@
   "warden_socket": "/run/loop-warden/sock",
   "sudo": "/usr/bin/sudo",
   "podman": "/usr/bin/podman",
-  "network": "loop-box",
   "limits": {
     "memory_mib": 16384,
     "pids": 4096,

@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 
 use common::*;
 
-const NETWORK: &str = "loop-box-test";
-
 fn podman() -> Option<PathBuf> {
     let found = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
@@ -30,20 +28,6 @@ fn podman() -> Option<PathBuf> {
         skip("rootless podman can't run here");
         return None;
     }
-    // The setup's network: internal, so it reaches nothing.
-    let exists = Command::new(&podman)
-        .args(["network", "exists", NETWORK])
-        .status()
-        .unwrap()
-        .success();
-    if !exists {
-        let out = Command::new(&podman)
-            .args(["network", "create", "--internal", NETWORK])
-            .output()
-            .unwrap();
-        let lost_a_race = String::from_utf8_lossy(&out.stderr).contains("already exists");
-        assert!(out.status.success() || lost_a_race, "{out:?}");
-    }
     Some(podman)
 }
 
@@ -52,7 +36,6 @@ fn bed(name: &str, podman: PathBuf, time_limit_secs: u64) -> Bed {
         name,
         Options {
             podman: Some(podman),
-            network: NETWORK.into(),
             time_limit_secs,
             ..Options::default()
         },
@@ -138,6 +121,7 @@ say outside "test -e {root}/outside.txt"
 echo "root_mount=$(awk '$5 == "/" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 say root_writable "touch /etc/x"
 say worktree_writable "echo from-box > {wt}/from-box"
+echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
 say ip "timeout 5 wget -q -T 3 -O /dev/null http://1.1.1.1/"
 say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 "#
@@ -166,6 +150,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "root_mount=ro".into(),
         "root_writable=no".into(),
         "worktree_writable=yes".into(),
+        "interfaces=lo ".into(),
         "ip=no".into(),
         "dns=no".into(),
     ] {
@@ -247,7 +232,6 @@ fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
         "no-image",
         Options {
             podman: Some(podman.clone()),
-            network: NETWORK.into(),
             image: format!("mirror.gcr.io/library/alpine@sha256:{}", "0".repeat(64)),
             ..Options::default()
         },

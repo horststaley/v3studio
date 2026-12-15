@@ -11,7 +11,6 @@ set -euo pipefail
 AGENT=loop-agent
 WARDEN=loop-warden
 CALLERS=loop-callers
-NETWORK=loop-box
 DISK_QUOTA_GIB=20
 LIBEXEC=/usr/local/libexec/loop-box
 SUDOERS=/etc/sudoers.d/loop-box
@@ -79,7 +78,7 @@ run usermod --append --groups "$CALLERS,$WARDEN" "$owner"
 run chmod 0750 "$(getent passwd "$owner" | cut -d: -f6 || echo "/home/$owner")"
 
 # Rootless podman for loop-agent: its own systemd user instance, so its runtime folder exists
-# when no one is logged in as it, and its network, which reaches nothing yet.
+# when no one is logged in as it. A box has no network until the egress proxy's ticket.
 # Rootless podman sets a box's memory and process limits through cgroups systemd delegates.
 if ((dry)) || [[ ! -e /etc/systemd/system/user@.service.d/loop-box.conf ]]; then
   run install -d -m 0755 /etc/systemd/system/user@.service.d
@@ -101,11 +100,6 @@ if ((!dry)); then
     echo "setup.sh: /run/user/$agent_uid didn't appear after enable-linger" >&2
     exit 1
   }
-fi
-as_agent=(sudo -u "$AGENT" env "XDG_RUNTIME_DIR=/run/user/$agent_uid" HOME="/var/lib/$AGENT"
-  sh -c 'cd && exec "$@"' sh)
-if ((dry)) || ! "${as_agent[@]}" podman network exists "$NETWORK"; then
-  run "${as_agent[@]}" podman network create --internal "$NETWORK"
 fi
 
 # The disk quota, on the filesystem of the owner's home, where the worktrees are.

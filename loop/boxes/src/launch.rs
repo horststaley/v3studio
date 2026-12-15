@@ -160,7 +160,6 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         run,
         step,
         worktree: &worktree,
-        network: &config.network,
         limits: &config.limits,
         project,
         program: &program.box_program,

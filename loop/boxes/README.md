@@ -36,9 +36,10 @@ the launcher's own exits 125, as podman's does.
 - **Mounts:** the worktree, read-write, at its own path, and nothing else of the host. The image's
   root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
   tmpfs, counted in its memory.
-- **Network:** the `loop-box` podman network, made `--internal` by the setup: no route out. The
-  egress proxy, a later ticket, will be the one thing on it the box can reach. Until then a box
-  reaches nothing, the provider's own API included.
+- **Network:** none. Every box runs with `--network=none`: a loopback interface and nothing
+  else, so it reaches no other box, nothing on the host and nothing outside, the provider's own
+  API included. The config has no setting that changes it. The egress proxy's ticket decides how
+  each box reaches the proxy.
 - **Who it runs as:** `loop-agent`'s rootless podman, with `--userns=keep-id` (inside, the
   program is `loop-agent`'s uid, not root), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
@@ -62,8 +63,9 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 
 ## What waits on later tickets
 
-- **The egress proxy.** Until it exists a box has no network, so a provider in it can't reach its
-  API or GitHub. The proxy will take the warden's proxy ticket.
+- **The egress proxy.** Until it exists a box has no network at all, so a provider in it can't
+  reach its API or GitHub. The proxy will take the warden's proxy ticket, and its ticket decides
+  how each box reaches it.
 - **Git in a linked worktree.** V3 Studio's worktrees are `git worktree`s, whose `.git` names a
   folder in the project's checkout. The box mounts only the worktree, so git in it can't commit.
   Mounting the shared `.git` would let a box change hooks and config the owner's own git runs.
@@ -110,8 +112,6 @@ file owned by root and writable by no one else, in a folder that is the same. Ei
 to start otherwise. `config.example.json` shows every field.
 
 - `agent_user`, `warden_socket`, `sudo`, `podman`: as installed.
-- `network`: the podman network the setup made; podman's own modes (`host`, `none`, `pasta`, …)
-  are refused.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
 - `providers`: for each, `host_program` (unboxed sessions) and `box_program` (its path in the
   image).
@@ -140,8 +140,8 @@ sudo ./setup.sh OWNER
 It makes the `loop-callers` group, the `loop-agent` user (no shell, no password, a home in
 `/var/lib/loop-agent` for its containers) and the `loop-warden` user; adds the owner to
 `loop-callers` and `loop-warden`; sets the owner's home to mode 0750; lets `loop-agent`'s systemd
-user instance run without a login and hands it the memory and pids cgroup controllers; makes the
-`loop-box` network; sets the disk quota; installs the launcher, its links
+user instance run without a login and hands it the memory and pids cgroup controllers; sets the
+disk quota; installs the launcher, its links
 (`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config (if none is
 there) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
 unit. It's safe to run again.
@@ -185,7 +185,7 @@ config in a test folder:
   that it writes the worktree and reads nothing a link leads to.
 - `sudoers`: `cvtsudoers` reads the file as one rule for `loop-callers`, as `loop-agent`, with no
   password, for the launcher alone, and `visudo` takes it.
-- `podman`: real boxes: pass-through, the walls (one mount, read-only root, no network, the
+- `podman`: real boxes: pass-through, the walls (one mount, read-only root, only loopback, the
   limits, no capabilities), a signal, the time limit, `clean`, and an image podman can't get.
 
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and

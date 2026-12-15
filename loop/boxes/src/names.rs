@@ -60,21 +60,6 @@ pub fn provider(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn network(value: &str) -> Result<(), String> {
-    let ok = !value.is_empty()
-        && value.len() <= 64
-        && value.as_bytes()[0].is_ascii_alphanumeric()
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-    // Podman's own network modes would put the box on the host's network, or none.
-    let reserved = ["host", "none", "bridge", "private", "slirp4netns", "pasta"];
-    if !ok || reserved.contains(&value) {
-        return Err("must name a podman network the setup made".into());
-    }
-    Ok(())
-}
-
 pub fn absolute_path(path: &Path) -> Result<(), String> {
     let text = path.to_str().ok_or("must be UTF-8")?;
     if !text.starts_with('/') || text.chars().any(char::is_control) {
@@ -176,23 +161,6 @@ mod tests {
         assert!(image(&format!("alpine:3.21@sha256:{digest}")).is_err());
         assert!(image(&format!("alpine@sha256:{}", "A".repeat(64))).is_err());
         assert!(image(&format!("-x@sha256:{digest}")).is_err());
-    }
-
-    #[test]
-    fn networks_can_t_be_podman_s_own_modes() {
-        assert!(network("loop-box").is_ok());
-        for bad in [
-            "host",
-            "none",
-            "pasta",
-            "slirp4netns",
-            "container:x",
-            "ns:/x",
-            "-x",
-            "",
-        ] {
-            assert!(network(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]

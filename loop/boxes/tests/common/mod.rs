@@ -42,7 +42,6 @@ pub struct Bed {
 pub struct Options {
     /// The real podman's path, or none for the recording stand-in.
     pub podman: Option<PathBuf>,
-    pub network: String,
     pub time_limit_secs: u64,
     /// The provider's program inside the box; the stub in the worktree when none.
     pub box_program: Option<String>,
@@ -53,7 +52,6 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             podman: None,
-            network: "loop-box-test".into(),
             time_limit_secs: 14400,
             box_program: None,
             image: IMAGE.into(),
@@ -178,7 +176,6 @@ esac
             "warden_socket": root.join("warden.sock"),
             "sudo": fakes.join("sudo"),
             "podman": podman,
-            "network": options.network,
             "limits": { "time_limit_secs": options.time_limit_secs },
             "providers": {
                 "stub": {

@@ -20,8 +20,6 @@ pub struct Config {
     pub warden_socket: PathBuf,
     pub sudo: PathBuf,
     pub podman: PathBuf,
-    /// The podman network each box joins: one that reaches only the egress proxy.
-    pub network: String,
     #[serde(default)]
     pub limits: Limits,
     pub providers: BTreeMap<String, Provider>,
@@ -130,7 +128,6 @@ impl Config {
         ] {
             names::absolute_path(path).map_err(|e| format!("{field}: {e}"))?;
         }
-        names::network(&self.network).map_err(|e| format!("network: {e}"))?;
         let limits = &self.limits;
         if !(256..=1024 * 1024).contains(&limits.memory_mib) {
             return Err("limits.memory_mib must be from 256 to 1048576".into());
@@ -198,8 +195,6 @@ mod tests {
     #[test]
     fn refuses_what_could_reach_podman_s_options() {
         let bad = [
-            (r#""network": "loop-box""#, r#""network": "host""#),
-            (r#""network": "loop-box""#, r#""network": "-x""#),
             ("@sha256:", ":latest@sha256:"),
             (
                 r#""box_program": "/usr/local/bin/claude""#,
@@ -225,9 +220,12 @@ mod tests {
 
     #[test]
     fn refuses_unknown_fields() {
-        let text =
-            include_str!("../config.example.json").replacen('{', r#"{"privileged":true,"#, 1);
-        assert!(serde_json::from_str::<Config>(&text).is_err());
+        // A box has no network until the egress proxy: no config can give it one.
+        for field in [r#""privileged":true"#, r#""network":"host""#] {
+            let text =
+                include_str!("../config.example.json").replacen('{', &format!("{{{field},"), 1);
+            assert!(serde_json::from_str::<Config>(&text).is_err(), "{field}");
+        }
     }
 
     #[test]

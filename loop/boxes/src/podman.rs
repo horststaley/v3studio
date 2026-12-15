@@ -28,7 +28,6 @@ pub struct Box<'a> {
     pub run: &'a str,
     pub step: &'a str,
     pub worktree: &'a str,
-    pub network: &'a str,
     pub limits: &'a Limits,
     pub project: &'a Project,
     pub program: &'a str,
@@ -52,7 +51,8 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--pull=missing".into(),
         // A pull's progress would land on the program's stderr; its errors still do.
         "--quiet".into(),
-        format!("--network={}", b.network),
+        // Loopback only, until the egress proxy's ticket decides how a box reaches it.
+        "--network=none".into(),
         "--userns=keep-id".into(),
         "--cap-drop=all".into(),
         "--security-opt=no-new-privileges".into(),
@@ -169,7 +169,6 @@ mod tests {
             run: "run-41",
             step: "review/2/glm",
             worktree: "/w/p/gen-86",
-            network: "loop-box",
             limits: &limits,
             project: &project,
             program: "/usr/local/bin/claude",
@@ -186,7 +185,7 @@ mod tests {
             "--init",
             "--pull=missing",
             "--quiet",
-            "--network=loop-box",
+            "--network=none",
             "--userns=keep-id",
             "--cap-drop=all",
             "--security-opt=no-new-privileges",
@@ -207,11 +206,12 @@ mod tests {
                 "{wanted} missing from {options:?}"
             );
         }
-        // One mount, and no option that would widen the box.
+        // One mount, one network, and no option that would widen the box.
         assert_eq!(
             options.iter().filter(|o| o.starts_with("--mount")).count(),
             1
         );
+        assert_eq!(options.iter().filter(|o| o.starts_with("--net")).count(), 1);
         for never in [
             "--privileged",
             "--volume",
