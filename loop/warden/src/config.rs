@@ -271,22 +271,17 @@ impl Config {
                 .keys()
                 .any(|owner| owner.eq_ignore_ascii_case(&name.owner));
             if !installed {
-                return Err(format!(
-                    "gate.repos: {} has no App installation in github.installations",
-                    name.full()
-                ));
+                return Err("gate.repos: a repo's owner has no App installation in \
+                            github.installations"
+                    .into());
             }
             for check in &settings.required_checks {
                 if check.trim().is_empty() {
-                    return Err(format!(
-                        "gate.repos.{}: a required check is blank",
-                        name.full()
-                    ));
+                    return Err("gate.repos: a repo's required check is blank".into());
                 }
                 if check == GATE_CONTEXT {
                     return Err(format!(
-                        "gate.repos.{}: {GATE_CONTEXT} can't require itself",
-                        name.full()
+                        "gate.repos: a repo requires {GATE_CONTEXT}, which can't require itself"
                     ));
                 }
             }
@@ -502,6 +497,11 @@ mod tests {
         }
     }
 
+    /// A gate section serving `repos`.
+    fn gate(repos: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"confirmed_sessions": ["phone"], "reviewers": ["glm"], "repos": repos})
+    }
+
     #[test]
     fn says_what_is_wrong_without_quoting_it() {
         let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
@@ -511,8 +511,22 @@ mod tests {
                 serde_json::json!({"ghs_pasted/secret": 7}),
             ),
             ("/daily_floors", serde_json::json!({"ghs_pasted/secret": 0})),
+            // A gate repo with no installation, or a bad required check, names no repo.
+            ("/gate", gate(serde_json::json!({"ghs_pasted/secret": {}}))),
+            ("/gate", gate(serde_json::json!({"x/ghs_pasted": {}}))),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"required_checks": [" "]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"required_checks": ["loop/gate"]}})),
+            ),
         ] {
             let mut config = good.clone();
+            if pointer == "/gate" {
+                config["gate"] = serde_json::Value::Null;
+            }
             *config.pointer_mut(pointer).unwrap() = value;
             let parsed: Config = serde_json::from_value(config).unwrap();
             let why = parsed.check().unwrap_err();
@@ -537,5 +551,29 @@ mod tests {
         assert!(read_private(&path).unwrap_err().contains("lets others in"));
         std::os::unix::fs::symlink(&path, dir.join("link")).unwrap();
         assert!(read_private(&dir.join("link")).is_err());
+    }
+
+    #[test]
+    fn reads_a_private_file_only_in_a_folder_of_the_wardens() {
+        let dir = temp("folder");
+        let inner = dir.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_private(&inner.join("token"), "abc.def.0123456789\n");
+        assert!(read_private(&inner.join("token")).is_ok());
+        // Not through a linked folder, which could be pointed elsewhere between check and read.
+        std::os::unix::fs::symlink(&inner, dir.join("linked")).unwrap();
+        assert!(read_private(&dir.join("linked").join("token")).is_err());
+        // Not in a folder others may write, where the file could be swapped.
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let why = read_private(&inner.join("token")).unwrap_err();
+        assert!(why.contains("lets others in"), "{why}");
+        // Nor anything owned by another user: the root folder isn't this user's.
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            let root = std::fs::metadata("/").unwrap();
+            let why = owned_and_private(&root, 0o022).unwrap_err();
+            assert!(why.contains("not owned"), "{why}");
+        }
     }
 }

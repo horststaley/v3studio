@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::config::GATE_CONTEXT;
 use crate::http::{self, Base};
 use crate::pulls::{
-    CheckResult, MAX_PAGES, PullRequest, Pulls, Required, encode_branch, parse_check_runs,
-    parse_pull, parse_required, parse_statuses, require,
+    CheckResult, MAX_PAGES, MAX_SUITES, PullRequest, Pulls, Required, encode_branch,
+    parse_check_runs, parse_pull, parse_required, parse_statuses, require, suite_count,
 };
 use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
@@ -377,6 +377,17 @@ impl Pulls for HttpGitHub {
             if page == MAX_PAGES {
                 return Err(format!("{head} has more than {} check runs", found.len()));
             }
+        }
+        // Counted after the runs are read: suites are only ever added, so a count within the
+        // limit now was within it when the runs were listed.
+        let suites = suite_count(
+            &self.repo_get(repo, &format!("/commits/{head}/check-suites?per_page=1"))?,
+        )?;
+        if suites > MAX_SUITES {
+            return Err(format!(
+                "{head} has more than {MAX_SUITES} check suites, and GitHub lists check runs from \
+                 the newest {MAX_SUITES} alone"
+            ));
         }
         let mut statuses = Vec::new();
         for page in 1..=MAX_PAGES {

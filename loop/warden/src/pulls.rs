@@ -49,6 +49,15 @@ pub trait Pulls: Send + Sync {
 /// calls a gate makes, and so the warden's rate for it.
 pub const MAX_PAGES: u32 = 3;
 
+/// The most check suites on one commit whose check runs GitHub lists: past it, it lists only the
+/// newest suites' runs, so an older suite's failing run could go unseen.
+pub const MAX_SUITES: usize = 1000;
+
+/// How many check suites GitHub's answer says a commit has.
+pub fn suite_count(value: &Value) -> Result<usize, String> {
+    total(value)
+}
+
 /// A branch name in a URL path: its `/` kept, as GitHub routes them, everything else not
 /// unreserved escaped.
 pub fn encode_branch(branch: &str) -> String {

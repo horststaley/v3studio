@@ -156,6 +156,13 @@ fn the_github_client_reads_and_posts_with_a_scoped_token() {
             }
             ("GET", path)
                 if path.starts_with(
+                    "/repos/o/r/commits/1111111111111111111111111111111111111111/check-suites",
+                ) =>
+            {
+                ok(json!({"total_count": 1000, "check_suites": []}))
+            }
+            ("GET", path)
+                if path.starts_with(
                     "/repos/o/r/commits/1111111111111111111111111111111111111111/status",
                 ) =>
             {
@@ -220,6 +227,35 @@ fn the_github_client_reads_and_posts_with_a_scoped_token() {
     let posted = seen.iter().find(|s| s.path.contains("/statuses/")).unwrap();
     assert_eq!(posted.body["state"], "success");
     assert_eq!(posted.body["context"], "loop/gate");
+}
+
+#[test]
+fn a_commit_past_githubs_check_suite_limit_is_refused() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    let Some((url, seen)) = serve(Box::new(|seen| {
+        let ok = |body: Value| (200, vec![], body.to_string());
+        match seen.path.as_str() {
+            "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
+            path if path.contains("/check-runs") => ok(json!({"total_count": 1, "check_runs": [
+                {"name": "Lint", "status": "completed", "conclusion": "success"},
+            ]})),
+            path if path.contains("/check-suites") => {
+                ok(json!({"total_count": 1001, "check_suites": []}))
+            }
+            _ => ok(json!({"total_count": 0, "statuses": []})),
+        }
+    })) else {
+        return;
+    };
+    let err = app(&url, pem).checks("o/r", HEAD).unwrap_err();
+    assert!(err.contains("more than 1000 check suites"), "{err}");
+    // Counted after the check runs are read.
+    let seen = seen.lock().unwrap();
+    let at = |part: &str| seen.iter().position(|s| s.path.contains(part)).unwrap();
+    assert!(at("/check-runs") < at("/check-suites"));
 }
 
 #[test]

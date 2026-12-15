@@ -54,9 +54,10 @@ were. A `credentials` reply may add the warden's own lines after those: the gran
 couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
-all connections share one rate for them: 10 at once, then one every 13 seconds. A gate makes at
-most 13 GitHub calls (an App token, the PR twice, up to 3 pages each of rules, check runs and
-statuses, and the post; a commit with more, or rules that fill all 3 pages, is refused), so this
+all connections share one rate for them: 10 at once, then one every 14 seconds. A gate makes at
+most 14 GitHub calls (an App token, the PR twice, up to 3 pages each of rules, check runs and
+statuses, the commit's check suite count, and the post; a commit with more, or rules that fill
+all 3 pages, is refused), so this
 keeps a runaway client under about 3,700 calls an hour, within GitHub's 5,000 for an
 installation, and a client that reconnects gets no fresh tokens. Sessions' tokens come from the
 same installation and share that limit, so a runaway gate client can slow them. One sent while another is under way is
@@ -264,7 +265,9 @@ warden itself, never taken from the request:
    if the rules require it from any source, or from an App other than the warden's own, the
    gate refuses: then something else could post it with no gate at all. With nothing
    required, the gate refuses: nothing could say the head is green. No hold is set: the PR has
-   none of the repo's `hold_labels` (by default `loop/hold`).
+   none of the repo's `hold_labels` (by default `loop/hold`). A hold label pauses the loop, but
+   it isn't the owner's alone: sessions' tokens have `pull_requests: write`, which can take a
+   PR's labels off too. To stop a merge for sure, add a forbid.
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
    has the run. Review steps are agent steps named `review/<round>/<reviewer>`, rounds counting
    from 1, one for each reviewer the config names. The warden lists the run's steps
@@ -294,8 +297,8 @@ warden itself, never taken from the request:
 The warden names every step it reads itself, from the config and the head; the request names
 only the run. So an answer holds within its own run: V3 Studio's one-step route can't list a
 PR's runs, so the warden can't see a later run's reviews or its `Hold`. To take back a `Merge`
-already given in one run, don't count on a newer run's answer: set the PR's hold label (read
-again right before posting), add a forbid, or take the device's session off the list.
+already given in one run, don't count on a newer run's answer, nor on a hold label a session
+could take off: add a forbid, or take the device's session off the list.
 
 A known gap, outside the warden: V3 Studio names a question an answer is for only by its run and
 step name. So an answer still on its way can land on a later asking of the same name, which the
