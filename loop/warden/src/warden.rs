@@ -117,20 +117,23 @@ impl Warden {
                 record.policy_version = self.policy_version();
                 record.reasons = vec![PERMIT_STUB.to_owned()];
             }
-            Request::Explain(explain) => match explain.selector() {
-                Ok(selector) => match audit::explain(
-                    &self.audit_path,
-                    self.synced.load(Ordering::Acquire),
-                    &selector,
-                ) {
-                    Ok(records) => {
-                        found = Some(records);
-                        record.decision = Verdict::Allow;
-                    }
-                    Err(why) => record.reasons = vec![format!("reading the audit log: {why}")],
-                },
-                Err(why) => record.reasons = vec![why.to_string()],
-            },
+            Request::Explain(explain) => {
+                match explain.selector() {
+                    Ok(selector) => match audit::explain(
+                        &self.audit_path,
+                        self.synced.load(Ordering::Acquire),
+                        &selector,
+                    ) {
+                        Ok(records) => {
+                            found = Some(records);
+                            record.decision = Verdict::Allow;
+                        }
+                        Err(why) => record.reasons = vec![format!("reading the audit log: {why}")],
+                    },
+                    Err(why) => record.reasons = vec![why.to_string()],
+                }
+                record.policy_version = self.policy_version();
+            }
         }
         let mut reply = self.record(record);
         if reply.decision == Verdict::Allow

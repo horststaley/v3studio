@@ -476,3 +476,29 @@ fn a_forbid_reply_clips_its_reason() {
     let record = &audit_lines(&dir)[0];
     assert!(record["reasons"][0].as_str().unwrap().chars().count() <= 501);
 }
+
+#[test]
+fn every_reply_and_record_carries_the_policy_version() {
+    let dir = temp_dir("version");
+    let w = warden(&dir, "permit (principal, action, resource);");
+    let version = w.policy_version();
+    let requests: [&[u8]; 5] = [
+        PUSH,
+        br#"{"op":"explain","run":"r1"}"#,
+        br#"{"op":"permit","policy":"p","reason":"r"}"#,
+        b"not json",
+        br#"{"op":"forbid","policy":"permit (principal, action, resource);","reason":"r"}"#,
+    ];
+    for (i, request) in requests.iter().enumerate() {
+        let reply = w.handle(request, None, i as u64);
+        assert_eq!(
+            reply.policy_version,
+            version,
+            "{}",
+            String::from_utf8_lossy(request)
+        );
+    }
+    for record in audit_lines(&dir) {
+        assert_eq!(record["policy_version"], version, "{record}");
+    }
+}
