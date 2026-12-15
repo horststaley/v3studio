@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -14,10 +13,12 @@ use cedar_policy::{
     Policy, PolicyId, PolicySet, Request, Schema, ValidationMode, Validator,
 };
 
-use crate::digest::sha256_hex;
-use crate::request::{Check, ResourceKind};
+use sha2::{Digest, Sha256};
 
-pub const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
+use crate::digest::sha256_hex;
+use crate::request::{Check, ResourceKind, clip};
+
+pub(crate) const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
 
 /// Deepest expression a forbid request's policy may have.
 const MAX_POLICY_DEPTH: usize = 32;
@@ -40,8 +41,8 @@ pub fn lock_folder(dir: &Path) -> Result<File, String> {
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(dir)
         .map_err(|e| at(&e))?;
-    // SAFETY: the descriptor is open for the call; the lock lasts as long as `folder`.
-    if unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    // The lock lasts as long as `folder`.
+    if folder.try_lock().is_err() {
         return Err(at(&"another warden uses this policy folder"));
     }
     Ok(folder)
@@ -108,12 +109,6 @@ impl Policies {
                 fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             if !meta.file_type().is_file() {
                 return Err(format!("{}: not a regular file", path.display()));
-            }
-            if meta.len() > MAX_POLICY_FILE {
-                return Err(format!(
-                    "{}: larger than {MAX_POLICY_FILE} bytes",
-                    path.display()
-                ));
             }
             let text = read_no_follow(&path)?;
             total += text.len();
@@ -189,7 +184,7 @@ impl Policies {
     /// changes until `save` and `commit`.
     pub fn prepare_forbid(&self, source: &str) -> Result<PendingForbid, String> {
         let policy = Policy::parse_with_depth_limit(None, source, MAX_POLICY_DEPTH)
-            .map_err(|e| format!("not one Cedar policy: {}", clip_errors(&e.to_string())))?;
+            .map_err(|e| format!("not one Cedar policy: {}", clip(&e.to_string(), MAX_REASON)))?;
         if policy.effect() != Effect::Forbid {
             return Err("a forbid request takes a forbid policy only".into());
         }
@@ -210,9 +205,10 @@ impl Policies {
         let alone = PolicySet::from_policies([policy]).map_err(|e| e.to_string())?;
         let result = Validator::new(self.schema.clone()).validate(&alone, ValidationMode::Strict);
         if let Some(warning) = result.validation_warnings().next() {
-            return Err(clip_errors(&format!(
-                "refused, as the validator warns: {warning}"
-            )));
+            return Err(clip(
+                &format!("refused, as the validator warns: {warning}"),
+                MAX_REASON,
+            ));
         }
         if self.files.len() >= MAX_POLICY_FILES {
             return Err(format!(
@@ -287,7 +283,7 @@ struct Change {
 }
 
 /// The decision for one request, under Cedar's rules plus one of ours: an erroring policy denies.
-pub fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcome {
+pub(crate) fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcome {
     let response = Authorizer::new().is_authorized(request, set, entities);
     let diagnostics = response.diagnostics();
     let errors: Vec<String> = diagnostics
@@ -314,6 +310,9 @@ pub fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcom
     }
 }
 
+/// Most characters one reason or error message keeps.
+pub(crate) const MAX_REASON: usize = 500;
+
 /// Most reasons one decision gives, so its record and reply stay small however many policies
 /// match.
 pub const MAX_REASONS: usize = 20;
@@ -323,7 +322,7 @@ fn bound(mut reasons: Vec<String>) -> Vec<String> {
     let more = reasons.len().saturating_sub(MAX_REASONS);
     reasons.truncate(MAX_REASONS);
     for reason in &mut reasons {
-        *reason = clip_errors(reason);
+        *reason = clip(reason, MAX_REASON);
     }
     if more > 0 {
         reasons.push(format!("and {more} more"));
@@ -347,7 +346,7 @@ fn build_set(schema: &Schema, files: &BTreeMap<String, String>) -> Result<Policy
     let mut set = PolicySet::new();
     for (name, text) in files {
         let parsed = PolicySet::from_str(text)
-            .map_err(|e| format!("{name}: {}", clip_errors(&e.to_string())))?;
+            .map_err(|e| format!("{name}: {}", clip(&e.to_string(), MAX_REASON)))?;
         if parsed.templates().next().is_some() {
             return Err(format!("{name}: templates aren't supported"));
         }
@@ -373,10 +372,10 @@ fn build_set(schema: &Schema, files: &BTreeMap<String, String>) -> Result<Policy
     let result = Validator::new(schema.clone()).validate(&set, ValidationMode::Strict);
     if !result.validation_passed() {
         let errors: Vec<String> = result.validation_errors().map(|e| e.to_string()).collect();
-        return Err(clip_errors(&format!(
-            "policies fail validation: {}",
-            errors.join("; ")
-        )));
+        return Err(clip(
+            &format!("policies fail validation: {}", errors.join("; ")),
+            MAX_REASON,
+        ));
     }
     Ok(set)
 }
@@ -389,14 +388,14 @@ fn is_saved_forbid(name: &str) -> bool {
 }
 
 fn version_of(files: &BTreeMap<String, String>) -> String {
-    let mut all = Vec::new();
+    let mut hasher = Sha256::new();
     for (name, text) in files {
         for part in [name.as_bytes(), text.as_bytes()] {
-            all.extend_from_slice(&(part.len() as u64).to_be_bytes());
-            all.extend_from_slice(part);
+            hasher.update((part.len() as u64).to_be_bytes());
+            hasher.update(part);
         }
     }
-    sha256_hex(&all)
+    format!("{:x}", hasher.finalize())
 }
 
 fn type_name(name: &str) -> EntityTypeName {
@@ -425,17 +424,17 @@ fn build_request(schema: &Schema, check: &Check) -> Result<(Request, Entities), 
     }
     entities.push(Entity::new_no_attrs(resource_uid.clone(), parents));
     let entities = Entities::from_entities(entities, Some(schema))
-        .map_err(|e| format!("bad entities: {}", clip_errors(&e.to_string())))?;
+        .map_err(|e| format!("bad entities: {}", clip(&e.to_string(), MAX_REASON)))?;
     let context = Context::from_json_value(
         serde_json::json!({ "run_id": check.run }),
         Some((schema, &action)),
     )
-    .map_err(|e| format!("bad context: {}", clip_errors(&e.to_string())))?;
+    .map_err(|e| format!("bad context: {}", clip(&e.to_string(), MAX_REASON)))?;
     let request =
         Request::new(principal, action, resource_uid, context, Some(schema)).map_err(|e| {
             format!(
                 "not a request the schema allows: {}",
-                clip_errors(&e.to_string())
+                clip(&e.to_string(), MAX_REASON)
             )
         })?;
     Ok((request, entities))
@@ -498,13 +497,5 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
         Err(sync) => Err(format!(
             "{saving}; it was removed again, but syncing the folder failed too: {sync}"
         )),
-    }
-}
-
-pub(crate) fn clip_errors(text: &str) -> String {
-    const MAX: usize = 500;
-    match text.char_indices().nth(MAX) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
     }
 }

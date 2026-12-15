@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use crate::audit::{self, AuditLog, Peer, Record, Verdict};
 use crate::digest::sha256_hex;
-use crate::policy::Policies;
-use crate::request::{Check, Forbid, Permit, Request, parse_request};
+use crate::policy::{MAX_REASON, Policies};
+use crate::request::{Check, PolicyRequest, Request, clip, parse_request};
 
 const PERMIT_STUB: &str = "permit requests wait for the owner-answer check, which isn't built yet";
 const OVER_RATE: &str = "over the connection's request rate";
@@ -26,6 +26,19 @@ pub struct Reply {
     pub records: Option<Vec<Record>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+}
+
+impl Reply {
+    fn new(decision: Verdict, reasons: Vec<String>, policy_version: String) -> Self {
+        Reply {
+            decision,
+            reasons,
+            policy_version,
+            seq: None,
+            records: None,
+            truncated: None,
+        }
+    }
 }
 
 /// Checks share the policies; a forbid takes them alone. The audit log has its own lock, and
@@ -64,14 +77,11 @@ impl Warden {
 
     /// The answer to a connection over the limit, which has sent nothing yet and gets no record.
     pub fn too_many_connections(&self) -> Reply {
-        Reply {
-            decision: Verdict::Deny,
-            reasons: vec!["too many connections".into()],
-            policy_version: self.policy_version(),
-            seq: None,
-            records: None,
-            truncated: None,
-        }
+        Reply::new(
+            Verdict::Deny,
+            vec!["too many connections".into()],
+            self.policy_version(),
+        )
     }
 
     fn answer(&self, line: &[u8], peer: Option<Peer>, now: u64, over_rate: bool) -> Reply {
@@ -80,6 +90,7 @@ impl Warden {
             Err(why) => {
                 let mut record = Record::new(now, peer, "invalid");
                 record.inputs.insert("request".into(), sha256_hex(line));
+                record.policy_version = self.policy_version();
                 record.reasons = vec![why.to_string()];
                 return self.record(record);
             }
@@ -88,6 +99,7 @@ impl Warden {
         record.inputs.insert("request".into(), sha256_hex(line));
         describe(&request, &mut record);
         if over_rate {
+            record.policy_version = self.policy_version();
             record.reasons = vec![OVER_RATE.to_owned()];
             return self.record(record);
         }
@@ -101,7 +113,10 @@ impl Warden {
                 record.reasons = outcome.reasons;
             }
             Request::Forbid(forbid) => return self.forbid(record, forbid),
-            Request::Permit(_) => record.reasons = vec![PERMIT_STUB.to_owned()],
+            Request::Permit(_) => {
+                record.policy_version = self.policy_version();
+                record.reasons = vec![PERMIT_STUB.to_owned()];
+            }
             Request::Explain(explain) => match explain.selector() {
                 Ok(selector) => match audit::explain(
                     &self.audit_path,
@@ -130,7 +145,7 @@ impl Warden {
     /// Saves the forbid, records it, and only then puts it in force. If the record can't be
     /// written, the saved file is taken back out, unless the failed write may have left the
     /// record in the log: then the file stays, so a restart finds the two agreeing.
-    fn forbid(&self, mut record: Record, forbid: &Forbid) -> Reply {
+    fn forbid(&self, mut record: Record, forbid: &PolicyRequest) -> Reply {
         let mut policies = self.write_policies();
         let pending = policies
             .prepare_forbid(&forbid.policy)
@@ -146,16 +161,16 @@ impl Warden {
         record.subject = Some(pending.id.clone());
         record.policy_version = pending.version.clone();
         record.decision = Verdict::Allow;
-        record.reasons = vec![crate::policy::clip_errors(&format!(
-            "forbid {} added: {}",
-            pending.id, forbid.reason
-        ))];
-        let mut reply = self.record(record);
+        record.reasons = vec![clip(
+            &format!("forbid {} added: {}", pending.id, forbid.reason),
+            MAX_REASON,
+        )];
+        let (mut reply, may_remain) = self.append(record);
         if reply.decision == Verdict::Allow {
             policies.commit(pending);
         } else {
             reply.policy_version = policies.version().to_owned();
-            if lock(&self.audit).broken() {
+            if may_remain {
                 reply.reasons.push(
                     "the record may be in the log, so the forbid stays saved, and takes effect at \
                      the next start"
@@ -182,6 +197,7 @@ impl Warden {
             .collect();
         for (id, digest) in &lost {
             let mut record = Record::new(now, None, "recover");
+            record.policy_version = self.policy_version();
             record.subject = Some(id.clone());
             record.inputs.insert("policy".into(), digest.clone());
             record.decision = Verdict::Allow;
@@ -196,32 +212,32 @@ impl Warden {
         Ok(lost.len())
     }
 
-    /// Appends `record` and answers with it. A record without a policy version takes the current
-    /// one under the policies' read lock, so a caller holding the write lock must set it first.
-    fn record(&self, mut record: Record) -> Reply {
-        if record.policy_version.is_empty() {
-            record.policy_version = self.policy_version();
-        }
-        let decision = record.decision;
-        let reasons = record.reasons.clone();
-        let policy_version = record.policy_version.clone();
+    /// Appends `record`, its policy version already set, and answers with it.
+    fn record(&self, record: Record) -> Reply {
+        self.append(record).0
+    }
+
+    /// Appends `record` and answers with it, saying too whether a failed record may be in the
+    /// log all the same.
+    fn append(&self, record: Record) -> (Reply, bool) {
+        let (decision, reasons, policy_version) = (
+            record.decision,
+            record.reasons.clone(),
+            record.policy_version.clone(),
+        );
         match lock(&self.audit).append(record) {
-            Ok(seq) => Reply {
-                decision,
-                reasons,
-                policy_version,
-                seq: Some(seq),
-                records: None,
-                truncated: None,
-            },
-            Err(why) => Reply {
-                decision: Verdict::Deny,
-                reasons: vec![format!("audit log unavailable, so denied: {why}")],
-                policy_version,
-                seq: None,
-                records: None,
-                truncated: None,
-            },
+            Ok(seq) => {
+                let mut reply = Reply::new(decision, reasons, policy_version);
+                reply.seq = Some(seq);
+                (reply, false)
+            }
+            Err(e) => {
+                let why = format!("audit log unavailable, so denied: {}", e.message);
+                (
+                    Reply::new(Verdict::Deny, vec![why], policy_version),
+                    e.may_remain,
+                )
+            }
         }
     }
 
@@ -250,13 +266,13 @@ fn describe(request: &Request, record: &mut Record) {
             record.pr = check.pr.clone();
             record.subject = Some(subject(check));
         }
-        Request::Forbid(Forbid {
+        Request::Forbid(PolicyRequest {
             policy,
             reason,
             run,
             pr,
         })
-        | Request::Permit(Permit {
+        | Request::Permit(PolicyRequest {
             policy,
             reason,
             run,
@@ -304,28 +320,56 @@ fn subject(check: &Check) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_forbid_stays_saved_when_its_record_may_be_in_the_log() {
+    fn warden(name: &str) -> (std::path::PathBuf, Warden) {
         let dir =
-            std::env::temp_dir().join(format!("loop-warden-unit-{}-broken", std::process::id()));
+            std::env::temp_dir().join(format!("loop-warden-unit-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("policies")).unwrap();
         let policies = Policies::load(&dir.join("policies")).unwrap();
         let warden = Warden::new(policies, AuditLog::open(&dir.join("audit.log")).unwrap());
-        // As after a write that failed and couldn't be cut back off.
-        lock(&warden.audit).break_for_test();
-        let reply = warden.handle(
-            br#"{"op":"forbid","policy":"forbid (principal, action, resource);","reason":"r"}"#,
-            None,
-            1,
-        );
+        (dir, warden)
+    }
+
+    const FORBID: &[u8] =
+        br#"{"op":"forbid","policy":"forbid (principal, action, resource);","reason":"r"}"#;
+
+    fn saved(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir.join("policies")).unwrap().count()
+    }
+
+    #[test]
+    fn a_forbid_stays_saved_when_its_record_may_be_in_the_log() {
+        let (dir, warden) = warden("may-remain");
+        lock(&warden.audit).fail_next_after_writing();
+        let reply = warden.handle(FORBID, None, 1);
         assert_eq!(reply.decision, Verdict::Deny);
         assert!(
             reply.reasons.iter().any(|r| r.contains("stays saved")),
             "{:?}",
             reply.reasons
         );
-        let saved = std::fs::read_dir(dir.join("policies")).unwrap().count();
-        assert_eq!(saved, 1);
+        assert_eq!(saved(&dir), 1);
+        // The record is in the log, and nothing more is written until a restart.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("audit.log"))
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+        let reply = warden.handle(FORBID, None, 2);
+        assert_eq!(reply.decision, Verdict::Deny);
+    }
+
+    #[test]
+    fn a_forbid_is_taken_back_out_when_its_record_surely_isnt_in_the_log() {
+        let (dir, warden) = warden("not-written");
+        lock(&warden.audit).fail_next_after_writing();
+        warden.handle(br#"{"op":"permit","policy":"p","reason":"r"}"#, None, 1);
+        // The log now refuses every append before writing anything.
+        let reply = warden.handle(FORBID, None, 2);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(!reply.reasons.iter().any(|r| r.contains("stays saved")));
+        assert_eq!(saved(&dir), 0);
     }
 }

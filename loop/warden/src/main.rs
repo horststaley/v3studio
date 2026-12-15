@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use loop_warden::audit::AuditLog;
 use loop_warden::policy::Policies;
-use loop_warden::server::{Limits, serve};
+use loop_warden::server::{Limits, serve, unix_now};
 use loop_warden::warden::Warden;
 
 const USAGE: &str = "usage: loop-warden [--socket PATH] [--policies DIR] [--audit FILE]
@@ -65,10 +65,10 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
 fn run(options: &Options) -> Result<(), String> {
     // SAFETY: umask only sets this process's file creation mask.
     unsafe { libc::umask(0o077) };
-    private_dir(&options.policies)?;
+    private_dir(&options.policies, 0o077)?;
     let _folder = loop_warden::policy::lock_folder(&options.policies)?;
-    let audit_dir = parent(&options.audit)?;
-    private_dir(audit_dir)?;
+    let audit_dir = parent(&options.audit);
+    private_dir(audit_dir, 0o077)?;
     if fs::symlink_metadata(&options.audit).is_ok() {
         private_file(&options.audit)?;
     }
@@ -89,16 +89,10 @@ fn run(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn parent(path: &Path) -> Result<&Path, String> {
+fn parent(path: &Path) -> &Path {
     match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => Ok(dir),
-        _ => Ok(Path::new(".")),
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
     }
 }
 
@@ -107,13 +101,13 @@ fn euid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// A folder only this user may read or write.
-fn private_dir(path: &Path) -> Result<(), String> {
+/// A folder this user owns, with none of the `forbidden` mode bits.
+fn private_dir(path: &Path, forbidden: u32) -> Result<(), String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_dir() {
         return Err(format!("{}: not a folder", path.display()));
     }
-    owned_and_private(path, &meta, 0o077)
+    owned_and_private(path, &meta, forbidden)
 }
 
 /// A file only this user may read or write.
@@ -145,12 +139,8 @@ fn owned_and_private(path: &Path, meta: &fs::Metadata, forbidden: u32) -> Result
 
 /// Binds the socket, replacing a stale one, and lets the warden's group connect.
 fn listen(path: &Path) -> Result<UnixListener, String> {
-    let dir = parent(path)?;
-    let meta = fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    if !meta.is_dir() {
-        return Err(format!("{}: not a folder", dir.display()));
-    }
-    owned_and_private(dir, &meta, 0o022)?;
+    // Others may read and enter it, so a client in the group can reach the socket.
+    private_dir(parent(path), 0o022)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
             // Only a refused connection shows the socket is stale; any other answer may be a live one.

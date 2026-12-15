@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,14 +16,14 @@ use crate::request::Selector;
 /// The format version each record carries.
 pub const VERSION: u32 = 1;
 /// The `prev` of the first record.
-pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub(crate) const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// Most records one explain answer holds: the newest ones.
 pub const MAX_EXPLAIN: usize = 100;
 /// Most bytes of records one explain answer holds, so a few answers can't exhaust memory.
 pub const MAX_EXPLAIN_BYTES: usize = 1024 * 1024;
 /// Most of the log one explain reads, from its end, so the log's growth can't make an explain
 /// hold its connection for long.
-pub const MAX_EXPLAIN_SCAN: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_EXPLAIN_SCAN: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -107,6 +106,17 @@ pub struct AuditLog {
     broken: bool,
     /// The log's length up to its last synced record, which explain reads no further than.
     synced: Arc<AtomicU64>,
+    /// Makes the next append fail after writing its record, as if it couldn't be undone.
+    #[cfg(test)]
+    fail_after_writing: bool,
+}
+
+/// Why an append failed, and whether its record may be in the log all the same: it is when the
+/// write couldn't be cut back off.
+#[derive(Debug)]
+pub struct AppendError {
+    pub message: String,
+    pub may_remain: bool,
 }
 
 impl AuditLog {
@@ -129,8 +139,8 @@ impl AuditLog {
         File::open(dir)
             .and_then(|d| d.sync_all())
             .map_err(|e| at(&e))?;
-        // SAFETY: the descriptor is open for the call; the lock lasts as long as `file`.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        // The lock lasts as long as `file`.
+        if file.try_lock().is_err() {
             return Err(at(&"another warden has it open"));
         }
         let (next_seq, prev) = verify(open_read(path).map_err(|e| at(&e))?).map_err(|e| at(&e))?;
@@ -142,6 +152,8 @@ impl AuditLog {
             prev,
             broken: false,
             synced: Arc::new(AtomicU64::new(len)),
+            #[cfg(test)]
+            fail_after_writing: false,
         })
     }
 
@@ -150,47 +162,54 @@ impl AuditLog {
         Arc::clone(&self.synced)
     }
 
-    /// Whether a write failed and couldn't be cut back off, so the log may end in a record
-    /// whose append returned an error.
-    pub fn broken(&self) -> bool {
-        self.broken
-    }
-
     #[cfg(test)]
-    pub(crate) fn break_for_test(&mut self) {
-        self.broken = true;
+    pub(crate) fn fail_next_after_writing(&mut self) {
+        self.fail_after_writing = true;
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
     /// Appends `record`, giving it the next sequence number and the chain's digest, and syncs it
     /// to disk. Returns its sequence number. A failed write is cut back off the file.
-    pub fn append(&mut self, mut record: Record) -> Result<u64, String> {
+    pub fn append(&mut self, mut record: Record) -> Result<u64, AppendError> {
+        let failed = |message: String, may_remain| AppendError {
+            message,
+            may_remain,
+        };
         if self.broken {
-            return Err(
+            return Err(failed(
                 "an earlier write couldn't be undone; restart the warden to check the log".into(),
-            );
+                false,
+            ));
         }
         record.v = VERSION;
         record.seq = self.next_seq;
         record.prev = self.prev.clone();
-        let mut line = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+        let mut line = serde_json::to_vec(&record).map_err(|e| failed(e.to_string(), false))?;
         let digest = sha256_hex(&line);
         line.push(b'\n');
         let before = self.synced.load(Ordering::Acquire);
-        if let Err(e) = self
+        let written = self
             .file
             .write_all(&line)
-            .and_then(|()| self.file.sync_data())
-        {
+            .and_then(|()| self.file.sync_data());
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_after_writing) {
+            self.broken = true;
+            return Err(failed("failing after writing, for a test".into(), true));
+        }
+        if let Err(e) = written {
             let undone = self
                 .file
                 .set_len(before)
                 .and_then(|()| self.file.sync_data());
             self.broken = undone.is_err();
-            return Err(format!("writing {}: {e}", self.path.display()));
+            return Err(failed(
+                format!("writing {}: {e}", self.path.display()),
+                self.broken,
+            ));
         }
         self.synced
             .store(before + line.len() as u64, Ordering::Release);

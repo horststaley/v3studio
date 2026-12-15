@@ -13,8 +13,8 @@ const MAX_ERROR: usize = 200;
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Request {
     Check(Check),
-    Forbid(Forbid),
-    Permit(Permit),
+    Forbid(PolicyRequest),
+    Permit(PolicyRequest),
     Explain(Explain),
 }
 
@@ -48,22 +48,11 @@ pub enum ResourceKind {
     PullRequest,
 }
 
-/// Adds one Cedar forbid policy.
+/// A `forbid`, which adds one Cedar forbid policy, or a `permit`, which asks to add a permit
+/// policy and is refused until the owner-answer check exists.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Forbid {
-    pub policy: String,
-    pub reason: String,
-    #[serde(default)]
-    pub run: Option<String>,
-    #[serde(default)]
-    pub pr: Option<String>,
-}
-
-/// Asks to add a Cedar permit policy. Refused until the owner-answer check exists.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Permit {
+pub struct PolicyRequest {
     pub policy: String,
     pub reason: String,
     #[serde(default)]
@@ -148,8 +137,8 @@ pub fn parse_request(line: &[u8]) -> Result<Request, ParseError> {
     if nesting_depth(text.as_bytes()) > MAX_DEPTH {
         return Err(ParseError::TooDeep);
     }
-    let request: Request =
-        serde_json::from_str(text).map_err(|e| ParseError::Invalid(clip(&e.to_string())))?;
+    let request: Request = serde_json::from_str(text)
+        .map_err(|e| ParseError::Invalid(clip(&e.to_string(), MAX_ERROR)))?;
     validate(&request)?;
     Ok(request)
 }
@@ -184,13 +173,13 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                 )),
             }
         }
-        Request::Forbid(Forbid {
+        Request::Forbid(PolicyRequest {
             policy,
             reason,
             run,
             pr,
         })
-        | Request::Permit(Permit {
+        | Request::Permit(PolicyRequest {
             policy,
             reason,
             run,
@@ -238,8 +227,9 @@ pub fn nesting_depth(bytes: &[u8]) -> usize {
     deepest
 }
 
-fn clip(text: &str) -> String {
-    match text.char_indices().nth(MAX_ERROR) {
+/// `text` cut to `max` characters, with an ellipsis if it was longer.
+pub(crate) fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
