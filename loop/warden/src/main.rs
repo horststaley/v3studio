@@ -66,6 +66,7 @@ fn run(options: &Options) -> Result<(), String> {
     // SAFETY: umask only sets this process's file creation mask.
     unsafe { libc::umask(0o077) };
     private_dir(&options.policies)?;
+    let _folder = loop_warden::policy::lock_folder(&options.policies)?;
     let audit_dir = parent(&options.audit)?;
     private_dir(audit_dir)?;
     if fs::symlink_metadata(&options.audit).is_ok() {

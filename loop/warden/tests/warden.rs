@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use loop_warden::audit::{AuditLog, Verdict};
-use loop_warden::policy::Policies;
+use loop_warden::policy::{Policies, lock_folder};
 use loop_warden::server::{Limits, connection};
 use loop_warden::warden::{Reply, Warden};
 use serde_json::Value;
@@ -447,4 +447,32 @@ fn an_explain_answer_stays_within_its_byte_limit() {
     let size = serde_json::to_vec(&records).unwrap().len();
     assert!(size <= loop_warden::audit::MAX_EXPLAIN_BYTES, "{size}");
     assert_eq!(records.last().unwrap().seq, 30);
+}
+
+#[test]
+fn only_one_warden_holds_a_policy_folder() {
+    let dir = temp_dir("lock");
+    let held = lock_folder(&dir.join("policies")).unwrap();
+    let err = lock_folder(&dir.join("policies")).unwrap_err();
+    assert!(
+        err.contains("another warden uses this policy folder"),
+        "{err}"
+    );
+    drop(held);
+    assert!(lock_folder(&dir.join("policies")).is_ok());
+}
+
+#[test]
+fn a_forbid_reply_clips_its_reason() {
+    let dir = temp_dir("reason");
+    let w = warden(&dir, "permit (principal, action, resource);");
+    let forbid = format!(
+        r#"{{"op":"forbid","policy":"forbid (principal, action, resource);","reason":"{}"}}"#,
+        "z".repeat(5_000)
+    );
+    let reply = w.handle(forbid.as_bytes(), None, 1);
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(reply.reasons.iter().all(|r| r.chars().count() <= 501));
+    let record = &audit_lines(&dir)[0];
+    assert!(record["reasons"][0].as_str().unwrap().chars().count() <= 501);
 }

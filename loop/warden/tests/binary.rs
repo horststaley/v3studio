@@ -47,15 +47,15 @@ fn setup(name: &str, socket: bool) -> Option<PathBuf> {
 }
 
 fn start(dir: &Path) -> Result<Running, String> {
-    start_with(dir, "audit.log")
+    start_with(dir, "policies", "audit.log")
 }
 
-fn start_with(dir: &Path, audit: &str) -> Result<Running, String> {
+fn start_with(dir: &Path, policies: &str, audit: &str) -> Result<Running, String> {
     let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
         .arg("--socket")
         .arg(dir.join("run/sock"))
         .arg("--policies")
-        .arg(dir.join("policies"))
+        .arg(dir.join(policies))
         .arg("--audit")
         .arg(dir.join(audit))
         .stdin(Stdio::null())
@@ -64,16 +64,20 @@ fn start_with(dir: &Path, audit: &str) -> Result<Running, String> {
         .spawn()
         .unwrap();
     let mut running = Running(child);
-    // The warden says it's listening on stderr once the socket is up, or why it stopped.
+    // The warden says it's listening on stderr once the socket is up, or why it stopped. Other
+    // lines, such as a recovery note, may come first.
+    let mut stderr = BufReader::new(running.0.stderr.take().unwrap());
     let mut said = String::new();
-    BufReader::new(running.0.stderr.as_mut().unwrap())
-        .read_line(&mut said)
-        .unwrap();
-    if said.contains("listening on") {
-        Ok(running)
-    } else {
-        let status = running.0.wait().unwrap();
-        Err(format!("exited {status}: {said}"))
+    loop {
+        let mut line = String::new();
+        if stderr.read_line(&mut line).unwrap() == 0 {
+            let status = running.0.wait().unwrap();
+            return Err(format!("exited {status}: {said}"));
+        }
+        if line.contains("listening on") {
+            return Ok(running);
+        }
+        said.push_str(&line);
     }
 }
 
@@ -104,10 +108,16 @@ fn serves_requests_over_its_socket() {
         .mode();
     assert_eq!(mode & 0o777, 0o660);
 
-    // A second warden can share neither the log nor a socket that's in use.
+    // A second warden can share neither the policy folder, nor the log, nor a socket in use.
     let err = start(&dir).err().unwrap();
+    assert!(
+        err.contains("another warden uses this policy folder"),
+        "{err}"
+    );
+    private_dir(&dir.join("other"));
+    let err = start_with(&dir, "other", "audit.log").err().unwrap();
     assert!(err.contains("another warden has it open"), "{err}");
-    let err = start_with(&dir, "other.log").err().unwrap();
+    let err = start_with(&dir, "other", "other.log").err().unwrap();
     assert!(err.contains("another warden is listening"), "{err}");
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
@@ -138,6 +148,23 @@ fn serves_requests_over_its_socket() {
         forbids[0].metadata().unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+#[test]
+fn starts_after_recording_a_forbid_saved_without_its_record() {
+    let Some(dir) = setup("recover", true) else {
+        return;
+    };
+    let name = format!("forbid-{}.cedar", "0".repeat(32));
+    fs::write(
+        dir.join("policies").join(name),
+        "forbid (principal, action, resource);",
+    )
+    .unwrap();
+    let _warden = start(&dir).unwrap();
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    let explained = ask(&mut reader, &json!({"op":"explain","from":0}));
+    assert_eq!(explained["records"][0]["op"], "recover");
 }
 
 #[test]

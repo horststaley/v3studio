@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,22 @@ const MAX_POLICY_FILE: u64 = 1024 * 1024;
 /// Most policy text the folder may hold in all. Each forbid rebuilds and revalidates the whole
 /// set, so this bounds the time and memory one forbid takes, and the warden's memory at start.
 pub const MAX_POLICY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Takes an exclusive lock on the policy folder, held as long as the returned file is open, so
+/// no second warden loads the same folder and keeps deciding by a set the first one has narrowed.
+pub fn lock_folder(dir: &Path) -> Result<File, String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", dir.display());
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .map_err(|e| at(&e))?;
+    // SAFETY: the descriptor is open for the call; the lock lasts as long as `folder`.
+    if unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(at(&"another warden uses this policy folder"));
+    }
+    Ok(folder)
+}
 
 fn total_bytes(files: &BTreeMap<String, String>) -> usize {
     files.values().map(String::len).sum()
@@ -482,7 +499,7 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     }
 }
 
-fn clip_errors(text: &str) -> String {
+pub(crate) fn clip_errors(text: &str) -> String {
     const MAX: usize = 500;
     match text.char_indices().nth(MAX) {
         Some((end, _)) => format!("{}…", &text[..end]),

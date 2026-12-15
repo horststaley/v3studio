@@ -145,7 +145,10 @@ impl Warden {
         record.subject = Some(pending.id.clone());
         record.policy_version = pending.version.clone();
         record.decision = Verdict::Allow;
-        record.reasons = vec![format!("forbid {} added: {}", pending.id, forbid.reason)];
+        record.reasons = vec![crate::policy::clip_errors(&format!(
+            "forbid {} added: {}",
+            pending.id, forbid.reason
+        ))];
         let mut reply = self.record(record);
         if reply.decision == Verdict::Allow {
             policies.commit(pending);

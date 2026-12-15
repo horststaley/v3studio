@@ -208,6 +208,10 @@ pub fn explain(
         }
         let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
         if record.matches(selector) {
+            if line.len() > MAX_EXPLAIN_BYTES {
+                truncated = true;
+                continue;
+            }
             found.push_back((record, line.len()));
             bytes += line.len();
             while found.len() > MAX_EXPLAIN || bytes > MAX_EXPLAIN_BYTES {
@@ -333,6 +337,21 @@ mod tests {
         let (found, truncated) =
             explain(&path, synced, &Selector::Time { from: 0, to: 9 }).unwrap();
         assert!(found.is_empty());
+        assert!(truncated);
+    }
+
+    #[test]
+    fn a_record_over_the_byte_limit_doesnt_push_out_the_rest() {
+        let path = temp_log("mixed");
+        let mut log = AuditLog::open(&path).unwrap();
+        log.append(Record::new(1, None, "check")).unwrap();
+        let mut huge = Record::new(2, None, "check");
+        huge.reasons = vec!["x".repeat(MAX_EXPLAIN_BYTES)];
+        log.append(huge).unwrap();
+        let synced = log.synced().load(Ordering::Acquire);
+        let (found, truncated) =
+            explain(&path, synced, &Selector::Time { from: 0, to: 9 }).unwrap();
+        assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [1]);
         assert!(truncated);
     }
 
