@@ -331,7 +331,10 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly forkOf?: ThreadId;
+  readonly createdBy?: OrchestrationV2AppThread["createdBy"];
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly workflowRun?: OrchestrationV2AppThread["workflowRun"];
 }) {
   return Effect.gen(function* () {
     const projectId =
@@ -344,7 +347,7 @@ function makeThreadCreatedEvent(input: {
       nativeThreadId: "native-thread",
     });
     const thread: OrchestrationV2AppThread = {
-      createdBy: "user",
+      createdBy: input.createdBy ?? "user",
       creationSource: "web",
       id: input.threadId,
       projectId,
@@ -357,13 +360,19 @@ function makeThreadCreatedEvent(input: {
       worktreePath: null,
       activeProviderThreadId: providerThreadId,
       lineage:
-        input.delegatedBy === undefined
-          ? { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId }
-          : {
-              parentThreadId: input.delegatedBy,
-              relationshipToParent: "subagent",
-              rootThreadId: input.delegatedBy,
-            },
+        input.forkOf !== undefined
+          ? {
+              parentThreadId: input.forkOf,
+              relationshipToParent: "fork",
+              rootThreadId: input.forkOf,
+            }
+          : input.delegatedBy === undefined
+            ? { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId }
+            : {
+                parentThreadId: input.delegatedBy,
+                relationshipToParent: "subagent",
+                rootThreadId: input.delegatedBy,
+              },
       forkedFrom: null,
       createdAt: input.now,
       updatedAt: input.now,
@@ -373,6 +382,7 @@ function makeThreadCreatedEvent(input: {
       lastVisitedAt: null,
       deletedAt: null,
       ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+      ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
     };
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -441,6 +451,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly beforeOpen?: (input: {
       readonly providerSessionId: ProviderSessionId;
       readonly initialProviderItemIdentityVersion?: 2;
+      readonly environment?: Readonly<Record<string, string>>;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
@@ -642,6 +653,7 @@ function layerTest(input: {
   readonly beforeOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly environment?: Readonly<Record<string, string>>;
   }) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
@@ -1834,6 +1846,248 @@ it.effect(
             serverSettingsLayer: ServerSettings.layerTest({
               enableAgentBrowserAccess: false,
             }).pipe(Layer.orDie),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives a workflow step's credential its role, and its subagents' and agent forks', not the user's forks'",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const step = ThreadId.make("thread-provider-session-manager-reviewer");
+        const child = ThreadId.make("thread-provider-session-manager-reviewer-child");
+        const grandchild = ThreadId.make("thread-provider-session-manager-reviewer-grandchild");
+        const fork = ThreadId.make("thread-provider-session-manager-reviewer-fork");
+        const forkChild = ThreadId.make("thread-provider-session-manager-reviewer-fork-child");
+        const agentFork = ThreadId.make("thread-provider-session-manager-reviewer-agent-fork");
+        const orphan = ThreadId.make("thread-provider-session-manager-orphan");
+        const plain = ThreadId.make("thread-provider-session-manager-plain");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: step,
+              now,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment-1"),
+                runId: "run-1",
+                workflow: "review",
+                step: "check",
+                role: "reviewer",
+              },
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: child, now, delegatedBy: step }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: grandchild,
+              now,
+              delegatedBy: child,
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: fork, now, forkOf: step }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: forkChild,
+              now,
+              delegatedBy: fork,
+            }),
+            // The step's agent forking itself, as t3_thread_transfer does.
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: agentFork,
+              now,
+              forkOf: step,
+              createdBy: "agent",
+            }),
+            // Its parent can't be read, so its role can't be either.
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: orphan,
+              now,
+              delegatedBy: ThreadId.make("thread-provider-session-manager-missing"),
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: plain, now }),
+          ],
+        });
+        const roles = [];
+        for (const threadId of [
+          step,
+          child,
+          grandchild,
+          fork,
+          forkChild,
+          agentFork,
+          orphan,
+          plain,
+        ]) {
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const captured = (yield* Ref.get(mcpConfigs)).at(-1);
+          const token = captured?.authorizationHeader.replace(/^Bearer\s+/, "") ?? "";
+          const resolved = yield* registry.resolve(token);
+          roles.push([resolved?.thread.threadId, resolved?.thread.workflowRole]);
+          yield* manager.close(providerSessionId);
+        }
+        assert.deepEqual(roles, [
+          [step, "reviewer"],
+          [child, "reviewer"],
+          [grandchild, "reviewer"],
+          [fork, undefined],
+          [forkChild, undefined],
+          [agentFork, "reviewer"],
+          [orphan, "reviewer"],
+          [plain, undefined],
+        ]);
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 starts a workflow step's own session with its run and step, and stops it when idle",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const opened: Array<[ProviderSessionId, Readonly<Record<string, string>> | undefined]> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const step = ThreadId.make("thread-provider-session-manager-codex-step");
+        const plain = ThreadId.make("thread-provider-session-manager-codex-plain");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: step,
+              now,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment-1"),
+                runId: "run-7",
+                workflow: "fix",
+                step: "write",
+              },
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: plain, now }),
+          ],
+        });
+        const shared = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const own = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: step,
+        });
+        yield* manager.open({
+          threadId: step,
+          providerSessionId: own,
+          modelSelection,
+          runtimePolicy,
+        });
+        // The instance's shared session never takes a step's run, even opened for one.
+        yield* manager.open({
+          threadId: plain,
+          providerSessionId: shared,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(opened, [
+          [own, { T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" }],
+          [shared, undefined],
+        ]);
+        yield* manager.close(shared);
+        yield* manager.open({
+          threadId: step,
+          providerSessionId: shared,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(opened.at(-1), [shared, undefined]);
+
+        // With no turn running, the step's own process stops at the idle timeout.
+        assert.isTrue(yield* manager.isLive(own));
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(own));
+
+        // A session of its own for a thread that can't be read doesn't start without them.
+        const unread = ThreadId.make("thread-provider-session-manager-codex-unread");
+        const unreadSession = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: unread,
+        });
+        const before = opened.length;
+        const refused = yield* manager
+          .open({
+            threadId: unread,
+            providerSessionId: unreadSession,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.flip);
+        assert.include(JSON.stringify(refused), "could not be read to start its session");
+        assert.equal(opened.length, before);
+        assert.isFalse(yield* manager.isLive(unreadSession));
+        // It refuses before anything is set up: no credential is left for the thread.
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        assert.isUndefined(yield* mcpSessions.read(unread));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                opened.push([input.providerSessionId, input.environment]);
+              }),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 opens a provider's own session per thread without reading the thread's step",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const opened: Array<Readonly<Record<string, string>> | undefined> = [];
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        // Such a provider reads the step from the thread when it starts the thread's process, so
+        // a thread this read can't find opens as before.
+        const threadId = ThreadId.make("thread-provider-session-manager-exclusive-unread");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.deepEqual(opened, [undefined]);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                opened.push(input.environment);
+              }),
           }),
         ),
       );

@@ -214,6 +214,27 @@ export const make = Effect.gen(function* () {
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
       });
     }
+    // An older machine would drop the role and give the step every tool.
+    if (input.origin.role !== undefined) {
+      const holdsRoles = yield* links.resolve(environment as EnvironmentId).pipe(
+        // Asleep or out of reach is worth the same tries as the launch after it.
+        Effect.retry({
+          schedule: retried.schedule,
+          times: retried.times,
+          while: (error) => error.reason === "unreachable",
+        }),
+        Effect.map((peer) => peer.capabilities.workflowRoles === true),
+        Effect.mapError(
+          (error) =>
+            new WorkflowAgentError({ reason: `Environment ${environment}: ${error.message}` }),
+        ),
+      );
+      if (!holdsRoles) {
+        return yield* new WorkflowAgentError({
+          reason: `Environment ${environment} runs a T3 Code version that cannot hold a step to its role "${input.origin.role}". Update it, or run the step here.`,
+        });
+      }
+    }
     const projectId = isProjectPath(input.project)
       ? yield* projectAt(environment, input.project)
       : input.project;

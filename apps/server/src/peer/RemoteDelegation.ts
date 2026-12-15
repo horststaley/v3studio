@@ -269,6 +269,13 @@ const make = Effect.gen(function* () {
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
+      // The machine there would not hold its task to this thread's workflow role.
+      if (scope.thread.workflowRole !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `A workflow step with role "${scope.thread.workflowRole}" delegates only on this machine. Omit target.environmentId.`,
+        });
+      }
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>

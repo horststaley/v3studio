@@ -649,10 +649,12 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly environment?: Readonly<Record<string, string>>;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
   const fake = yield* makeFakeCodexClient(options.client);
+  const appServerEnvironments: Array<NodeJS.ProcessEnv> = [];
   const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
   const continuationSignal =
@@ -666,8 +668,14 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
     instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: {},
-    clientFactory: { open: () => Effect.succeed(fake.client) },
+    environment: { PATH: "/usr/bin" },
+    clientFactory: {
+      open: (input) =>
+        Effect.sync(() => {
+          appServerEnvironments.push(input.environment);
+          return fake.client;
+        }),
+    },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -693,6 +701,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
     promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
+    ...(options.environment === undefined ? {} : { environment: options.environment }),
   });
   const thread =
     options.ensureThread === false
@@ -713,6 +722,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     continuationRequests,
     continuationSignal,
     commandStopWatchers,
+    appServerEnvironments,
     hasPendingBackgroundWork,
     nativeThreadId: () =>
       thread?.currentProviderThread().nativeThreadRef?.nativeId ?? "fake-codex-thread-1",
@@ -720,6 +730,26 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
 });
 
 describe("CodexAdapterV2 session lifecycle & initialize", () => {
+  it.effect(
+    "starts a workflow step's own app-server with its run and step, and a shared one without",
+    () =>
+      Effect.gen(function* () {
+        const step = yield* openCodexHarness({
+          scenario: "workflow-step-environment",
+          ensureThread: false,
+          environment: { T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" },
+        });
+        assert.deepEqual(step.appServerEnvironments, [
+          { PATH: "/usr/bin", T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" },
+        ]);
+        const shared = yield* openCodexHarness({
+          scenario: "shared-environment",
+          ensureThread: false,
+        });
+        assert.deepEqual(shared.appServerEnvironments, [{ PATH: "/usr/bin" }]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({

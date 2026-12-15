@@ -643,6 +643,34 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("starts a workflow agent step's program with its run and step, and no other thread's", () => {
+    const lineage = {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("t"),
+    };
+    const workflowRun = {
+      environmentId: EnvironmentId.make("environment-1"),
+      runId: "run-1",
+      workflow: "fix",
+      step: "write",
+    };
+    const launched = (appThread: Parameters<typeof ClaudeAdapterV2.claudeQueryEnvironment>[1]) => {
+      const environment = ClaudeAdapterV2.claudeQueryEnvironment(
+        { PATH: "/bin" },
+        appThread,
+        undefined,
+      );
+      return [
+        environment.T3CODE_WORKFLOW_RUN_ID,
+        environment.T3CODE_WORKFLOW_STEP,
+        environment.PATH,
+      ];
+    };
+    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", "/bin"]);
+    assert.deepEqual(launched({ lineage }), [undefined, undefined, "/bin"]);
+  });
+
   it.each([
     {
       name: "read-only fullAccess never",

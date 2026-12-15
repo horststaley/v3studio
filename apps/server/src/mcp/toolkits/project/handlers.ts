@@ -333,7 +333,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
 
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
-  (input, { runtimeMode, interactionMode, linkOrigin }) =>
+  (input, { runtimeMode, interactionMode, linkOrigin, workflowRun }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
@@ -655,10 +655,13 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
+        // A thread a step with a role launches is that step's, role and all. Otherwise only the
+        // link itself may name a run: not a thread, though one a link started has its origin.
+        ...(workflowRun !== undefined
+          ? { workflowRun }
+          : caller === undefined && linkOrigin !== undefined && input.workflowRun !== undefined
+            ? { workflowRun: input.workflowRun }
+            : {}),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
@@ -686,8 +689,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
+      // shows as resumed. A step's thread is shown under its run, in no group.
+      if (caller !== undefined && !replaying && !result.resumed && workflowRun === undefined)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );

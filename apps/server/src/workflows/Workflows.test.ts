@@ -372,6 +372,7 @@ const fix = workflow(
       environment: Schema.optional(Schema.String),
       // Lands with a model of its own, which a continued thread cannot take.
       reshape: Schema.optional(Schema.Boolean),
+      role: Schema.optional(Schema.String),
       /** The address of the issue the fix is for. */
       issue: Schema.optional(Schema.String),
     }),
@@ -383,6 +384,8 @@ const fix = workflow(
         brief: "Write the fix.",
         project: payload.project,
         ...(payload.environment === undefined ? {} : { environment: payload.environment }),
+        // A script is not type-checked, so it can name any role.
+        ...(payload.role === undefined ? {} : { role: payload.role as never }),
         ...(payload.issue === undefined
           ? {}
           : { issue: { project: payload.project, url: payload.issue } }),
@@ -1565,6 +1568,7 @@ it.effect(
           const write = yield* agents.started(runId, "write/0");
           assert.equal(write.project, "p1");
           assert.equal(write.thread, undefined);
+          assert.deepStrictEqual(write.origin, { runId, workflow: "fix", step: "write" });
           assert.deepStrictEqual(
             [write.outputSchema?.required, write.outputSchema?.additionalProperties],
             [["branch"], false],
@@ -2103,6 +2107,37 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
         assert.include(
           (yield* workflows.waitFor(byName.runId, status("paused"))).detail ?? "",
           "invoke takes the workflow definition, not its name",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a step's role marks the thread it starts, and a role that is none of them pauses", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1", role: "reviewer" },
+          { idempotencyKey: "role" },
+        );
+        assert.deepStrictEqual((yield* agents.started(runId, "write/0")).origin, {
+          runId,
+          workflow: "fix",
+          step: "write",
+          role: "reviewer",
+        });
+        const owner = yield* workflows.start(
+          "fix",
+          { project: "p1", role: "owner" },
+          { idempotencyKey: "owner" },
+        );
+        assert.include(
+          (yield* workflows.waitFor(owner.runId, status("paused"))).detail ?? "",
+          'has role "owner"',
         );
       }),
     );

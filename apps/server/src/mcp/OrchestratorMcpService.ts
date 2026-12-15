@@ -3785,6 +3785,10 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  // A step with a role makes its threads that step's, role and all.
+                  ...(scope.thread.workflowRun === undefined
+                    ? {}
+                    : { workflowRun: scope.thread.workflowRun }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -3878,8 +3882,12 @@ const make = Effect.gen(function* () {
                   ),
                 );
               // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
+              // only shows as a replay. A step's thread is shown under its run, in no group.
+              if (
+                !isRetryOfAcceptedCreation &&
+                !created.replayed &&
+                scope.thread.workflowRun === undefined
+              )
                 yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,

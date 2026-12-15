@@ -1,4 +1,5 @@
 // The steps that involve someone else: an agent that returns data, and a person who answers.
+import { WorkflowAgentRole } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,9 +39,13 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+// A script is plain JavaScript, so its role is checked before a thread is made with it.
+const isRole = Schema.is(WorkflowAgentRole);
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
+  /** Which T3 tools the new thread's agent may call. Unset is every tool, as for any thread. */
+  readonly role?: WorkflowAgentRole;
   /** The new thread's title. `<workflow>: <step>` by default. */
   readonly title?: string;
   readonly returns?: Schema.Codec<A, I>;
@@ -82,6 +87,7 @@ const AGENT_OPTIONS = [
   "workspace",
   "runtimeMode",
   "interactionMode",
+  "role",
 ];
 
 // What only shapes a new thread: a continued one keeps its project, machine, model and modes.
@@ -93,6 +99,7 @@ const NEW_THREAD_OPTIONS = [
   "workspace",
   "runtimeMode",
   "interactionMode",
+  "role",
 ] as const;
 
 /** What the engine needs to see one turn of an agent step through to its end. */
@@ -199,6 +206,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
+  if (options.role !== undefined && !isRole(options.role)) {
+    return yield* Effect.die(
+      new Error(
+        `agent("${name}") has role "${String(options.role)}". A role is ${WorkflowAgentRole.literals.map((role) => `"${role}"`).join(", ")}.`,
+      ),
+    );
+  }
   if (options.thread !== undefined) {
     const shaping = NEW_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
     if (shaping.length > 0) {
@@ -245,7 +259,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     agents
       .start({
         key: `${run.runId}/${name}/${key}`,
-        origin: { runId: run.runId, workflow: run.workflow, step: name },
+        origin: {
+          runId: run.runId,
+          workflow: run.workflow,
+          step: name,
+          ...(options.role === undefined ? {} : { role: options.role }),
+        },
         title: options.title ?? `${run.workflow}: ${name}`,
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
         launch: thread === undefined || thread === options.thread ? launch : undefined,

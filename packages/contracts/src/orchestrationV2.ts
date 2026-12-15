@@ -167,6 +167,10 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+/** Which T3 tools a workflow agent step's thread may call. The server enforces it. */
+export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch"]);
+export type WorkflowAgentRole = typeof WorkflowAgentRole.Type;
+
 /**
  * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
  * the run lives, which is another environment for a step that runs through a link.
@@ -176,6 +180,8 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   runId: TrimmedNonEmptyString,
   workflow: TrimmedNonEmptyString,
   step: TrimmedNonEmptyString,
+  /** Unset gives the thread every tool, as any thread has. */
+  role: Schema.optional(WorkflowAgentRole),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
@@ -3489,7 +3495,10 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
-    /** Only the server sets this, for a thread that is a workflow run's agent step. */
+    /**
+     * Only the server sets this, for a thread that is a workflow run's agent step, or that a
+     * step with a role starts.
+     */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     importedNativeThread: Schema.optional(
       Schema.Struct({
@@ -3954,6 +3963,8 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    /** Only the server sets this, for a fork a workflow step with a role makes. */
+    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

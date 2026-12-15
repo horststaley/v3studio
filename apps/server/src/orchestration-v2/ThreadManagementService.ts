@@ -107,9 +107,12 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
+    case "thread.fork": {
+      const { workflowRun: _workflowRun, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "message.dispatch":
     case "runtime-request.respond":
-    case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":
       return { ...command, ...provenance };

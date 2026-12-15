@@ -218,6 +218,7 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
+import { workflowStepEnvironment } from "../../workflows/WorkflowAgents.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -2673,10 +2674,14 @@ function claudeLiveSelectionFlagSettings(
 // connect, and Claude Code tells the agent they disconnected. Explicit instance values still win.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
-  appThread: Pick<OrchestrationV2AppThread, "lineage">,
+  appThread: Pick<OrchestrationV2AppThread, "lineage" | "workflowRun">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
   resume = false,
 ): NodeJS.ProcessEnv {
+  const base =
+    appThread.workflowRun === undefined
+      ? environment
+      : { ...environment, ...workflowStepEnvironment(appThread.workflowRun) };
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
     subagentPromptCacheTtl !== undefined &&
@@ -2685,10 +2690,10 @@ export function claudeQueryEnvironment(
       : undefined;
   const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
   if (promptCacheTtl === undefined && !blockingMcpConnect) {
-    return environment;
+    return base;
   }
   return {
-    ...environment,
+    ...base,
     ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
     ...(blockingMcpConnect ? { MCP_CONNECTION_NONBLOCKING: "0" } : {}),
   };

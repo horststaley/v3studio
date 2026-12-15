@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProviderInteractionMode,
   RuntimeMode,
+  WorkflowAgentRole,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -67,6 +68,28 @@ export const launchOnContinue = new WorkflowAgentError({
     "`workspace`, `runtimeMode` and `interactionMode` shape a new thread. A continued `thread` keeps how it started.",
 });
 
+/**
+ * Added to the environment of the program a workflow agent step's thread starts, so a launcher
+ * named as the provider's binary can tell which run and step it serves.
+ */
+export const workflowStepEnvironment = (origin: {
+  readonly runId: string;
+  readonly step: string;
+}): Readonly<Record<string, string>> => ({
+  T3CODE_WORKFLOW_RUN_ID: origin.runId,
+  T3CODE_WORKFLOW_STEP: origin.step,
+});
+
+/**
+ * Whether a thread's turns run in a provider session of its own rather than its instance's
+ * shared one. A Codex workflow step gets its own app-server, so it can start with its run and step.
+ */
+export const hasOwnProviderSession = (input: {
+  readonly driver: string;
+  readonly sharesSessions: boolean;
+  readonly thread: { readonly workflowRun?: unknown };
+}) => !input.sharesSessions || (input.driver === "codex" && input.thread.workflowRun !== undefined);
+
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
@@ -78,8 +101,13 @@ export class WorkflowAgents extends Context.Service<
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly key: string;
-      /** The run and step this turn is for, which a new thread is marked with. */
-      readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };
+      /** The run and step this turn is for, which a new thread is marked with, with its role. */
+      readonly origin: {
+        readonly runId: string;
+        readonly workflow: string;
+        readonly step: string;
+        readonly role?: WorkflowAgentRole;
+      };
       readonly title: string;
       readonly prompt: string;
       readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;

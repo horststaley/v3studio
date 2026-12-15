@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type OrchestrationV2WorkflowOrigin,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -73,7 +74,10 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { workflowStepEnvironment } from "../workflows/WorkflowAgents.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import type { McpThreadStep } from "../mcp/McpInvocationContext.ts";
+import { credentialStep, sameStep, workflowOriginOf } from "../mcp/workflowRoles.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -806,10 +810,22 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
-            const subagent = yield* projectionStore.getThread(threadId).pipe(
-              Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-              Effect.orElseSucceed(() => false),
+            const thread = yield* projectionStore.getThread(threadId).pipe(Effect.option);
+            const subagent = Option.exists(
+              thread,
+              (found) => found.lineage.relationshipToParent === "subagent",
             );
+            // The step with a role the thread runs as, which its credential carries.
+            const stepRead = Option.map(
+              Option.isNone(thread)
+                ? Option.none<OrchestrationV2WorkflowOrigin | undefined>()
+                : yield* workflowOriginOf(thread.value, (parentId) =>
+                    projectionStore.getThread(parentId),
+                  ),
+              credentialStep,
+            );
+            // The step of the credential a failed read keeps, or that one it would replace.
+            let lastStep: Option.Option<McpThreadStep> = Option.none();
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -825,6 +841,12 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
+              if (resolved !== undefined && resolved.thread.threadId === threadId) {
+                lastStep = Option.some({
+                  workflowRole: resolved.thread.workflowRole,
+                  workflowRun: resolved.thread.workflowRun,
+                });
+              }
               if (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&
@@ -835,7 +857,9 @@ export const layerWithOptions = (
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                 // A credential issued while the lineage read failed is replaced once it works.
-                (resolved.thread.subagent === true) === subagent
+                (resolved.thread.subagent === true) === subagent &&
+                // A failed read cannot tell that the live credential's role is wrong.
+                (Option.isNone(stepRead) || sameStep(resolved.thread, stepRead.value))
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -874,12 +898,17 @@ export const layerWithOptions = (
                 ),
                 Effect.uninterruptible,
               );
+            // A role that can't be read stays the last credential's, or is read-only, never wider.
+            const step = Option.getOrElse(stepRead, () =>
+              Option.getOrElse(lastStep, (): McpThreadStep => ({ workflowRole: "reviewer" })),
+            );
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,
               browserToolsAvailable,
               capabilities,
               subagent,
+              ...step,
             });
             yield* mcpSessions.set({
               ...credential.config,
@@ -3567,6 +3596,39 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              // A provider that shares one process per instance gives a workflow step a session of
+              // its own, whose process starts with the step's run and step; the shared one never
+              // does. Read before anything is set up, so a step's thread that can't be read starts
+              // nothing. Providers with a process per thread read it from the thread themselves.
+              const ownSessionOfSharingProvider =
+                input.providerSessionId !==
+                  idAllocator.derive.providerSession({
+                    providerInstanceId: input.modelSelection.instanceId,
+                  }) &&
+                (yield* adapter.getCapabilities().pipe(
+                  Effect.map(
+                    (capabilities) =>
+                      capabilities.sessions.supportsMultipleProviderThreadsPerSession,
+                  ),
+                  Effect.orElseSucceed(() => true),
+                ));
+              const stepEnvironment = !ownSessionOfSharingProvider
+                ? undefined
+                : yield* projectionStore.getThread(input.threadId).pipe(
+                    Effect.map((thread) =>
+                      thread.workflowRun === undefined
+                        ? undefined
+                        : workflowStepEnvironment(thread.workflowRun),
+                    ),
+                    Effect.mapError(
+                      (error) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause: `Thread ${input.threadId} could not be read to start its session: ${error.message}`,
+                        }),
+                    ),
+                  );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3597,6 +3659,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
+                    ...(stepEnvironment === undefined ? {} : { environment: stepEnvironment }),
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined
