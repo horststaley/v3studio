@@ -74,6 +74,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { workflowStepEnvironment } from "../workflows/WorkflowAgents.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3631,6 +3632,22 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              // A workflow step's own session starts its process with its run and step; an
+              // instance's shared session, which other threads use too, never does.
+              const stepEnvironment =
+                input.providerSessionId ===
+                idAllocator.derive.providerSession({
+                  providerInstanceId: input.modelSelection.instanceId,
+                })
+                  ? undefined
+                  : yield* projectionStore.getThread(input.threadId).pipe(
+                      Effect.map((thread) =>
+                        thread.workflowRun === undefined
+                          ? undefined
+                          : workflowStepEnvironment(thread.workflowRun),
+                      ),
+                      Effect.orElseSucceed(() => undefined),
+                    );
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3639,6 +3656,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
+                    ...(stepEnvironment === undefined ? {} : { environment: stepEnvironment }),
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined

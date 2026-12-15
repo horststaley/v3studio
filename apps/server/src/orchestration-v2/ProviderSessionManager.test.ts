@@ -451,6 +451,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly beforeOpen?: (input: {
       readonly providerSessionId: ProviderSessionId;
       readonly initialProviderItemIdentityVersion?: 2;
+      readonly environment?: Readonly<Record<string, string>>;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
@@ -652,6 +653,7 @@ function layerTest(input: {
   readonly beforeOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly environment?: Readonly<Record<string, string>>;
   }) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
@@ -1953,6 +1955,86 @@ it.effect(
       });
 
       yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 starts a workflow step's own session with its run and step, and stops it when idle",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const opened: Array<[ProviderSessionId, Readonly<Record<string, string>> | undefined]> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const step = ThreadId.make("thread-provider-session-manager-codex-step");
+        const plain = ThreadId.make("thread-provider-session-manager-codex-plain");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: step,
+              now,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment-1"),
+                runId: "run-7",
+                workflow: "fix",
+                step: "write",
+              },
+            }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: plain, now }),
+          ],
+        });
+        const shared = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const own = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: step,
+        });
+        yield* manager.open({
+          threadId: step,
+          providerSessionId: own,
+          modelSelection,
+          runtimePolicy,
+        });
+        // The instance's shared session never takes a step's run, even opened for one.
+        yield* manager.open({
+          threadId: plain,
+          providerSessionId: shared,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(opened, [
+          [own, { T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" }],
+          [shared, undefined],
+        ]);
+        yield* manager.close(shared);
+        yield* manager.open({
+          threadId: step,
+          providerSessionId: shared,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(opened.at(-1), [shared, undefined]);
+
+        // With no turn running, the step's own process stops at the idle timeout.
+        assert.isTrue(yield* manager.isLive(own));
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(own));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                opened.push([input.providerSessionId, input.environment]);
+              }),
+          }),
+        ),
+      );
     }),
 );
 

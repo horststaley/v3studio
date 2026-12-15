@@ -6,8 +6,9 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 
 /**
- * What a builder may not call: the tools that start, stop or schedule unattended work, and the
- * ones that change what this environment, its projects or a thread run with.
+ * What a builder may not call: the tools that start, stop or schedule unattended work, the
+ * ones that change what this environment, its projects or a thread run with, and moving its
+ * thread to another machine, which would arrive there without its role.
  */
 export const BUILDER_REFUSED: ReadonlySet<string> = new Set([
   "t3_workflow",
@@ -24,6 +25,7 @@ export const BUILDER_REFUSED: ReadonlySet<string> = new Set([
   "t3_project_delete",
   "t3_theme_set",
   "t3_thread_configure",
+  "t3_thread_handoff",
 ]);
 
 /**

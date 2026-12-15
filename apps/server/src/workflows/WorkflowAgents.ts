@@ -80,6 +80,16 @@ export const workflowStepEnvironment = (origin: {
   T3CODE_WORKFLOW_STEP: origin.step,
 });
 
+/**
+ * Whether a thread's turns run in a provider session of its own rather than its instance's
+ * shared one. A Codex workflow step gets its own app-server, so it can start with its run and step.
+ */
+export const hasOwnProviderSession = (input: {
+  readonly driver: string;
+  readonly sharesSessions: boolean;
+  readonly thread: { readonly workflowRun?: unknown };
+}) => !input.sharesSessions || (input.driver === "codex" && input.thread.workflowRun !== undefined);
+
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
