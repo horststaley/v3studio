@@ -1,0 +1,221 @@
+//! The built binary, over its socket. Skipped where the sandbox can't make Unix sockets.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use serde_json::{Value, json};
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn private_dir(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn setup(name: &str, socket: bool) -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("loop-warden-bin-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    private_dir(&dir);
+    private_dir(&dir.join("policies"));
+    private_dir(&dir.join("run"));
+    if !socket {
+        return Some(dir);
+    }
+    let probe = dir.join("run/probe");
+    if let Err(e) = UnixListener::bind(&probe) {
+        // Fork CI sets this, so the test can't pass there without running.
+        assert!(
+            std::env::var_os("LOOP_WARDEN_REQUIRE_SOCKET").is_none(),
+            "can't make a Unix socket: {e}"
+        );
+        eprintln!("skipped: this sandbox can't make a Unix socket ({e})");
+        return None;
+    }
+    fs::remove_file(probe).unwrap();
+    Some(dir)
+}
+
+fn start(dir: &Path) -> Result<Running, String> {
+    start_with(dir, "policies", "audit.log")
+}
+
+fn start_with(dir: &Path, policies: &str, audit: &str) -> Result<Running, String> {
+    let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+        .arg("--socket")
+        .arg(dir.join("run/sock"))
+        .arg("--policies")
+        .arg(dir.join(policies))
+        .arg("--audit")
+        .arg(dir.join(audit))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut running = Running(child);
+    // The warden says it's listening on stderr once the socket is up, or why it stopped. Other
+    // lines, such as a recovery note, may come first.
+    let mut stderr = BufReader::new(running.0.stderr.take().unwrap());
+    let mut said = String::new();
+    loop {
+        let mut line = String::new();
+        if stderr.read_line(&mut line).unwrap() == 0 {
+            let status = running.0.wait().unwrap();
+            return Err(format!("exited {status}: {said}"));
+        }
+        if line.contains("listening on") {
+            return Ok(running);
+        }
+        said.push_str(&line);
+    }
+}
+
+fn ask(reader: &mut BufReader<UnixStream>, request: &Value) -> Value {
+    let stream = reader.get_mut();
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn serves_requests_over_its_socket() {
+    let Some(dir) = setup("serve", true) else {
+        return;
+    };
+    fs::write(
+        dir.join("policies/base.cedar"),
+        "permit (principal, action == Loop::Action::\"push\", resource);",
+    )
+    .unwrap();
+    // A socket left by an earlier run is replaced.
+    drop(UnixListener::bind(dir.join("run/sock")).unwrap());
+    let _warden = start(&dir).unwrap();
+    let mode = fs::metadata(dir.join("run/sock"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o660);
+
+    // A second warden can share neither the policy folder, nor the log, nor a socket in use.
+    let err = start(&dir).err().unwrap();
+    assert!(
+        err.contains("another warden uses this policy folder"),
+        "{err}"
+    );
+    private_dir(&dir.join("other"));
+    let err = start_with(&dir, "other", "audit.log").err().unwrap();
+    assert!(err.contains("another warden has it open"), "{err}");
+    let err = start_with(&dir, "other", "other.log").err().unwrap();
+    assert!(err.contains("another warden is listening"), "{err}");
+    assert!(dir.join("run/sock.lock").exists());
+
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    let push = json!({"op":"check","run":"r1","principal":"a","action":"push",
+        "resource":{"type":"Branch","id":"b","repo":"o/r"}});
+    assert_eq!(ask(&mut reader, &push)["decision"], "allow");
+    let forbid =
+        json!({"op":"forbid","policy":"forbid (principal, action, resource);","reason":"stop"});
+    assert_eq!(ask(&mut reader, &forbid)["decision"], "allow");
+    let denied = ask(&mut reader, &push);
+    assert_eq!(denied["decision"], "deny");
+    let explained = ask(&mut reader, &json!({"op":"explain","run":"r1"}));
+    assert_eq!(explained["records"].as_array().unwrap().len(), 2);
+    assert_eq!(explained["records"][0]["peer"]["uid"], json!(my_uid()));
+
+    let mode = fs::metadata(dir.join("audit.log"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let forbids: Vec<_> = fs::read_dir(dir.join("policies"))
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("forbid-"))
+        .collect();
+    assert_eq!(forbids.len(), 1);
+    assert_eq!(
+        forbids[0].metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn starts_after_recording_a_forbid_saved_without_its_record() {
+    let Some(dir) = setup("recover", true) else {
+        return;
+    };
+    let name = format!("forbid-{}.cedar", "0".repeat(32));
+    fs::write(
+        dir.join("policies").join(name),
+        "forbid (principal, action, resource);",
+    )
+    .unwrap();
+    let _warden = start(&dir).unwrap();
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    let explained = ask(&mut reader, &json!({"op":"explain","from":0}));
+    assert_eq!(explained["records"][0]["op"], "recover");
+}
+
+#[test]
+fn refuses_a_socket_lock_that_isnt_a_file() {
+    let Some(dir) = setup("fifo", false) else {
+        return;
+    };
+    // A pipe with no reader would hold a blocking open forever.
+    let fifo = std::ffi::CString::new(
+        dir.join("run/sock.lock")
+            .into_os_string()
+            .into_encoded_bytes(),
+    )
+    .unwrap();
+    // SAFETY: the path is a valid C string for the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let err = start(&dir).err().unwrap();
+    assert!(err.contains("sock.lock"), "{err}");
+}
+
+#[test]
+fn refuses_a_socket_lock_others_can_open() {
+    let Some(dir) = setup("open-lock", false) else {
+        return;
+    };
+    fs::write(dir.join("run/sock.lock"), "").unwrap();
+    fs::set_permissions(dir.join("run/sock.lock"), fs::Permissions::from_mode(0o666)).unwrap();
+    let err = start(&dir).err().unwrap();
+    assert!(
+        err.contains("sock.lock") && err.contains("lets others in"),
+        "{err}"
+    );
+}
+
+#[test]
+fn refuses_to_start_with_files_others_can_reach() {
+    let Some(dir) = setup("private", false) else {
+        return;
+    };
+    fs::set_permissions(dir.join("policies"), fs::Permissions::from_mode(0o750)).unwrap();
+    let err = start(&dir).err().unwrap();
+    assert!(err.contains("lets others in"), "{err}");
+    fs::set_permissions(dir.join("policies"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dir.join("audit.log"), "").unwrap();
+    fs::set_permissions(dir.join("audit.log"), fs::Permissions::from_mode(0o640)).unwrap();
+    let err = start(&dir).err().unwrap();
+    assert!(err.contains("lets others in"), "{err}");
+}
+
+fn my_uid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() }
+}

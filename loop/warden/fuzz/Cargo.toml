@@ -1,0 +1,24 @@
+[package]
+name = "loop-warden-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.12"
+loop-warden = { path = ".." }
+
+[[bin]]
+name = "parse_request"
+path = "fuzz_targets/parse_request.rs"
+test = false
+doc = false
+bench = false
+
+# Its own workspace, so cargo never takes it for part of the warden's package.
+[workspace]
+members = ["."]

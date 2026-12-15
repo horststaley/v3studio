@@ -621,7 +621,7 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -639,7 +639,7 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Check Rust formatting
         run: |
@@ -652,6 +652,29 @@ jobs:
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
+
+      # The loop's warden. Running its fuzz target needs nightly, so here it's only built.
+      - name: Build, lint and test the warden
+        working-directory: loop/warden
+        env:
+          LOOP_WARDEN_REQUIRE_SOCKET: "1"
+        run: |
+          cargo fmt -- --check
+          cargo build --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          # Peak memory with a full policy folder, alone and in release, as the unit runs it.
+          cargo test --release --locked --test decisions -- --ignored
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+          cargo clippy --locked --manifest-path fuzz/Cargo.toml -- -D warnings
+
+      - name: Check the warden's systemd unit
+        run: |
+          unit="$RUNNER_TEMP/loop-warden.service"
+          sed "s#/usr/local/bin/loop-warden#$PWD/loop/warden/target/debug/loop-warden#" \
+            loop/warden/loop-warden.service > "$unit"
+          systemd-analyze verify "$unit"
+          systemd-analyze security --offline=yes --threshold=25 "$unit"
 
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners
   # may never pick a job up when short of capacity.
