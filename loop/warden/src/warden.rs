@@ -380,16 +380,11 @@ impl Warden {
             return self.record(record);
         }
         let spent = ledger.spent(&project, now);
-        let total = spent.saturating_add(asked.usd_micros);
-        if total > floor {
-            record.reasons = vec![clip(
-                &format!(
-                    "project {project:?} has spent {spent} of its {floor} today; {} more would pass it",
-                    asked.usd_micros
-                ),
-                MAX_REASON,
-            )];
-        } else {
+        // Checked, not saturating: a sum stuck at u64::MAX would never pass a floor that high.
+        let within = spent
+            .checked_add(asked.usd_micros)
+            .filter(|total| *total <= floor);
+        if let Some(total) = within {
             record.decision = Verdict::Allow;
             record.spend = Some(Spent {
                 project: project.clone(),
@@ -399,11 +394,19 @@ impl Warden {
                 &format!("project {project:?} has spent {total} of its {floor} today"),
                 MAX_REASON,
             )];
+        } else {
+            record.reasons = vec![clip(
+                &format!(
+                    "project {project:?} has spent {spent} of its {floor} today; {} more would pass it",
+                    asked.usd_micros
+                ),
+                MAX_REASON,
+            )];
         }
         let mut reply = self.record(record);
         let spent_today = if reply.decision == Verdict::Allow {
             ledger.add(&project, asked.usd_micros, now);
-            total
+            spent + asked.usd_micros
         } else {
             spent
         };
@@ -728,6 +731,42 @@ mod tests {
         let warden = open(MIDNIGHT + 20);
         assert_eq!(spend(&warden, 400, MIDNIGHT + 30), Verdict::Allow);
         assert_eq!(spend(&warden, 1, MIDNIGHT + 40), Verdict::Deny);
+    }
+
+    #[test]
+    fn a_spend_that_would_overflow_the_days_total_is_refused() {
+        let (dir, warden) = warden("overflow");
+        drop(warden);
+        let service = Credentials::new(
+            Box::new(OneRepo {
+                revoked: Default::default(),
+            }),
+            Box::new(Live),
+            [7].into(),
+            [("p".to_owned(), u64::MAX)].into(),
+        );
+        let warden = Warden::new(
+            Policies::load(&dir.join("policies")).unwrap(),
+            AuditLog::open(&dir.join("audit.log")).unwrap(),
+        )
+        .with_credentials(service, 100)
+        .unwrap();
+        let peer = Some(Peer {
+            uid: 7,
+            gid: 7,
+            pid: 1,
+        });
+        let spend = |micros: u64| {
+            let line = format!(r#"{{"op":"spend","run":"r","step":"s","usd_micros":{micros}}}"#);
+            warden.handle(line.as_bytes(), peer, 200).decision
+        };
+        let near_the_top = u64::MAX - 5;
+        let credentials = warden.credentials.as_ref().unwrap();
+        credentials.ledger().add("p", near_the_top, 200);
+        // A floor of u64::MAX: 10 more would wrap, and a saturating sum would read as within it.
+        assert_eq!(spend(10), Verdict::Deny);
+        assert_eq!(spend(5), Verdict::Allow);
+        assert_eq!(spend(1), Verdict::Deny);
     }
 
     #[test]

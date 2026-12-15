@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::http::{self, Base, encode_segment};
-use crate::secret::Secret;
+use crate::secret::{Matcher, Secret};
 
 /// One step of one run, as V3 Studio has it now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +126,13 @@ impl StepRead {
     /// server, and its repo only when it's on GitHub at `github_host`, the host whose API the
     /// warden mints tokens from: the same owner and name elsewhere are another repo.
     pub fn view(self, github_host: &str) -> StepView {
-        let here = self.step.thread_id.is_some() && self.step.environment_id.is_none();
+        // V3 Studio's thread ids are never blank; a blank one is no thread, not this server's.
+        let here = self
+            .step
+            .thread_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+            && self.step.environment_id.is_none();
         let (project, repo) = match self.project.filter(|_| here) {
             Some(project) => {
                 let repo = project
@@ -207,7 +213,7 @@ impl HttpStudio {
                 let parsed: serde_json::Value = serde_json::from_slice(answer.body.expose())
                     .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
                 // Checked again as decoded, since a `\u` escape hides it from the bytes.
-                if quotes(&parsed, &self.token) {
+                if quotes(&parsed, &self.token.matcher()) {
                     return Err(LookupError::Failed(
                         "its answer quoted the warden's token".into(),
                     ));
@@ -231,15 +237,16 @@ impl HttpStudio {
     }
 }
 
-/// Whether any string in `value`, keys included, holds any part of `secret`.
-fn quotes(value: &serde_json::Value, secret: &Secret) -> bool {
+/// Whether any string in `value`, keys included, holds any part of the secret `secret` finds.
+/// One matcher for the whole answer: an answer of many short strings costs no more than one.
+fn quotes(value: &serde_json::Value, secret: &Matcher<'_>) -> bool {
     use serde_json::Value;
     match value {
-        Value::String(text) => secret.appears_in(text.as_bytes()),
+        Value::String(text) => secret.found_in(text.as_bytes()),
         Value::Array(items) => items.iter().any(|item| quotes(item, secret)),
         Value::Object(fields) => fields
             .iter()
-            .any(|(key, item)| secret.appears_in(key.as_bytes()) || quotes(item, secret)),
+            .any(|(key, item)| secret.found_in(key.as_bytes()) || quotes(item, secret)),
         _ => false,
     }
 }
@@ -291,11 +298,30 @@ mod tests {
             .collect();
         let escaped = format!(r#"{{"project": {{"id": "{hidden}"}}}}"#);
         assert!(!token.appears_in(escaped.as_bytes()));
-        assert!(quotes(&serde_json::from_str(&escaped).unwrap(), &token));
+        assert!(quotes(
+            &serde_json::from_str(&escaped).unwrap(),
+            &token.matcher()
+        ));
         let in_key = format!(r#"{{"x": [{{"{hidden}": 1}}]}}"#);
-        assert!(quotes(&serde_json::from_str(&in_key).unwrap(), &token));
+        assert!(quotes(
+            &serde_json::from_str(&in_key).unwrap(),
+            &token.matcher()
+        ));
         let clean = r#"{"project": {"id": "p", "n": [1, true, null]}}"#;
-        assert!(!quotes(&serde_json::from_str(clean).unwrap(), &token));
+        assert!(!quotes(
+            &serde_json::from_str(clean).unwrap(),
+            &token.matcher()
+        ));
+    }
+
+    #[test]
+    fn checks_an_answer_of_many_strings_quickly() {
+        // A 4 KiB token against an answer of 80,000 short strings: one sort, not one per string.
+        let token = Secret::new((0..4096u32).map(|i| b'!' + (i * 7 % 90) as u8).collect());
+        let many = serde_json::Value::Array(vec![serde_json::json!("ab"); 80_000]);
+        let started = std::time::Instant::now();
+        assert!(!quotes(&many, &token.matcher()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
@@ -332,6 +358,13 @@ mod tests {
             .unwrap()
             .provider = Some("gitlab".into());
         assert_eq!(other.view("github.com").repo, None);
+        // A blank thread id is no thread: the project doesn't count.
+        for blank in ["", "  "] {
+            let mut blank_thread = read.clone();
+            blank_thread.step.thread_id = Some(blank.into());
+            let blank_thread = blank_thread.view("github.com");
+            assert_eq!((blank_thread.project, blank_thread.repo), (None, None));
+        }
         let mut none = read;
         none.project = None;
         let none = none.view("github.com");

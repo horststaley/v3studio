@@ -161,6 +161,25 @@ describe("pushRepository", () => {
     });
   });
 
+  it("names no provider for a forge it doesn't know", () => {
+    expect(
+      WorkflowHttp.pushRepository(
+        identity([
+          "origin",
+          "https://git.example.com/me/repo.git",
+          "git.example.com/me/repo",
+          "me/repo",
+        ]),
+      ),
+    ).toEqual({
+      provider: null,
+      host: "git.example.com",
+      owner: "me",
+      name: "repo",
+      remote: "origin",
+    });
+  });
+
   it("names no repo for a path that isn't an owner and a name, or no identity", () => {
     expect(
       WorkflowHttp.pushRepository(

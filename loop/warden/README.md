@@ -39,7 +39,9 @@ One JSON object per line, answered by one JSON object per line:
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
 or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
-decision gives at most 20 reasons, each cut to 500 characters, then how many more there were.
+decision gives at most 20 policy reasons, each cut to 500 characters, then how many more there
+were. A `credentials` reply may add the warden's own lines after those: the grant, or a token it
+couldn't revoke.
 
 Each request is bounded: 64 KiB a line, JSON nested 8 deep, 20 requests at once then 10 a second
 on one connection, 16 connections at once, 60 seconds to send each whole line and 10 seconds to
@@ -96,8 +98,9 @@ Neither, nor the App's key, nor the JWT signed with it, is ever written to the a
 reasons, an error, or stderr: the record keeps the repo and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
 `Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
-recorded. (The HTTP client keeps its own copy of each request's `Authorization` header, which the
-warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
+recorded. GitHub's answer and the reply that carries the token are wiped too, and the token is
+moved out of the parsed answer, not copied. (The HTTP client keeps its own copies of each request's
+`Authorization` header and of what it reads, which the warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
 config error names the field, not a refused URL.
 
 ## Spending

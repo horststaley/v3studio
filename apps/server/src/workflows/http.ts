@@ -42,9 +42,10 @@ export function pushRepository(identity: RepositoryIdentity | null): WorkflowSte
   const segments = (pushed.displayName ?? keyPath.join("/")).split("/");
   const [owner, name] = segments;
   if (!host || segments.length !== 2 || !owner || !name) return null;
+  // A forge it doesn't know comes back as "unknown"; the contract names that null.
+  const kind = sourceControlDefinitions.recognizeRemote(`https://${host}/${owner}/${name}`)?.kind;
   return {
-    provider:
-      sourceControlDefinitions.recognizeRemote(`https://${host}/${owner}/${name}`)?.kind ?? null,
+    provider: kind === undefined || kind === "unknown" ? null : kind,
     host: host.toLowerCase(),
     owner,
     name,

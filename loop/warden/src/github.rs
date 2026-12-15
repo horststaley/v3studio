@@ -283,9 +283,20 @@ fn names_a_token(text: &str) -> bool {
 
 /// A usable `token` in an answer that wasn't a grant.
 fn stray_token(body: &[u8]) -> Option<Secret> {
-    let answer: Value = serde_json::from_slice(body).ok()?;
-    let token = answer.get("token")?.as_str()?;
-    is_token_text(token).then(|| Secret::from_string(token.to_owned()))
+    take_token(&mut serde_json::from_slice(body).ok()?)
+}
+
+/// The answer's `token`, if usable, moved out of the parsed answer rather than copied, so the
+/// one copy is the `Secret`, wiped when dropped. An unusable one is wiped too.
+fn take_token(answer: &mut Value) -> Option<Secret> {
+    let Value::String(text) = answer.get_mut("token")?.take() else {
+        return None;
+    };
+    let token = Secret::from_string(text);
+    token
+        .expose_str()
+        .is_some_and(is_token_text)
+        .then_some(token)
 }
 
 /// GitHub's answer to a token request, checked. On a failure after a token was found, returns
@@ -296,10 +307,9 @@ pub fn check_token(
     now: u64,
 ) -> Result<Minted, (String, Option<Secret>)> {
     let fail = |why: &str| (format!("GitHub's token answer {why}"), None);
-    let answer: Value = serde_json::from_slice(body).map_err(|_| fail("isn't JSON"))?;
-    let token = match answer.get("token").and_then(Value::as_str) {
-        Some(t) if is_token_text(t) => Secret::from_string(t.to_owned()),
-        _ => return Err(fail("has no usable token")),
+    let mut answer: Value = serde_json::from_slice(body).map_err(|_| fail("isn't JSON"))?;
+    let Some(token) = take_token(&mut answer) else {
+        return Err(fail("has no usable token"));
     };
     let refuse = |why: String| Err((format!("GitHub's token {why}"), Some(token.clone())));
     if answer.get("repository_selection").and_then(Value::as_str) != Some("selected") {

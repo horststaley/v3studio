@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::audit::Peer;
 use crate::rate::TokenBucket;
 use crate::request::MAX_LINE;
+use crate::secret::wipe;
 use crate::warden::{Reply, Warden};
 
 #[derive(Debug, Clone, Copy)]
@@ -149,13 +150,28 @@ fn read_line(
     }
 }
 
+/// Room for a usual reply: a grant's, with policy reasons of a few dozen characters each.
+const REPLY_ROOM: usize = 32 * 1024;
+
+/// Bytes wiped when dropped.
+struct Wiped(Vec<u8>);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+
 /// Writes one reply line, all of which must be taken within `within`: a timeout on each write
 /// alone would let a slow reader hold its connection forever.
 fn send(stream: &mut UnixStream, reply: &Reply, within: Duration) -> std::io::Result<()> {
-    let mut out = serde_json::to_vec(reply).map_err(std::io::Error::other)?;
-    out.push(b'\n');
+    // A grant's reply holds its token and ticket, so it's wiped once sent, or not. Room up
+    // front, so a usual reply doesn't grow and leave a copy behind in the old buffer.
+    let mut out = Wiped(Vec::with_capacity(REPLY_ROOM));
+    serde_json::to_writer(&mut out.0, reply).map_err(std::io::Error::other)?;
+    out.0.push(b'\n');
     let deadline = Instant::now() + within;
-    let mut rest = &out[..];
+    let mut rest = &out.0[..];
     while !rest.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {

@@ -31,12 +31,11 @@ impl Secret {
 
     /// Whether `text` holds the secret or any 8 bytes of it in a row.
     pub fn appears_in(&self, text: &[u8]) -> bool {
-        const PART: usize = 8;
-        if self.0.len() < PART {
-            return !self.0.is_empty() && text.windows(self.0.len()).any(|w| w == self.0);
-        }
-        // Sorted, so a 256 KiB answer against a 4 KiB token costs a binary search per byte,
-        // not a pass over the token; wiped after, since it holds the secret.
+        self.matcher().found_in(text)
+    }
+
+    /// A matcher for many texts: it sorts the secret's 8-byte windows once.
+    pub fn matcher(&self) -> Matcher<'_> {
         let mut parts: Vec<[u8; PART]> = self
             .0
             .windows(PART)
@@ -44,13 +43,40 @@ impl Secret {
             .collect();
         parts.sort_unstable();
         parts.dedup();
-        let found = text.windows(PART).any(|w| {
-            parts
+        Matcher {
+            secret: &self.0,
+            parts,
+        }
+    }
+}
+
+const PART: usize = 8;
+
+/// Finds any 8 bytes of a secret in a row, or a secret shorter than that whole. Sorted, so a
+/// 256 KiB text against a 4 KiB secret costs a binary search per byte; wiped when dropped,
+/// since it holds the secret.
+pub struct Matcher<'a> {
+    secret: &'a [u8],
+    parts: Vec<[u8; PART]>,
+}
+
+impl Matcher<'_> {
+    pub fn found_in(&self, text: &[u8]) -> bool {
+        if self.secret.len() < PART {
+            return !self.secret.is_empty()
+                && text.windows(self.secret.len()).any(|w| w == self.secret);
+        }
+        text.windows(PART).any(|w| {
+            self.parts
                 .binary_search_by(|part| part.as_slice().cmp(w))
                 .is_ok()
-        });
-        wipe(parts.as_flattened_mut());
-        found
+        })
+    }
+}
+
+impl Drop for Matcher<'_> {
+    fn drop(&mut self) {
+        wipe(self.parts.as_flattened_mut());
     }
 }
 

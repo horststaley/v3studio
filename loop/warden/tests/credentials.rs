@@ -4,6 +4,8 @@ mod fakes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use fakes::{FakeGitHub, FakeStudio, FakeStudioHttp, Mode, TestKey, live, make_key, studio_answer};
 use loop_warden::audit::{AuditLog, Peer, Verdict};
@@ -57,6 +59,10 @@ fn floors() -> BTreeMap<String, u64> {
 
 impl Setup {
     fn warden(&self) -> Warden {
+        self.warden_with(Box::new(self.studio.clone()))
+    }
+
+    fn warden_with(&self, studio: Box<dyn Studio>) -> Warden {
         let github = HttpGitHub::new(
             Base::parse(&self.github.url).unwrap(),
             CLIENT_ID.into(),
@@ -66,7 +72,7 @@ impl Setup {
         .unwrap();
         let credentials = Credentials::new(
             Box::new(github),
-            Box::new(self.studio.clone()),
+            studio,
             BTreeSet::from([LAUNCHER.uid]),
             floors(),
         );
@@ -267,6 +273,66 @@ fn a_forbid_stops_credentials_for_its_run() {
     let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
     assert_eq!(reply.decision, Verdict::Deny);
     assert!(s.github.state().seen.is_empty());
+}
+
+/// The fake V3 Studio, which runs `hook` as it's read the second time: after the mint, when the
+/// warden asks again whether the run is live.
+struct AfterMint {
+    studio: FakeStudio,
+    reads: AtomicUsize,
+    hook: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl Studio for AfterMint {
+    fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError> {
+        if self.reads.fetch_add(1, Ordering::SeqCst) == 1
+            && let Some(hook) = self.hook.get()
+        {
+            hook();
+        }
+        self.studio.step(run, step)
+    }
+}
+
+#[test]
+fn a_forbid_recorded_while_github_answers_wins() {
+    let s = setup("forbid-late");
+    let hook = Arc::new(OnceLock::new());
+    let w = Arc::new(s.warden_with(Box::new(AfterMint {
+        studio: s.studio.clone(),
+        reads: AtomicUsize::new(0),
+        hook: Arc::clone(&hook),
+    })));
+    let weak = Arc::downgrade(&w);
+    let forbid = json!({"op":"forbid","reason":"stop run-1",
+        "policy":"forbid (principal, action, resource) when { context.run_id == \"run-1\" };"});
+    let hooked: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+        let w = weak.upgrade().unwrap();
+        assert_eq!(ask(&w, forbid.clone(), None).decision, Verdict::Allow);
+    });
+    assert!(hook.set(hooked).is_ok());
+
+    // V3 Studio still says the run is live: only the policies, decided again, stop it.
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny, "{:?}", reply.reasons);
+    assert!(reply.credentials.is_none());
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("forbid forbid-")),
+        "{:?}",
+        reply.reasons
+    );
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 1);
+    assert_eq!(state.revoked, state.minted);
+    drop(state);
+    let records = s.records();
+    let last = records.last().unwrap();
+    assert_eq!(last["op"], "credentials", "{last}");
+    assert_eq!(last["decision"], "deny", "{last}");
+    assert!(last.get("grant").is_none_or(Value::is_null), "{last}");
 }
 
 #[test]

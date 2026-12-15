@@ -1,7 +1,7 @@
 //! The built binary, over its socket. Skipped where the sandbox can't make Unix sockets.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -257,7 +257,6 @@ fn hands_out_credentials_and_logs_no_secret() {
     });
     let config = private("config.json", &config.to_string());
 
-    let log = dir.join("stderr.log");
     let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
         .arg("--socket")
         .arg(dir.join("run/sock"))
@@ -269,21 +268,23 @@ fn hands_out_credentials_and_logs_no_secret() {
         .arg(&config)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(fs::File::create(&log).unwrap())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut running = Running(child);
-    for _ in 0..500 {
-        if fs::read_to_string(&log).unwrap().contains("listening on") {
-            break;
-        }
-        assert!(
-            running.0.try_wait().unwrap().is_none(),
-            "{}",
-            fs::read_to_string(&log).unwrap()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    // Read until it says it's listening, as `start_with` does, then keep the rest of what it
+    // says, all of which is grepped for secrets once it has stopped.
+    let mut stderr = BufReader::new(running.0.stderr.take().unwrap());
+    let mut said = String::new();
+    while !said.contains("listening on") {
+        let read = stderr.read_line(&mut said).unwrap();
+        assert!(read > 0, "the warden stopped: {said}");
     }
+    let rest = std::thread::spawn(move || {
+        let mut rest = String::new();
+        stderr.read_to_string(&mut rest).unwrap();
+        rest
+    });
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
     let asked = json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r"});
@@ -321,7 +322,7 @@ fn hands_out_credentials_and_logs_no_secret() {
             .map(str::to_owned),
     );
     let (stderr, audit) = (
-        fs::read_to_string(&log).unwrap(),
+        said + &rest.join().unwrap(),
         fs::read_to_string(dir.join("audit.log")).unwrap(),
     );
     assert!(audit.contains("\"grant\":{\"repo\":\"o/r\""), "{audit}");
