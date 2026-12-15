@@ -69,13 +69,15 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **Git in a linked worktree.** V3 Studio's worktrees are `git worktree`s, whose `.git` names a
   folder in the project's checkout. The box mounts only the worktree, so git in it can't commit.
   Mounting the shared `.git` would let a box change hooks and config the owner's own git runs.
+  GEN-100 gives each boxed step a self-contained checkout.
 - **Host paths in the provider's arguments** (an attachments folder, a settings file) don't exist
   in the box, and V3 Studio's MCP server, on the host's loopback, isn't reachable from it.
 - **Credentials past the hour.** The warden's token lasts GitHub's hour; a box that runs longer
   keeps it, dead, until the proxy hands out fresh ones.
 - **A step continued on a linked machine.** On this machine, a step that continues another step's
   thread gives it its own run and step. On a linked machine the thread keeps the first step's, so
-  a box there would ask the warden for that step's credentials.
+  a box there would ask the warden for that step's credentials. GEN-101 makes it carry its own
+  step.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
