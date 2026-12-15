@@ -12,7 +12,7 @@ AGENT=loop-agent
 WARDEN=loop-warden
 CALLERS=loop-callers
 DISK_QUOTA_GIB=20
-# Files as well as bytes: the launcher walks every name in a worktree at each launch.
+# Files as well as bytes. (The launcher bounds its own walk of a worktree by the names in it.)
 FILE_QUOTA=2000000
 LIBEXEC=/usr/local/libexec/loop-box
 SUDOERS=/etc/sudoers.d/loop-box

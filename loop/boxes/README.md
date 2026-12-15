@@ -48,17 +48,19 @@ the launcher's own exits 125, as podman's does.
   by default) after which podman's `--timeout` stops the container. Each is in the config.
 - **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of the
   owner's home, where the worktrees are, when that filesystem has user quotas on. It counts the
-  bytes and files every box makes there, all boxes together. The file limit also bounds the
-  launcher's walk of a worktree, which looks at every name in it at each launch, one at a time.
-  See "Disk".
+  bytes and files every box makes there, all boxes together, but not what a box adds to a file
+  of the owner's it was given, which counts against the owner. The launcher looks at every name
+  in the worktree at each launch, one at a time, and starts no box for a worktree of more than
+  2,000,000 names. See "Disk".
 - **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `LOOP_PROXY_TICKET`,
   `T3CODE_THREAD_ID`, `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP` and `HOME`, beside the
   image's own. Values reach podman by name from its environment, never in its arguments. Nothing
   else of V3 Studio's environment, the owner's API keys among it, gets in.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
   `/usr/local/libexec/loop-box/loop-box` as `loop-agent` with no password, and nothing else. sudo
-  keeps three variables, starts no terminal, and doesn't log allowed runs, as the provider's
-  arguments carry the thread's MCP credentials. The line names the launcher, not podman: a
+  keeps three variables, starts no terminal, and neither logs nor mails a run, allowed or
+  refused, as the provider's arguments carry the thread's MCP credentials. The line names the
+  launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
   `loop-agent`.
@@ -164,6 +166,14 @@ run this crate's tests once (`cargo test`): the podman tests run where podman ca
 The quota needs user quotas on the filesystem of the owner's home. For ext4 that is the `usrquota`
 mount option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted);
 the setup only sets the limit, and says so when quotas are off.
+
+The setup sets it on the filesystem of the owner's home. Worktrees on another filesystem, as
+"Worktree access" suggests, need the same limit there, set once by hand:
+`setquota -u loop-agent 0 20971520 0 2000000 FILESYSTEM`.
+
+A box can also grow the owner's files it was given, which counts against the owner, not
+`loop-agent`. Until GEN-100 gives each box a checkout of its own, keep an eye on that filesystem
+(or give the owner a quota too).
 
 ## Cleanup and the health check
 

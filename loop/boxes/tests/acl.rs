@@ -68,6 +68,10 @@ fn tree(name: &str) -> Tree {
     fs::create_dir(root.join("home/private")).unwrap();
     fs::set_permissions(root.join("home/private"), fs::Permissions::from_mode(0o700)).unwrap();
     symlink(&secret, worktree.join("link-to-secret")).unwrap();
+    // A file with a second name outside the worktree, as pnpm's store links its packages.
+    let store = root.join("home/store-file");
+    fs::write(&store, "pkg").unwrap();
+    fs::hard_link(&store, worktree.join("linked-from-store")).unwrap();
     symlink(root.join("home/private"), worktree.join("src/link-to-dir")).unwrap();
     Tree {
         root,
@@ -97,6 +101,13 @@ fn shares_the_worktree_and_nothing_a_link_leads_to() {
     let me = unsafe { libc::getuid() };
     // Any other uid is as good for the entries: the tree is ours, so we may name it.
     let agent = me;
+    // Write on `.git` from before, which the walk takes away.
+    let granted = Command::new("setfacl")
+        .args(["-m", &format!("u:{agent}:rw")])
+        .arg(t.worktree.join(".git"))
+        .status()
+        .unwrap();
+    assert!(granted.success());
     let walked = acl::share_worktree(&t.worktree, me, agent).unwrap();
     assert!(walked.changed >= 7, "{walked:?}");
 
@@ -122,11 +133,15 @@ fn shares_the_worktree_and_nothing_a_link_leads_to() {
             Some(1)
         );
     }
-    // Nothing on the worktree's `.git`, and nothing reached through a link.
-    assert_eq!(
-        read(&t.worktree.join(".git"), "system.posix_acl_access"),
-        None
-    );
+    // Read alone on the worktree's `.git`, and on a file with another name elsewhere.
+    for file in [".git", "linked-from-store"] {
+        assert_eq!(
+            user_perm(&t.worktree.join(file), "system.posix_acl_access", agent),
+            Some(4),
+            "{file}"
+        );
+    }
+    // Nothing reached through a link.
     assert_eq!(read(&t.secret, "system.posix_acl_access"), None);
     assert_eq!(
         read(&t.root.join("home/private"), "system.posix_acl_access"),
@@ -173,6 +188,10 @@ fn the_agent_writes_the_worktree_and_reads_nothing_else() {
         "mkdir {wt}/made && echo x > {wt}/made/f"
     )));
     assert!(!as_nobody(&format!("echo gitdir: . > {wt}/.git")));
+    assert!(!as_nobody(&format!(
+        "echo changed >> {wt}/linked-from-store"
+    )));
+    assert!(as_nobody(&format!("cat {wt}/linked-from-store")));
     assert!(!as_nobody(&format!("cat {}", t.secret.display())));
     assert!(!as_nobody(&format!("cat {wt}/link-to-secret")));
     assert!(!as_nobody(&format!(

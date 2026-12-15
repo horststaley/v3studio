@@ -62,7 +62,9 @@ fn allows_loop_callers_the_launcher_as_loop_agent_and_nothing_else() {
                 { "env_reset": true },
                 { "operation": "list_assign", "env_keep": PASSED_ENV },
                 { "use_pty": false },
-                { "log_allowed": false }
+                { "log_allowed": false },
+                { "log_denied": false },
+                { "mail_no_user": false }
             ]
         }])
     );
