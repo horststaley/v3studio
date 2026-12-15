@@ -12,6 +12,8 @@ AGENT=loop-agent
 WARDEN=loop-warden
 CALLERS=loop-callers
 DISK_QUOTA_GIB=20
+# Files as well as bytes: the launcher walks every name in a worktree at each launch.
+FILE_QUOTA=2000000
 LIBEXEC=/usr/local/libexec/loop-box
 SUDOERS=/etc/sudoers.d/loop-box
 
@@ -102,11 +104,11 @@ if ((!dry)); then
   }
 fi
 
-# The disk quota, on the filesystem of the owner's home, where the worktrees are.
+# The disk and file quota, on the filesystem of the owner's home, where the worktrees are.
 home_fs=$(df --output=target "$(getent passwd "$owner" | cut -d: -f6 || echo /home)" 2>/dev/null |
   tail -1 || echo /home)
 if ((dry)) || quotaon -pu "$home_fs" 2>/dev/null | grep -q ' is on'; then
-  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 0 "$home_fs"
+  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$home_fs"
 else
   echo "setup.sh: user quotas are off on $home_fs, so loop-agent's disk isn't limited;" \
     "README.md, \"Disk\", says how to turn them on" >&2

@@ -44,9 +44,11 @@ the launcher's own exits 125, as podman's does.
   program is `loop-agent`'s uid, not root), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
   by default) after which podman's `--timeout` stops the container. Each is in the config.
-- **Disk:** a user quota of 20 GiB on `loop-agent`, on the filesystem of the owner's home, where
-  the worktrees are, when that filesystem has user quotas on. It counts every file a box makes
-  there, across all boxes together. See "Disk".
+- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of the
+  owner's home, where the worktrees are, when that filesystem has user quotas on. It counts the
+  bytes and files every box makes there, all boxes together. The file limit also bounds the
+  launcher's walk of a worktree, which looks at every name in it at each launch, one at a time.
+  See "Disk".
 - **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `LOOP_PROXY_TICKET`,
   `T3CODE_THREAD_ID`, `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP` and `HOME`, beside the
   image's own. Values reach podman by name from its environment, never in its arguments. Nothing

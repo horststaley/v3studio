@@ -6,7 +6,7 @@
 
 use std::ffi::{CStr, CString};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -26,7 +26,8 @@ const R: u16 = 4;
 const W: u16 = 2;
 const X: u16 = 1;
 
-/// Deeper than any worktree; a bound so a crafted tree can't exhaust descriptors.
+/// Deeper than any worktree; a bound so a crafted tree can't exhaust descriptors: the walk holds
+/// one open folder for each level.
 const MAX_DEPTH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -190,15 +191,23 @@ impl Walk {
         } else {
             self.walked.skipped_not_owned += 1;
         }
-        for (name, kind) in entries(&fd)? {
-            self.entry(&fd, &name, kind, depth)?;
+        // One name at a time: a folder of millions of names costs time, not memory.
+        let mut names = Dir::new(fd)?;
+        while let Some((name, kind)) = names.next()? {
+            self.entry(names.fd(), &name, kind, depth)?;
         }
         Ok(())
     }
 
     /// One name in a folder, by the kind the folder reports. A filesystem that reports none
     /// (`DT_UNKNOWN`) has each name opened as a folder, then as a file; a link is neither.
-    fn entry(&mut self, parent: &OwnedFd, name: &CStr, kind: u8, depth: usize) -> io::Result<()> {
+    fn entry(
+        &mut self,
+        parent: BorrowedFd<'_>,
+        name: &CStr,
+        kind: u8,
+        depth: usize,
+    ) -> io::Result<()> {
         match kind {
             libc::DT_DIR | libc::DT_UNKNOWN => match open_dir(Some(parent), name) {
                 Ok(child) => self.dir(child, depth + 1),
@@ -218,7 +227,7 @@ impl Walk {
 
     /// A regular file, opened as a path so nothing is read and a FIFO can't block. With
     /// `O_NOFOLLOW`, a link opens as itself, and is left alone.
-    fn other(&mut self, parent: &OwnedFd, name: &CStr) -> io::Result<()> {
+    fn other(&mut self, parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
         let fd = match openat(
             Some(parent),
             name,
@@ -284,7 +293,7 @@ fn proc_path(fd: &OwnedFd) -> CString {
     CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd())).expect("no NUL in a number")
 }
 
-fn openat(dir: Option<&OwnedFd>, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
+fn openat(dir: Option<BorrowedFd<'_>>, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
     let at = dir.map_or(libc::AT_FDCWD, |d| d.as_raw_fd());
     // SAFETY: `name` is a NUL-terminated string that outlives the call.
     let fd = unsafe { libc::openat(at, name.as_ptr(), flags) };
@@ -295,7 +304,7 @@ fn openat(dir: Option<&OwnedFd>, name: &CStr, flags: libc::c_int) -> io::Result<
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn open_dir(dir: Option<&OwnedFd>, name: &CStr) -> io::Result<OwnedFd> {
+fn open_dir(dir: Option<BorrowedFd<'_>>, name: &CStr) -> io::Result<OwnedFd> {
     openat(
         dir,
         name,
@@ -313,51 +322,64 @@ fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
     Ok(st)
 }
 
-/// The names in a folder, with their kinds as the folder reports them.
-fn entries(fd: &OwnedFd) -> io::Result<Vec<(CString, u8)>> {
-    // SAFETY: dup of an open descriptor; fdopendir takes the copy and closedir closes it.
-    let copy = unsafe { libc::dup(fd.as_raw_fd()) };
-    if copy < 0 {
-        return Err(io::Error::last_os_error());
+/// A folder being read one name at a time. It owns its descriptor, which its names open against.
+struct Dir(*mut libc::DIR);
+
+impl Dir {
+    fn new(fd: OwnedFd) -> io::Result<Dir> {
+        let raw = fd.into_raw_fd();
+        // SAFETY: `raw` is an open folder descriptor that no one else owns; fdopendir takes it.
+        let dir = unsafe { libc::fdopendir(raw) };
+        if dir.is_null() {
+            let e = io::Error::last_os_error();
+            // SAFETY: fdopendir failed, so `raw` is still ours to close.
+            unsafe { libc::close(raw) };
+            return Err(e);
+        }
+        Ok(Dir(dir))
     }
-    // SAFETY: `copy` is an open folder descriptor that no one else owns.
-    let dir = unsafe { libc::fdopendir(copy) };
-    if dir.is_null() {
-        let e = io::Error::last_os_error();
-        // SAFETY: fdopendir failed, so `copy` is still ours to close.
-        unsafe { libc::close(copy) };
-        return Err(e);
+
+    fn fd(&self) -> BorrowedFd<'_> {
+        // SAFETY: the folder's descriptor stays open until `self` is dropped.
+        unsafe { BorrowedFd::borrow_raw(libc::dirfd(self.0)) }
     }
-    let mut out = Vec::new();
-    let result = loop {
-        // SAFETY: errno is thread-local; readdir reports errors only through it.
-        unsafe { *libc::__errno_location() = 0 };
-        // SAFETY: `dir` is open until the closedir below.
-        let entry = unsafe { libc::readdir(dir) };
-        if entry.is_null() {
-            let errno = io::Error::last_os_error();
-            break if errno.raw_os_error() == Some(0) {
-                Ok(())
-            } else {
-                Err(errno)
+
+    /// The next name but `.` and `..`, with its kind as the folder reports it.
+    fn next(&mut self) -> io::Result<Option<(CString, u8)>> {
+        loop {
+            // SAFETY: errno is thread-local; readdir reports errors only through it.
+            unsafe { *libc::__errno_location() = 0 };
+            // SAFETY: `self.0` is open until drop.
+            let entry = unsafe { libc::readdir(self.0) };
+            if entry.is_null() {
+                let errno = io::Error::last_os_error();
+                return if errno.raw_os_error() == Some(0) {
+                    Ok(None)
+                } else {
+                    Err(errno)
+                };
+            }
+            // SAFETY: readdir's entry is valid until the next readdir on this folder.
+            let (name, kind) = unsafe {
+                let entry = &*entry;
+                (
+                    CStr::from_ptr(entry.d_name.as_ptr()).to_owned(),
+                    entry.d_type,
+                )
             };
+            let bytes = name.as_bytes();
+            if bytes != b"." && bytes != b".." {
+                return Ok(Some((name, kind)));
+            }
         }
-        // SAFETY: readdir's entry is valid until the next readdir on `dir`.
-        let (name, kind) = unsafe {
-            let entry = &*entry;
-            (
-                CStr::from_ptr(entry.d_name.as_ptr()).to_owned(),
-                entry.d_type,
-            )
-        };
-        let bytes = name.as_bytes();
-        if bytes != b"." && bytes != b".." {
-            out.push((name, kind));
-        }
-    };
-    // SAFETY: `dir` came from fdopendir and is closed once.
-    unsafe { libc::closedir(dir) };
-    result.map(|()| out)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` came from fdopendir and is closed once, here.
+        unsafe { libc::closedir(self.0) };
+    }
 }
 
 /// Reads an ACL from `fd`, or from `path` (an `O_PATH` descriptor's `/proc` name) when given.
@@ -438,6 +460,7 @@ fn set_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsFd;
 
     #[test]
     fn a_link_on_a_filesystem_that_reports_no_kinds_is_left_alone() {
@@ -464,11 +487,12 @@ mod tests {
         };
         let fd = open_dir(None, &cstring(&wt).unwrap()).unwrap();
         for name in [c"file-link", c"dir-link", c"dangling"] {
-            walk.entry(&fd, name, libc::DT_UNKNOWN, 0).unwrap();
+            walk.entry(fd.as_fd(), name, libc::DT_UNKNOWN, 0).unwrap();
         }
         assert_eq!(walk.walked.changed, 0, "a link's target was shared");
         // The same path does reach a file.
-        walk.entry(&fd, c"plain", libc::DT_UNKNOWN, 0).unwrap();
+        walk.entry(fd.as_fd(), c"plain", libc::DT_UNKNOWN, 0)
+            .unwrap();
         assert_eq!(walk.walked.changed, 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
