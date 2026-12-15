@@ -4447,13 +4447,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         commandId: CommandId.make(`${archivedThreadId}:archive`),
         threadId: archivedThreadId,
       });
-      const refused = yield* Effect.gen(function* () {
+      const { refused, busy } = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
-        const continueAsCheck = (threadId: ThreadId) =>
+        const continueAs = (threadId: ThreadId, runId: string, step: string) =>
           agents.start({
-            key: `run-b/check/${threadId}`,
-            origin: { runId: "run-b", workflow: "review", step: "check" },
-            title: "review: check",
+            key: `${runId}/${step}/${threadId}`,
+            origin: { runId, workflow: "review", step },
+            title: `review: ${step}`,
             prompt: "Check it.",
             outputSchema: undefined,
             model: undefined,
@@ -4463,9 +4463,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
             issue: undefined,
           });
         for (const threadId of [stepThreadId, userThreadId]) {
-          yield* continueAsCheck(threadId);
+          yield* continueAs(threadId, "run-b", "check");
         }
-        return yield* Effect.flip(continueAsCheck(archivedThreadId));
+        return {
+          refused: yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check")),
+          // Check's turn is still queued: another step taking the thread would start it as itself.
+          busy: yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify")),
+        };
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
       const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
@@ -4484,6 +4488,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       assert.isUndefined(user.workflowRun);
       assert.isUndefined(
         claudeQueryEnvironment({ PATH: "/usr/bin" }, user, undefined).T3CODE_WORKFLOW_STEP,
+      );
+      assert.include(busy.reason, 'still has a turn of step "check" of run run-b');
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(stepThreadId)).thread.workflowRun?.step,
+        "check",
       );
       // A thread the send would refuse stays the step's that had it.
       assert.include(refused.reason, "is archived");
