@@ -83,7 +83,7 @@ nothing until the first four do:
    session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
    is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
    one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
-   in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds (the run, step or repo asked for, or the chain digest the line carries), which would be written to the log with it. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
+   in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds anyway (the run, step or repo asked for, or the chain digest the line carries): handed out, it would be a live token the log spells out. The refusal's record still holds that text, as every record must, so such a token is only refused and revoked; it was never secret. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
    again, and a run stopped while GitHub answered gets nothing: its token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
