@@ -45,7 +45,7 @@ enum Kind {
 fn kind() -> impl Strategy<Value = Kind> {
     prop_oneof![
         (
-            0u64..3,
+            1u64..4,
             0..3usize,
             any::<bool>(),
             any::<bool>(),

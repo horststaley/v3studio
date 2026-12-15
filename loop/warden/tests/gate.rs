@@ -155,7 +155,7 @@ fn passed(name: &str) -> CheckResult {
     }
 }
 
-fn review(round: u32, who: &str, verdict: &str, head: &str) -> Step {
+fn review(round: u64, who: &str, verdict: &str, head: &str) -> Step {
     Step {
         name: format!("review/{round}/{who}"),
         kind: "agent".into(),
@@ -471,7 +471,7 @@ fn nothing_required_refuses() {
 
 #[test]
 fn the_reviews_failing_alone_refuse() {
-    let cases: [Case<Run>; 7] = [
+    let cases: [Case<Run>; 9] = [
         ("rejected", |run| {
             run.steps[1] = review(1, "kimi", "changes", HEAD)
         }),
@@ -491,6 +491,17 @@ fn the_reviews_failing_alone_refuse() {
         ("late-round-after-gap", |run| {
             run.steps.push(review(41, "glm", "changes", HEAD));
             run.steps.push(review(41, "kimi", "approve", HEAD));
+        }),
+        // However many digits the latest round has, it decides.
+        ("ten-digit-round", |run| {
+            run.steps
+                .push(review(1_000_000_000, "glm", "changes", HEAD));
+            run.steps
+                .push(review(1_000_000_000, "kimi", "changes", HEAD));
+        }),
+        ("last-round", |run| {
+            run.steps.push(review(u64::MAX, "glm", "approve", HEAD));
+            run.steps.push(review(u64::MAX, "kimi", "changes", HEAD));
         }),
     ];
     for (name, edit) in cases {

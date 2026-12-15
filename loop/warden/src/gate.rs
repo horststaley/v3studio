@@ -9,7 +9,7 @@ use crate::config::GATE_CONTEXT;
 use crate::policy::{MAX_REASON, MergePolicy};
 use crate::pulls::{CheckResult, PullRequest, Pulls, Required, require};
 use crate::request::{Gate, PrRef, clip};
-use crate::runs::{Run, Runs, read_run};
+use crate::runs::{Run, Runs, read_run, round_number};
 
 /// Everything the gate decides on, each part read by the warden: the PR, its checks and the
 /// required ones from GitHub, the run from V3 Studio, the rest from the owner's config.
@@ -174,13 +174,11 @@ fn checks_hold(facts: &Facts) -> Result<String, String> {
 
 /// The round and reviewer a step named `review/<round>/<reviewer>` belongs to.
 pub fn review_step(name: &str) -> Option<(u64, &str)> {
-    let rest = name.strip_prefix("review/")?;
-    let (round, reviewer) = rest.split_once('/')?;
-    let plain = !round.is_empty() && round.len() <= 9 && round.bytes().all(|b| b.is_ascii_digit());
-    if !plain || (round.starts_with('0') && round != "0") || reviewer.is_empty() {
+    let (round, reviewer) = name.strip_prefix("review/")?.split_once('/')?;
+    if reviewer.is_empty() {
         return None;
     }
-    Some((round.parse().ok()?, reviewer))
+    Some((round_number(round)?, reviewer))
 }
 
 fn reviews_hold(gate: &Gate, facts: &Facts) -> Result<String, String> {
@@ -284,8 +282,19 @@ mod tests {
     #[test]
     fn names_review_steps() {
         assert_eq!(review_step("review/3/glm"), Some((3, "glm")));
-        assert_eq!(review_step("review/0/a/b"), Some((0, "a/b")));
+        assert_eq!(review_step("review/1/a/b"), Some((1, "a/b")));
+        // Every round the run read keeps, however long.
+        assert_eq!(
+            review_step("review/1234567890/a"),
+            Some((1_234_567_890, "a"))
+        );
+        assert_eq!(
+            review_step("review/18446744073709551615/a"),
+            Some((u64::MAX, "a"))
+        );
         for name in [
+            "review/0/glm",
+            "review/18446744073709551616/a",
             "review/03/glm",
             "review//glm",
             "review/3/",
@@ -293,7 +302,6 @@ mod tests {
             "review/3",
             "reviews/3/a",
             "review/+3/a",
-            "review/1234567890/a",
         ] {
             assert_eq!(review_step(name), None, "{name}");
         }

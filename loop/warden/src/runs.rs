@@ -137,8 +137,9 @@ fn read_run_by<'a>(
     Ok(run)
 }
 
-/// A round as a workflow numbers it: digits, from 1, with no leading zero.
-fn round_number(text: &str) -> Option<u64> {
+/// A round as a workflow numbers it: digits, from 1, with no leading zero, up to `u64::MAX`.
+/// The one parser for rounds, so the gate decides on every round the run read keeps.
+pub fn round_number(text: &str) -> Option<u64> {
     let canonical =
         !text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
     canonical.then(|| text.parse().ok()).flatten()
