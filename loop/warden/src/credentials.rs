@@ -1,0 +1,331 @@
+//! What the warden hands a session as it starts, and what it lets the session spend.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Serialize;
+
+use crate::digest::sha256_hex;
+use crate::github::{GitHub, RepoName};
+use crate::secret::Secret;
+use crate::studio::{LookupError, StepView, Studio};
+
+/// Most proxy tickets live at once. Each lasts as long as its token, an hour at most.
+pub const MAX_TICKETS: usize = 10_000;
+
+/// What a session gets: a token for one repo, and a ticket the egress proxy takes for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Granted {
+    pub repo: String,
+    pub token: Secret,
+    pub expires_at: String,
+    pub permissions: BTreeMap<String, String>,
+    pub proxy_ticket: Secret,
+    pub proxy_ticket_expires_at: String,
+}
+
+/// Where a project's spending stands today, in millionths of a US dollar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpendState {
+    pub project: String,
+    pub spent_today: u64,
+    pub daily_floor: u64,
+}
+
+/// The session a proxy ticket was issued for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxySession {
+    pub run: String,
+    pub step: String,
+    pub repo: String,
+    /// Unix seconds.
+    pub expires_at: u64,
+}
+
+/// Who may ask, and the services and limits credentials come from.
+pub struct Credentials {
+    github: Box<dyn GitHub>,
+    studio: Box<dyn Studio>,
+    /// The uids that may ask for credentials or spend: the box launcher's.
+    callers: BTreeSet<u32>,
+    /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar.
+    floors: BTreeMap<String, u64>,
+    tickets: Mutex<Tickets>,
+    ledger: Mutex<Ledger>,
+}
+
+impl Credentials {
+    pub fn new(
+        github: Box<dyn GitHub>,
+        studio: Box<dyn Studio>,
+        callers: BTreeSet<u32>,
+        floors: BTreeMap<String, u64>,
+    ) -> Self {
+        Credentials {
+            github,
+            studio,
+            callers,
+            floors,
+            tickets: Mutex::new(Tickets::default()),
+            ledger: Mutex::new(Ledger::default()),
+        }
+    }
+
+    pub fn github(&self) -> &dyn GitHub {
+        self.github.as_ref()
+    }
+
+    pub fn may_ask(&self, uid: Option<u32>) -> bool {
+        uid.is_some_and(|uid| self.callers.contains(&uid))
+    }
+
+    /// The step if a session may act for it now, or why not.
+    pub fn live_step(&self, run: &str, step: &str) -> Result<StepView, String> {
+        let view = self.studio.step(run, step).map_err(|e| match e {
+            LookupError::NotFound => format!("V3 Studio has no step {step:?} in run {run:?}"),
+            other => other.to_string(),
+        })?;
+        match view.not_live() {
+            Some(why) => Err(format!("run {run:?}, step {step:?}: {why}")),
+            None => Ok(view),
+        }
+    }
+
+    /// The repo `asked` names, if it's the step's project's repo. The project's id isn't quoted:
+    /// it's V3 Studio's text, which could be anything, a secret included.
+    pub fn project_repo(view: &StepView, asked: &RepoName) -> Result<(), String> {
+        if view.project.is_none() {
+            return Err("the step has no thread in a project on V3 Studio".into());
+        }
+        let theirs = view
+            .repo
+            .as_deref()
+            .ok_or("the run's project has no GitHub repo in V3 Studio")?;
+        match RepoName::parse(theirs) {
+            Ok(theirs) if theirs.same(asked) => Ok(()),
+            _ => Err(format!(
+                "{} isn't the repo of the run's project",
+                asked.full()
+            )),
+        }
+    }
+
+    /// Issues a proxy ticket for `session`.
+    pub fn issue_ticket(&self, session: ProxySession, now: u64) -> Result<Secret, String> {
+        lock(&self.tickets).issue(session, now)
+    }
+
+    /// Takes back a ticket whose grant couldn't be recorded.
+    pub fn withdraw_ticket(&self, ticket: &Secret) {
+        lock(&self.tickets)
+            .live
+            .remove(&sha256_hex(ticket.expose()));
+    }
+
+    /// The session a live proxy ticket was issued for, as the egress proxy will ask.
+    pub fn proxy_session(&self, ticket: &str, now: u64) -> Option<ProxySession> {
+        lock(&self.tickets).resolve(ticket.as_bytes(), now)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn live_tickets(&self) -> usize {
+        lock(&self.tickets).live.len()
+    }
+
+    pub fn daily_floor(&self, project: &str) -> Option<u64> {
+        self.floors.get(project).copied()
+    }
+
+    /// The spending ledger, held while a spend is decided and recorded.
+    pub fn ledger(&self) -> MutexGuard<'_, Ledger> {
+        lock(&self.ledger)
+    }
+}
+
+/// Live proxy tickets, by the SHA-256 of each, so the tickets themselves aren't kept.
+#[derive(Default)]
+struct Tickets {
+    live: HashMap<String, ProxySession>,
+}
+
+impl Tickets {
+    fn issue(&mut self, session: ProxySession, now: u64) -> Result<Secret, String> {
+        self.live.retain(|_, s| s.expires_at > now);
+        if self.live.len() >= MAX_TICKETS {
+            return Err(format!("{MAX_TICKETS} proxy tickets are live already"));
+        }
+        let mut bytes = [0u8; 32];
+        fill_random(&mut bytes)?;
+        let mut text = String::with_capacity(4 + 64);
+        text.push_str("wpt_");
+        for b in bytes {
+            text.push_str(&format!("{b:02x}"));
+        }
+        bytes.fill(0);
+        let ticket = Secret::from_string(text);
+        self.live.insert(sha256_hex(ticket.expose()), session);
+        Ok(ticket)
+    }
+
+    fn resolve(&self, ticket: &[u8], now: u64) -> Option<ProxySession> {
+        self.live
+            .get(&sha256_hex(ticket))
+            .filter(|s| s.expires_at > now)
+            .cloned()
+    }
+}
+
+/// What each project spent today, rebuilt from the audit log at start.
+#[derive(Default)]
+pub struct Ledger {
+    day: u64,
+    spent: HashMap<String, u64>,
+}
+
+impl Ledger {
+    /// Starts the ledger from what the log says was spent on `day`.
+    pub fn restore(&mut self, day: u64, spent: HashMap<String, u64>) {
+        self.day = day;
+        self.spent = spent;
+    }
+
+    /// What `project` spent on the UTC day of `now`.
+    pub fn spent(&mut self, project: &str, now: u64) -> u64 {
+        self.roll(now);
+        self.spent.get(project).copied().unwrap_or(0)
+    }
+
+    pub fn add(&mut self, project: &str, amount: u64, now: u64) {
+        self.roll(now);
+        let total = self.spent.entry(project.to_owned()).or_insert(0);
+        *total = total.saturating_add(amount);
+    }
+
+    /// Whether `now` is a day the ledger has already left: a request that began before midnight
+    /// and is answered after another day's spends. Its record would carry the old day, so it is
+    /// refused rather than counted against either.
+    pub fn behind(&self, now: u64) -> bool {
+        utc_day(now) < self.day
+    }
+
+    /// Moves to `now`'s day, never back.
+    fn roll(&mut self, now: u64) {
+        let day = utc_day(now);
+        if day > self.day {
+            self.day = day;
+            self.spent.clear();
+        }
+    }
+}
+
+pub fn utc_day(now: u64) -> u64 {
+    now / 86400
+}
+
+/// Replaces any reason that holds one of `secrets` (or any 8 bytes of one) with a note that it
+/// was withheld. No reason should; this is the last guard before the log.
+pub fn scrub(reasons: &mut [String], secrets: &[&Secret]) {
+    for reason in reasons.iter_mut() {
+        if secrets.iter().any(|s| s.appears_in(reason.as_bytes())) {
+            *reason = "a reason was withheld: it held a credential".into();
+        }
+    }
+}
+
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        // SAFETY: the pointer and length name the unfilled rest of `buf`.
+        let n =
+            unsafe { libc::getrandom(buf[filled..].as_mut_ptr().cast(), buf.len() - filled, 0) };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("no randomness for a proxy ticket: {e}"));
+        }
+        filled += n as usize;
+    }
+    Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(expires_at: u64) -> ProxySession {
+        ProxySession {
+            run: "r".into(),
+            step: "s".into(),
+            repo: "o/r".into(),
+            expires_at,
+        }
+    }
+
+    #[test]
+    fn tickets_resolve_until_they_expire() {
+        let mut tickets = Tickets::default();
+        let ticket = tickets.issue(session(100), 10).unwrap();
+        let text = ticket.expose_str().unwrap();
+        assert!(
+            text.starts_with("wpt_") && text.len() == 68,
+            "{}",
+            text.len()
+        );
+        assert_eq!(tickets.resolve(ticket.expose(), 99), Some(session(100)));
+        assert_eq!(tickets.resolve(ticket.expose(), 100), None);
+        assert_eq!(tickets.resolve(b"wpt_nope", 10), None);
+        let other = tickets.issue(session(100), 10).unwrap();
+        assert_ne!(ticket, other);
+        // The map keeps digests, not tickets.
+        assert!(!tickets.live.contains_key(text));
+    }
+
+    #[test]
+    fn tickets_are_bounded_and_pruned() {
+        let mut tickets = Tickets::default();
+        for _ in 0..MAX_TICKETS {
+            tickets.issue(session(50), 10).unwrap();
+        }
+        assert!(tickets.issue(session(50), 10).is_err());
+        // Once those expire they make room.
+        assert!(tickets.issue(session(500), 60).is_ok());
+        assert_eq!(tickets.live.len(), 1);
+    }
+
+    #[test]
+    fn the_ledger_starts_each_day_at_zero() {
+        let mut ledger = Ledger::default();
+        ledger.restore(1, HashMap::from([("p".to_owned(), 5)]));
+        assert_eq!(ledger.spent("p", 86400 + 10), 5);
+        ledger.add("p", 7, 86400 + 20);
+        assert_eq!(ledger.spent("p", 86400 + 30), 12);
+        assert_eq!(ledger.spent("q", 86400 + 30), 0);
+        assert_eq!(ledger.spent("p", 2 * 86400), 0);
+        // A request that began yesterday doesn't take the ledger back and wipe today.
+        ledger.add("p", 600, 2 * 86400 + 1);
+        assert!(ledger.behind(2 * 86400 - 1));
+        assert!(!ledger.behind(2 * 86400 + 2));
+        assert_eq!(ledger.spent("p", 2 * 86400 - 5), 600);
+        assert_eq!(ledger.spent("p", 2 * 86400 + 5), 600);
+    }
+
+    #[test]
+    fn scrubs_a_reason_holding_any_part_of_a_secret() {
+        let token = Secret::from_string("ghs_0123456789abcdef".into());
+        let mut reasons = vec![
+            "fine".to_owned(),
+            "leaked ghs_0123456789abcdef here".to_owned(),
+            "part 6789abcdef".to_owned(),
+        ];
+        scrub(&mut reasons, &[&token]);
+        assert_eq!(reasons[0], "fine");
+        assert!(reasons[1].contains("withheld"));
+        assert!(reasons[2].contains("withheld"));
+    }
+}

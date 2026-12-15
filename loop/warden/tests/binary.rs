@@ -1,13 +1,15 @@
 //! The built binary, over its socket. Skipped where the sandbox can't make Unix sockets.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
+
+mod fakes;
 
 struct Running(Child);
 
@@ -218,4 +220,121 @@ fn refuses_to_start_with_files_others_can_reach() {
 fn my_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
+}
+
+/// The built binary hands out credentials over its socket, against the fake GitHub and V3
+/// Studio, and neither its stderr nor its audit log holds the token, ticket, JWT or key.
+#[test]
+fn hands_out_credentials_and_logs_no_secret() {
+    let Some(dir) = setup("credentials", true) else {
+        return;
+    };
+    fs::write(
+        dir.join("policies/base.cedar"),
+        r#"permit (principal, action == Loop::Action::"credentials", resource == Loop::Repo::"o/r");"#,
+    )
+    .unwrap();
+    let key = fakes::make_key(&dir);
+    let github = fakes::FakeGitHub::start(key.public_der.clone(), "Iv1.bin");
+    let studio_token = "studio-read-token-0123456789";
+    // Served as a GitHub Enterprise Server on 127.0.0.1, so the repo must be on that host.
+    let mut answer = fakes::studio_answer();
+    answer["project"]["repository"]["host"] = json!("127.0.0.1");
+    let studio = fakes::FakeStudioHttp::start(studio_token, answer);
+    let private = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    };
+    let token_path = private("studio-token", &format!("{studio_token}\n"));
+    let config = json!({
+        "callers": [my_uid()],
+        "github": {"api": format!("{}/api/v3", github.url), "client_id": "Iv1.bin", "installations": {"o": 7},
+                   "private_key": key.pem},
+        "studio": {"url": studio.url, "token": token_path},
+        "daily_floors": {"p": 1000},
+    });
+    let config = private("config.json", &config.to_string());
+
+    let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+        .arg("--socket")
+        .arg(dir.join("run/sock"))
+        .arg("--policies")
+        .arg(dir.join("policies"))
+        .arg("--audit")
+        .arg(dir.join("audit.log"))
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut running = Running(child);
+    // Read until it says it's listening, as `start_with` does, then keep the rest of what it
+    // says, all of which is grepped for secrets once it has stopped.
+    let mut stderr = BufReader::new(running.0.stderr.take().unwrap());
+    let mut said = String::new();
+    while !said.contains("listening on") {
+        let read = stderr.read_line(&mut said).unwrap();
+        assert!(read > 0, "the warden stopped: {said}");
+    }
+    let rest = std::thread::spawn(move || {
+        let mut rest = String::new();
+        stderr.read_to_string(&mut rest).unwrap();
+        rest
+    });
+
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    let asked = json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r"});
+    let granted = ask(&mut reader, &asked);
+    assert_eq!(granted["decision"], "allow", "{granted}");
+    let ticket = granted["credentials"]["proxy_ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let spent = ask(
+        &mut reader,
+        &json!({"op":"spend","run":"run-1","step":"build","usd_micros":10}),
+    );
+    assert_eq!(spent["decision"], "allow", "{spent}");
+    github.set(fakes::Mode::TwoRepos);
+    assert_eq!(ask(&mut reader, &asked)["decision"], "deny");
+    drop(reader);
+    drop(running);
+
+    let state = github.state();
+    assert!(
+        state
+            .seen
+            .iter()
+            .all(|seen| seen.path.starts_with("/api/v3/"))
+    );
+    let mut secrets = state.minted.clone();
+    secrets.extend(state.jwts.iter().cloned());
+    secrets.push(ticket);
+    secrets.push(studio_token.to_owned());
+    let pem = fs::read_to_string(&key.pem).unwrap();
+    secrets.extend(
+        pem.lines()
+            .filter(|l| !l.starts_with("-----") && l.len() > 16)
+            .map(str::to_owned),
+    );
+    let (stderr, audit) = (
+        said + &rest.join().unwrap(),
+        fs::read_to_string(dir.join("audit.log")).unwrap(),
+    );
+    assert!(audit.contains("\"grant\":{\"repo\":\"o/r\""), "{audit}");
+    for secret in &secrets {
+        assert!(!stderr.contains(secret.as_str()), "stderr holds a secret");
+        assert!(
+            !audit.contains(secret.as_str()),
+            "the audit log holds a secret"
+        );
+    }
+    // V3 Studio was asked with its read-only token, for the step by name.
+    let asked = studio.asked.lock().unwrap();
+    assert_eq!(asked[0].0, "/api/workflows/runs/run-1/steps/build");
+    assert_eq!(asked[0].1, format!("Bearer {studio_token}"));
 }

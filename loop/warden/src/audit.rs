@@ -1,6 +1,6 @@
 //! The audit log: one JSON record per line, each holding the digest of the line before it.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -40,8 +40,11 @@ pub struct Record {
     pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<String>,
-    /// For a check, its principal, action and resource as Cedar names them; for a forbid, its
-    /// policy id.
+    /// For a credentials or spend request, the run's step it's for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// For a check or credentials request, its principal, action and resource as Cedar names
+    /// them; for a forbid, its policy id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// SHA-256 of each input, by name; "request" is the whole request line.
@@ -49,8 +52,30 @@ pub struct Record {
     pub decision: Verdict,
     pub policy_version: String,
     pub reasons: Vec<String>,
+    /// For credentials handed out: the repo and when its token expires, and nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+    /// For a spend allowed: the project and how much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<Spent>,
     /// SHA-256 of the previous record's line, without its newline.
     pub prev: String,
+}
+
+/// A token handed out, as the log keeps it: never the token, only its repo and expiry. Its
+/// proxy ticket expires with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub repo: String,
+    /// Unix seconds.
+    pub expires_at: u64,
+}
+
+/// A spend allowed, in millionths of a US dollar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    pub project: String,
+    pub usd_micros: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,11 +103,14 @@ impl Record {
             op: op.to_owned(),
             run: None,
             pr: None,
+            step: None,
             subject: None,
             inputs: BTreeMap::new(),
             decision: Verdict::Deny,
             policy_version: String::new(),
             reasons: Vec::new(),
+            grant: None,
+            spend: None,
             prev: String::new(),
         }
     }
@@ -171,6 +199,14 @@ impl AuditLog {
         &self.path
     }
 
+    /// Gives `record` the version, sequence number and chain digest it will be written with, so
+    /// a caller holding the log can check the line it is about to write.
+    pub fn stamp(&self, record: &mut Record) {
+        record.v = VERSION;
+        record.seq = self.next_seq;
+        record.prev = self.prev.clone();
+    }
+
     /// Appends `record`, giving it the next sequence number and the chain's digest, and syncs it
     /// to disk. Returns its sequence number. A failed write is cut back off the file.
     pub fn append(&mut self, mut record: Record) -> Result<u64, AppendError> {
@@ -184,9 +220,7 @@ impl AuditLog {
                 false,
             ));
         }
-        record.v = VERSION;
-        record.seq = self.next_seq;
-        record.prev = self.prev.clone();
+        self.stamp(&mut record);
         let mut line = serde_json::to_vec(&record).map_err(|e| failed(e.to_string(), false))?;
         let digest = sha256_hex(&line);
         line.push(b'\n');
@@ -292,6 +326,34 @@ pub fn recorded_forbids(path: &Path) -> Result<HashSet<String>, String> {
             && let Some(id) = record.subject
         {
             found.insert(id);
+        }
+    }
+}
+
+/// What each project spent, by the spends the log records as allowed with a time on `day`
+/// (Unix days, UTC). The log is the ledger, so a restart forgets nothing spent.
+pub fn spent_on(path: &Path, day: u64) -> Result<HashMap<String, u64>, String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let mut spent = HashMap::new();
+    let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
+        if line.pop() != Some(b'\n') {
+            return Ok(spent);
+        }
+        let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
+        if record.op == "spend"
+            && record.decision == Verdict::Allow
+            && record.time / 86400 == day
+            && let Some(Spent {
+                project,
+                usd_micros,
+            }) = record.spend
+        {
+            let total: &mut u64 = spent.entry(project).or_default();
+            *total = total.saturating_add(usd_micros);
         }
     }
 }
@@ -462,6 +524,33 @@ mod tests {
         );
         std::fs::write(&path, &text[..text.len() - 1]).unwrap();
         assert!(AuditLog::open(&path).unwrap_err().contains("cut short"));
+    }
+
+    #[test]
+    fn spent_on_sums_one_days_allowed_spends() {
+        let path = temp_log("spent");
+        let mut log = AuditLog::open(&path).unwrap();
+        let spend = |time: u64, project: &str, usd_micros: u64, decision: Verdict| {
+            let mut record = Record::new(time, None, "spend");
+            record.decision = decision;
+            record.spend = Some(Spent {
+                project: project.into(),
+                usd_micros,
+            });
+            record
+        };
+        log.append(spend(86400 - 1, "p", 100, Verdict::Allow))
+            .unwrap();
+        log.append(spend(86400, "p", 5, Verdict::Allow)).unwrap();
+        log.append(spend(86400 + 9, "p", 7, Verdict::Allow))
+            .unwrap();
+        log.append(spend(86400 + 9, "q", 1, Verdict::Allow))
+            .unwrap();
+        log.append(spend(86400 + 9, "p", 50, Verdict::Deny))
+            .unwrap();
+        log.append(Record::new(86400 + 9, None, "check")).unwrap();
+        let spent = spent_on(&path, 1).unwrap();
+        assert_eq!(spent, HashMap::from([("p".into(), 12), ("q".into(), 1)]));
     }
 
     #[test]

@@ -1,0 +1,428 @@
+//! What the warden asks V3 Studio, with a read-only token: is this run's step live, and whose is it.
+
+use serde::Deserialize;
+
+use crate::http::{self, Base, encode_segment};
+use crate::secret::{Matcher, Secret};
+
+/// One step of one run, as V3 Studio has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepView {
+    /// The run's status: `running`, `waiting`, `paused`, `completed`, `stopped`, `skipped` or
+    /// `cancelled`.
+    pub run_status: String,
+    /// The step's kind: `agent` for a step a session runs.
+    pub step_kind: String,
+    /// The step's status: `running`, `completed` or `failed`.
+    pub step_status: String,
+    /// The V3 Studio project of the step's thread; None for a step with no thread on that server.
+    pub project: Option<String>,
+    /// That project's GitHub repo as `owner/name`, if it has one.
+    pub repo: Option<String>,
+}
+
+impl StepView {
+    /// None if a session may act for this step now, or why not. Only a running agent step of a
+    /// run that's running, or waiting on another of its steps, is live.
+    /// V3 Studio's words are quoted only when they're ones the contract names: anything else
+    /// could be any text, even a secret V3 Studio had no business holding.
+    pub fn not_live(&self) -> Option<String> {
+        if !matches!(self.run_status.as_str(), "running" | "waiting") {
+            return Some(match known(&self.run_status, RUN_STATUSES) {
+                Some(status) => format!("the run is {status}"),
+                None => "the run's status isn't one the warden knows".into(),
+            });
+        }
+        if self.step_kind != "agent" {
+            return Some(match known(&self.step_kind, STEP_KINDS) {
+                Some(kind) => format!("the step is a {kind} step, not an agent's"),
+                None => "the step's kind isn't one the warden knows".into(),
+            });
+        }
+        if self.step_status != "running" {
+            return Some(match known(&self.step_status, STEP_STATUSES) {
+                Some(status) => format!("the step is {status}"),
+                None => "the step's status isn't one the warden knows".into(),
+            });
+        }
+        None
+    }
+}
+
+/// The contracts' `WorkflowRunStatus`, and `WorkflowStep`'s kinds and statuses.
+const RUN_STATUSES: &[&str] = &[
+    "running",
+    "waiting",
+    "paused",
+    "completed",
+    "stopped",
+    "skipped",
+    "cancelled",
+];
+const STEP_KINDS: &[&str] = &["step", "wait", "agent", "ask", "sleep", "queue"];
+const STEP_STATUSES: &[&str] = &["running", "completed", "failed"];
+
+fn known<'a>(word: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.contains(&word).then_some(word)
+}
+
+/// Why a lookup found nothing to go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupError {
+    /// V3 Studio has no such run, or no such step in it.
+    NotFound,
+    /// V3 Studio couldn't be asked, or answered in a way the warden doesn't read.
+    Failed(String),
+}
+
+impl std::fmt::Display for LookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LookupError::NotFound => f.write_str("V3 Studio has no such run and step"),
+            LookupError::Failed(why) => write!(f, "V3 Studio: {why}"),
+        }
+    }
+}
+
+/// V3 Studio, read-only.
+pub trait Studio: Send + Sync {
+    fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError>;
+}
+
+/// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps/:step`: the run, the step as the
+/// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read; the
+/// rest (a step's result, a question's request) are ignored until something needs them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StepRead {
+    pub run: RunRead,
+    pub step: StepState,
+    pub project: Option<ProjectRead>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRead {
+    pub run_id: String,
+    /// The workflow's name.
+    pub workflow: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepState {
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    /// Null for a step with no thread; an answer without the field is refused.
+    #[serde(deserialize_with = "nullable")]
+    pub thread_id: Option<String>,
+    /// Null for a thread on V3 Studio's own server; an answer without it is refused, since its
+    /// absence must not read as "here".
+    #[serde(deserialize_with = "nullable")]
+    pub environment_id: Option<String>,
+}
+
+/// A field that must be present, though it may be null. (`deserialize_with` takes away serde's
+/// default of None for a missing `Option`.)
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(d)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProjectRead {
+    pub id: String,
+    pub repository: Option<RepositoryRead>,
+}
+
+/// The repo the project's checkout pushes to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RepositoryRead {
+    pub provider: Option<String>,
+    /// The host the remote resolves to, past any SSH host alias, such as `github.com`.
+    pub host: String,
+    pub owner: String,
+    pub name: String,
+    pub remote: String,
+}
+
+impl StepRead {
+    /// What the warden goes on. The project counts only when the step's thread is on that
+    /// server, and its repo only when it's on GitHub at `github_host`, the host whose API the
+    /// warden mints tokens from: the same owner and name elsewhere are another repo.
+    pub fn view(self, github_host: &str) -> StepView {
+        // V3 Studio's thread ids are never blank; a blank one is no thread, not this server's.
+        let here = self
+            .step
+            .thread_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+            && self.step.environment_id.is_none();
+        let (project, repo) = match self.project.filter(|_| here) {
+            Some(project) => {
+                let repo = project
+                    .repository
+                    .filter(|r| {
+                        r.provider.as_deref() == Some("github")
+                            && r.host.eq_ignore_ascii_case(github_host)
+                    })
+                    .map(|r| format!("{}/{}", r.owner, r.name));
+                (Some(project.id), repo)
+            }
+            None => (None, None),
+        };
+        StepView {
+            run_status: self.run.status,
+            step_kind: self.step.kind,
+            step_status: self.step.status,
+            project,
+            repo,
+        }
+    }
+}
+
+/// V3 Studio over HTTP, with a token that holds only `orchestration:read`.
+pub struct HttpStudio {
+    base: Base,
+    token: Secret,
+    agent: ureq::Agent,
+    github_host: String,
+}
+
+impl HttpStudio {
+    /// A client that counts a repo on `github.com` alone; see `for_github_host`.
+    pub fn new(base: Base, token: Secret) -> Self {
+        let agent = http::agent(&base);
+        HttpStudio {
+            base,
+            token,
+            agent,
+            github_host: "github.com".into(),
+        }
+    }
+
+    /// Counts a repo only on `host`, the GitHub the warden mints tokens for.
+    pub fn for_github_host(mut self, host: &str) -> Self {
+        self.github_host = host.to_owned();
+        self
+    }
+
+    /// One step of one run, as V3 Studio answers it.
+    pub fn read_step(&self, run: &str, step: &str) -> Result<StepRead, LookupError> {
+        let url = self.base.join(&format!(
+            "/api/workflows/runs/{}/steps/{}",
+            encode_segment(run),
+            encode_segment(step)
+        ));
+        if self.token.expose_str().is_none() {
+            return Err(LookupError::Failed("the token isn't text".into()));
+        }
+        let auth = self.token.bearer();
+        let answer = http::call(
+            self.agent
+                .get(&url)
+                .header("Accept", "application/json")
+                .header("Authorization", auth.expose_str().unwrap_or_default())
+                .call(),
+            "V3 Studio",
+        )
+        .map_err(LookupError::Failed)?;
+        // Its words go into reasons and the audit log, so they mustn't hold the token it was sent.
+        if self.token.appears_in(answer.body.expose()) {
+            return Err(LookupError::Failed(
+                "its answer quoted the warden's token".into(),
+            ));
+        }
+        match answer.status {
+            200 => {
+                let parsed: serde_json::Value = serde_json::from_slice(answer.body.expose())
+                    .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
+                // Checked again as decoded, since a `\u` escape hides it from the bytes.
+                if quotes(&parsed, &self.token.matcher()) {
+                    return Err(LookupError::Failed(
+                        "its answer quoted the warden's token".into(),
+                    ));
+                }
+                let read: StepRead = serde_json::from_value(parsed)
+                    .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
+                if read.run.run_id != run || read.step.name != step {
+                    return Err(LookupError::Failed(
+                        "it answered for another run or step".into(),
+                    ));
+                }
+                Ok(read)
+            }
+            404 => Err(LookupError::NotFound),
+            401 | 403 => Err(LookupError::Failed(format!(
+                "it refused the warden's token (HTTP {}); it needs orchestration:read",
+                answer.status
+            ))),
+            status => Err(LookupError::Failed(format!("it answered HTTP {status}"))),
+        }
+    }
+}
+
+/// Whether any string in `value`, keys included, holds any part of the secret `secret` finds.
+/// One matcher for the whole answer: an answer of many short strings costs no more than one.
+fn quotes(value: &serde_json::Value, secret: &Matcher<'_>) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => secret.found_in(text.as_bytes()),
+        Value::Array(items) => items.iter().any(|item| quotes(item, secret)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| secret.found_in(key.as_bytes()) || quotes(item, secret)),
+        _ => false,
+    }
+}
+
+impl Studio for HttpStudio {
+    fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError> {
+        self.read_step(run, step)
+            .map(|read| read.view(&self.github_host))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(run: &str, kind: &str, step: &str) -> StepView {
+        StepView {
+            run_status: run.into(),
+            step_kind: kind.into(),
+            step_status: step.into(),
+            project: Some("p".into()),
+            repo: Some("o/r".into()),
+        }
+    }
+
+    #[test]
+    fn refuses_a_step_without_its_thread_or_environment() {
+        let step = |fields: &str| {
+            serde_json::from_str::<StepState>(&format!(
+                r#"{{"name": "b", "kind": "agent", "status": "running"{fields}}}"#
+            ))
+        };
+        let both = step(r#", "threadId": "t", "environmentId": null"#).unwrap();
+        assert_eq!(
+            (both.thread_id.as_deref(), both.environment_id),
+            (Some("t"), None)
+        );
+        assert!(step(r#", "threadId": "t""#).is_err());
+        assert!(step(r#", "environmentId": null"#).is_err());
+    }
+
+    #[test]
+    fn finds_a_token_hidden_by_json_escapes() {
+        let token = Secret::from_string("studio-token-0123456789".into());
+        // Every character `\u`-escaped: the bytes hold none of the token, the decoded text does.
+        let hidden: String = "studio-token-0123456789"
+            .bytes()
+            .map(|b| format!("\\u{b:04x}"))
+            .collect();
+        let escaped = format!(r#"{{"project": {{"id": "{hidden}"}}}}"#);
+        assert!(!token.appears_in(escaped.as_bytes()));
+        assert!(quotes(
+            &serde_json::from_str(&escaped).unwrap(),
+            &token.matcher()
+        ));
+        let in_key = format!(r#"{{"x": [{{"{hidden}": 1}}]}}"#);
+        assert!(quotes(
+            &serde_json::from_str(&in_key).unwrap(),
+            &token.matcher()
+        ));
+        let clean = r#"{"project": {"id": "p", "n": [1, true, null]}}"#;
+        assert!(!quotes(
+            &serde_json::from_str(clean).unwrap(),
+            &token.matcher()
+        ));
+    }
+
+    #[test]
+    fn checks_an_answer_of_many_strings_quickly() {
+        // A 4 KiB token against an answer of 80,000 short strings: one sort, not one per string.
+        let token = Secret::new((0..4096u32).map(|i| b'!' + (i * 7 % 90) as u8).collect());
+        let many = serde_json::Value::Array(vec![serde_json::json!("ab"); 80_000]);
+        let started = std::time::Instant::now();
+        assert!(!quotes(&many, &token.matcher()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn reads_v3_studios_answer() {
+        let answer = r#"{
+            "run": {"runId": "run-1", "workflow": "loop", "status": "running"},
+            "step": {"name": "build", "kind": "agent", "status": "running", "attempts": 1,
+                     "detail": null, "threadId": "t", "environmentId": null,
+                     "result": {"any": "json"}, "said": null,
+                     "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null, "later": 1},
+            "project": {"id": "p", "repository":
+                {"provider": "github", "host": "github.com", "owner": "o",
+                 "name": "r", "remote": "origin"}},
+            "questions": []
+        }"#;
+        let read: StepRead = serde_json::from_str(answer).unwrap();
+        assert_eq!(read.step.thread_id.as_deref(), Some("t"));
+        assert_eq!(read.run.workflow, "loop");
+        assert_eq!(
+            read.clone().view("github.com"),
+            view("running", "agent", "running")
+        );
+        assert_eq!(read.clone().view("GitHub.com").repo, Some("o/r".into()));
+        // The same owner and name on another GitHub are another repo.
+        assert_eq!(read.clone().view("ghe.example").repo, None);
+
+        let mut other = read.clone();
+        other
+            .project
+            .as_mut()
+            .unwrap()
+            .repository
+            .as_mut()
+            .unwrap()
+            .provider = Some("gitlab".into());
+        assert_eq!(other.view("github.com").repo, None);
+        // A blank thread id is no thread: the project doesn't count.
+        for blank in ["", "  "] {
+            let mut blank_thread = read.clone();
+            blank_thread.step.thread_id = Some(blank.into());
+            let blank_thread = blank_thread.view("github.com");
+            assert_eq!((blank_thread.project, blank_thread.repo), (None, None));
+        }
+        let mut none = read;
+        none.project = None;
+        let none = none.view("github.com");
+        assert_eq!((none.project, none.repo), (None, None));
+    }
+
+    #[test]
+    fn only_a_running_agent_step_of_a_live_run_is_live() {
+        assert_eq!(view("running", "agent", "running").not_live(), None);
+        assert_eq!(view("waiting", "agent", "running").not_live(), None);
+        for run in ["paused", "completed", "stopped", "skipped", "cancelled", ""] {
+            assert!(view(run, "agent", "running").not_live().is_some(), "{run}");
+        }
+        for step in ["completed", "failed", ""] {
+            assert!(
+                view("running", "agent", step).not_live().is_some(),
+                "{step}"
+            );
+        }
+        assert!(view("running", "step", "running").not_live().is_some());
+        assert_eq!(
+            view("cancelled", "agent", "running").not_live().as_deref(),
+            Some("the run is cancelled")
+        );
+        // Words the contract doesn't name aren't quoted: they could be anything.
+        for (run, kind, step) in [
+            ("secret-ish", "agent", "running"),
+            ("running", "secret-ish", "running"),
+            ("running", "agent", "secret-ish"),
+        ] {
+            let why = view(run, kind, step).not_live().unwrap();
+            assert!(!why.contains("secret-ish"), "{why}");
+            assert!(why.contains("isn't one the warden knows"), "{why}");
+        }
+    }
+}

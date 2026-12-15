@@ -101,6 +101,48 @@ export const WorkflowStep = Schema.Struct({
 });
 export type WorkflowStep = typeof WorkflowStep.Type;
 
+/**
+ * The GitHub repo a project's checkout pushes to, read from its git remote: `origin` when the
+ * checkout has one, else the remote V3 Studio names the project by.
+ */
+export const WorkflowStepRepository = Schema.Struct({
+  /** The forge V3 Studio recognizes the remote as, such as `github`; null when it knows none. */
+  provider: Schema.NullOr(Schema.String),
+  /** The host the remote resolves to, past any SSH host alias, such as `github.com`. */
+  host: Schema.String,
+  owner: Schema.String,
+  name: Schema.String,
+  /** The git remote it was read from. */
+  remote: Schema.String,
+});
+export type WorkflowStepRepository = typeof WorkflowStepRepository.Type;
+
+/**
+ * One step of one run as it stands, for a service that acts for it: the loop's warden handing the
+ * step's session its credentials, or gating on a question step's request and answer. Read-only.
+ */
+export const WorkflowRunStepRead = Schema.Struct({
+  /** The run, with its workflow's name. */
+  run: Schema.Struct({
+    runId: Schema.String,
+    workflow: Schema.String,
+    status: WorkflowRunStatus,
+  }),
+  /** The step as the run's detail has it. */
+  step: WorkflowStep,
+  /**
+   * The project of the step's thread, with the repo its checkout pushes to. Null for a step with
+   * no thread here, or a thread or project this server no longer has.
+   */
+  project: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      repository: Schema.NullOr(WorkflowStepRepository),
+    }),
+  ),
+});
+export type WorkflowRunStepRead = typeof WorkflowRunStepRead.Type;
+
 /** A question a run asked. Answer it with a signal to its run and name. */
 export const WorkflowQuestion = Schema.Struct({
   runId: Schema.String,

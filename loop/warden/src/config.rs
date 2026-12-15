@@ -1,0 +1,393 @@
+//! The credentials config: who may ask, the GitHub App, V3 Studio, and each project's daily floor.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::credentials::Credentials;
+use crate::github::{HttpGitHub, RepoName};
+use crate::http::Base;
+use crate::secret::Secret;
+use crate::studio::HttpStudio;
+
+/// Largest config, key or token file the warden reads.
+const MAX_FILE: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The uids that may ask for credentials or spend: the box launcher's.
+    pub callers: BTreeSet<u32>,
+    pub github: GitHubConfig,
+    pub studio: StudioConfig,
+    /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar,
+    /// by project id. A project not named here may spend nothing.
+    #[serde(default)]
+    pub daily_floors: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubConfig {
+    /// The REST API's base URL: `https://api.github.com`, or a GitHub Enterprise server's.
+    #[serde(default = "default_api")]
+    pub api: String,
+    /// The App's client ID (or its numeric App ID), which its JWTs are issued as.
+    pub client_id: String,
+    /// The App's installation id on each account whose repos it may mint tokens for.
+    pub installations: BTreeMap<String, u64>,
+    /// The App's private key, PEM, in a file only the warden's user can read.
+    pub private_key: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioConfig {
+    /// V3 Studio's base URL.
+    pub url: String,
+    /// A V3 Studio access token with only `orchestration:read`, in a file only the warden's
+    /// user can read.
+    pub token: PathBuf,
+}
+
+fn default_api() -> String {
+    "https://api.github.com".into()
+}
+
+impl GitHubConfig {
+    /// The host GitHub's repos are on, read from `api` so the two can't disagree: a repo V3
+    /// Studio places on any other host, even with the same owner and name, gets nothing.
+    pub fn host(&self) -> Result<String, String> {
+        let refused = || {
+            Err(
+                "github.api must be https://api.github.com, https://api.NAME.ghe.com or a \
+                 GitHub Enterprise Server's https://HOST/api/v3"
+                    .to_owned(),
+            )
+        };
+        let api = Base::parse(&self.api).map_err(|why| format!("github.api: {why}"))?;
+        let host = api.host();
+        let web = match api.path() {
+            "" if host == "api.github.com" => "github.com",
+            "" => match host.strip_prefix("api.") {
+                Some(web) if web.ends_with(".ghe.com") && web.len() > ".ghe.com".len() => web,
+                _ => return refused(),
+            },
+            // GitHub's own hosts aren't a server's: their API has no such path.
+            "/api/v3"
+                if !(host == "github.com"
+                    || host.ends_with(".github.com")
+                    || host.ends_with(".ghe.com")) =>
+            {
+                host.as_str()
+            }
+            _ => return refused(),
+        };
+        // V3 Studio names a remote's host without a port, as a name or an IPv4 address.
+        if web.is_empty()
+            || web.len() > 253
+            || !web
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            return refused();
+        }
+        Ok(web.to_owned())
+    }
+}
+
+impl Config {
+    /// Reads and checks the config at `path`, a file only the warden's user can read.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = read_private(path)?;
+        // Named by place, not by serde's words, which quote the value: a secret pasted where a
+        // number belongs would go to the journal.
+        let config: Config = serde_json::from_slice(text.expose()).map_err(|e| {
+            format!(
+                "{}: not a config the warden reads, at line {} column {}",
+                path.display(),
+                e.line(),
+                e.column()
+            )
+        })?;
+        config
+            .check()
+            .map_err(|why| format!("{}: {why}", path.display()))?;
+        Ok(config)
+    }
+
+    /// The credentials service this config describes: it reads the App's key and the V3 Studio
+    /// token, each from a file only the warden's user can read.
+    pub fn credentials(self) -> Result<Credentials, String> {
+        let github_host = self.github.host()?;
+        let key = read_private(&self.github.private_key)?;
+        let github = HttpGitHub::new(
+            Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?,
+            self.github.client_id,
+            self.github.installations,
+            &key,
+        )
+        .map_err(|why| format!("{}: {why}", self.github.private_key.display()))?;
+        drop(key);
+        let studio = HttpStudio::new(
+            Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
+            read_token(&self.studio.token)?,
+        )
+        .for_github_host(&github_host);
+        Ok(Credentials::new(
+            Box::new(github),
+            Box::new(studio),
+            self.callers,
+            self.daily_floors,
+        ))
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if self.callers.is_empty() {
+            return Err("callers names no uid".into());
+        }
+        self.github.host()?;
+        Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?;
+        let id = &self.github.client_id;
+        if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("github.client_id must be 1 to 100 printable characters".into());
+        }
+        if self.github.installations.is_empty() {
+            return Err("github.installations names no account".into());
+        }
+        for owner in self.github.installations.keys() {
+            // Not quoted, like every value here: a secret pasted as a key would go to the journal.
+            RepoName::parse(&format!("{owner}/x"))
+                .map_err(|_| "github.installations: a key isn't a GitHub account".to_owned())?;
+        }
+        for (name, path) in [
+            ("github.private_key", &self.github.private_key),
+            ("studio.token", &self.studio.token),
+        ] {
+            if !path.is_absolute() {
+                return Err(format!("{name} must be an absolute path"));
+            }
+        }
+        if self.daily_floors.values().any(|floor| *floor == 0) {
+            return Err(
+                "daily_floors: a project's floor is 0; leave it out to let it spend nothing".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Reads a file only this user may read: a regular file, not a link, owned by this user, with
+/// no group or other bits, and at most 64 KiB. Errors name the file, never its contents.
+pub fn read_private(path: &Path) -> Result<Secret, String> {
+    let at = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| at(&e))?;
+    let meta = file.metadata().map_err(|e| at(&e))?;
+    if !meta.is_file() {
+        return Err(at(&"not a regular file"));
+    }
+    // SAFETY: geteuid has no preconditions.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(at(&"not owned by the warden's user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(at(&format!(
+            "mode {:o} lets others in; it must be 600 or narrower",
+            meta.mode() & 0o7777
+        )));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(at(&format!("longer than {MAX_FILE} bytes")));
+    }
+    // Room for the most a read may take, so the buffer never grows and leaves a copy behind
+    // (the file may have grown since `metadata`), and held as a secret before a failed read can
+    // drop it, so what was read is wiped either way.
+    let mut bytes = Vec::with_capacity(MAX_FILE as usize + 1);
+    let read = (&mut file).take(MAX_FILE + 1).read_to_end(&mut bytes);
+    let bytes = Secret::new(bytes);
+    read.map_err(|e| at(&e))?;
+    if bytes.expose().len() as u64 > MAX_FILE {
+        return Err(at(&format!("longer than {MAX_FILE} bytes")));
+    }
+    Ok(bytes)
+}
+
+/// A token file's contents, without a trailing newline: printable ASCII and nothing else.
+pub fn read_token(path: &Path) -> Result<Secret, String> {
+    let bytes = read_private(path)?;
+    let text = bytes.expose();
+    let end = text
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(0, |i| i + 1);
+    let token = &text[..end];
+    // At least 16 characters: a shorter one is a mistake, and its few bytes would turn up in
+    // V3 Studio's answers by chance and read as the answer quoting it.
+    if !(16..=4096).contains(&token.len()) || !token.iter().all(u8::is_ascii_graphic) {
+        return Err(format!(
+            "{}: not one token of 16 to 4096 printable characters",
+            path.display()
+        ));
+    }
+    Ok(Secret::new(token.to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("loop-warden-config-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_private(path: &Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    const GOOD: &str = r#"{
+        "callers": [1000],
+        "github": {"client_id": "Iv1.abc", "installations": {"o": 7}, "private_key": "/k.pem"},
+        "studio": {"url": "http://127.0.0.1:3773", "token": "/t"},
+        "daily_floors": {"p": 5000000}
+    }"#;
+
+    #[test]
+    fn loads_a_private_config() {
+        let dir = temp("load");
+        let path = dir.join("config.json");
+        write_private(&path, GOOD);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.github.api, "https://api.github.com");
+        assert_eq!(config.github.host().unwrap(), "github.com");
+        assert_eq!(config.daily_floors["p"], 5_000_000);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(Config::load(&path).unwrap_err().contains("lets others in"));
+        // A secret pasted in the wrong place isn't quoted back.
+        let pasted = GOOD.replace(r#"{"o": 7}"#, r#"{"o": "ghs_pastedsecret0123456789"}"#);
+        assert_ne!(pasted, GOOD);
+        write_private(&path, &pasted);
+        let why = Config::load(&path).unwrap_err();
+        assert!(why.contains("line"), "{why}");
+        assert!(!why.contains("pastedsecret"), "{why}");
+    }
+
+    #[test]
+    fn refuses_a_bad_config() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        let bad = [
+            ("/callers", serde_json::json!([])),
+            ("/studio/url", serde_json::json!("http://localhost.example")),
+            ("/github/client_id", serde_json::json!("")),
+            ("/github/client_id", serde_json::json!("has space")),
+            ("/github/installations", serde_json::json!({})),
+            ("/github/installations", serde_json::json!({"o/x": 1})),
+            ("/github/private_key", serde_json::json!("k.pem")),
+            ("/studio/url", serde_json::json!("http://studio.example")),
+            ("/studio/token", serde_json::json!("t")),
+            ("/daily_floors", serde_json::json!({"p": 0})),
+        ];
+        for (pointer, value) in bad {
+            let mut config = good.clone();
+            *config.pointer_mut(pointer).unwrap() = value.clone();
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert!(parsed.check().is_err(), "{pointer} = {value}");
+        }
+        for api in [
+            "http://api.github.com",
+            "https://github.com",
+            "https://api.github.com/api/v3",
+            "https://api.github.com.evil.example",
+            "https://api.ghe.com",
+            "https://acme.ghe.com/api/v3",
+            "https://ghe.example/api",
+            "https://ghe.example/api/v4",
+            "https://[2001:db8::1]/api/v3",
+        ] {
+            let mut config = good.clone();
+            config["github"]["api"] = serde_json::json!(api);
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert!(parsed.check().is_err(), "api = {api}");
+        }
+        // The host is the API's own: a separate one could name a repo on another server.
+        for extra in [
+            serde_json::json!({"permissions": {"administration": "write"}}),
+            serde_json::json!({"host": "github.com"}),
+        ] {
+            let mut config = good.clone();
+            let (field, value) = extra.as_object().unwrap().iter().next().unwrap();
+            config["github"][field] = value.clone();
+            assert!(serde_json::from_value::<Config>(config).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn reads_githubs_host_from_its_api() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        for (api, host) in [
+            ("https://api.github.com", "github.com"),
+            ("https://api.github.com/", "github.com"),
+            ("https://API.GitHub.com", "github.com"),
+            ("https://api.acme.ghe.com", "acme.ghe.com"),
+            ("https://ghe.example/api/v3", "ghe.example"),
+            ("https://ghe.example:8443/api/v3/", "ghe.example"),
+            ("http://127.0.0.1:4000/api/v3", "127.0.0.1"),
+        ] {
+            let mut config = good.clone();
+            config["github"]["api"] = serde_json::json!(api);
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert_eq!(parsed.github.host().as_deref(), Ok(host), "{api}");
+            parsed.check().unwrap();
+        }
+    }
+
+    #[test]
+    fn says_what_is_wrong_without_quoting_it() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        for (pointer, value) in [
+            (
+                "/github/installations",
+                serde_json::json!({"ghs_pasted/secret": 7}),
+            ),
+            ("/daily_floors", serde_json::json!({"ghs_pasted/secret": 0})),
+        ] {
+            let mut config = good.clone();
+            *config.pointer_mut(pointer).unwrap() = value;
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            let why = parsed.check().unwrap_err();
+            assert!(!why.contains("pasted"), "{why}");
+        }
+    }
+
+    #[test]
+    fn reads_a_token_without_saying_it() {
+        let dir = temp("token");
+        let path = dir.join("token");
+        write_private(&path, "abc.def.0123456789\n");
+        assert_eq!(read_token(&path).unwrap().expose(), b"abc.def.0123456789");
+        write_private(&path, "abc.def\n");
+        assert!(read_token(&path).is_err());
+        write_private(&path, "abc def secretpart\n");
+        let err = read_token(&path).unwrap_err();
+        assert!(!err.contains("secretpart"), "{err}");
+        write_private(&path, "");
+        assert!(read_token(&path).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o604)).unwrap();
+        assert!(read_private(&path).unwrap_err().contains("lets others in"));
+        std::os::unix::fs::symlink(&path, dir.join("link")).unwrap();
+        assert!(read_private(&dir.join("link")).is_err());
+    }
+}

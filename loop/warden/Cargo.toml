@@ -4,14 +4,21 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Decides what the loop may do, by Cedar policy, and records why."
+description = "Decides what the loop may do, by Cedar policy, records why, and hands out its credentials."
 
 [dependencies]
 cedar-policy = { version = "4.15.0", default-features = false }
 libc = "0.2.191"
+ring = "0.17.14"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
+ureq = { version = "3.6.0", default-features = false, features = [
+  "rustls-no-provider",
+  "rustls-webpki-roots",
+] }
 
 [dev-dependencies]
 proptest = { version = "1.9.0", default-features = false, features = ["std"] }

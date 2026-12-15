@@ -153,6 +153,8 @@ fn round_trip(
         seq: value["seq"].as_u64(),
         records: None,
         truncated: None,
+        credentials: None,
+        spend: None,
     })
 }
 

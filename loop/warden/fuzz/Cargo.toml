@@ -19,6 +19,20 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "credentials_request"
+path = "fuzz_targets/credentials_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "github_answer"
+path = "fuzz_targets/github_answer.rs"
+test = false
+doc = false
+bench = false
+
 # Its own workspace, so cargo never takes it for part of the warden's package.
 [workspace]
 members = ["."]

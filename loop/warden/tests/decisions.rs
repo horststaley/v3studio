@@ -7,7 +7,14 @@ use loop_warden::policy::{MAX_POLICY_BYTES, MAX_POLICY_FILES, MAX_REASONS, Polic
 use loop_warden::request::{Check, Resource, ResourceKind};
 use proptest::prelude::*;
 
-const ACTIONS: [&str; 5] = ["push", "open_pr", "comment", "merge", "run_workflow"];
+const ACTIONS: [&str; 6] = [
+    "push",
+    "open_pr",
+    "comment",
+    "merge",
+    "run_workflow",
+    "credentials",
+];
 const PRINCIPALS: [&str; 2] = ["a", "b"];
 const REPOS: [&str; 2] = ["o/r1", "o/r2"];
 const RUNS: [&str; 2] = ["r1", "r2"];
@@ -200,6 +207,17 @@ fn the_schema_and_example_policies_validate() {
     let main = examples.check(&main);
     assert!(!main.allow);
     assert_eq!(main.reasons, ["forbid base.cedar#2: main is the owner's"]);
+    let token = examples.check(&check("build", "credentials", "example/fork", "r1"));
+    assert!(token.allow);
+    assert_eq!(
+        token.reasons,
+        ["permit base.cedar#4: sessions work in the fork"]
+    );
+    assert!(
+        !examples
+            .check(&check("build", "credentials", "example/other", "r1"))
+            .allow
+    );
 }
 
 #[test]
