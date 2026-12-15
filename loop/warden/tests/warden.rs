@@ -67,6 +67,7 @@ fn checks_forbids_and_explains() {
     assert_eq!(records[2].decision, Verdict::Deny);
     assert_eq!(explained.truncated, Some(false));
     let by_pr = w.handle(br#"{"op":"explain","pr":"o/r#1"}"#, None, 14);
+    // The two pushes; the explain for run r1 has no PR.
     assert_eq!(by_pr.records.unwrap().len(), 2);
     let by_time = w.handle(br#"{"op":"explain","from":11,"to":12}"#, None, 15);
     assert_eq!(
@@ -90,6 +91,9 @@ fn checks_forbids_and_explains() {
 
     let lines = audit_lines(&dir);
     assert_eq!(lines.len(), 7);
+    // An explain is found under the run it asked about.
+    assert_eq!(lines[3]["op"], "explain");
+    assert_eq!(lines[3]["run"], "r1");
     assert_eq!(
         lines[0]["subject"],
         "Loop::Agent::\"a\" Loop::Action::\"push\" Loop::Branch::\"b\" in Loop::Repo::\"o/r\""
@@ -327,4 +331,54 @@ fn the_connection_limit_reply_has_the_policy_version() {
     assert_eq!(reply.decision, Verdict::Deny);
     assert_eq!(reply.policy_version, w.policy_version());
     assert_eq!(reply.seq, None);
+}
+
+#[test]
+fn a_forbid_saved_without_its_record_is_recorded_at_start() {
+    let dir = temp_dir("recover");
+    let w = warden(&dir, "");
+    let added = w.handle(
+        br#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"merge\", resource);","reason":"x"}"#,
+        None,
+        1,
+    );
+    assert_eq!(added.decision, Verdict::Allow);
+    assert_eq!(w.recover_forbids(2).unwrap(), 0);
+    drop(w);
+    // As if the warden died after saving this one and before recording it.
+    let policies = Policies::load(&dir.join("policies")).unwrap();
+    let lost = policies
+        .prepare_forbid("forbid (principal, action == Loop::Action::\"push\", resource);")
+        .unwrap();
+    policies.save(&lost).unwrap();
+    drop(policies);
+
+    let w = Warden::new(
+        Policies::load(&dir.join("policies")).unwrap(),
+        AuditLog::open(&dir.join("audit.log")).unwrap(),
+    );
+    assert_eq!(w.recover_forbids(3).unwrap(), 1);
+    assert_eq!(w.recover_forbids(4).unwrap(), 0);
+    assert_eq!(w.handle(PUSH, None, 5).decision, Verdict::Deny);
+    let lines = audit_lines(&dir);
+    let recovered: Vec<_> = lines.iter().filter(|l| l["op"] == "recover").collect();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0]["subject"], lost.id.as_str());
+    assert_eq!(recovered[0]["decision"], "allow");
+}
+
+#[test]
+fn a_temp_file_left_by_a_crash_doesnt_block_the_forbid() {
+    let dir = temp_dir("leftover");
+    let mut policies = Policies::load(&dir.join("policies")).unwrap();
+    let source = "forbid (principal, action, resource);";
+    let pending = policies.prepare_forbid(source).unwrap();
+    let name = pending.id.trim_end_matches("#0").to_owned();
+    std::fs::write(dir.join("policies").join(format!(".{name}.tmp")), "half").unwrap();
+    policies.add_forbid(source).unwrap();
+    let names: Vec<_> = std::fs::read_dir(dir.join("policies"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, [name]);
 }

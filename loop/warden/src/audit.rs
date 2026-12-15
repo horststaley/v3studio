@@ -1,6 +1,6 @@
 //! The audit log: one JSON record per line, each holding the digest of the line before it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
@@ -27,13 +27,15 @@ pub struct Record {
     pub time: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<Peer>,
-    /// The request's op, or "invalid" for one that didn't parse.
+    /// The request's op, "invalid" for one that didn't parse, or "recover" for a forbid found
+    /// saved without its record.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<String>,
-    /// For a check, its principal, action and resource as Cedar names them.
+    /// For a check, its principal, action and resource as Cedar names them; for a forbid, its
+    /// policy id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// SHA-256 of each input, by name; "request" is the whole request line.
@@ -190,6 +192,28 @@ pub fn explain(path: &Path, selector: &Selector) -> Result<(Vec<Record>, bool), 
                 truncated = true;
             }
             found.push_back(record);
+        }
+    }
+}
+
+/// The policy ids of every forbid the log records as in force.
+pub fn recorded_forbids(path: &Path) -> Result<HashSet<String>, String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let mut found = HashSet::new();
+    let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
+        if line.pop() != Some(b'\n') {
+            return Ok(found);
+        }
+        let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
+        if matches!(record.op.as_str(), "forbid" | "recover")
+            && record.decision == Verdict::Allow
+            && let Some(id) = record.subject
+        {
+            found.insert(id);
         }
     }
 }

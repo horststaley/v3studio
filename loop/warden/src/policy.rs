@@ -101,6 +101,15 @@ impl Policies {
         })
     }
 
+    /// The forbids the warden saved itself, by policy id, with each one's source digest.
+    pub fn saved_forbids(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter(|(name, _)| is_saved_forbid(name))
+            .map(|(name, text)| (format!("{name}#0"), sha256_hex(text.as_bytes())))
+            .collect()
+    }
+
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -301,6 +310,13 @@ fn build_set(schema: &Schema, files: &BTreeMap<String, String>) -> Result<Policy
     Ok(set)
 }
 
+/// A file `prepare_forbid` names: `forbid-` and 32 hex digits.
+fn is_saved_forbid(name: &str) -> bool {
+    name.strip_prefix("forbid-")
+        .and_then(|rest| rest.strip_suffix(".cedar"))
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn version_of(files: &BTreeMap<String, String>) -> String {
     let mut all = Vec::new();
     for (name, text) in files {
@@ -377,6 +393,8 @@ fn read_no_follow(path: &Path) -> Result<String, String> {
 fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let temp = dir.join(format!(".{name}.tmp"));
     let target = dir.join(name);
+    // Only the warden writes this folder, so a temporary file here is one a crash left behind.
+    let _ = fs::remove_file(&temp);
     let mut renamed = false;
     let result = (|| -> std::io::Result<()> {
         let mut file = OpenOptions::new()
@@ -391,10 +409,18 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
         renamed = true;
         File::open(dir)?.sync_all()
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(if renamed { &target } else { &temp });
+    let Err(e) = result else { return Ok(()) };
+    let saving = format!("saving {}: {e}", target.display());
+    if !renamed {
+        let _ = fs::remove_file(&temp);
+        return Err(saving);
     }
-    result.map_err(|e| format!("saving {}: {e}", target.display()))
+    match fs::remove_file(&target).and_then(|()| File::open(dir)?.sync_all()) {
+        Ok(()) => Err(saving),
+        Err(undo) => Err(format!(
+            "{saving}; and removing it again: {undo}, so the forbid may take effect at the next start"
+        )),
+    }
 }
 
 fn clip_errors(text: &str) -> String {

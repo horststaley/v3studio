@@ -73,18 +73,25 @@ fn run(options: &Options) -> Result<(), String> {
     }
     let policies = Policies::load(&options.policies)?;
     let audit = AuditLog::open(&options.audit)?;
+    let warden = Warden::new(policies, audit);
+    let recovered = warden.recover_forbids(unix_now())?;
+    if recovered > 0 {
+        eprintln!("loop-warden: recorded {recovered} forbid(s) saved without a record");
+    }
     let listener = listen(&options.socket)?;
     eprintln!(
         "loop-warden: listening on {}, policy version {}",
         options.socket.display(),
-        policies.version()
+        warden.policy_version()
     );
-    serve(
-        listener,
-        Arc::new(Warden::new(policies, audit)),
-        Limits::default(),
-    );
+    serve(listener, Arc::new(warden), Limits::default());
     Ok(())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn parent(path: &Path) -> Result<&Path, String> {

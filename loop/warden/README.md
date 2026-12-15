@@ -63,7 +63,9 @@ input (`request` is the whole line), the `decision`, the `policy_version`, the `
 the log is new) before its reply is sent,
 and nothing is allowed if its record can't be written. A write that fails partway is cut back
 off the file, so the log stays whole; if that fails too, every request is denied until a restart.
-`explain` reads the file without holding up other requests.
+`explain` reads the file without holding up other requests. A forbid is saved before its record
+is written, so a crash between the two leaves it saved but unrecorded; on start the warden finds
+any such forbid, keeps it in force, and records it under the op `recover`.
 
 What makes it append-only:
 
@@ -81,7 +83,9 @@ What it doesn't stop: root, or anything running as `loop-warden`, can rewrite or
 The chain shows a change to any record but the last ones, unless whoever changed them rewrote every
 record after too. For a log even the warden's user can't rewrite, have root mark it append-only:
 `sudo chattr +a /var/lib/loop-warden/audit.log` (the warden's `O_APPEND` writes still work), and copy
-it off the machine now and then.
+it off the machine now and then. The cost: the warden can no longer cut a write that failed partway
+back off the log, so it denies every request until it restarts, and it won't start on the cut-short
+record. Root then removes the last, unfinished line by hand (`chattr -a`, truncate, `chattr +a`).
 
 ## Running it
 

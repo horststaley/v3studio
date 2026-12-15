@@ -135,6 +135,7 @@ impl Warden {
                 return self.record(record);
             }
         };
+        record.subject = Some(pending.id.clone());
         record.policy_version = pending.version.clone();
         record.decision = Verdict::Allow;
         record.reasons = vec![format!("forbid {} added: {}", pending.id, forbid.reason)];
@@ -150,6 +151,32 @@ impl Warden {
             }
         }
         reply
+    }
+
+    /// Records each forbid the warden saved but never recorded, which only a crash between the
+    /// two leaves. It stays in force, as a forbid can only narrow. Returns how many it found.
+    pub fn recover_forbids(&self, now: u64) -> Result<usize, String> {
+        let recorded = audit::recorded_forbids(&self.audit_path)?;
+        let lost: Vec<_> = self
+            .read_policies()
+            .saved_forbids()
+            .into_iter()
+            .filter(|(id, _)| !recorded.contains(id))
+            .collect();
+        for (id, digest) in &lost {
+            let mut record = Record::new(now, None, "recover");
+            record.subject = Some(id.clone());
+            record.inputs.insert("policy".into(), digest.clone());
+            record.decision = Verdict::Allow;
+            record.reasons = vec![format!(
+                "forbid {id} was saved but its record was lost; it stays in force"
+            )];
+            let reply = self.record(record);
+            if reply.seq.is_none() {
+                return Err(reply.reasons.join("; "));
+            }
+        }
+        Ok(lost.len())
     }
 
     fn record(&self, mut record: Record) -> Reply {
@@ -225,7 +252,10 @@ fn describe(request: &Request, record: &mut Record) {
                 .inputs
                 .insert("reason".into(), sha256_hex(reason.as_bytes()));
         }
-        Request::Explain(_) => {}
+        Request::Explain(explain) => {
+            record.run = explain.run.clone();
+            record.pr = explain.pr.clone();
+        }
     }
 }
 
