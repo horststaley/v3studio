@@ -44,8 +44,9 @@ RemoveIPC=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 KeyringMode=private
-# GitHub's addresses aren't fixed, so no allow list; but never a cloud metadata service.
-IPAddressDeny=link-local multicast
+# GitHub's addresses aren't fixed, so no allow list; but no link-local address (where the
+# IPv4 cloud metadata services are) and not AWS's IPv6 one, which isn't link-local.
+IPAddressDeny=link-local multicast fd00:ec2::254
 DevicePolicy=closed
 SystemCallArchitectures=native
 SystemCallFilter=@system-service

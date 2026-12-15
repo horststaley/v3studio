@@ -89,8 +89,19 @@ pub struct StepState {
     pub name: String,
     pub kind: String,
     pub status: String,
+    /// Null for a step with no thread; an answer without the field is refused.
+    #[serde(deserialize_with = "nullable")]
     pub thread_id: Option<String>,
+    /// Null for a thread on V3 Studio's own server; an answer without it is refused, since its
+    /// absence must not read as "here".
+    #[serde(deserialize_with = "nullable")]
     pub environment_id: Option<String>,
+}
+
+/// A field that must be present, though it may be null. (`deserialize_with` takes away serde's
+/// default of None for a missing `Option`.)
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(d)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -252,6 +263,22 @@ mod tests {
             project: Some("p".into()),
             repo: Some("o/r".into()),
         }
+    }
+
+    #[test]
+    fn refuses_a_step_without_its_thread_or_environment() {
+        let step = |fields: &str| {
+            serde_json::from_str::<StepState>(&format!(
+                r#"{{"name": "b", "kind": "agent", "status": "running"{fields}}}"#
+            ))
+        };
+        let both = step(r#", "threadId": "t", "environmentId": null"#).unwrap();
+        assert_eq!(
+            (both.thread_id.as_deref(), both.environment_id),
+            (Some("t"), None)
+        );
+        assert!(step(r#", "threadId": "t""#).is_err());
+        assert!(step(r#", "environmentId": null"#).is_err());
     }
 
     #[test]

@@ -81,7 +81,7 @@ nothing until the first four do:
    session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
    is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
    one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
-   in a refusal. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
+   in a refusal. An answer that gives the App's own JWT back as the token is refused. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
    again, and a run stopped while GitHub answered gets nothing: its token is revoked.
 
 6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
@@ -232,8 +232,8 @@ sudo systemctl enable --now loop-warden
 ```
 
 Edit `base.cedar` to the loop's own repos and protected branches first. The unit lets the warden
-reach the network, for GitHub and V3 Studio, but no link-local address (so no cloud metadata
-service) and no multicast. The warden refuses to
+reach the network, for GitHub and V3 Studio, but no link-local address (where the IPv4 cloud
+metadata services are), not AWS's IPv6 metadata address `fd00:ec2::254`, and no multicast. The warden refuses to
 start if the policy folder, the audit log or its folder is owned by another user or open to others,
 and it makes the socket mode 0660 in `/run/loop-warden` (mode 0750). Whoever asks the warden must
 be in the `loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reaches the socket

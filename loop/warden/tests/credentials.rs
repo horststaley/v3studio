@@ -343,6 +343,26 @@ fn a_late_answer_that_quotes_the_new_token_is_not_recorded() {
 }
 
 #[test]
+fn the_apps_jwt_given_back_as_the_token_is_refused() {
+    let s = setup("jwt-as-token");
+    let w = s.warden();
+    s.github.set(Mode::JwtAsToken);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert!(
+        reply.reasons[0].contains("App's JWT"),
+        "{:?}",
+        reply.reasons
+    );
+    let state = s.github.state();
+    // Not sent back to be revoked, and not in the log.
+    assert!(state.revoked.is_empty());
+    let jwt = &state.jwts[0];
+    assert!(!s.audit().contains(&jwt[jwt.len() - 32..]));
+}
+
+#[test]
 fn a_token_in_a_refusal_is_revoked() {
     let s = setup("stray");
     let w = s.warden();

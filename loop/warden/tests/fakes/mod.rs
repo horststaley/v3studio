@@ -57,6 +57,8 @@ pub enum Mode {
     Echo,
     /// HTTP 403 that carries a token anyway.
     RefuseWithToken,
+    /// A good answer, but with the App's JWT as the token.
+    JwtAsToken,
 }
 
 /// One request the fake saw.
@@ -202,6 +204,19 @@ fn github(
                 );
             }
             let mode = *mode.lock().unwrap();
+            if mode == Mode::JwtAsToken {
+                let now = loop_warden::server::unix_now();
+                return (
+                    201,
+                    json!({
+                        "token": bearer,
+                        "expires_at": format_utc(now + 3600),
+                        "permissions": asked.body["permissions"].clone(),
+                        "repository_selection": "selected",
+                        "repositories": [{"full_name": "o/r"}],
+                    }),
+                );
+            }
             if mode == Mode::RefuseWithToken {
                 let token = format!("ghs_stray{:032}", state.minted.len() + 1);
                 state.minted.push(token.clone());
