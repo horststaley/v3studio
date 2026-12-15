@@ -189,6 +189,19 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        // A step's thread now serves this step, so the program its next session starts asks for
+        // this step's credentials rather than those of the step that started it.
+        yield* threads
+          .dispatch({
+            type: "thread.workflow-step.continue",
+            commandId: CommandId.make(`${id}:continue`),
+            threadId,
+            environmentId: here,
+            runId: input.origin.runId,
+            workflow: input.origin.workflow,
+            step: input.origin.step,
+          })
+          .pipe(Effect.mapError(failed("Could not give the thread to this step")));
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,

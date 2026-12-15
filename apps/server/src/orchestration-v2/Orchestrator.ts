@@ -790,6 +790,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.workflow-step.continue":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -11445,6 +11446,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Names the step that continues a step's thread; see the command. */
+  const dispatchThreadWorkflowStepContinue = Effect.fn(
+    "orchestrationV2.dispatch.threadWorkflowStepContinue",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.workflow-step.continue" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { thread } = yield* projectionStore
+      .getThreadRecords(command.threadId, [])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (thread.deletedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} is deleted.`,
+      });
+    }
+    const origin = thread.workflowRun;
+    if (
+      origin === undefined ||
+      (origin.environmentId === command.environmentId &&
+        origin.runId === command.runId &&
+        origin.workflow === command.workflow &&
+        origin.step === command.step)
+    ) {
+      return;
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        workflowRun: {
+          ...origin,
+          environmentId: command.environmentId,
+          runId: command.runId,
+          workflow: command.workflow,
+          step: command.step,
+        },
+        updatedAt: now,
+      },
+    });
+  });
+
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
     function* (
@@ -18287,6 +18345,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
+      case "thread.workflow-step.continue":
+        yield* dispatchThreadWorkflowStepContinue(command, events);
+        break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
         break;
@@ -18463,6 +18524,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A thread no step started, or one already this step's, keeps its origin.
+          command.type === "thread.workflow-step.continue" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

@@ -4141,6 +4141,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
   }),
   /**
+   * Names the workflow step that continues a step's thread, so the agent program its next
+   * session starts serves that step. Its role stays. Internal: only the workflow engine sends it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.workflow-step.continue"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    runId: TrimmedNonEmptyString,
+    workflow: TrimmedNonEmptyString,
+    step: TrimmedNonEmptyString,
+  }),
+  /**
    * Sets where a thread is in a move to a linked environment, or clears it
    * (`handoff: null`). Moving to `pending` or `departing` requires none in
    * progress, and `departing` requires no live or queued run, so a turn and

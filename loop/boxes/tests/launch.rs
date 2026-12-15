@@ -1,0 +1,347 @@
+//! The launcher with stand-ins for sudo, podman and the provider: what passes through unchanged,
+//! and what is refused before anything starts.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use common::*;
+
+const AWKWARD: [&str; 8] = [
+    "--privileged",
+    "-v",
+    "/:/host",
+    "",
+    "two words",
+    "line\nbreak",
+    "--env=GH_TOKEN=stolen",
+    "'quote\"",
+];
+
+#[test]
+fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
+    let bed = Bed::new("pass");
+    bed.set("exit-code", "42");
+    let input: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let out = run_with(&mut bed.inner_run(&AWKWARD), &input);
+    assert_eq!(
+        out.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout == input, "stdout differs from stdin");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "to stderr\n");
+    assert_eq!(bed.recorded("provider.args").unwrap(), AWKWARD);
+    assert_eq!(
+        bed.recorded_text("provider.cwd").unwrap().trim(),
+        bed.worktree.to_str().unwrap()
+    );
+
+    let podman = bed.recorded("podman-run.args").unwrap();
+    let image = podman.iter().position(|a| a == IMAGE).unwrap();
+    assert_eq!(&podman[image + 1..], AWKWARD);
+    assert!(podman[..image].contains(&format!(
+        "--mount=type=bind,source={0},destination={0}",
+        bed.worktree.display()
+    )));
+    // The grant reaches the box under its own names, and never podman's arguments.
+    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    assert_eq!(
+        bed.provider_env("LOOP_PROXY_TICKET").as_deref(),
+        Some(TICKET)
+    );
+    assert_eq!(
+        bed.provider_env("T3CODE_WORKFLOW_RUN_ID").as_deref(),
+        Some(RUN)
+    );
+    assert_eq!(
+        bed.provider_env("T3CODE_WORKFLOW_STEP").as_deref(),
+        Some(STEP)
+    );
+    assert_eq!(
+        bed.provider_env("T3CODE_THREAD_ID").as_deref(),
+        Some("thread-1")
+    );
+    assert_eq!(bed.provider_env("LOOP_BOX_GITHUB_TOKEN"), None);
+    assert!(
+        !podman
+            .iter()
+            .any(|a| a.contains(TOKEN) || a.contains(TICKET))
+    );
+}
+
+#[test]
+fn a_signal_reaches_the_provider_and_its_exit_comes_back() {
+    let bed = Bed::new("signal");
+    bed.set("mode", "wait");
+    let mut child = bed
+        .inner_run(&[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.as_mut().unwrap()),
+        &mut ready,
+    )
+    .unwrap();
+    assert_eq!(ready, "ready\n");
+    // SAFETY: the child's pid is ours to signal; it hasn't been waited for.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(143));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("got TERM"));
+}
+
+#[test]
+fn a_session_that_isn_t_a_workflow_step_runs_unboxed_and_unchanged() {
+    let bed = Bed::new("unboxed");
+    bed.set("exit-code", "3");
+    let out = run_with(bed.provider().args(AWKWARD), b"hello");
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.stdout, b"hello");
+    assert_eq!(bed.recorded("provider.args").unwrap(), AWKWARD);
+    assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+}
+
+fn refused(out: &std::process::Output, why: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(125), "{stderr}");
+    assert!(stderr.contains(why), "wanted {why:?} in {stderr:?}");
+}
+
+#[test]
+fn a_step_with_no_warden_starts_nothing() {
+    let bed = Bed::new("no-warden");
+    let out = run_with(
+        bed.provider()
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP),
+        b"",
+    );
+    refused(&out, "can't reach the warden");
+    assert!(bed.recorded("sudo.args").is_none());
+    assert!(bed.recorded("provider.args").is_none());
+}
+
+#[test]
+fn a_step_outside_a_project_s_worktrees_starts_nothing() {
+    let bed = Bed::new("elsewhere");
+    let out = run_with(
+        bed.provider()
+            .current_dir(&bed.root)
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP),
+        b"",
+    );
+    refused(&out, "isn't a worktree of a project");
+    let out = run_with(
+        bed.provider()
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env_remove("T3CODE_WORKFLOW_STEP"),
+        b"",
+    );
+    refused(&out, "without T3CODE_WORKFLOW_STEP");
+    let out = run_with(
+        bed.provider()
+            .env("T3CODE_WORKFLOW_RUN_ID", "run\u{7}")
+            .env("T3CODE_WORKFLOW_STEP", STEP),
+        b"",
+    );
+    refused(&out, "control character");
+    assert!(bed.recorded("sudo.args").is_none());
+}
+
+#[test]
+fn the_inner_half_refuses_what_it_wasn_t_built_for() {
+    let bed = Bed::new("inner-refusals");
+    let outside = bed.root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let link = bed.worktree.parent().unwrap().join("link");
+    symlink(&outside, &link).unwrap();
+    let dotted = format!("{}/../proj/wt-1", bed.worktree.parent().unwrap().display());
+
+    for (worktree, why) in [
+        (outside.to_str().unwrap(), "isn't a worktree of a project"),
+        (link.to_str().unwrap(), "isn't its own canonical path"),
+        (dotted.as_str(), "must be an absolute path"),
+        ("/w/a,b", "must be an absolute path"),
+        (
+            bed.worktree.parent().unwrap().to_str().unwrap(),
+            "isn't a worktree of a project",
+        ),
+    ] {
+        let out = Command::new(&bed.bin)
+            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+            .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .args(["inner", "run", "stub", RUN, STEP, worktree, "--"])
+            .output()
+            .unwrap();
+        refused(&out, why);
+    }
+    let wt = bed.worktree.to_str().unwrap();
+    for (args, why) in [
+        (
+            vec!["inner", "run", "other", RUN, STEP, wt, "--"],
+            "no provider",
+        ),
+        (
+            vec!["inner", "run", "stub", "", STEP, wt, "--"],
+            "run must be",
+        ),
+        (vec!["inner", "run", "stub", RUN, STEP, wt, "x"], "usage"),
+        (vec!["inner", "run", "stub", RUN, STEP, wt], "usage"),
+    ] {
+        let out = Command::new(&bed.bin)
+            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+            .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .args(&args)
+            .output()
+            .unwrap();
+        refused(&out, why);
+    }
+    let out = bed
+        .inner_run(&[])
+        .env_remove("LOOP_BOX_GITHUB_TOKEN")
+        .output()
+        .unwrap();
+    refused(&out, "LOOP_BOX_GITHUB_TOKEN isn't set");
+    let out = bed
+        .inner_run(&[])
+        .env("LOOP_BOX_PROXY_TICKET", "a b")
+        .output()
+        .unwrap();
+    refused(&out, "isn't a token");
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+}
+
+#[test]
+fn the_inner_half_runs_only_as_the_agents_user() {
+    let bed = Bed::new("not-agent");
+    let config = bed.libexec.join("config.json");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        &format!("\"agent_user\":\"{}\"", me()),
+        "\"agent_user\":\"nobody\"",
+    );
+    fs::write(&config, text).unwrap();
+    let out = bed.inner_run(&[]).output().unwrap();
+    refused(&out, "runs only as nobody");
+    let out = bed.admin(&["inner", "stale"]).output().unwrap();
+    refused(&out, "runs only as nobody");
+    assert!(bed.recorded("podman-run.args").is_none());
+}
+
+#[test]
+fn a_config_others_could_change_is_refused() {
+    let bed = Bed::new("config");
+    let config = bed.libexec.join("config.json");
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o666)).unwrap();
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "writable by no one else",
+    );
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&bed.libexec, fs::Permissions::from_mode(0o777)).unwrap();
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "writable by no one else",
+    );
+    fs::set_permissions(&bed.libexec, fs::Permissions::from_mode(0o755)).unwrap();
+    let real = bed.root.join("config.json");
+    fs::rename(&config, &real).unwrap();
+    symlink(&real, &config).unwrap();
+    refused(&bed.inner_run(&[]).output().unwrap(), "can't open");
+    assert!(bed.recorded("podman-run.args").is_none());
+}
+
+#[test]
+fn clean_removes_exactly_a_run_s_boxes_through_sudo() {
+    let bed = Bed::new("clean");
+    bed.set(
+        "podman-ps.json",
+        r#"[{"Id":"aa11","Created":1,"Labels":{"loop-box.run":"run-41"}},
+            {"Id":"bb22","Created":1,"Labels":{"loop-box.run":"run-41x"}},
+            {"Id":"cc33","Created":1,"Labels":{"loop-box.run":"run-41","loop-box.step":"s"}}]"#,
+    );
+    let out = bed.admin(&["clean", RUN]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "removed 2 boxes of run \"run-41\"\n"
+    );
+    let sudo = bed.recorded("sudo.args").unwrap();
+    assert_eq!(&sudo[..4], ["-n", "-u", &me(), "--"]);
+    assert_eq!(&sudo[5..], ["inner", "clean", RUN]);
+    assert_eq!(bed.recorded_text("sudo.env").unwrap(), "PATH\n");
+    assert_eq!(
+        bed.recorded("podman-rm.args").unwrap(),
+        ["rm", "--force", "--time", "10", "--", "aa11", "cc33"]
+    );
+}
+
+#[test]
+fn stale_lists_boxes_over_a_day_old() {
+    let bed = Bed::new("stale");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    bed.set(
+        "podman-ps.json",
+        &format!(
+            r#"[{{"Id":"aa11","Created":{},"State":"running","Labels":{{"loop-box.run":"old","loop-box.step":"s"}}}},
+                {{"Id":"bb22","Created":{},"State":"running","Labels":{{"loop-box.run":"new"}}}}]"#,
+            now - 25 * 3600,
+            now - 3600
+        ),
+    );
+    let out = bed.admin(&["stale"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["id"], "aa11");
+    assert_eq!(lines[0]["run"], "old");
+    assert_eq!(lines[0]["step"], "s");
+}
+
+#[test]
+fn the_launcher_waits_for_no_one() {
+    // A box that never reads its stdin still exits when its program does.
+    let bed = Bed::new("no-stdin");
+    bed.set("mode", "run");
+    bed.set("script", "exit 7");
+    let mut child = bed
+        .inner_run(&[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "still running");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(7));
+}

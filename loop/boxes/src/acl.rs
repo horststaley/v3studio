@@ -1,0 +1,499 @@
+//! Gives the agents' user the one worktree, by POSIX ACL, as the worktree's owner.
+//!
+//! A box may already have written to the worktree, so the walk never follows a symlink and never
+//! names a path twice: each entry is opened relative to its parent's descriptor with
+//! `O_NOFOLLOW`, and its ACL is set through that descriptor.
+
+use std::ffi::{CStr, CString};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+const ACCESS: &CStr = c"system.posix_acl_access";
+const DEFAULT: &CStr = c"system.posix_acl_default";
+
+const VERSION: u32 = 2;
+const USER_OBJ: u16 = 0x01;
+const USER: u16 = 0x02;
+const GROUP_OBJ: u16 = 0x04;
+const GROUP: u16 = 0x08;
+const MASK: u16 = 0x10;
+const OTHER: u16 = 0x20;
+const NO_ID: u32 = u32::MAX;
+
+const R: u16 = 4;
+const W: u16 = 2;
+const X: u16 = 1;
+
+/// Deeper than any worktree; a bound so a crafted tree can't exhaust descriptors.
+const MAX_DEPTH: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Entry {
+    pub tag: u16,
+    pub id: u32,
+    pub perm: u16,
+}
+
+pub fn decode(bytes: &[u8]) -> Option<Vec<Entry>> {
+    let (header, body) = bytes.split_first_chunk::<4>()?;
+    let (entries, rest) = body.as_chunks::<8>();
+    if u32::from_le_bytes(*header) != VERSION || !rest.is_empty() {
+        return None;
+    }
+    Some(
+        entries
+            .iter()
+            .map(|e| Entry {
+                tag: u16::from_le_bytes([e[0], e[1]]),
+                perm: u16::from_le_bytes([e[2], e[3]]),
+                id: u32::from_le_bytes([e[4], e[5], e[6], e[7]]),
+            })
+            .collect(),
+    )
+}
+
+pub fn encode(entries: &[Entry]) -> Vec<u8> {
+    let mut sorted = entries.to_vec();
+    sorted.sort_by_key(|e| (e.tag, e.id));
+    let mut bytes = VERSION.to_le_bytes().to_vec();
+    for e in sorted {
+        bytes.extend_from_slice(&e.tag.to_le_bytes());
+        bytes.extend_from_slice(&e.perm.to_le_bytes());
+        bytes.extend_from_slice(&e.id.to_le_bytes());
+    }
+    bytes
+}
+
+/// The ACL a mode alone stands for.
+pub fn from_mode(mode: u32) -> Vec<Entry> {
+    let bits = |shift: u32| ((mode >> shift) & 7) as u16;
+    vec![
+        Entry {
+            tag: USER_OBJ,
+            id: NO_ID,
+            perm: bits(6),
+        },
+        Entry {
+            tag: GROUP_OBJ,
+            id: NO_ID,
+            perm: bits(3),
+        },
+        Entry {
+            tag: OTHER,
+            id: NO_ID,
+            perm: bits(0),
+        },
+    ]
+}
+
+/// `entries` with each user given exactly its perms, and the mask widened to every
+/// group-class entry, as `setfacl -m` does.
+pub fn grant(entries: &[Entry], users: &[(u32, u16)]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = entries
+        .iter()
+        .filter(|e| e.tag != MASK && !(e.tag == USER && users.iter().any(|(id, _)| *id == e.id)))
+        .copied()
+        .collect();
+    for &(id, perm) in users {
+        out.push(Entry {
+            tag: USER,
+            id,
+            perm,
+        });
+    }
+    let mask = out
+        .iter()
+        .filter(|e| matches!(e.tag, USER | GROUP_OBJ | GROUP))
+        .fold(0, |m, e| m | e.perm);
+    out.push(Entry {
+        tag: MASK,
+        id: NO_ID,
+        perm: mask,
+    });
+    out.sort_by_key(|e| (e.tag, e.id));
+    out
+}
+
+/// What the walk did, for the launcher's tests and its log line.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Walked {
+    pub changed: u64,
+    pub skipped_not_owned: u64,
+}
+
+/// Lets `agent` search each folder above `worktree` that `owner` owns and others can't search,
+/// and read, write and enter everything in it that `owner` owns; new files there take the same,
+/// and keep `owner`'s.
+pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked, String> {
+    let mut walked = Walked::default();
+    for ancestor in worktree.ancestors().skip(1) {
+        let meta = std::fs::symlink_metadata(ancestor)
+            .map_err(|e| format!("can't read {}: {e}", ancestor.display()))?;
+        if meta.uid() != owner || meta.mode() & 0o001 != 0 {
+            continue;
+        }
+        let fd = open_dir(None, &cstring(ancestor)?)
+            .map_err(|e| format!("can't open {}: {e}", ancestor.display()))?;
+        let st = stat(&fd).map_err(|e| format!("can't read {}: {e}", ancestor.display()))?;
+        if st.st_uid != owner || st.st_mode & 0o001 != 0 {
+            continue;
+        }
+        let now = get_at(&fd, None, ACCESS).map_err(|e| format!("{}: {e}", ancestor.display()))?;
+        let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+        let kept = entries
+            .iter()
+            .find(|e| e.tag == USER && e.id == agent)
+            .map_or(0, |e| e.perm);
+        let wanted = grant(&entries, &[(agent, kept | X)]);
+        if set_at(&fd, None, ACCESS, now.as_deref(), &wanted)
+            .map_err(|e| format!("can't let {agent} through {}: {e}", ancestor.display()))?
+        {
+            walked.changed += 1;
+        }
+    }
+    let root = open_dir(None, &cstring(worktree)?)
+        .map_err(|e| format!("can't open {}: {e}", worktree.display()))?;
+    let device = stat(&root)
+        .map_err(|e| format!("can't read {}: {e}", worktree.display()))?
+        .st_dev;
+    let mut walk = Walk {
+        owner,
+        agent,
+        device,
+        walked,
+    };
+    walk.dir(root, 0)
+        .map_err(|e| format!("can't share {}: {e}", worktree.display()))?;
+    Ok(walk.walked)
+}
+
+struct Walk {
+    owner: u32,
+    agent: u32,
+    device: libc::dev_t,
+    walked: Walked,
+}
+
+impl Walk {
+    fn dir(&mut self, fd: OwnedFd, depth: usize) -> io::Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(io::Error::other("the worktree is nested too deep"));
+        }
+        let st = stat(&fd)?;
+        if st.st_dev != self.device {
+            return Ok(());
+        }
+        if st.st_uid == self.owner {
+            self.share(&fd, None, &st, true)?;
+        } else {
+            self.walked.skipped_not_owned += 1;
+        }
+        for (name, kind) in entries(&fd)? {
+            match kind {
+                libc::DT_DIR | libc::DT_UNKNOWN => match open_dir(Some(&fd), &name) {
+                    Ok(child) => self.dir(child, depth + 1)?,
+                    // Not a folder after all (or no longer one): look at it as a file.
+                    Err(e) if is_not_dir(&e) => self.other(&fd, &name)?,
+                    // A folder a box made and closed to the owner keeps only what the box gave it.
+                    Err(e) if gone(&e) || e.raw_os_error() == Some(libc::EACCES) => {
+                        self.walked.skipped_not_owned += 1;
+                    }
+                    Err(e) => return Err(e),
+                },
+                libc::DT_REG => self.other(&fd, &name)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// A regular file, opened as a path so nothing is read and a FIFO can't block.
+    fn other(&mut self, parent: &OwnedFd, name: &CStr) -> io::Result<()> {
+        let fd = match openat(
+            Some(parent),
+            name,
+            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        ) {
+            Ok(fd) => fd,
+            Err(e) if gone(&e) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let st = stat(&fd)?;
+        if st.st_mode & libc::S_IFMT != libc::S_IFREG || st.st_dev != self.device {
+            return Ok(());
+        }
+        if st.st_uid != self.owner {
+            self.walked.skipped_not_owned += 1;
+            return Ok(());
+        }
+        let path = proc_path(&fd);
+        self.share(&fd, Some(&path), &st, false)
+    }
+
+    fn share(
+        &mut self,
+        fd: &OwnedFd,
+        path: Option<&CStr>,
+        st: &libc::stat,
+        is_dir: bool,
+    ) -> io::Result<()> {
+        let executable = is_dir || st.st_mode & 0o111 != 0;
+        let perm = R | W | if executable { X } else { 0 };
+        let now = get_at(fd, path, ACCESS)?;
+        let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+        let wanted = grant(&entries, &[(self.agent, perm)]);
+        let mut changed = set_at(fd, path, ACCESS, now.as_deref(), &wanted)?;
+        if is_dir {
+            let now = get_at(fd, None, DEFAULT)?;
+            let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+            let all = R | W | X;
+            let wanted = grant(&entries, &[(self.agent, all), (self.owner, all)]);
+            changed |= set_at(fd, None, DEFAULT, now.as_deref(), &wanted)?;
+        }
+        if changed {
+            self.walked.changed += 1;
+        }
+        Ok(())
+    }
+}
+
+fn gone(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(libc::ENOENT)
+}
+
+fn is_not_dir(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::ENOTDIR) | Some(libc::ELOOP))
+}
+
+fn cstring(path: &Path) -> Result<CString, String> {
+    CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| format!("{} holds a NUL", path.display()))
+}
+
+fn proc_path(fd: &OwnedFd) -> CString {
+    CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd())).expect("no NUL in a number")
+}
+
+fn openat(dir: Option<&OwnedFd>, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
+    let at = dir.map_or(libc::AT_FDCWD, |d| d.as_raw_fd());
+    // SAFETY: `name` is a NUL-terminated string that outlives the call.
+    let fd = unsafe { libc::openat(at, name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened and is owned by nothing else.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn open_dir(dir: Option<&OwnedFd>, name: &CStr) -> io::Result<OwnedFd> {
+    openat(
+        dir,
+        name,
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+    )
+}
+
+fn stat(fd: &OwnedFd) -> io::Result<libc::stat> {
+    // SAFETY: an all-zero `stat` is a valid value for fstat to fill.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is open, and `st` is a valid place to write.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(st)
+}
+
+/// The names in a folder, with their kinds as the folder reports them.
+fn entries(fd: &OwnedFd) -> io::Result<Vec<(CString, u8)>> {
+    // SAFETY: dup of an open descriptor; fdopendir takes the copy and closedir closes it.
+    let copy = unsafe { libc::dup(fd.as_raw_fd()) };
+    if copy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `copy` is an open folder descriptor that no one else owns.
+    let dir = unsafe { libc::fdopendir(copy) };
+    if dir.is_null() {
+        let e = io::Error::last_os_error();
+        // SAFETY: fdopendir failed, so `copy` is still ours to close.
+        unsafe { libc::close(copy) };
+        return Err(e);
+    }
+    let mut out = Vec::new();
+    let result = loop {
+        // SAFETY: errno is thread-local; readdir reports errors only through it.
+        unsafe { *libc::__errno_location() = 0 };
+        // SAFETY: `dir` is open until the closedir below.
+        let entry = unsafe { libc::readdir(dir) };
+        if entry.is_null() {
+            let errno = io::Error::last_os_error();
+            break if errno.raw_os_error() == Some(0) {
+                Ok(())
+            } else {
+                Err(errno)
+            };
+        }
+        // SAFETY: readdir's entry is valid until the next readdir on `dir`.
+        let (name, kind) = unsafe {
+            let entry = &*entry;
+            (
+                CStr::from_ptr(entry.d_name.as_ptr()).to_owned(),
+                entry.d_type,
+            )
+        };
+        let bytes = name.as_bytes();
+        if bytes != b"." && bytes != b".." {
+            out.push((name, kind));
+        }
+    };
+    // SAFETY: `dir` came from fdopendir and is closed once.
+    unsafe { libc::closedir(dir) };
+    result.map(|()| out)
+}
+
+/// Reads an ACL from `fd`, or from `path` (an `O_PATH` descriptor's `/proc` name) when given.
+fn get_at(fd: &OwnedFd, path: Option<&CStr>, name: &CStr) -> io::Result<Option<Vec<Entry>>> {
+    let mut buf = vec![0u8; 4 + 8 * 1024];
+    // SAFETY: `buf` is valid for its length; `name` and `path` are NUL-terminated.
+    let len = unsafe {
+        match path {
+            Some(p) => libc::getxattr(
+                p.as_ptr(),
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            ),
+            None => libc::fgetxattr(
+                fd.as_raw_fd(),
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            ),
+        }
+    };
+    if len < 0 {
+        let e = io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(libc::ENODATA) => Ok(None),
+            Some(libc::EOPNOTSUPP) => Err(io::Error::other("the filesystem has no ACLs")),
+            _ => Err(e),
+        };
+    }
+    buf.truncate(len as usize);
+    decode(&buf)
+        .map(Some)
+        .ok_or_else(|| io::Error::other("an ACL doesn't parse"))
+}
+
+/// Sets `wanted` unless it's already there; says whether it changed anything.
+fn set_at(
+    fd: &OwnedFd,
+    path: Option<&CStr>,
+    name: &CStr,
+    now: Option<&[Entry]>,
+    wanted: &[Entry],
+) -> io::Result<bool> {
+    if now.is_some_and(|now| encode(now) == encode(wanted)) {
+        return Ok(false);
+    }
+    let bytes = encode(wanted);
+    // SAFETY: `bytes` is valid for its length; `name` and `path` are NUL-terminated.
+    let result = unsafe {
+        match path {
+            Some(p) => libc::setxattr(
+                p.as_ptr(),
+                name.as_ptr(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                0,
+            ),
+            None => libc::fsetxattr(
+                fd.as_raw_fd(),
+                name.as_ptr(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                0,
+            ),
+        }
+    };
+    if result != 0 {
+        let e = io::Error::last_os_error();
+        return Err(match e.raw_os_error() {
+            Some(libc::EOPNOTSUPP) => io::Error::other("the filesystem has no ACLs"),
+            _ => e,
+        });
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_the_kernel_s_format() {
+        let acl = grant(&from_mode(0o750), &[(1002, R | W | X)]);
+        assert_eq!(decode(&encode(&acl)).unwrap(), acl);
+        assert!(decode(&[1, 0, 0, 0]).is_none());
+        assert!(decode(&[2, 0, 0, 0, 1]).is_none());
+    }
+
+    #[test]
+    fn grant_sets_the_user_and_widens_the_mask() {
+        let acl = grant(&from_mode(0o640), &[(1002, R | W)]);
+        assert_eq!(
+            acl,
+            vec![
+                Entry {
+                    tag: USER_OBJ,
+                    id: NO_ID,
+                    perm: R | W
+                },
+                Entry {
+                    tag: USER,
+                    id: 1002,
+                    perm: R | W
+                },
+                Entry {
+                    tag: GROUP_OBJ,
+                    id: NO_ID,
+                    perm: R
+                },
+                Entry {
+                    tag: MASK,
+                    id: NO_ID,
+                    perm: R | W
+                },
+                Entry {
+                    tag: OTHER,
+                    id: NO_ID,
+                    perm: 0
+                },
+            ]
+        );
+        // Granting again replaces the entry rather than adding a second one.
+        let again = grant(&acl, &[(1002, R | W | X)]);
+        assert_eq!(again.iter().filter(|e| e.tag == USER).count(), 1);
+        assert_eq!(
+            again.iter().find(|e| e.tag == MASK).unwrap().perm,
+            R | W | X
+        );
+    }
+
+    #[test]
+    fn grant_keeps_other_users_entries() {
+        let acl = grant(&from_mode(0o700), &[(7, R)]);
+        let acl = grant(&acl, &[(8, R | W)]);
+        assert!(acl.contains(&Entry {
+            tag: USER,
+            id: 7,
+            perm: R
+        }));
+        assert!(acl.contains(&Entry {
+            tag: USER,
+            id: 8,
+            perm: R | W
+        }));
+    }
+}

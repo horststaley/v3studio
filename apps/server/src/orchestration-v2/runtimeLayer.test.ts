@@ -18,6 +18,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import { claudeQueryEnvironment } from "./Adapters/ClaudeAdapterV2.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -4394,6 +4395,87 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
             Layer.provide(Layer.mergeAll(layerWorkflowAgentThreadsDependencies, hungTracker)),
           ),
         ),
+      );
+    }),
+  );
+
+  it.effect("a step that continues another step's thread starts its program as this step", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const environmentId = EnvironmentId.make("runtime-layer-test");
+      const projectId = ProjectId.make("workflow-continue");
+      const stepThreadId = ThreadId.make("workflow-continue-step");
+      const userThreadId = ThreadId.make("workflow-continue-user");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow continue",
+        workspaceRoot: "/tmp/workflow-continue",
+      });
+      for (const [threadId, workflowRun] of [
+        [
+          stepThreadId,
+          {
+            environmentId: EnvironmentId.make("linked-machine"),
+            runId: "run-a",
+            workflow: "fix",
+            step: "write",
+            role: "builder" as const,
+          },
+        ],
+        [userThreadId, undefined],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow continue",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(workflowRun === undefined ? {} : { workflowRun }),
+        });
+      }
+      yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        for (const threadId of [stepThreadId, userThreadId]) {
+          yield* agents.start({
+            key: `run-b/check/${threadId}`,
+            origin: { runId: "run-b", workflow: "review", step: "check" },
+            title: "review: check",
+            prompt: "Check it.",
+            outputSchema: undefined,
+            model: undefined,
+            project: undefined,
+            environment: undefined,
+            thread: threadId,
+            issue: undefined,
+          });
+        }
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+
+      const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
+      assert.deepEqual(continued.workflowRun, {
+        environmentId,
+        runId: "run-b",
+        workflow: "review",
+        step: "check",
+        role: "builder",
+      });
+      const launched = claudeQueryEnvironment({ PATH: "/usr/bin" }, continued, undefined);
+      assert.equal(launched.T3CODE_WORKFLOW_RUN_ID, "run-b");
+      assert.equal(launched.T3CODE_WORKFLOW_STEP, "check");
+      // A thread no step started stays so: continuing it gives its program no step.
+      const user = (yield* orchestrator.getThreadProjection(userThreadId)).thread;
+      assert.isUndefined(user.workflowRun);
+      assert.isUndefined(
+        claudeQueryEnvironment({ PATH: "/usr/bin" }, user, undefined).T3CODE_WORKFLOW_STEP,
       );
     }),
   );

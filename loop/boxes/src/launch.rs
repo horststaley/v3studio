@@ -1,0 +1,333 @@
+//! The two halves of a launch. The outer one runs as V3 Studio's user and asks the warden; the
+//! inner one runs as the agents' user, through the one sudoers line, and starts podman.
+
+use std::ffi::{CStr, CString, OsString};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::config::Config;
+use crate::podman::{self, LABEL_RUN, LABEL_STEP};
+use crate::{acl, names, warden};
+
+/// What the outer half hands the inner half through sudo's `env_keep`, and nothing else.
+pub const PASSED_ENV: [&str; 3] = [
+    "LOOP_BOX_GITHUB_TOKEN",
+    "LOOP_BOX_PROXY_TICKET",
+    "T3CODE_THREAD_ID",
+];
+
+/// A box older than this is on the health check's list.
+pub const STALE_SECS: i64 = 24 * 60 * 60;
+
+const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// Starts a session for `provider` with V3 Studio's `args`, boxed when it is a workflow step.
+/// Returns only on failure: on success this process becomes the provider, or sudo.
+pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -> String {
+    let Some(program) = config.providers.get(provider) else {
+        return format!("no provider {provider:?} in the config");
+    };
+    // V3 Studio sets these only for a workflow step's session. Everything else it runs with this
+    // binary (a version probe, Claude's compaction, an ordinary thread) runs as it would unboxed.
+    let run = std::env::var("T3CODE_WORKFLOW_RUN_ID").unwrap_or_default();
+    if run.is_empty() {
+        let e = Command::new(&program.host_program).args(&args).exec();
+        return format!("can't start {}: {e}", program.host_program.display());
+    }
+    let Ok(step) = std::env::var("T3CODE_WORKFLOW_STEP") else {
+        return "T3CODE_WORKFLOW_RUN_ID is set without T3CODE_WORKFLOW_STEP".into();
+    };
+    if let Err(e) = names::run_or_step("run", &run).and(names::run_or_step("step", &step)) {
+        return e;
+    }
+    let thread = std::env::var("T3CODE_THREAD_ID").ok();
+    if let Some(thread) = &thread
+        && let Err(e) = names::thread_id(thread)
+    {
+        return e;
+    }
+    let worktree = match current_worktree() {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
+    let Some(project) = config.project_of(&worktree) else {
+        return format!(
+            "{} isn't a worktree of a project the config names",
+            worktree.display()
+        );
+    };
+    let agent = match uid_of(&config.agent_user) {
+        Ok(uid) => uid,
+        Err(e) => return e,
+    };
+    // SAFETY: getuid can't fail.
+    let me = unsafe { libc::getuid() };
+    if let Err(e) = acl::share_worktree(&worktree, me, agent) {
+        return e;
+    }
+    let granted = match warden::credentials(&config.warden_socket, &run, &step, &project.repo) {
+        Ok(granted) => granted,
+        Err(e) => return e,
+    };
+    let mut sudo = Command::new(&config.sudo);
+    sudo.env_clear()
+        .env("PATH", PATH)
+        .env("LOOP_BOX_GITHUB_TOKEN", &granted.token)
+        .env("LOOP_BOX_PROXY_TICKET", &granted.proxy_ticket);
+    if let Some(thread) = &thread {
+        sudo.env("T3CODE_THREAD_ID", thread);
+    }
+    sudo.args(["-n", "-u", &config.agent_user, "--"])
+        .arg(exe)
+        .args(["inner", "run", provider, &run, &step])
+        .arg(&worktree)
+        .arg("--")
+        .args(&args);
+    let e = sudo.exec();
+    format!("can't start {}: {e}", config.sudo.display())
+}
+
+/// Asks the inner half, as the agents' user, to remove a run's boxes or list old ones.
+pub fn outer_admin(config: &Config, exe: &Path, args: &[String]) -> String {
+    let mut sudo = Command::new(&config.sudo);
+    sudo.env_clear()
+        .env("PATH", PATH)
+        .args(["-n", "-u", &config.agent_user, "--"])
+        .arg(exe)
+        .arg("inner")
+        .args(args);
+    let e = sudo.exec();
+    format!("can't start {}: {e}", config.sudo.display())
+}
+
+/// `inner run PROVIDER RUN STEP WORKTREE -- ARGS...`, as the agents' user.
+pub fn inner_run(config: &Config, args: &[OsString]) -> String {
+    if let Err(e) = as_agent(config) {
+        return e;
+    }
+    let text = |i: usize| args.get(i).and_then(|a| a.to_str());
+    let (Some(provider), Some(run), Some(step), Some(worktree), Some("--")) =
+        (text(0), text(1), text(2), text(3), text(4))
+    else {
+        return "usage: inner run PROVIDER RUN STEP WORKTREE -- ARGS...".into();
+    };
+    let Some(program) = config.providers.get(provider) else {
+        return format!("no provider {provider:?} in the config");
+    };
+    if let Err(e) = names::run_or_step("run", run).and(names::run_or_step("step", step)) {
+        return e;
+    }
+    let worktree = match checked_worktree(worktree) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
+    let Some(project) = config.project_of(Path::new(&worktree)) else {
+        return format!("{worktree} isn't a worktree of a project the config names");
+    };
+    let token = match secret_from_env("LOOP_BOX_GITHUB_TOKEN") {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let ticket = match secret_from_env("LOOP_BOX_PROXY_TICKET") {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let thread = std::env::var("T3CODE_THREAD_ID").unwrap_or_default();
+    if !thread.is_empty()
+        && let Err(e) = names::thread_id(&thread)
+    {
+        return e;
+    }
+    let name = match box_name() {
+        Ok(name) => name,
+        Err(e) => return e,
+    };
+    let podman_args = podman::run_args(&podman::Box {
+        name: &name,
+        run,
+        step,
+        worktree: &worktree,
+        network: &config.network,
+        limits: &config.limits,
+        project,
+        program: &program.box_program,
+        args: &args[5..],
+    });
+    let mut podman = podman_command(config);
+    podman
+        .env("GH_TOKEN", token)
+        .env("LOOP_PROXY_TICKET", ticket)
+        .env("T3CODE_THREAD_ID", thread)
+        .env("T3CODE_WORKFLOW_RUN_ID", run)
+        .env("T3CODE_WORKFLOW_STEP", step)
+        .args(podman_args);
+    let e = podman.exec();
+    format!("can't start {}: {e}", config.podman.display())
+}
+
+/// `inner clean RUN`: removes every box of the run, running or not.
+pub fn inner_clean(config: &Config, run: &str) -> Result<String, String> {
+    as_agent(config)?;
+    names::run_or_step("run", run)?;
+    let listed = list(config)?;
+    let ids: Vec<String> = podman::of_run(&listed, run)
+        .into_iter()
+        .map(|b| b.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Ok(format!("no boxes for run {run:?}"));
+    }
+    let status = podman_command(config)
+        .args(podman::remove_args(&ids))
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if !status.success() {
+        return Err(format!("podman rm failed: {status}"));
+    }
+    Ok(format!("removed {} boxes of run {run:?}", ids.len()))
+}
+
+/// `inner stale`: one JSON line for each box made over a day ago.
+pub fn inner_stale(config: &Config) -> Result<Vec<String>, String> {
+    as_agent(config)?;
+    let listed = list(config)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "the clock is before 1970")?
+        .as_secs() as i64;
+    Ok(podman::older_than(&listed, now, STALE_SECS)
+        .into_iter()
+        .map(|b| {
+            serde_json::json!({
+                "id": b.id,
+                "run": b.label(LABEL_RUN),
+                "step": b.label(LABEL_STEP),
+                "created": b.created,
+                "state": b.state,
+            })
+            .to_string()
+        })
+        .collect())
+}
+
+fn list(config: &Config) -> Result<Vec<podman::Listed>, String> {
+    let out = podman_command(config)
+        .args(podman::list_args())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if !out.status.success() {
+        return Err(format!("podman ps failed: {}", out.status));
+    }
+    podman::parse_list(&out.stdout)
+}
+
+/// Podman with only what rootless podman needs of the environment.
+fn podman_command(config: &Config) -> Command {
+    let mut podman = Command::new(&config.podman);
+    podman.env_clear().env("PATH", PATH);
+    // SAFETY: getuid can't fail.
+    let uid = unsafe { libc::getuid() };
+    if let Ok(home) = home_of(uid) {
+        podman.env("HOME", home);
+    }
+    let runtime = format!("/run/user/{uid}");
+    if Path::new(&runtime).is_dir() {
+        podman.env("XDG_RUNTIME_DIR", runtime);
+    }
+    podman
+}
+
+/// The inner half runs only as the agents' user, never as its caller.
+fn as_agent(config: &Config) -> Result<(), String> {
+    let agent = uid_of(&config.agent_user)?;
+    // SAFETY: getuid and geteuid can't fail.
+    let (uid, euid) = unsafe { (libc::getuid(), libc::geteuid()) };
+    if uid != agent || euid != agent {
+        return Err(format!("runs only as {}", config.agent_user));
+    }
+    Ok(())
+}
+
+/// The session's worktree: V3 Studio starts the provider in it.
+fn current_worktree() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("can't read the working folder: {e}"))?;
+    let canonical = cwd
+        .canonicalize()
+        .map_err(|e| format!("can't resolve {}: {e}", cwd.display()))?;
+    names::box_path(&canonical.to_string_lossy())?;
+    Ok(canonical)
+}
+
+/// The caller's worktree, which must already be its own canonical path: no link anywhere in it.
+fn checked_worktree(text: &str) -> Result<String, String> {
+    names::box_path(text)?;
+    let canonical = Path::new(text)
+        .canonicalize()
+        .map_err(|e| format!("can't resolve {text}: {e}"))?;
+    if canonical.as_os_str() != text {
+        return Err(format!("{text} isn't its own canonical path"));
+    }
+    if !canonical.is_dir() {
+        return Err(format!("{text} isn't a folder"));
+    }
+    Ok(text.to_string())
+}
+
+fn secret_from_env(name: &str) -> Result<String, String> {
+    let value = std::env::var(name).map_err(|_| format!("{name} isn't set"))?;
+    names::secret(name, &value)?;
+    Ok(value)
+}
+
+fn box_name() -> Result<String, String> {
+    let mut bytes = [0u8; 8];
+    // SAFETY: `bytes` is valid for its length.
+    let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
+    if n != bytes.len() as isize {
+        return Err("can't read random bytes".into());
+    }
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("loop-box-{hex}"))
+}
+
+fn passwd(name: Option<&CStr>, uid: u32) -> Result<(u32, PathBuf), String> {
+    // SAFETY: an all-zero passwd is a valid value for getpw*_r to fill.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: every pointer is valid for the call, and `buf` for its length.
+    let rc = unsafe {
+        match name {
+            Some(name) => libc::getpwnam_r(
+                name.as_ptr(),
+                &mut pw,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut found,
+            ),
+            None => libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut found),
+        }
+    };
+    if rc != 0 || found.is_null() {
+        return Err("no such user".into());
+    }
+    // SAFETY: getpw*_r filled `pw`, whose strings live in `buf`.
+    let home = unsafe { CStr::from_ptr(pw.pw_dir) }
+        .to_string_lossy()
+        .into_owned();
+    Ok((pw.pw_uid, PathBuf::from(home)))
+}
+
+pub fn uid_of(user: &str) -> Result<u32, String> {
+    let name = CString::new(user).map_err(|_| format!("{user:?} isn't a user's name"))?;
+    passwd(Some(&name), 0)
+        .map(|(uid, _)| uid)
+        .map_err(|_| format!("there is no user {user:?}; run the setup first"))
+}
+
+fn home_of(uid: u32) -> Result<PathBuf, String> {
+    passwd(None, uid).map(|(_, home)| home)
+}

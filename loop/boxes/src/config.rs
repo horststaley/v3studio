@@ -1,0 +1,241 @@
+//! The box's config: `config.json` beside the installed binary, root's like the binary.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::names;
+
+const MAX_CONFIG: u64 = 256 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The agents' user, whose rootless podman runs every box.
+    pub agent_user: String,
+    pub warden_socket: PathBuf,
+    pub sudo: PathBuf,
+    pub podman: PathBuf,
+    /// The podman network each box joins: one that reaches only the egress proxy.
+    pub network: String,
+    #[serde(default)]
+    pub limits: Limits,
+    pub providers: BTreeMap<String, Provider>,
+    pub projects: Vec<Project>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limits {
+    pub memory_mib: u64,
+    pub pids: u32,
+    /// After this long the container is stopped, whatever it is doing.
+    pub time_limit_secs: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            memory_mib: 16 * 1024,
+            pids: 4096,
+            time_limit_secs: 4 * 60 * 60,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    /// What a session that isn't a workflow step runs, on the host, as the caller.
+    pub host_program: PathBuf,
+    /// The provider's program inside the project's image.
+    pub box_program: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    /// The folder V3 Studio makes this project's worktrees in; a box mounts one of its children.
+    pub worktrees: PathBuf,
+    /// The GitHub repo the project pushes to, `owner/name`, which credentials are asked for.
+    pub repo: String,
+    /// The project's image, pinned by digest.
+    pub image: String,
+}
+
+impl Config {
+    /// Reads `config.json` beside the running binary. It must be a regular file owned by the
+    /// binary's owner, in a folder owned by them, neither writable by anyone else.
+    pub fn load_beside_binary() -> Result<(Config, PathBuf), String> {
+        let exe = std::fs::read_link("/proc/self/exe")
+            .map_err(|e| format!("can't find the running binary: {e}"))?;
+        let dir = exe
+            .parent()
+            .ok_or("the running binary has no folder")?
+            .to_path_buf();
+        let owner = std::fs::metadata(&exe)
+            .map_err(|e| format!("can't read {}: {e}", exe.display()))?
+            .uid();
+        private_to(&dir, owner)?;
+        let config = Config::load(&dir.join("config.json"), owner)?;
+        Ok((config, exe))
+    }
+
+    pub fn load(path: &Path, owner: u32) -> Result<Config, String> {
+        let mut file = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(|e| format!("can't open {}: {e}", path.display()))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("can't read {}: {e}", path.display()))?;
+        if !meta.is_file() {
+            return Err(format!("{} isn't a regular file", path.display()));
+        }
+        if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+            return Err(format!(
+                "{} must be owned by uid {owner} and writable by no one else",
+                path.display()
+            ));
+        }
+        if meta.len() > MAX_CONFIG {
+            return Err(format!("{} is over {MAX_CONFIG} bytes", path.display()));
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|e| format!("can't read {}: {e}", path.display()))?;
+        let config: Config = serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "{} doesn't parse at line {} column {}",
+                path.display(),
+                e.line(),
+                e.column()
+            )
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        names::user_name(&self.agent_user).map_err(|e| format!("agent_user: {e}"))?;
+        for (field, path) in [
+            ("warden_socket", &self.warden_socket),
+            ("sudo", &self.sudo),
+            ("podman", &self.podman),
+        ] {
+            names::absolute_path(path).map_err(|e| format!("{field}: {e}"))?;
+        }
+        names::network(&self.network).map_err(|e| format!("network: {e}"))?;
+        let limits = &self.limits;
+        if !(256..=1024 * 1024).contains(&limits.memory_mib) {
+            return Err("limits.memory_mib must be from 256 to 1048576".into());
+        }
+        if !(64..=1_000_000).contains(&limits.pids) {
+            return Err("limits.pids must be from 64 to 1000000".into());
+        }
+        if !(1..=7 * 24 * 60 * 60).contains(&limits.time_limit_secs) {
+            return Err("limits.time_limit_secs must be from 1 to 604800".into());
+        }
+        if self.providers.is_empty() {
+            return Err("providers names none".into());
+        }
+        for (name, provider) in &self.providers {
+            names::provider(name).map_err(|e| format!("providers: {e}"))?;
+            names::absolute_path(&provider.host_program)
+                .map_err(|e| format!("providers.{name}.host_program: {e}"))?;
+            names::box_path(&provider.box_program)
+                .map_err(|e| format!("providers.{name}.box_program: {e}"))?;
+        }
+        for (i, project) in self.projects.iter().enumerate() {
+            names::box_path(&project.worktrees.to_string_lossy())
+                .map_err(|e| format!("projects[{i}].worktrees: {e}"))?;
+            names::repo(&project.repo).map_err(|e| format!("projects[{i}].repo: {e}"))?;
+            names::image(&project.image).map_err(|e| format!("projects[{i}].image: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// The project whose worktrees folder holds `worktree` directly.
+    pub fn project_of(&self, worktree: &Path) -> Option<&Project> {
+        let parent = worktree.parent()?;
+        self.projects.iter().find(|p| p.worktrees == parent)
+    }
+}
+
+/// The folder must be owned by `owner` and writable by no one else.
+fn private_to(dir: &Path, owner: u32) -> Result<(), String> {
+    let meta = std::fs::metadata(dir).map_err(|e| format!("can't read {}: {e}", dir.display()))?;
+    if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{} must be owned by uid {owner} and writable by no one else",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn example() -> Config {
+        serde_json::from_str(include_str!("../config.example.json")).unwrap()
+    }
+
+    #[test]
+    fn the_example_is_valid_and_takes_the_ticket_s_limits() {
+        let config = example();
+        config.validate().unwrap();
+        assert_eq!(config.limits.memory_mib, 16 * 1024);
+        assert_eq!(config.limits.pids, 4096);
+    }
+
+    #[test]
+    fn refuses_what_could_reach_podman_s_options() {
+        let bad = [
+            (r#""network": "loop-box""#, r#""network": "host""#),
+            (r#""network": "loop-box""#, r#""network": "-x""#),
+            ("@sha256:", ":latest@sha256:"),
+            (
+                r#""box_program": "/usr/local/bin/claude""#,
+                r#""box_program": "claude""#,
+            ),
+            (
+                r#""box_program": "/usr/local/bin/claude""#,
+                r#""box_program": "/bin/a,b""#,
+            ),
+            (r#""repo": "horststaley/v3studio""#, r#""repo": "a/b/c""#),
+            (r#""agent_user": "loop-agent""#, r#""agent_user": "root""#),
+            (r#""sudo": "/usr/bin/sudo""#, r#""sudo": "sudo""#),
+        ];
+        for (from, to) in bad {
+            let text = include_str!("../config.example.json");
+            assert!(text.contains(from), "{from}");
+            let config: Result<Config, _> = serde_json::from_str(&text.replacen(from, to, 1));
+            if let Ok(config) = config {
+                assert!(config.validate().is_err(), "{to} was taken");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_unknown_fields() {
+        let text =
+            include_str!("../config.example.json").replacen('{', r#"{"privileged":true,"#, 1);
+        assert!(serde_json::from_str::<Config>(&text).is_err());
+    }
+
+    #[test]
+    fn finds_the_project_by_the_worktree_s_folder() {
+        let config = example();
+        let root = &config.projects[0].worktrees;
+        assert!(config.project_of(&root.join("gen-86")).is_some());
+        assert!(config.project_of(root).is_none());
+        assert!(config.project_of(&root.join("a/b")).is_none());
+    }
+}
