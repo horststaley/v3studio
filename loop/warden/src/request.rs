@@ -16,7 +16,8 @@ const MAX_ERROR: usize = 200;
 pub enum Request {
     Check(Check),
     Forbid(PolicyRequest),
-    Permit(PolicyRequest),
+    Permit(Permit),
+    Gate(Gate),
     Explain(Explain),
     Credentials(CredentialsRequest),
     Spend(SpendRequest),
@@ -76,8 +77,7 @@ pub enum ResourceKind {
     PullRequest,
 }
 
-/// A `forbid`, which adds one Cedar forbid policy, or a `permit`, which asks to add a permit
-/// policy and is refused until the owner-answer check exists.
+/// A `forbid`, which adds one Cedar forbid policy.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyRequest {
@@ -87,6 +87,59 @@ pub struct PolicyRequest {
     pub run: Option<String>,
     #[serde(default)]
     pub pr: Option<String>,
+}
+
+/// Adds the permit the owner approved by answering the question `question` of run `run`. The
+/// policy is the question's, read from V3 Studio; the request names only where to find it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permit {
+    pub run: String,
+    pub question: String,
+    #[serde(default)]
+    pub pr: Option<String>,
+}
+
+/// Posts `loop/gate` on `head` of `pr` (`owner/repo#n`) for run `run`, if everything the warden
+/// reads for itself allows it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    pub run: String,
+    pub pr: String,
+    pub head: String,
+}
+
+/// A pull request named `owner/repo#n`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrRef {
+    pub repo: String,
+    pub number: u64,
+}
+
+impl PrRef {
+    /// Parses `owner/repo#n`, with GitHub's own limits on the names, so the parts are safe in a
+    /// URL path as they stand.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        let invalid = || ParseError::Invalid(format!("pr {:?} isn't owner/repo#n", clip(text, 80)));
+        let (repo, number) = text.split_once('#').ok_or_else(invalid)?;
+        let digits_ok = !number.is_empty()
+            && number.len() <= 10
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && !number.starts_with('0');
+        if RepoName::parse(repo).is_err() || !digits_ok {
+            return Err(invalid());
+        }
+        Ok(PrRef {
+            repo: repo.to_owned(),
+            number: number.parse().map_err(|_| invalid())?,
+        })
+    }
+}
+
+/// A commit id as GitHub gives it: 40 lowercase hex digits.
+pub fn is_commit_id(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Recorded decisions for one run, one PR, or a time range (Unix seconds, inclusive).
@@ -206,17 +259,26 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             reason,
             run,
             pr,
-        })
-        | Request::Permit(PolicyRequest {
-            policy,
-            reason,
-            run,
-            pr,
         }) => {
             required("policy", policy)?;
             required("reason", reason)?;
             optional("run", run)?;
             optional("pr", pr)
+        }
+        Request::Permit(p) => {
+            required("run", &p.run)?;
+            required("question", &p.question)?;
+            optional("pr", &p.pr)
+        }
+        Request::Gate(g) => {
+            required("run", &g.run)?;
+            PrRef::parse(&g.pr)?;
+            if !is_commit_id(&g.head) {
+                return Err(ParseError::Invalid(
+                    "head isn't a commit id of 40 lowercase hex digits".into(),
+                ));
+            }
+            Ok(())
         }
         Request::Explain(e) => {
             optional("run", &e.run)?;
@@ -314,11 +376,13 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(forbid, Request::Forbid(_)));
-        let permit = parse_request(
-            br#"{"op":"permit","policy":"permit(principal,action,resource);","reason":"go"}"#,
+        let permit = parse_request(br#"{"op":"permit","run":"r1","question":"widen"}"#).unwrap();
+        assert!(matches!(permit, Request::Permit(_)));
+        let gate = parse_request(
+            br#"{"op":"gate","run":"r1","pr":"o/r#7","head":"0123456789abcdef0123456789abcdef01234567"}"#,
         )
         .unwrap();
-        assert!(matches!(permit, Request::Permit(_)));
+        assert!(matches!(gate, Request::Gate(_)));
         let explain = parse_request(br#"{"op":"explain","pr":"o/r#1"}"#).unwrap();
         assert!(matches!(explain, Request::Explain(_)));
         let credentials =
@@ -361,6 +425,14 @@ mod tests {
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1000000000001}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"project":"p"}"#,
+            br#"{"op":"permit","policy":"permit(principal,action,resource);","reason":"go"}"#,
+            br#"{"op":"permit","run":"r","question":""}"#,
+            br#"{"op":"permit","run":"r","question":"q","policy":"p"}"#,
+            br#"{"op":"gate","run":"r","pr":"o/r#7"}"#,
+            br#"{"op":"gate","run":"r","pr":"o/r#7","head":"0123456789ABCDEF0123456789abcdef01234567"}"#,
+            br#"{"op":"gate","run":"r","pr":"o/r#7","head":"0123456789abcdef"}"#,
+            br#"{"op":"gate","run":"r","pr":"o/r","head":"0123456789abcdef0123456789abcdef01234567"}"#,
+            br#"{"op":"gate","run":"","pr":"o/r#7","head":"0123456789abcdef0123456789abcdef01234567"}"#,
         ];
         for line in refused {
             assert!(
@@ -375,6 +447,37 @@ mod tests {
             "r".repeat(MAX_NAME + 1)
         );
         assert!(parse_request(long.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn parses_pull_request_names() {
+        assert_eq!(
+            PrRef::parse("horst-staley/v3.studio_x#12"),
+            Ok(PrRef {
+                repo: "horst-staley/v3.studio_x".into(),
+                number: 12
+            })
+        );
+        for bad in [
+            "o/r",
+            "o/r#",
+            "o/r#0",
+            "o/r#07",
+            "o/r#-1",
+            "o/r#1x",
+            "o/r#12345678901",
+            "o#1",
+            "/r#1",
+            "o/#1",
+            "o/..#1",
+            "o/.#1",
+            "o/r/x#1",
+            "o_x/r#1",
+            "o/r?x#1",
+            "o/r #1",
+        ] {
+            assert!(PrRef::parse(bad).is_err(), "accepted {bad}");
+        }
     }
 
     #[test]

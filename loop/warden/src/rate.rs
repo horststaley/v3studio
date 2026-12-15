@@ -25,6 +25,11 @@ impl TokenBucket {
     /// Takes one request's token, if there is one. A `now` earlier than the last call counts as
     /// no time passed.
     pub fn take(&mut self, now: Instant) -> bool {
+        self.take_n(now, 1)
+    }
+
+    /// Takes `n` tokens at once, for a request that costs that many, or none if there are fewer.
+    pub fn take_n(&mut self, now: Instant, n: u64) -> bool {
         let elapsed_ms = now.saturating_duration_since(self.last).as_millis();
         if elapsed_ms > 0 {
             let refill = u64::try_from(elapsed_ms)
@@ -36,8 +41,9 @@ impl TokenBucket {
                 .min(self.capacity.saturating_mul(1000));
             self.last = now;
         }
-        if self.milli_tokens >= 1000 {
-            self.milli_tokens -= 1000;
+        let cost = n.saturating_mul(1000);
+        if self.milli_tokens >= cost {
+            self.milli_tokens -= cost;
             true
         } else {
             false

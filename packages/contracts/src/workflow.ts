@@ -92,6 +92,8 @@ export const WorkflowStep = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   /** What it produced: a step's value, an agent's data or reply, the answer to a question. */
   result: Schema.NullOr(Schema.Json),
+  /** For a question, what `ask` was given: its title, choices, kind and data. */
+  request: Schema.optional(Schema.Json),
   /** What an agent said in closing, when its result is data and not that reply. */
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
@@ -142,6 +144,17 @@ export const WorkflowRunStepRead = Schema.Struct({
   ),
 });
 export type WorkflowRunStepRead = typeof WorkflowRunStepRead.Type;
+
+/**
+ * The names of every step a run has, in the order the run's detail lists them, so a service can
+ * read each one it needs and miss none: the loop's warden finding a run's latest review round.
+ * Read-only.
+ */
+export const WorkflowRunStepNames = Schema.Struct({
+  runId: Schema.String,
+  steps: Schema.Array(Schema.String),
+});
+export type WorkflowRunStepNames = typeof WorkflowRunStepNames.Type;
 
 /** A question a run asked. Answer it with a signal to its run and name. */
 export const WorkflowQuestion = Schema.Struct({

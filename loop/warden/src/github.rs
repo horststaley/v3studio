@@ -1,6 +1,8 @@
-//! GitHub App installation tokens: one repo, the fewest permissions, one hour.
+//! The GitHub App: installation tokens for sessions (one repo, the fewest permissions, one
+//! hour), and the gate's own reads and its `loop/gate` status, with a token of the gate's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard};
 
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
@@ -8,7 +10,13 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{PrivatePkcs1KeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 
+use crate::config::GATE_CONTEXT;
 use crate::http::{self, Base};
+use crate::pulls::{
+    CheckResult, MAX_PAGES, PullRequest, Pulls, Required, encode_branch, parse_check_runs,
+    parse_pull, parse_required, parse_statuses, require,
+};
+use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
 
 /// What each session's token may do, and nothing more:
@@ -24,6 +32,17 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("contents", "write"),
     ("pull_requests", "write"),
 ];
+
+/// What the gate's own token may do: read a PR and its labels, read check runs, and read and
+/// write commit statuses, for the `loop/gate` it posts. Never handed to anyone.
+pub const GATE_PERMISSIONS: &[(&str, &str)] = &[
+    ("checks", "read"),
+    ("pull_requests", "read"),
+    ("statuses", "write"),
+];
+
+/// How long before it expires the gate stops using a token and mints another.
+const GATE_TOKEN_MARGIN: u64 = 10 * 60;
 
 /// The one permission GitHub grants whether asked or not.
 const IMPLIED: (&str, &str) = ("metadata", "read");
@@ -97,6 +116,8 @@ pub struct HttpGitHub {
     installations: BTreeMap<String, u64>,
     key: RsaKeyPair,
     agent: ureq::Agent,
+    /// The gate's tokens, by lowercased repo, with when each expires.
+    gate_tokens: Mutex<HashMap<String, (Secret, u64)>>,
 }
 
 impl HttpGitHub {
@@ -118,6 +139,7 @@ impl HttpGitHub {
                 .collect(),
             key,
             agent,
+            gate_tokens: Mutex::new(HashMap::new()),
         })
     }
 
@@ -159,13 +181,42 @@ impl HttpGitHub {
 
 impl GitHub for HttpGitHub {
     fn mint(&self, repo: &RepoName, now: u64) -> Result<Minted, String> {
+        self.mint_with(repo, PERMISSIONS, now)
+    }
+
+    fn revoke(&self, token: &Secret) -> Result<(), String> {
+        let auth = bearer(token)?;
+        let answer = http::call(
+            self.agent
+                .delete(self.api.join("/installation/token"))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", auth.expose_str().unwrap_or_default())
+                .call(),
+            "GitHub",
+        )?;
+        match answer.status {
+            204 => Ok(()),
+            status => Err(format!("GitHub answered the revoke with HTTP {status}")),
+        }
+    }
+}
+
+impl HttpGitHub {
+    /// A token for `repo` alone with exactly `permissions`, checked as `mint` checks one.
+    fn mint_with(
+        &self,
+        repo: &RepoName,
+        permissions: &[(&str, &str)],
+        now: u64,
+    ) -> Result<Minted, String> {
         let installation = self
             .installations
             .get(&repo.owner.to_ascii_lowercase())
             .ok_or_else(|| format!("no App installation is configured for {}", repo.owner))?;
         let jwt = self.jwt(now)?;
         let auth = bearer(&jwt)?;
-        let body = token_request(repo);
+        let body = token_request_for(repo, permissions);
         let url = self
             .api
             .join(&format!("/app/installations/{installation}/access_tokens"));
@@ -203,7 +254,7 @@ impl GitHub for HttpGitHub {
                 },
             });
         }
-        let checked = check_token(answer.body.expose(), repo, now);
+        let checked = check_token_for(answer.body.expose(), repo, permissions, now);
         // The App's own JWT handed back as the token would let the caller act as the App: it is
         // refused. The JWT itself isn't sent back to be revoked; a token that merely holds part
         // of it is another token, and is.
@@ -237,27 +288,163 @@ impl GitHub for HttpGitHub {
         }
     }
 
-    fn revoke(&self, token: &Secret) -> Result<(), String> {
-        let auth = bearer(token)?;
-        let answer = http::call(
-            self.agent
-                .delete(self.api.join("/installation/token"))
+    /// The gate's token for `repo`, minted with `GATE_PERMISSIONS` and kept until ten minutes
+    /// before it expires. Gate requests take turns, so one at a time mints.
+    fn gate_token(&self, repo: &RepoName) -> Result<Secret, String> {
+        let now = crate::server::unix_now();
+        let key = repo.full().to_ascii_lowercase();
+        let mut tokens = lock(&self.gate_tokens);
+        if let Some((token, expires_at)) = tokens.get(&key)
+            && now + GATE_TOKEN_MARGIN < *expires_at
+        {
+            return Ok(token.clone());
+        }
+        let minted = self.mint_with(repo, GATE_PERMISSIONS, now)?;
+        tokens.insert(key, (minted.token.clone(), minted.expires_at));
+        Ok(minted.token)
+    }
+
+    /// One call to `/repos/<repo><path>` with the gate's token: its status and its JSON body.
+    fn repo_call(
+        &self,
+        repo: &str,
+        path: &str,
+        post: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let name = RepoName::parse(repo)?;
+        let token = self.gate_token(&name)?;
+        let auth = bearer(&token)?;
+        let url = self.api.join(&format!("/repos/{}{path}", name.full()));
+        let authorization = auth.expose_str().unwrap_or_default();
+        let sent = match post {
+            None => self
+                .agent
+                .get(&url)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", auth.expose_str().unwrap_or_default())
+                .header("Authorization", authorization)
                 .call(),
-            "GitHub",
-        )?;
-        match answer.status {
-            204 => Ok(()),
-            status => Err(format!("GitHub answered the revoke with HTTP {status}")),
+            Some(body) => self
+                .agent
+                .post(&url)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", authorization)
+                .header("Content-Type", "application/json")
+                .send(body.to_string().as_bytes()),
+        };
+        let answer = http::call_within(sent, "GitHub", http::MAX_PAGE)?;
+        let value = match answer.body.expose() {
+            [] => Value::Null,
+            body => serde_json::from_slice(body)
+                .map_err(|_| format!("GitHub's answer for {}{path} isn't JSON", name.full()))?,
+        };
+        Ok((answer.status, value))
+    }
+
+    fn repo_get(&self, repo: &str, path: &str) -> Result<Value, String> {
+        match self.repo_call(repo, path, None)? {
+            (200, value) => Ok(value),
+            (status, _) => Err(format!("GitHub answered HTTP {status} for {repo}{path}")),
         }
     }
 }
 
-/// The body that asks for a token: exactly one repo, by name, and `PERMISSIONS`.
+impl Pulls for HttpGitHub {
+    fn pull(&self, pr: &PrRef) -> Result<PullRequest, String> {
+        parse_pull(&self.repo_get(&pr.repo, &format!("/pulls/{}", pr.number))?)
+    }
+
+    fn checks(&self, repo: &str, head: &str) -> Result<Vec<CheckResult>, String> {
+        if !is_commit_id(head) {
+            return Err("not a commit id".into());
+        }
+        let mut found = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let value = self.repo_get(
+                repo,
+                &format!("/commits/{head}/check-runs?filter=latest&per_page=100&page={page}"),
+            )?;
+            let (runs, total) = parse_check_runs(&value)?;
+            let done = runs.is_empty();
+            found.extend(runs);
+            if done || found.len() >= total {
+                break;
+            }
+            if page == MAX_PAGES {
+                return Err(format!("{head} has more than {} check runs", found.len()));
+            }
+        }
+        let mut statuses = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let value = self.repo_get(
+                repo,
+                &format!("/commits/{head}/status?per_page=100&page={page}"),
+            )?;
+            let (page_statuses, total) = parse_statuses(&value)?;
+            let done = page_statuses.is_empty();
+            statuses.extend(page_statuses);
+            if done || statuses.len() >= total {
+                break;
+            }
+            if page == MAX_PAGES {
+                return Err(format!("{head} has more than {} statuses", statuses.len()));
+            }
+        }
+        found.extend(statuses);
+        Ok(found)
+    }
+
+    fn required_checks(&self, repo: &str, branch: &str) -> Result<Required, String> {
+        let mut required = Required::new();
+        let path = format!("/rules/branches/{}", encode_branch(branch));
+        for page in 1..=MAX_PAGES {
+            let value = self.repo_get(repo, &format!("{path}?per_page=100&page={page}"))?;
+            let rules = value
+                .as_array()
+                .ok_or("GitHub's branch rules aren't a list")?;
+            for (name, app) in parse_required(rules)? {
+                require(&mut required, name, app)?;
+            }
+            if rules.len() < 100 {
+                return Ok(required);
+            }
+        }
+        // A full last page may be the end or not; reading on would pass the calls a gate costs.
+        Err(format!(
+            "the rules on {branch} fill all {MAX_PAGES} pages of 100 the gate reads, so it can't \
+             tell they end there"
+        ))
+    }
+
+    fn post_gate(&self, repo: &str, head: &str, description: &str) -> Result<(), String> {
+        if !is_commit_id(head) {
+            return Err("not a commit id".into());
+        }
+        let body = json!({
+            "state": "success",
+            "context": GATE_CONTEXT,
+            "description": clip(description, 120),
+        });
+        match self.repo_call(repo, &format!("/statuses/{head}"), Some(&body))? {
+            (201, _) => Ok(()),
+            (status, _) => Err(format!("GitHub answered HTTP {status} to the status")),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The body that asks for a session's token: exactly one repo, by name, and `PERMISSIONS`.
 pub fn token_request(repo: &RepoName) -> Value {
-    let permissions: serde_json::Map<String, Value> = PERMISSIONS
+    token_request_for(repo, PERMISSIONS)
+}
+
+/// The body that asks for a token for exactly one repo, by name, with `permissions`.
+pub fn token_request_for(repo: &RepoName, permissions: &[(&str, &str)]) -> Value {
+    let permissions: serde_json::Map<String, Value> = permissions
         .iter()
         .map(|(k, v)| ((*k).to_owned(), Value::from(*v)))
         .collect();
@@ -303,11 +490,21 @@ fn take_token(answer: &mut Value) -> Option<Secret> {
         .then_some(token)
 }
 
-/// GitHub's answer to a token request, checked. On a failure after a token was found, returns
-/// the token too, so the caller can revoke it. No error quotes the answer.
+/// GitHub's answer to a session's token request, checked. On a failure after a token was found,
+/// returns the token too, so the caller can revoke it. No error quotes the answer.
 pub fn check_token(
     body: &[u8],
     repo: &RepoName,
+    now: u64,
+) -> Result<Minted, (String, Option<Secret>)> {
+    check_token_for(body, repo, PERMISSIONS, now)
+}
+
+/// GitHub's answer to a request for a token with `asked`, checked as `check_token` does.
+pub fn check_token_for(
+    body: &[u8],
+    repo: &RepoName,
+    asked: &[(&str, &str)],
     now: u64,
 ) -> Result<Minted, (String, Option<Secret>)> {
     let fail = |why: &str| (format!("GitHub's token answer {why}"), None);
@@ -345,13 +542,13 @@ pub fn check_token(
     {
         let level = level.as_str().unwrap_or("");
         let pair = (name.as_str(), level);
-        if pair != IMPLIED && !PERMISSIONS.contains(&pair) {
+        if pair != IMPLIED && !asked.contains(&pair) {
             return refuse("has a permission it wasn't asked for".into());
         }
         permissions.insert(name.clone(), level.to_owned());
     }
     // And every one asked for, so the answer is the grant asked for and not merely within it.
-    if !PERMISSIONS
+    if !asked
         .iter()
         .all(|(name, level)| permissions.get(*name).map(String::as_str) == Some(*level))
     {

@@ -1,4 +1,5 @@
-//! What the warden asks V3 Studio, with a read-only token: is this run's step live, and whose is it.
+//! What the warden asks V3 Studio, with a read-only token: is this run's step live, and whose is
+//! it; and, for the gate, what a step produced and what a question asked.
 
 use serde::Deserialize;
 
@@ -90,8 +91,7 @@ pub trait Studio: Send + Sync {
 }
 
 /// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps/:step`: the run, the step as the
-/// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read; the
-/// rest (a step's result, a question's request) are ignored until something needs them.
+/// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StepRead {
     pub run: RunRead,
@@ -121,6 +121,12 @@ pub struct StepState {
     /// absence must not read as "here".
     #[serde(deserialize_with = "nullable")]
     pub environment_id: Option<String>,
+    /// What the step produced: for a question, its answer. Null while it has none.
+    #[serde(default)]
+    pub result: serde_json::Value,
+    /// For a question, what was asked: its title, choices, kind and data.
+    #[serde(default)]
+    pub request: serde_json::Value,
 }
 
 /// A field that must be present, though it may be null. (`deserialize_with` takes away serde's
@@ -209,22 +215,55 @@ impl HttpStudio {
 
     /// One step of one run, as V3 Studio answers it.
     pub fn read_step(&self, run: &str, step: &str) -> Result<StepRead, LookupError> {
-        let url = self.base.join(&format!(
-            "/api/workflows/runs/{}/steps/{}",
-            encode_segment(run),
-            encode_segment(step)
-        ));
+        let parsed = self.get(
+            &format!(
+                "/api/workflows/runs/{}/steps/{}",
+                encode_segment(run),
+                encode_segment(step)
+            ),
+            http::MAX_BODY,
+        )?;
+        let read: StepRead = serde_json::from_value(parsed)
+            .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
+        if read.run.run_id != run || read.step.name != step {
+            return Err(LookupError::Failed(
+                "it answered for another run or step".into(),
+            ));
+        }
+        Ok(read)
+    }
+
+    /// The name of every step of one run, as V3 Studio lists them. A run's list may be long, so
+    /// it may run to `MAX_PAGE`; a longer one is refused, never read in part.
+    pub fn step_names(&self, run: &str) -> Result<Vec<String>, LookupError> {
+        let parsed = self.get(
+            &format!("/api/workflows/runs/{}/steps", encode_segment(run)),
+            http::MAX_PAGE,
+        )?;
+        let list: StepNames = serde_json::from_value(parsed)
+            .map_err(|_| LookupError::Failed("its list of steps didn't parse".into()))?;
+        if list.run_id != run {
+            return Err(LookupError::Failed(
+                "it listed the steps of another run".into(),
+            ));
+        }
+        Ok(list.steps)
+    }
+
+    /// GETs `path`, read up to `limit`, as JSON, refused if any of it quotes the warden's token.
+    fn get(&self, path: &str, limit: u64) -> Result<serde_json::Value, LookupError> {
         if self.token.expose_str().is_none() {
             return Err(LookupError::Failed("the token isn't text".into()));
         }
         let auth = self.token.bearer();
-        let answer = http::call(
+        let answer = http::call_within(
             self.agent
-                .get(&url)
+                .get(self.base.join(path))
                 .header("Accept", "application/json")
                 .header("Authorization", auth.expose_str().unwrap_or_default())
                 .call(),
             "V3 Studio",
+            limit,
         )
         .map_err(LookupError::Failed)?;
         // Its words go into reasons and the audit log, so they mustn't hold the token it was sent.
@@ -243,14 +282,7 @@ impl HttpStudio {
                         "its answer quoted the warden's token".into(),
                     ));
                 }
-                let read: StepRead = serde_json::from_value(parsed)
-                    .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
-                if read.run.run_id != run || read.step.name != step {
-                    return Err(LookupError::Failed(
-                        "it answered for another run or step".into(),
-                    ));
-                }
-                Ok(read)
+                Ok(parsed)
             }
             404 => Err(LookupError::NotFound),
             401 | 403 => Err(LookupError::Failed(format!(
@@ -260,6 +292,14 @@ impl HttpStudio {
             status => Err(LookupError::Failed(format!("it answered HTTP {status}"))),
         }
     }
+}
+
+/// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepNames {
+    run_id: String,
+    steps: Vec<String>,
 }
 
 /// Whether any string in `value`, keys included, holds any part of the secret `secret` finds.

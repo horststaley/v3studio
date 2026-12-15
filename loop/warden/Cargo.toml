@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Decides what the loop may do, by Cedar policy, records why, and hands out its credentials."
+description = "Decides what the loop may do, by Cedar policy, records why, hands out its credentials, and gates merges."
 
 [dependencies]
 cedar-policy = { version = "4.15.0", default-features = false }

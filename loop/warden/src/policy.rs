@@ -16,7 +16,7 @@ use cedar_policy::{
 use sha2::{Digest, Sha256};
 
 use crate::digest::sha256_hex;
-use crate::request::{Check, ResourceKind, clip};
+use crate::request::{Check, Resource, ResourceKind, clip};
 
 pub(crate) const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
 
@@ -142,15 +142,44 @@ impl Policies {
     /// The forbids the warden saved itself, by policy id, with each one's source digest: files
     /// named as `prepare_forbid` names them that hold exactly one forbid.
     pub fn saved_forbids(&self) -> Vec<(String, String)> {
+        self.saved(Effect::Forbid)
+    }
+
+    /// The permits the warden saved itself, as `saved_forbids` finds forbids.
+    pub fn saved_permits(&self) -> Vec<(String, String)> {
+        self.saved(Effect::Permit)
+    }
+
+    fn saved(&self, effect: Effect) -> Vec<(String, String)> {
         self.files
             .iter()
             .filter(|(name, text)| {
-                is_saved_forbid(name)
-                    && Policy::parse(None, text.as_str())
-                        .is_ok_and(|p| p.effect() == Effect::Forbid)
+                saved_effect(name) == Some(effect)
+                    && Policy::parse(None, text.as_str()).is_ok_and(|p| p.effect() == effect)
             })
             .map(|(name, text)| (format!("{name}#0"), sha256_hex(text.as_bytes())))
             .collect()
+    }
+
+    /// Takes a saved policy, by its id, out of force and out of the folder.
+    pub fn remove_saved(&mut self, id: &str) -> Result<(), String> {
+        let name = id.strip_suffix("#0").unwrap_or(id);
+        if saved_effect(name).is_none() || !self.files.contains_key(name) {
+            return Err(format!("{id} is no policy the warden saved"));
+        }
+        let mut files = self.files.clone();
+        files.remove(name);
+        let set = build_set(&self.schema, &files)?;
+        if let Some(dir) = &self.dir {
+            let path = dir.join(name);
+            fs::remove_file(&path)
+                .and_then(|()| File::open(dir)?.sync_all())
+                .map_err(|e| format!("removing {}: {e}", path.display()))?;
+        }
+        self.version = version_of(&files);
+        self.files = files;
+        self.set = set;
+        Ok(())
     }
 
     pub fn version(&self) -> &str {
@@ -170,6 +199,54 @@ impl Policies {
         decide(&self.set, &request, &entities)
     }
 
+    /// Whether policy lets the run's workflow merge `pr`, its id `owner/repo#n`, in `repo`, given
+    /// whether the owner answered a merge question for it. Cedar decides by the same rules as
+    /// `check`; this says too whether a forbid, rather than no permit, denied it.
+    pub fn merge(
+        &self,
+        principal: &str,
+        run: &str,
+        repo: &str,
+        pr: &str,
+        owner_answered: bool,
+    ) -> MergePolicy {
+        let check = Check {
+            run: run.to_owned(),
+            pr: Some(pr.to_owned()),
+            principal: principal.to_owned(),
+            action: "merge".to_owned(),
+            resource: Resource {
+                kind: ResourceKind::PullRequest,
+                id: pr.to_owned(),
+                repo: Some(repo.to_owned()),
+            },
+        };
+        let (request, entities) = match build_request_with(&self.schema, &check, owner_answered) {
+            Ok(built) => built,
+            Err(why) => return MergePolicy::Errored(vec![why]),
+        };
+        let response = Authorizer::new().is_authorized(&request, &self.set, &entities);
+        let diagnostics = response.diagnostics();
+        let errors: Vec<String> = diagnostics
+            .errors()
+            .map(|e| format!("policy error, so denied: {e}"))
+            .collect();
+        if !errors.is_empty() {
+            return MergePolicy::Errored(bound(errors));
+        }
+        let reasons = bound(
+            diagnostics
+                .reason()
+                .map(|id| describe(&self.set, id))
+                .collect(),
+        );
+        match response.decision() {
+            Decision::Allow => MergePolicy::Permitted(reasons),
+            Decision::Deny if reasons.is_empty() => MergePolicy::NoPermit,
+            Decision::Deny => MergePolicy::Forbidden(reasons),
+        }
+    }
+
     /// Adds one forbid, given as Cedar source, and saves it to the folder. Returns its policy id.
     /// Leaves everything unchanged on any error.
     pub fn add_forbid(&mut self, source: &str) -> Result<String, String> {
@@ -182,17 +259,28 @@ impl Policies {
 
     /// Checks a forbid, given as Cedar source, and builds the policy set it would make. Nothing
     /// changes until `save` and `commit`.
-    pub fn prepare_forbid(&self, source: &str) -> Result<PendingForbid, String> {
-        let policy = Policy::parse_with_depth_limit(None, source, MAX_POLICY_DEPTH)
-            .map_err(|e| format!("not one Cedar policy: {}", clip(&e.to_string(), MAX_REASON)))?;
-        if policy.effect() != Effect::Forbid {
-            return Err("a forbid request takes a forbid policy only".into());
-        }
-        let name = format!("forbid-{}.cedar", &sha256_hex(source.as_bytes())[..32]);
+    pub fn prepare_forbid(&self, source: &str) -> Result<PendingPolicy, String> {
+        self.prepare(source, Effect::Forbid)
+    }
+
+    /// Checks a permit, given as Cedar source, as `prepare_forbid` checks a forbid.
+    pub fn prepare_permit(&self, source: &str) -> Result<PendingPolicy, String> {
+        self.prepare(source, Effect::Permit)
+    }
+
+    /// Checks one policy of `effect`, given as Cedar source, and builds the policy set it would
+    /// make: exactly one static policy, which the validator passes in strict mode without a
+    /// warning, within the folder's limits.
+    fn prepare(&self, source: &str, effect: Effect) -> Result<PendingPolicy, String> {
+        let prefix = match effect {
+            Effect::Forbid => "forbid",
+            Effect::Permit => "permit",
+        };
+        let name = format!("{prefix}-{}.cedar", &sha256_hex(source.as_bytes())[..32]);
         let id = format!("{name}#0");
         match self.files.get(&name) {
             Some(existing) if existing == source => {
-                return Ok(PendingForbid {
+                return Ok(PendingPolicy {
                     id,
                     version: self.version.clone(),
                     change: None,
@@ -201,6 +289,17 @@ impl Policies {
             // Someone edited the file; replacing it could take back what their edit forbids.
             Some(_) => return Err(format!("{name} exists with other contents; leaving it be")),
             None => {}
+        }
+        // Before parsing: parsing alone takes memory in proportion to the text.
+        if total_bytes(&self.files) + source.len() > MAX_POLICY_BYTES {
+            return Err(format!(
+                "the policy folder would pass {MAX_POLICY_BYTES} bytes; fold some policies together"
+            ));
+        }
+        let policy = Policy::parse_with_depth_limit(None, source, MAX_POLICY_DEPTH)
+            .map_err(|e| format!("not one Cedar policy: {}", clip(&e.to_string(), MAX_REASON)))?;
+        if policy.effect() != effect {
+            return Err(format!("a {prefix} request takes a {prefix} policy only"));
         }
         let alone = PolicySet::from_policies([policy]).map_err(|e| e.to_string())?;
         let result = Validator::new(self.schema.clone()).validate(&alone, ValidationMode::Strict);
@@ -212,18 +311,13 @@ impl Policies {
         }
         if self.files.len() >= MAX_POLICY_FILES {
             return Err(format!(
-                "the policy folder holds {MAX_POLICY_FILES} files already; fold some forbids together"
-            ));
-        }
-        if total_bytes(&self.files) + source.len() > MAX_POLICY_BYTES {
-            return Err(format!(
-                "the policy folder would pass {MAX_POLICY_BYTES} bytes; fold some forbids together"
+                "the policy folder holds {MAX_POLICY_FILES} files already; fold some policies together"
             ));
         }
         let mut files = self.files.clone();
         files.insert(name.clone(), source.to_owned());
         let set = build_set(&self.schema, &files)?;
-        Ok(PendingForbid {
+        Ok(PendingPolicy {
             id,
             version: version_of(&files),
             change: Some(Change {
@@ -235,16 +329,16 @@ impl Policies {
         })
     }
 
-    /// Saves a prepared forbid's file to the folder. It isn't in force until `commit`.
-    pub fn save(&self, pending: &PendingForbid) -> Result<(), String> {
+    /// Saves a prepared policy's file to the folder. It isn't in force until `commit`.
+    pub fn save(&self, pending: &PendingPolicy) -> Result<(), String> {
         match (&self.dir, &pending.change) {
             (Some(dir), Some(change)) => write_new_file(dir, &change.name, &change.source),
             _ => Ok(()),
         }
     }
 
-    /// Removes a saved forbid's file again, for one that won't be committed.
-    pub fn unsave(&self, pending: &PendingForbid) -> Result<(), String> {
+    /// Removes a saved policy's file again, for one that won't be committed.
+    pub fn unsave(&self, pending: &PendingPolicy) -> Result<(), String> {
         match (&self.dir, &pending.change) {
             (Some(dir), Some(change)) => {
                 let path = dir.join(&change.name);
@@ -256,8 +350,8 @@ impl Policies {
         }
     }
 
-    /// Puts a prepared forbid in force.
-    pub fn commit(&mut self, pending: PendingForbid) {
+    /// Puts a prepared policy in force.
+    pub fn commit(&mut self, pending: PendingPolicy) {
         if let Some(change) = pending.change {
             self.version = pending.version;
             self.files = change.files;
@@ -266,12 +360,12 @@ impl Policies {
     }
 }
 
-/// A forbid that passed every check, with the policy set it makes.
-pub struct PendingForbid {
+/// A policy that passed every check, with the policy set it makes.
+pub struct PendingPolicy {
     pub id: String,
     /// The policy version once it's in force.
     pub version: String,
-    /// None when the same forbid is in force already.
+    /// None when the same policy is in force already.
     change: Option<Change>,
 }
 
@@ -280,6 +374,16 @@ struct Change {
     source: String,
     files: BTreeMap<String, String>,
     set: PolicySet,
+}
+
+/// What policy says of a merge: a permit allows it, a forbid denies it, neither matches it, or a
+/// policy errored, which denies it as a forbid would.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergePolicy {
+    Permitted(Vec<String>),
+    Forbidden(Vec<String>),
+    NoPermit,
+    Errored(Vec<String>),
 }
 
 /// The decision for one request, under Cedar's rules plus one of ours: an erroring policy denies.
@@ -380,11 +484,15 @@ fn build_set(schema: &Schema, files: &BTreeMap<String, String>) -> Result<Policy
     Ok(set)
 }
 
-/// A file `prepare_forbid` names: `forbid-` and 32 hex digits.
-fn is_saved_forbid(name: &str) -> bool {
-    name.strip_prefix("forbid-")
-        .and_then(|rest| rest.strip_suffix(".cedar"))
-        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+/// The effect of a file `prepare` names: `forbid-` or `permit-`, then 32 hex digits.
+fn saved_effect(name: &str) -> Option<Effect> {
+    let (effect, rest) = if let Some(rest) = name.strip_prefix("forbid-") {
+        (Effect::Forbid, rest)
+    } else {
+        (Effect::Permit, name.strip_prefix("permit-")?)
+    };
+    let hex = rest.strip_suffix(".cedar")?;
+    (hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(effect)
 }
 
 fn version_of(files: &BTreeMap<String, String>) -> String {
@@ -407,6 +515,15 @@ fn uid(kind: &str, id: &str) -> EntityUid {
 }
 
 fn build_request(schema: &Schema, check: &Check) -> Result<(Request, Entities), String> {
+    // A check can't say the owner answered; only the gate reads that, from V3 Studio.
+    build_request_with(schema, check, false)
+}
+
+fn build_request_with(
+    schema: &Schema,
+    check: &Check,
+    owner_answered: bool,
+) -> Result<(Request, Entities), String> {
     let principal = uid("Loop::Agent", &check.principal);
     let action = uid("Loop::Action", &check.action);
     let resource = &check.resource;
@@ -425,11 +542,13 @@ fn build_request(schema: &Schema, check: &Check) -> Result<(Request, Entities), 
     entities.push(Entity::new_no_attrs(resource_uid.clone(), parents));
     let entities = Entities::from_entities(entities, Some(schema))
         .map_err(|e| format!("bad entities: {}", clip(&e.to_string(), MAX_REASON)))?;
-    let context = Context::from_json_value(
-        serde_json::json!({ "run_id": check.run }),
-        Some((schema, &action)),
-    )
-    .map_err(|e| format!("bad context: {}", clip(&e.to_string(), MAX_REASON)))?;
+    let context = if check.action == "merge" {
+        serde_json::json!({ "run_id": check.run, "owner_answered": owner_answered })
+    } else {
+        serde_json::json!({ "run_id": check.run })
+    };
+    let context = Context::from_json_value(context, Some((schema, &action)))
+        .map_err(|e| format!("bad context: {}", clip(&e.to_string(), MAX_REASON)))?;
     let request =
         Request::new(principal, action, resource_uid, context, Some(schema)).map_err(|e| {
             format!(
@@ -489,7 +608,7 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     }
     if let Err(undo) = fs::remove_file(&target) {
         return Err(format!(
-            "{saving}; and removing it again: {undo}, so the forbid may take effect at the next start"
+            "{saving}; and removing it again: {undo}, so the next start may find it saved without a record"
         ));
     }
     match File::open(dir).and_then(|d| d.sync_all()) {

@@ -33,7 +33,7 @@ pub struct Record {
     pub time: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<Peer>,
-    /// The request's op, "invalid" for one that didn't parse, or "recover" for a forbid found
+    /// The request's op, "invalid" for one that didn't parse, or "recover" for a policy found
     /// saved without its record.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,7 +44,7 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
     /// For a check or credentials request, its principal, action and resource as Cedar names
-    /// them; for a forbid, its policy id.
+    /// them; for a forbid or permit, its policy id; for a gate, the head.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// SHA-256 of each input, by name; "request" is the whole request line.
@@ -308,8 +308,8 @@ fn explain_within(
     }
 }
 
-/// The policy ids of every forbid the log records as in force.
-pub fn recorded_forbids(path: &Path) -> Result<HashSet<String>, String> {
+/// The policy ids of every forbid and permit the log records as added.
+pub fn recorded_policies(path: &Path) -> Result<HashSet<String>, String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let mut found = HashSet::new();
     let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
@@ -321,7 +321,7 @@ pub fn recorded_forbids(path: &Path) -> Result<HashSet<String>, String> {
             return Ok(found);
         }
         let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
-        if matches!(record.op.as_str(), "forbid" | "recover")
+        if matches!(record.op.as_str(), "forbid" | "permit" | "recover")
             && record.decision == Verdict::Allow
             && let Some(id) = record.subject
         {

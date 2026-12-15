@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, type WorkflowStep } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -849,6 +849,39 @@ const sorted = [
       if (Option.isSome(wanted)) return wanted.value.choice;
       const again = yield* ask("again", { title: "Still wanted?", choices: ["Yes", "No"] });
       return Option.match(again, { onNone: () => "never", onSome: (it) => `then ${it.choice}` });
+    }),
+  ),
+  /** Asks to merge a pull request's head, then to allow a policy, as the warden reads them. */
+  workflow(
+    "warded",
+    {
+      version: 1,
+      payload: Schema.Struct({ pr: Schema.String, head: Schema.String }),
+      asks: { merge: "Merge it?", permit: "Allow this?" },
+      returns: Schema.String,
+    },
+    Effect.fn(function* (payload) {
+      yield* ask(`merge/${payload.head}`, {
+        title: `Merge ${payload.pr}?`,
+        choices: ["Merge", "Hold"],
+        kind: "merge",
+        data: {
+          pr: payload.pr,
+          head: payload.head,
+          body: `Merge ${payload.pr} at ${payload.head}`,
+        },
+      });
+      yield* ask("permit", {
+        title: "Allow merging this repo's pull requests?",
+        choices: ["Permit", "Refuse"],
+        kind: "permit",
+        data: {
+          policy: "permit (principal, action, resource);",
+          body: "```cedar\npermit (principal, action, resource);\n```",
+        },
+      });
+      const after = yield* ask("after", { title: "Done?", choices: ["Yes"] });
+      return Option.match(after, { onNone: () => "never", onSome: (it) => it.choice });
     }),
   ),
   /** Withdraws another run's question from a step. */
@@ -3421,6 +3454,76 @@ it.effect("a run replayed after a restart keeps the session that answered its qu
           answeredBy: "Laptop",
           answeredBySession: "session-laptop",
         });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run read returns what each question asked beside its answer, after a replay too", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const head = "a".repeat(40);
+    const merge = {
+      title: "Merge acme/app#7?",
+      choices: ["Merge", "Hold"],
+      kind: "merge",
+      data: { pr: "acme/app#7", head, body: `Merge acme/app#7 at ${head}` },
+    };
+    const permit = {
+      title: "Allow merging this repo's pull requests?",
+      choices: ["Permit", "Refuse"],
+      kind: "permit",
+      data: {
+        policy: "permit (principal, action, resource);",
+        body: "```cedar\npermit (principal, action, resource);\n```",
+      },
+    };
+    const requests = (steps: ReadonlyArray<WorkflowStep>) =>
+      Object.fromEntries(
+        steps.flatMap((step) => (step.request === undefined ? [] : [[step.name, step.request]])),
+      );
+    const laptop = { label: "Laptop", sessionId: "session-laptop" };
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "warded",
+          { pr: "acme/app#7", head },
+          { idempotencyKey: "w" },
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === `merge/${head}`);
+        // Asked and not yet answered, the question already reads back with the step.
+        assert.deepStrictEqual(requests((yield* workflows.get(runId)).steps), {
+          [`merge/${head}`]: merge,
+        });
+        yield* workflows.answer(runId, `merge/${head}`, { choice: "Merge" }, laptop);
+        yield* workflows.waitFor(runId, (run) => run.detail === "permit");
+        yield* workflows.answer(runId, "permit", { choice: "Permit" }, laptop);
+        yield* workflows.waitFor(runId, (run) => run.detail === "after");
+        return runId;
+      }),
+    );
+    // The server restarts and replays both answers from the run's journal.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.answer(runId, "after", { choice: "Yes" }, laptop);
+        yield* workflows.waitFor(runId, status("completed"));
+        const { steps } = yield* workflows.get(runId);
+        assert.deepStrictEqual(requests(steps), {
+          [`merge/${head}`]: merge,
+          permit,
+          after: { title: "Done?", choices: ["Yes"] },
+        });
+        const { answeredAt: _at, ...answer } = steps.find((step) => step.name === `merge/${head}`)!
+          .result as { readonly answeredAt: string };
+        assert.deepStrictEqual(answer, {
+          choice: "Merge",
+          answeredBy: "Laptop",
+          answeredBySession: "session-laptop",
+        });
+        // A step that asked nothing reads back no request.
+        assert.isFalse(steps.some((step) => step.kind !== "ask" && step.request !== undefined));
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

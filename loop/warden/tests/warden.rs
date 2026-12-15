@@ -103,16 +103,20 @@ fn checks_forbids_and_explains() {
 }
 
 #[test]
-fn permit_requests_are_refused_and_change_nothing() {
+fn without_a_config_permit_and_gate_are_refused_and_change_nothing() {
     let dir = temp_dir("permit");
     let w = warden(&dir, "");
     let version = w.policy_version();
-    let reply = w.handle(
-        br#"{"op":"permit","policy":"permit (principal, action, resource);","reason":"go"}"#,
-        None,
-        1,
-    );
-    assert_eq!(reply.decision, Verdict::Deny);
+    for request in [
+        br#"{"op":"permit","policy":"permit (principal, action, resource);","reason":"go"}"#
+            as &[u8],
+        br#"{"op":"permit","run":"r1","question":"widen"}"#,
+        br#"{"op":"gate","run":"r1","pr":"o/r#1","head":"0123456789abcdef0123456789abcdef01234567"}"#,
+    ] {
+        let reply = w.handle(request, None, 1);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.seq.is_some());
+    }
     assert_eq!(w.policy_version(), version);
     assert_eq!(w.handle(PUSH, None, 2).reasons, ["no permit allows it"]);
     assert_eq!(std::fs::read_dir(dir.join("policies")).unwrap().count(), 1);
@@ -487,7 +491,7 @@ fn every_reply_and_record_carries_the_policy_version() {
     let requests: [&[u8]; 5] = [
         PUSH,
         br#"{"op":"explain","run":"r1"}"#,
-        br#"{"op":"permit","policy":"p","reason":"r"}"#,
+        br#"{"op":"permit","run":"r","question":"q"}"#,
         b"not json",
         br#"{"op":"forbid","policy":"permit (principal, action, resource);","reason":"r"}"#,
     ];

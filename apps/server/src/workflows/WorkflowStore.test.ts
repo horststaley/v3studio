@@ -128,6 +128,35 @@ it.effect("a run still waits while one of the things it started side by side is 
   ),
 );
 
+it.effect("a step started again holds no result from its last attempt", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r1",
+        workflow: "review",
+        version: 1,
+        engineTag: "review@1",
+        idempotencyKey: "k",
+        input: {},
+      });
+      const step = Effect.map(store.steps("r1"), (rows) =>
+        rows.find((row) => row.name === "review/1/glm"),
+      );
+      yield* store.stepStarted("r1", "review/1/glm", "agent");
+      yield* store.stepResult("r1", "review/1/glm", { verdict: "approve" }, "looks fine");
+      yield* store.stepEnded("r1", "review/1/glm", "completed", null);
+      assert.equal((yield* step)?.result_json, '{"verdict":"approve"}');
+      yield* store.stepStarted("r1", "review/1/glm", "agent");
+      const again = yield* step;
+      assert.deepStrictEqual(
+        [again?.status, again?.result_json, again?.said],
+        ["running", null, null],
+      );
+    }),
+  ),
+);
+
 it.effect("keeps each thing a run touched once, with what the latest touch knew", () =>
   withStore(
     Effect.gen(function* () {
@@ -615,6 +644,148 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
         "journaled",
         "parent",
       ]);
+    }),
+  ),
+);
+
+it.effect("keeps what a question asked past its answer and its run's end, until a prune", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const table = sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workflow_step_requests'
+      `;
+      // The store made the fork's table on a fresh database, and a second start keeps it as it is.
+      assert.equal((yield* table).length, 1);
+      const request = { title: "Merge?", choices: ["Merge", "Leave"], kind: "merge", data: {} };
+      const asked = Effect.fnUntraced(function* (runId: string) {
+        yield* started(store, runId);
+        yield* store.stepStarted(runId, "merge/abc", "ask");
+        yield* store.waitOpened({
+          runId,
+          name: "merge/abc",
+          workflow: "intake",
+          key: undefined,
+          token: `token-${runId}`,
+          schemaJson: "{}",
+          requestJson: JSON.stringify(request),
+          watchJson: null,
+          deadline: null,
+        });
+      });
+      yield* asked("kept");
+      yield* asked("answered");
+      yield* store.waitClosed("answered", "merge/abc");
+      yield* store.stepResult("answered", "merge/abc", { choice: "Leave" });
+      // A question opened before the table was there gets its request from its wait at start.
+      // Asked again before the table, it kept its earlier answer on the step: that goes.
+      yield* sql`
+        UPDATE workflow_steps SET result_json = '{"choice":"Merge"}', said = 'merge it'
+        WHERE run_id = 'kept' AND name = 'merge/abc'
+      `;
+      yield* sql`DELETE FROM workflow_step_requests`;
+      yield* WorkflowStore.make;
+      assert.equal((yield* table).length, 1);
+      const readStep = Effect.fnUntraced(function* (runId: string) {
+        return (yield* store.steps(runId)).find((row) => row.name === "merge/abc");
+      });
+      const readRequest = Effect.fnUntraced(function* (runId: string) {
+        const step = yield* readStep(runId);
+        return step?.request_json === null || step === undefined
+          ? undefined
+          : (JSON.parse(step.request_json) as unknown);
+      });
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      const kept = yield* readStep("kept");
+      assert.deepStrictEqual([kept?.result_json, kept?.said], [null, null]);
+      // A closed question's answer stays: only an open one's step is cleared.
+      assert.equal((yield* readStep("answered"))?.result_json, '{"choice":"Leave"}');
+      // Opening it again while it waits, as a replayed open would, changes nothing it asked.
+      yield* store.waitOpened({
+        runId: "kept",
+        name: "merge/abc",
+        workflow: "intake",
+        key: undefined,
+        token: "token-replayed",
+        schemaJson: "{}",
+        requestJson: JSON.stringify({ ...request, data: { pr: "acme/other#9" } }),
+        watchJson: null,
+        deadline: null,
+      });
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+
+      // The answer closes the wait; the request stays with the step, and past the run's end.
+      yield* store.waitClosed("kept", "merge/abc");
+      yield* store.stepResult("kept", "merge/abc", { choice: "Merge" });
+      yield* store.stepEnded("kept", "merge/abc", "completed", null);
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      assert.isTrue(yield* store.runEnded("kept", "completed", null, null));
+      assert.deepStrictEqual(yield* readRequest("kept"), request);
+      // A question opened after its run ended records nothing.
+      yield* store.waitOpened({
+        runId: "kept",
+        name: "late",
+        workflow: "intake",
+        key: undefined,
+        token: "late",
+        schemaJson: "{}",
+        requestJson: '{"title":"Late?"}',
+        watchJson: null,
+        deadline: null,
+      });
+      const rows = sql<{ readonly run_id: string; readonly name: string }>`
+        SELECT run_id, name FROM workflow_step_requests ORDER BY run_id, name
+      `;
+      assert.deepStrictEqual(yield* rows, [{ run_id: "kept", name: "merge/abc" }]);
+
+      // A question asked again under its name never reads back the earlier answer beside the
+      // new request: not while it waits, nor when it closes with no answer.
+      yield* asked("again");
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.stepEnded("again", "merge/abc", "completed", null);
+      yield* store.stepResult("again", "merge/abc", { choice: "Merge", answeredBySession: "s" });
+      const other = { ...request, data: { pr: "acme/other#9" } };
+      const reask = (requestJson: string | null) =>
+        Effect.andThen(
+          store.stepStarted("again", "merge/abc", "ask"),
+          store.waitOpened({
+            runId: "again",
+            name: "merge/abc",
+            workflow: "intake",
+            key: undefined,
+            token: "token-again-2",
+            schemaJson: "{}",
+            requestJson,
+            watchJson: null,
+            deadline: null,
+          }),
+        );
+      yield* reask(JSON.stringify(other));
+      const step = Effect.map(store.steps("again"), (steps) =>
+        steps.find((row) => row.name === "merge/abc"),
+      );
+      assert.deepStrictEqual(yield* readRequest("again"), other);
+      assert.isNull((yield* step)?.result_json);
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.stepEnded("again", "merge/abc", "completed", "timed out");
+      assert.deepStrictEqual(yield* readRequest("again"), other);
+      assert.isNull((yield* step)?.result_json);
+      // Asked again as a plain wait, it has no request left to read.
+      yield* reask(null);
+      assert.isNull((yield* step)?.request_json);
+      yield* store.waitClosed("again", "merge/abc");
+      yield* store.runEnded("again", "completed", null, null);
+
+      // A skipped run's prune takes its requests with its steps.
+      yield* asked("pruned");
+      yield* store.waitClosed("pruned", "merge/abc");
+      yield* store.stepEnded("pruned", "merge/abc", "completed", null);
+      yield* store.runEnded("pruned", "skipped", "nothing to merge", null);
+      yield* store.enginePruned("pruned");
+      assert.deepStrictEqual((yield* rows).length, 2);
+      assert.equal(yield* store.pruneSkipped(0, 100), 1);
+      assert.deepStrictEqual(yield* rows, [{ run_id: "kept", name: "merge/abc" }]);
     }),
   ),
 );

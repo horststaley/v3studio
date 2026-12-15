@@ -7,6 +7,7 @@ import {
   EnvironmentHttpApi,
   ProjectId,
   type RepositoryIdentity,
+  WorkflowRunStepNames,
   WorkflowRunStepRead,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -28,6 +29,7 @@ class WorkflowTestApi extends HttpApi.make("environment").add(
 ) {}
 
 const decodeStep = Schema.decodeUnknownSync(Schema.toCodecJson(WorkflowRunStepRead));
+const decodeNames = Schema.decodeUnknownSync(Schema.toCodecJson(WorkflowRunStepNames));
 
 /** An identity as the resolver makes one: `[remote, url, canonical key, display name]`. */
 type Remote = readonly [string, string, string, string?];
@@ -195,12 +197,18 @@ describe("pushRepository", () => {
   });
 });
 
+/** The one run the tests read. */
+const runDetail = (runId: string) =>
+  runId === "run-1"
+    ? Effect.succeed({ run, steps })
+    : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
+
+/** The lister over that run. */
+const list = WorkflowHttp.makeStepLister(runDetail);
+
 /** The reader over in-memory sources: one run, one project, a fork's checkout. */
 const read = WorkflowHttp.makeStepReader({
-  run: (runId) =>
-    runId === "run-1"
-      ? Effect.succeed({ run, steps })
-      : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
+  run: runDetail,
   threadProject: (threadId) =>
     Effect.succeed(threadId === "thread-1" ? ProjectId.make("project-1") : null),
   projectRoot: (projectId) => Effect.succeed(projectId === "project-1" ? "/work/repo" : null),
@@ -259,13 +267,29 @@ describe("makeStepReader", () => {
   );
 });
 
+describe("makeStepLister", () => {
+  it.effect("names every step of the run, and tells an unknown run from a failed read", () =>
+    Effect.gen(function* () {
+      expect(yield* list("run-1")).toEqual({
+        runId: "run-1",
+        steps: ["build", "review done", "review/2/glm", "ask", "elsewhere", "gone"],
+      });
+      expect((yield* Effect.flip(list("run-2"))).reason).toBe("workflow_run_not_found");
+      const broken = WorkflowHttp.makeStepLister(() =>
+        Effect.fail(new Workflows.WorkflowInputError({ problem: "broken" })),
+      );
+      expect((yield* Effect.flip(broken("run-1"))).reason).toBe("failed");
+    }),
+  );
+});
+
 it.effect("serves the read over HTTP to orchestration:read alone", () =>
   Effect.scoped(
     Effect.gen(function* () {
       let scopes: ReadonlyArray<AuthEnvironmentScope> = ["orchestration:read"];
       const routes = HttpApiBuilder.layer(WorkflowTestApi).pipe(
         Layer.provide(WorkflowHttp.layer),
-        Layer.provide(Layer.succeed(WorkflowHttp.WorkflowStepReader, { read })),
+        Layer.provide(Layer.succeed(WorkflowHttp.WorkflowStepReader, { read, list })),
         Layer.provide(
           Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
             Effect.suspend(() =>
@@ -313,9 +337,17 @@ it.effect("serves the read over HTTP to orchestration:read alone", () =>
       // It's a read: no other method is routed.
       expect((yield* get("/api/workflows/runs/run-1/steps/build", "POST")).status).toBe(404);
 
+      // The list names every step, and nothing else.
+      const names = yield* get("/api/workflows/runs/run-1/steps");
+      expect(names.status).toBe(200);
+      expect(decodeNames(yield* Effect.promise(() => names.json()))).toEqual(yield* list("run-1"));
+      expect((yield* get("/api/workflows/runs/run-2/steps")).status).toBe(404);
+      expect((yield* get("/api/workflows/runs/run-1/steps", "POST")).status).toBe(404);
+
       for (const without of [[], ["orchestration:operate", "settings:write"]] as const) {
         scopes = without;
         expect((yield* get("/api/workflows/runs/run-1/steps/build")).status).toBe(403);
+        expect((yield* get("/api/workflows/runs/run-1/steps")).status).toBe(403);
       }
     }),
   ),

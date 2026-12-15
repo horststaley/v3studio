@@ -1,0 +1,1131 @@
+//! The gate and permit requests against a fake GitHub and a fake V3 Studio.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+
+use loop_warden::audit::{AuditLog, Verdict};
+use loop_warden::config::GateConfig;
+use loop_warden::policy::Policies;
+use loop_warden::pulls::{CheckResult, PullRequest, Pulls, Required};
+use loop_warden::request::PrRef;
+use loop_warden::runs::{Run, Runs, Step, StepRead};
+use loop_warden::warden::{Outside, Reply, Warden};
+use serde_json::{Value, json};
+
+const HEAD: &str = "1111111111111111111111111111111111111111";
+const OTHER: &str = "2222222222222222222222222222222222222222";
+const PHONE: &str = "session-phone";
+const BASE: &str = r#"
+@reason("merging needs the owner")
+forbid (principal, action == Loop::Action::"merge", resource) unless { context.owner_answered };
+"#;
+
+#[derive(Default)]
+struct Hub {
+    pull: Option<PullRequest>,
+    /// The PR as later reads find it, once `reads` reads have happened.
+    moves_to: Option<(usize, PullRequest)>,
+    reads: usize,
+    checks: Vec<CheckResult>,
+    required: Required,
+    fail_post: bool,
+    unreachable: bool,
+    posted: Vec<(String, String, String)>,
+    /// Holds the next read of the PR: says it started, then waits to be let go.
+    pause: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+}
+
+#[derive(Clone, Default)]
+struct FakeGitHub(Arc<Mutex<Hub>>);
+
+impl Pulls for FakeGitHub {
+    fn pull(&self, pr: &PrRef) -> Result<PullRequest, String> {
+        let pause = self.0.lock().unwrap().pause.take();
+        if let Some((started, go)) = pause {
+            started.send(()).unwrap();
+            go.recv().unwrap();
+        }
+        let mut hub = self.0.lock().unwrap();
+        if hub.unreachable {
+            return Err("connection refused".into());
+        }
+        assert_eq!((pr.repo.as_str(), pr.number), ("o/r", 7));
+        hub.reads += 1;
+        if let Some((after, moved)) = &hub.moves_to
+            && hub.reads > *after
+        {
+            return Ok(moved.clone());
+        }
+        Ok(hub.pull.clone().unwrap())
+    }
+
+    fn checks(&self, repo: &str, head: &str) -> Result<Vec<CheckResult>, String> {
+        assert_eq!((repo, head), ("o/r", HEAD));
+        Ok(self.0.lock().unwrap().checks.clone())
+    }
+
+    fn required_checks(&self, _repo: &str, branch: &str) -> Result<Required, String> {
+        let hub = self.0.lock().unwrap();
+        assert_eq!(branch, hub.pull.as_ref().unwrap().base);
+        Ok(hub.required.clone())
+    }
+
+    fn post_gate(&self, repo: &str, head: &str, description: &str) -> Result<(), String> {
+        let mut hub = self.0.lock().unwrap();
+        if hub.fail_post {
+            return Err("HTTP 502".into());
+        }
+        hub.posted
+            .push((repo.to_owned(), head.to_owned(), description.to_owned()));
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Rereads {
+    /// How many times the run's steps were listed: a run's read starts with its list.
+    lists: usize,
+    /// Runs as the run starts to be read the second time, before posting.
+    change: Option<Box<dyn FnOnce() + Send>>,
+    /// Why listing the run's steps fails, if it does.
+    list_fails: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct FakeStudio(Arc<Mutex<HashMap<String, Run>>>, Arc<Mutex<Rereads>>);
+
+impl Runs for FakeStudio {
+    fn step_names(&self, run_id: &str) -> Result<Option<Vec<String>>, String> {
+        let mut rereads = self.1.lock().unwrap();
+        if let Some(why) = &rereads.list_fails {
+            return Err(why.clone());
+        }
+        rereads.lists += 1;
+        if rereads.lists == 2
+            && let Some(change) = rereads.change.take()
+        {
+            drop(rereads);
+            change();
+        }
+        let runs = self.0.lock().unwrap();
+        Ok(runs
+            .get(run_id)
+            .map(|run| run.steps.iter().map(|s| s.name.clone()).collect()))
+    }
+
+    fn step(&self, run_id: &str, name: &str) -> Result<Option<StepRead>, String> {
+        let runs = self.0.lock().unwrap();
+        let Some(run) = runs.get(run_id) else {
+            return Ok(None);
+        };
+        Ok(run
+            .steps
+            .iter()
+            .find(|s| s.name == name)
+            .map(|step| StepRead {
+                workflow: run.workflow.clone(),
+                step: step.clone(),
+            }))
+    }
+}
+
+fn pull(head: &str) -> PullRequest {
+    PullRequest {
+        head: head.to_owned(),
+        open: true,
+        base: "base".to_owned(),
+        labels: BTreeSet::new(),
+    }
+}
+
+fn passed(name: &str) -> CheckResult {
+    CheckResult {
+        name: name.to_owned(),
+        passed: true,
+        state: "completed/success".to_owned(),
+        app: None,
+    }
+}
+
+fn review(round: u32, who: &str, verdict: &str, head: &str) -> Step {
+    Step {
+        name: format!("review/{round}/{who}"),
+        kind: "agent".into(),
+        status: "completed".into(),
+        result: json!({"verdict": verdict, "head": head}),
+        request: Value::Null,
+    }
+}
+
+fn question(name: &str, kind: &str, data: Value, answer: Value) -> Step {
+    Step {
+        name: name.into(),
+        kind: "ask".into(),
+        status: "completed".into(),
+        result: answer,
+        request: json!({"title": "?", "choices": ["Merge", "Hold"], "kind": kind, "data": data}),
+    }
+}
+
+fn merge_answer(session: Option<&str>, choice: &str) -> Step {
+    let mut answer = json!({"choice": choice, "answeredBy": "V3 Studio on iPhone"});
+    if let Some(session) = session {
+        answer["answeredBySession"] = json!(session);
+    }
+    question(
+        &format!("merge/{HEAD}"),
+        "merge",
+        json!({"pr": "o/r#7", "head": HEAD, "body": format!("Merge o/r#7 at {HEAD}")}),
+        answer,
+    )
+}
+
+/// The body a permit question must show: its policy, exactly, in a cedar block.
+fn cedar_block(policy: &str) -> String {
+    format!("```cedar\n{policy}\n```")
+}
+
+fn good_run() -> Run {
+    Run {
+        run_id: "run-1".into(),
+        workflow: "ticket".into(),
+        steps: vec![
+            review(1, "glm", "approve", HEAD),
+            review(1, "kimi", "approve", HEAD),
+            merge_answer(Some(PHONE), "Merge"),
+        ],
+    }
+}
+
+struct Setup {
+    dir: PathBuf,
+    warden: Warden,
+    github: FakeGitHub,
+    studio: FakeStudio,
+}
+
+impl Setup {
+    fn gate(&self) -> Reply {
+        let line = format!(r#"{{"op":"gate","run":"run-1","pr":"o/r#7","head":"{HEAD}"}}"#);
+        self.warden.handle(line.as_bytes(), None, 100)
+    }
+
+    fn set_run(&self, run: Run) {
+        self.studio
+            .0
+            .lock()
+            .unwrap()
+            .insert(run.run_id.clone(), run);
+    }
+
+    fn edit_run(&self, edit: impl FnOnce(&mut Run)) {
+        let mut runs = self.studio.0.lock().unwrap();
+        edit(runs.get_mut("run-1").unwrap());
+    }
+
+    /// Makes `change` as the run starts to be read again, before posting.
+    fn on_run_reread(&self, change: impl FnOnce() + Send + 'static) {
+        self.studio.1.lock().unwrap().change = Some(Box::new(change));
+    }
+
+    fn hub(&self) -> std::sync::MutexGuard<'_, Hub> {
+        self.github.0.lock().unwrap()
+    }
+
+    fn records(&self) -> Vec<Value> {
+        records(&self.dir)
+    }
+}
+
+fn records(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("audit.log"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn config() -> GateConfig {
+    serde_json::from_value(json!({
+        "confirmed_sessions": [PHONE],
+        "reviewers": ["glm", "kimi"],
+        "repos": {"o/r": {"required_checks": ["Lint"]}},
+    }))
+    .unwrap()
+}
+
+fn setup(name: &str, policy: &str) -> Setup {
+    let dir = std::env::temp_dir().join(format!("loop-warden-gate-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("policies")).unwrap();
+    std::fs::write(dir.join("policies/base.cedar"), policy).unwrap();
+    let github = FakeGitHub::default();
+    {
+        let mut hub = github.0.lock().unwrap();
+        hub.pull = Some(pull(HEAD));
+        hub.checks = vec![passed("Lint"), passed("Test")];
+        hub.required = Required::from([("Test".to_owned(), None)]);
+    }
+    let studio = FakeStudio::default();
+    let warden = load(&dir, &github, &studio);
+    let setup = Setup {
+        dir,
+        warden,
+        github,
+        studio,
+    };
+    setup.set_run(good_run());
+    setup
+}
+
+fn load(dir: &Path, github: &FakeGitHub, studio: &FakeStudio) -> Warden {
+    let policies = Policies::load(&dir.join("policies")).unwrap();
+    Warden::new(policies, AuditLog::open(&dir.join("audit.log")).unwrap()).with_outside(Outside {
+        config: config(),
+        github: Box::new(github.clone()),
+        studio: Box::new(studio.clone()),
+    })
+}
+
+/// A named change to what a fake holds.
+type Case<T> = (&'static str, fn(&mut T));
+
+fn refused_only(reply: &Reply, condition: &str) {
+    assert_eq!(reply.decision, Verdict::Deny, "{:?}", reply.reasons);
+    for line in &reply.reasons {
+        let refused = line.contains(": refused, ");
+        assert_eq!(
+            refused,
+            line.starts_with(&format!("{condition}: ")),
+            "{:?}",
+            reply.reasons
+        );
+    }
+}
+
+#[test]
+fn all_four_holding_posts_the_gate_on_that_head() {
+    let s = setup("pass", BASE);
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .take(4)
+            .all(|r| r.contains(": holds, "))
+    );
+    assert!(reply.reasons[3].contains(PHONE), "{:?}", reply.reasons);
+    let seq = reply.seq.unwrap();
+    assert_eq!(
+        s.hub().posted,
+        [(
+            "o/r".to_owned(),
+            HEAD.to_owned(),
+            format!("warden record {seq}: o/r#7 into base, run run-1")
+        )]
+    );
+    // The head was read once to decide and once more right before posting.
+    assert_eq!(s.hub().reads, 2);
+    assert!(
+        reply
+            .reasons
+            .last()
+            .unwrap()
+            .ends_with(&format!("on {HEAD} for o/r#7 into base")),
+        "{:?}",
+        reply.reasons
+    );
+    let records = s.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["op"], "gate");
+    assert_eq!(records[0]["decision"], "allow");
+    assert_eq!(records[0]["subject"], format!("head {HEAD}"));
+    assert_eq!(records[0]["pr"], "o/r#7");
+}
+
+#[test]
+fn every_reason_stays_within_its_cap() {
+    // A base branch's name is the PR's to choose, and long names reach the allow record.
+    let s = setup("long-base", BASE);
+    s.hub().pull.as_mut().unwrap().base = "b".repeat(600);
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    for reason in &reply.reasons {
+        assert!(
+            reason.chars().count() <= 501,
+            "{} chars",
+            reason.chars().count()
+        );
+    }
+    assert!(reply.reasons.last().unwrap().ends_with('…'));
+}
+
+#[test]
+fn the_head_failing_alone_refuses() {
+    let s = setup("head", BASE);
+    s.hub().pull = Some(pull(OTHER));
+    refused_only(&s.gate(), "head");
+    assert!(s.hub().posted.is_empty());
+
+    let s = setup("closed", BASE);
+    s.hub().pull.as_mut().unwrap().open = false;
+    refused_only(&s.gate(), "head");
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn the_checks_failing_alone_refuse() {
+    let cases: [Case<Hub>; 7] = [
+        ("failing", |hub| {
+            hub.checks[0].passed = false;
+            hub.checks[0].state = "completed/failure".into();
+        }),
+        ("missing", |hub| hub.checks.retain(|c| c.name != "Test")),
+        ("held", |hub| {
+            hub.pull.as_mut().unwrap().labels.insert("loop/hold".into());
+        }),
+        // A failing run beside a passing one of the same name still fails.
+        ("twice", |hub| {
+            let mut again = passed("Lint");
+            again.passed = false;
+            hub.checks.push(again);
+        }),
+        // A check a rule requires from one app doesn't pass on another's run of that name.
+        ("other-app", |hub| {
+            hub.required.insert("Test".to_owned(), Some(42));
+        }),
+        // The gate's own status, required on the branch, doesn't count toward itself.
+        ("own", |hub| {
+            hub.required = Required::from([("loop/gate".to_owned(), Some(99))]);
+            hub.checks.push(passed("loop/gate"));
+            hub.checks.retain(|c| c.name != "Lint");
+        }),
+        // Required from any source, anything that writes statuses could post it instead.
+        ("gate-from-anyone", |hub| {
+            hub.required.insert("loop/gate".to_owned(), None);
+        }),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("checks-{name}"), BASE);
+        edit(&mut s.hub());
+        refused_only(&s.gate(), "checks");
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn loop_gate_required_from_the_wardens_app_alone_passes() {
+    let s = setup("gate-pinned", BASE);
+    s.hub().required.insert("loop/gate".to_owned(), Some(99));
+    assert_eq!(s.gate().decision, Verdict::Allow);
+}
+
+#[test]
+fn a_check_a_rule_requires_from_an_app_passes_on_that_apps_run() {
+    let s = setup("pinned", BASE);
+    {
+        let mut hub = s.hub();
+        hub.required.insert("Test".to_owned(), Some(42));
+        let mut ours = passed("Test");
+        ours.app = Some(42);
+        hub.checks.push(ours);
+    }
+    assert_eq!(s.gate().decision, Verdict::Allow);
+    assert_eq!(s.hub().posted.len(), 1);
+}
+
+#[test]
+fn nothing_required_refuses() {
+    let s = setup("none-required", BASE);
+    let mut config = config();
+    config.repos.get_mut("o/r").unwrap().required_checks.clear();
+    s.hub().required.clear();
+    let warden = Warden::new(
+        Policies::load(&s.dir.join("policies")).unwrap(),
+        AuditLog::open(&s.dir.join("other.log")).unwrap(),
+    )
+    .with_outside(Outside {
+        config,
+        github: Box::new(s.github.clone()),
+        studio: Box::new(s.studio.clone()),
+    });
+    drop(s.warden);
+    let line = format!(r#"{{"op":"gate","run":"run-1","pr":"o/r#7","head":"{HEAD}"}}"#);
+    refused_only(&warden.handle(line.as_bytes(), None, 1), "checks");
+}
+
+#[test]
+fn the_reviews_failing_alone_refuse() {
+    let cases: [Case<Run>; 7] = [
+        ("rejected", |run| {
+            run.steps[1] = review(1, "kimi", "changes", HEAD)
+        }),
+        ("other-head", |run| {
+            run.steps[1] = review(1, "kimi", "approve", OTHER)
+        }),
+        ("missing", |run| {
+            run.steps.remove(1);
+        }),
+        ("running", |run| run.steps[1].status = "running".into()),
+        // A later round that hasn't approved this head hides the earlier one.
+        ("later-round", |run| {
+            run.steps.push(review(2, "glm", "approve", OTHER))
+        }),
+        ("none", |run| run.steps.retain(|s| s.kind != "agent")),
+        // After a gap, a round far on that asks for changes is the latest, and holds the gate.
+        ("late-round-after-gap", |run| {
+            run.steps.push(review(41, "glm", "changes", HEAD));
+            run.steps.push(review(41, "kimi", "approve", HEAD));
+        }),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("reviews-{name}"), BASE);
+        s.edit_run(edit);
+        refused_only(&s.gate(), "reviews");
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+    // A later round that approves the head passes, though an earlier one didn't.
+    let s = setup("reviews-later-passes", BASE);
+    s.edit_run(|run| {
+        run.steps[1] = review(1, "kimi", "changes", OTHER);
+        run.steps.push(review(2, "glm", "approve", HEAD));
+        run.steps.push(review(2, "kimi", "approve", HEAD));
+    });
+    assert_eq!(s.gate().decision, Verdict::Allow);
+    // And after a gap, a round far on that approves it decides, though round 1 didn't.
+    let s = setup("reviews-late-round-passes", BASE);
+    s.edit_run(|run| {
+        run.steps[1] = review(1, "kimi", "changes", HEAD);
+        run.steps.push(review(1000, "glm", "approve", HEAD));
+        run.steps.push(review(1000, "kimi", "approve", HEAD));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(reply.reasons[2].contains("round 1000"), "{:?}", reply.reasons);
+}
+
+#[test]
+fn a_run_whose_steps_cant_be_listed_holds_the_gate() {
+    let s = setup("list-fails", BASE);
+    s.studio.1.lock().unwrap().list_fails = Some("V3 Studio: it answered HTTP 500".into());
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r.contains("listing the run's steps: V3 Studio: it answered HTTP 500")),
+        "{:?}",
+        reply.reasons
+    );
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn only_the_configured_reviewers_are_read() {
+    // The warden reads only the config's reviewers from the run's list: a review under another
+    // name is never read, in any round.
+    let s = setup("unconfigured-reviewer", BASE);
+    s.edit_run(|run| {
+        run.steps.push(review(2, "other", "changes", HEAD));
+        run.steps.push(review(21, "other", "changes", HEAD));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(
+        reply.reasons[2].contains("round 1's 2 reviews"),
+        "{:?}",
+        reply.reasons
+    );
+}
+
+#[test]
+fn the_merge_approval_failing_alone_refuses() {
+    let cases: [Case<Run>; 9] = [
+        ("unanswered", |run| {
+            run.steps.pop();
+        }),
+        ("held", |run| {
+            *run.steps.last_mut().unwrap() = merge_answer(Some(PHONE), "Hold")
+        }),
+        ("other-head", |run| {
+            run.steps.last_mut().unwrap().request["data"]["head"] = json!(OTHER);
+        }),
+        ("other-pr", |run| {
+            run.steps.last_mut().unwrap().request["data"]["pr"] = json!("o/r#8");
+        }),
+        ("not-merge", |run| {
+            run.steps.last_mut().unwrap().request["kind"] = json!("ship");
+        }),
+        // The body is what the owner saw: it must name exactly this PR and head, and nothing more.
+        ("other-body", |run| {
+            run.steps.last_mut().unwrap().request["data"]["body"] =
+                json!(format!("Merge o/r#8 at {HEAD}"));
+        }),
+        ("wrapped-body", |run| {
+            run.steps.last_mut().unwrap().request["data"]["body"] =
+                json!(format!("**Merge o/r#7 at {HEAD}**"));
+        }),
+        ("no-body", |run| {
+            let data = &mut run.steps.last_mut().unwrap().request["data"];
+            data.as_object_mut().unwrap().remove("body");
+        }),
+        // Only the step named for the head is the merge question, whatever another one asks.
+        ("review-named", |run| {
+            let mut asked = run.steps.pop().unwrap();
+            asked.name = "review/1/glm".into();
+            run.steps.retain(|step| step.name != "review/1/glm");
+            run.steps.push(asked);
+            run.steps.push(review(2, "glm", "approve", HEAD));
+            run.steps.push(review(2, "kimi", "approve", HEAD));
+        }),
+    ];
+    for (name, edit) in cases {
+        let s = setup(&format!("merge-{name}"), BASE);
+        s.edit_run(edit);
+        refused_only(&s.gate(), "merge");
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_merge_answer_counts_only_from_a_confirmed_session() {
+    for (name, session) in [
+        ("no-session", None),
+        ("unknown", Some("session-laptop")),
+        ("empty", Some("")),
+    ] {
+        let s = setup(&format!("session-{name}"), BASE);
+        s.edit_run(|run| *run.steps.last_mut().unwrap() = merge_answer(session, "Merge"));
+        let reply = s.gate();
+        refused_only(&reply, "merge");
+        assert!(s.hub().posted.is_empty());
+    }
+    // A name in the answer's own value isn't a session; only the recorded field counts.
+    let s = setup("session-named", BASE);
+    s.edit_run(|run| {
+        let step = run.steps.last_mut().unwrap();
+        step.result = json!({"choice": "Merge", "answeredBy": PHONE, "session": PHONE});
+    });
+    refused_only(&s.gate(), "merge");
+}
+
+#[test]
+fn a_moved_head_between_check_and_post_refuses() {
+    let s = setup("moved", BASE);
+    // The first read decides; the one right before posting finds a new head.
+    s.hub().moves_to = Some((1, pull(OTHER)));
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains(&format!("moved to {OTHER}")),
+        "{:?}",
+        reply.reasons
+    );
+    assert!(s.hub().posted.is_empty());
+    let records = s.records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["decision"], "allow");
+    assert_eq!(records[1]["decision"], "deny");
+    assert_eq!(records[1]["op"], "gate");
+    assert!(
+        records[1]["reasons"][1]
+            .as_str()
+            .unwrap()
+            .contains("record 1's decision wasn't carried out")
+    );
+
+    let s = setup("closed-before-post", BASE);
+    let mut closed = pull(HEAD);
+    closed.open = false;
+    s.hub().moves_to = Some((1, closed));
+    assert_eq!(s.gate().decision, Verdict::Deny);
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn a_hold_or_a_new_answer_between_check_and_post_refuses() {
+    let s = setup("held-before-post", BASE);
+    let mut held = pull(HEAD);
+    held.labels.insert("loop/hold".to_owned());
+    s.hub().moves_to = Some((1, held));
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("held with loop/hold"),
+        "{reply:?}"
+    );
+    assert!(s.hub().posted.is_empty());
+    assert_eq!(s.records().len(), 2);
+
+    for (name, choice) in [("answered-again", "Hold"), ("asked-again", "")] {
+        let s = setup(name, BASE);
+        let studio = s.studio.clone();
+        let choice = choice.to_owned();
+        s.on_run_reread(move || {
+            let mut runs = studio.0.lock().unwrap();
+            let merge = format!("merge/{HEAD}");
+            let step = runs
+                .get_mut("run-1")
+                .unwrap()
+                .steps
+                .iter_mut()
+                .find(|step| step.name == merge)
+                .unwrap();
+            if choice.is_empty() {
+                step.status = "running".into();
+                step.result = Value::Null;
+            } else {
+                step.result["choice"] = json!(choice);
+            }
+        });
+        let reply = s.gate();
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert!(
+            reply.reasons[0].contains("merge question changed before posting"),
+            "{name}: {reply:?}"
+        );
+        assert!(s.hub().posted.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_new_base_or_review_between_check_and_post_refuses() {
+    let s = setup("rebased-before-post", BASE);
+    let mut moved = pull(HEAD);
+    moved.base = "release".into();
+    s.hub().moves_to = Some((1, moved));
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("base changed from base to release"),
+        "{reply:?}"
+    );
+    assert!(s.hub().posted.is_empty());
+
+    let s = setup("reviewed-before-post", BASE);
+    let studio = s.studio.clone();
+    s.on_run_reread(move || {
+        let mut runs = studio.0.lock().unwrap();
+        let run = runs.get_mut("run-1").unwrap();
+        run.steps.push(review(2, "glm", "approve", HEAD));
+        run.steps.push(review(2, "kimi", "changes", HEAD));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("reviews or merge question changed"),
+        "{reply:?}"
+    );
+    assert!(s.hub().posted.is_empty());
+    assert_eq!(s.records().len(), 2);
+}
+
+#[test]
+fn a_pr_change_during_the_runs_reread_is_seen_before_posting() {
+    // The run is read again before the PR's last read, so what changes on the PR meanwhile
+    // still stops the post.
+    let changes: [Case<PullRequest>; 4] = [
+        ("held-during-reread", |pr| {
+            pr.labels.insert("loop/hold".to_owned());
+        }),
+        ("rebased-during-reread", |pr| pr.base = "release".into()),
+        ("moved-during-reread", |pr| pr.head = OTHER.into()),
+        ("closed-during-reread", |pr| pr.open = false),
+    ];
+    for (name, change) in changes {
+        let s = setup(name, BASE);
+        let github = s.github.clone();
+        s.on_run_reread(move || {
+            let mut hub = github.0.lock().unwrap();
+            change(hub.pull.as_mut().unwrap());
+        });
+        let reply = s.gate();
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert!(
+            reply.reasons[0].contains("before posting"),
+            "{name}: {reply:?}"
+        );
+        assert!(s.hub().posted.is_empty(), "{name}");
+        assert_eq!(s.hub().reads, 2, "{name}");
+        assert_eq!(s.records().len(), 2, "{name}");
+    }
+}
+
+#[test]
+fn a_failed_post_or_read_refuses_and_is_recorded() {
+    let s = setup("post-fails", BASE);
+    s.hub().fail_post = true;
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("posting failed"));
+    // A post's answer can be lost after it landed, so the record doesn't claim it didn't.
+    assert!(
+        reply.reasons[1].contains("may not have been carried out"),
+        "{reply:?}"
+    );
+    assert_eq!(s.records().len(), 2);
+
+    let s = setup("unreachable", BASE);
+    s.hub().unreachable = true;
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("connection refused"),
+        "{:?}",
+        reply.reasons
+    );
+    assert_eq!(s.records().len(), 1);
+
+    let s = setup("no-run", BASE);
+    s.studio.0.lock().unwrap().clear();
+    assert_eq!(s.gate().decision, Verdict::Deny);
+}
+
+#[test]
+fn a_repo_outside_the_config_is_refused() {
+    let s = setup("repo", BASE);
+    let line = format!(r#"{{"op":"gate","run":"run-1","pr":"o/x#7","head":"{HEAD}"}}"#);
+    let reply = s.warden.handle(line.as_bytes(), None, 1);
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("isn't a repo the gate serves"));
+}
+
+#[test]
+fn a_permit_passes_without_an_answer_and_a_forbid_beats_an_answer() {
+    let s = setup(
+        "permit-merges",
+        r#"permit (principal == Loop::Agent::"ticket", action == Loop::Action::"merge", resource in Loop::Repo::"o/r");"#,
+    );
+    s.edit_run(|run| {
+        run.steps.pop();
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(reply.reasons[3].contains("permit base.cedar#0"));
+    // The owner's "Hold" beats a standing permit.
+    s.edit_run(|run| run.steps.push(merge_answer(Some(PHONE), "Hold")));
+    refused_only(&s.gate(), "merge");
+    // So does the question asked again, which drops the "Hold": it stands without a "Merge".
+    s.edit_run(|run| {
+        let step = run.steps.last_mut().unwrap();
+        step.status = "running".into();
+        step.result = Value::Null;
+    });
+    let reply = s.gate();
+    refused_only(&reply, "merge");
+    assert!(
+        reply.reasons[3].contains("stands without the owner's Merge"),
+        "{:?}",
+        reply.reasons
+    );
+    // And an answer from a session that isn't confirmed.
+    s.edit_run(|run| *run.steps.last_mut().unwrap() = merge_answer(Some("session-other"), "Merge"));
+    refused_only(&s.gate(), "merge");
+    // And anything else asked under the name, which drops the "Hold" all the same, even
+    // answered "Merge".
+    let others: [Case<Step>; 6] = [
+        ("other-kind", |step| step.request["kind"] = json!("check")),
+        ("other-body", |step| {
+            step.request["data"]["body"] = json!("Merge")
+        }),
+        ("other-head", |step| {
+            step.request["data"]["head"] = json!(OTHER)
+        }),
+        ("other-pr", |step| {
+            step.request["data"]["pr"] = json!("o/r#8")
+        }),
+        ("not-asked", |step| step.kind = "agent".into()),
+        // Answered before the side table, with its wait closed: no request was kept.
+        ("no-request", |step| step.request = Value::Null),
+    ];
+    for (name, change) in others {
+        s.edit_run(|run| {
+            let mut step = merge_answer(Some(PHONE), "Merge");
+            change(&mut step);
+            *run.steps.last_mut().unwrap() = step;
+        });
+        let reply = s.gate();
+        refused_only(&reply, "merge");
+        assert!(
+            reply.reasons[3].contains("isn't the merge question"),
+            "{name}: {:?}",
+            reply.reasons
+        );
+    }
+
+    let s = setup("forbid-wins", BASE);
+    let forbid = r#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"merge\", resource) when { context.run_id == \"run-1\" };","reason":"stop run-1"}"#;
+    assert_eq!(
+        s.warden.handle(forbid.as_bytes(), None, 1).decision,
+        Verdict::Allow
+    );
+    let reply = s.gate();
+    refused_only(&reply, "merge");
+    assert!(
+        reply.reasons[3].contains("forbid forbid-"),
+        "{:?}",
+        reply.reasons
+    );
+}
+
+#[test]
+fn a_check_cant_claim_the_owner_answered() {
+    let s = setup("check-merge", BASE);
+    let check = br#"{"op":"check","run":"run-1","principal":"ticket","action":"merge","resource":{"type":"PullRequest","id":"o/r#7","repo":"o/r"}}"#;
+    let reply = s.warden.handle(check, None, 1);
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("merging needs the owner"));
+}
+
+#[test]
+fn gate_and_permit_share_one_rate_across_connections() {
+    let s = setup("rate", BASE);
+    s.hub().pull = Some(pull(OTHER));
+    let mut over = 0;
+    for _ in 0..12 {
+        let reply = s.gate();
+        if reply.reasons[0].contains("over the warden's rate") {
+            over += 1;
+        }
+    }
+    assert_eq!(over, 2);
+    let permit = br#"{"op":"permit","run":"run-1","question":"widen"}"#;
+    assert!(s.warden.handle(permit, None, 1).reasons[0].contains("over the warden's rate"));
+}
+
+#[test]
+fn a_gate_sent_while_another_is_under_way_is_refused_not_queued() {
+    let s = setup("busy", BASE);
+    let (started, on_start) = mpsc::channel();
+    let (go, on_go) = mpsc::channel();
+    s.hub().pause = Some((started, on_go));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| s.gate());
+        on_start.recv().unwrap();
+        let second = s.gate();
+        assert_eq!(second.decision, Verdict::Deny);
+        assert!(second.reasons[0].contains("under way"), "{second:?}");
+        // Local requests go on meanwhile.
+        let forbid = br#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"comment\", resource);","reason":"quiet"}"#;
+        assert_eq!(s.warden.handle(forbid, None, 2).decision, Verdict::Allow);
+        go.send(()).unwrap();
+        assert_eq!(first.join().unwrap().decision, Verdict::Allow);
+    });
+}
+
+const WIDEN: &str = r#"@reason("the owner lets ticket comment") permit (principal == Loop::Agent::"ticket", action == Loop::Action::"comment", resource in Loop::Repo::"o/r");"#;
+const COMMENT: &[u8] = br#"{"op":"check","run":"run-1","principal":"ticket","action":"comment","resource":{"type":"PullRequest","id":"o/r#7","repo":"o/r"}}"#;
+
+fn permit_question(policy: &str, session: Option<&str>, choice: &str) -> Step {
+    let mut answer = json!({"choice": choice});
+    if let Some(session) = session {
+        answer["answeredBySession"] = json!(session);
+    }
+    question(
+        "widen",
+        "permit",
+        json!({"policy": policy, "body": cedar_block(policy)}),
+        answer,
+    )
+}
+
+#[test]
+fn an_answered_permit_question_adds_its_policy() {
+    let s = setup("permit", BASE);
+    s.edit_run(|run| {
+        run.steps
+            .push(permit_question(WIDEN, Some(PHONE), "Permit"))
+    });
+    assert_eq!(s.warden.handle(COMMENT, None, 1).decision, Verdict::Deny);
+    let version = s.warden.policy_version();
+    let reply = s.warden.handle(
+        br#"{"op":"permit","run":"run-1","question":"widen"}"#,
+        None,
+        2,
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert_ne!(reply.policy_version, version);
+    assert!(reply.reasons[0].contains(PHONE));
+    let allowed = s.warden.handle(COMMENT, None, 3);
+    assert_eq!(allowed.decision, Verdict::Allow);
+    assert_eq!(
+        allowed.reasons[0]
+            .split(':')
+            .next()
+            .unwrap()
+            .split('#')
+            .count(),
+        2
+    );
+    let saved: Vec<_> = std::fs::read_dir(s.dir.join("policies"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("permit-"))
+        .collect();
+    assert_eq!(saved.len(), 1);
+    let record = &s.records()[1];
+    assert_eq!(record["op"], "permit");
+    assert_eq!(record["subject"], format!("{}#0", saved[0]));
+    assert!(record["inputs"]["policy"].is_string());
+
+    // A forbid still wins over it.
+    let forbid = br#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"comment\", resource);","reason":"quiet"}"#;
+    assert_eq!(s.warden.handle(forbid, None, 4).decision, Verdict::Allow);
+    assert_eq!(s.warden.handle(COMMENT, None, 5).decision, Verdict::Deny);
+
+    // It lasts across a restart, as the forbid does.
+    let dir = s.dir.clone();
+    drop(s.warden);
+    let warden = load(&dir, &s.github, &s.studio);
+    assert_eq!(warden.recover_forbids(6).unwrap(), 0);
+    assert_eq!(warden.handle(COMMENT, None, 7).decision, Verdict::Deny);
+}
+
+#[test]
+fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
+    // A permit of valid Cedar padded past 64 KiB: refused for its length before it's parsed.
+    let long = format!("{WIDEN}{}", " ".repeat(64 * 1024));
+    // What the owner is shown is the body, so only the policy shown exactly is consent.
+    let blanket = "permit (principal, action, resource);";
+    let shown = |policy: &str, body: String| {
+        question(
+            "widen",
+            "permit",
+            json!({"policy": policy, "body": body}),
+            json!({"choice": "Permit", "answeredBySession": PHONE}),
+        )
+    };
+    let cases: [(&str, Step); 15] = [
+        ("other-body", shown(blanket, cedar_block(WIDEN))),
+        (
+            "wrapped-body",
+            shown(
+                WIDEN,
+                format!("Let ticket comment:\n\n{}", cedar_block(WIDEN)),
+            ),
+        ),
+        ("unfenced-body", shown(WIDEN, WIDEN.to_owned())),
+        ("no-body", {
+            let mut step = permit_question(WIDEN, Some(PHONE), "Permit");
+            step.request["data"].as_object_mut().unwrap().remove("body");
+            step
+        }),
+        (
+            "backtick",
+            permit_question(
+                r#"@reason("`ticket` comments") permit (principal == Loop::Agent::"ticket", action == Loop::Action::"comment", resource in Loop::Repo::"o/r");"#,
+                Some(PHONE),
+                "Permit",
+            ),
+        ),
+        ("no-session", permit_question(WIDEN, None, "Permit")),
+        ("long", permit_question(&long, Some(PHONE), "Permit")),
+        (
+            "unknown",
+            permit_question(WIDEN, Some("session-laptop"), "Permit"),
+        ),
+        ("declined", permit_question(WIDEN, Some(PHONE), "Decline")),
+        (
+            "forbid",
+            permit_question(
+                "forbid (principal, action, resource);",
+                Some(PHONE),
+                "Permit",
+            ),
+        ),
+        (
+            "two",
+            permit_question(&format!("{WIDEN}\n{WIDEN}"), Some(PHONE), "Permit"),
+        ),
+        (
+            "schema",
+            permit_question(
+                r#"permit (principal, action == Loop::Action::"delete_repo", resource);"#,
+                Some(PHONE),
+                "Permit",
+            ),
+        ),
+        (
+            "garbage",
+            permit_question("permit (", Some(PHONE), "Permit"),
+        ),
+        (
+            "not-permit-kind",
+            question(
+                "widen",
+                "merge",
+                json!({"policy": WIDEN, "body": cedar_block(WIDEN)}),
+                json!({"choice": "Permit", "answeredBySession": PHONE}),
+            ),
+        ),
+        (
+            "no-policy",
+            question(
+                "widen",
+                "permit",
+                json!({"text": WIDEN}),
+                json!({"choice": "Permit", "answeredBySession": PHONE}),
+            ),
+        ),
+    ];
+    for (name, step) in cases {
+        let s = setup(&format!("permit-{name}"), BASE);
+        s.edit_run(|run| run.steps.push(step));
+        let version = s.warden.policy_version();
+        let reply = s.warden.handle(
+            br#"{"op":"permit","run":"run-1","question":"widen"}"#,
+            None,
+            1,
+        );
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert!(reply.seq.is_some(), "{name}");
+        let expected = match name {
+            "long" => "longer than 65536 bytes",
+            "backtick" => "holds a backtick",
+            "other-body" | "wrapped-body" | "unfenced-body" | "no-body" => {
+                "isn't exactly its policy in a cedar block"
+            }
+            _ => "",
+        };
+        assert!(reply.reasons[0].contains(expected), "{name}: {reply:?}");
+        assert_eq!(s.warden.policy_version(), version, "{name}");
+        assert_eq!(s.warden.handle(COMMENT, None, 2).decision, Verdict::Deny);
+        assert_eq!(
+            std::fs::read_dir(s.dir.join("policies")).unwrap().count(),
+            1,
+            "{name}"
+        );
+    }
+    let s = setup("permit-no-question", BASE);
+    let reply = s.warden.handle(
+        br#"{"op":"permit","run":"run-1","question":"widen"}"#,
+        None,
+        1,
+    );
+    assert!(reply.reasons[0].contains("has no question"));
+}
+
+#[test]
+fn a_permit_saved_without_its_record_is_taken_back_out_at_start() {
+    let s = setup("permit-recover", BASE);
+    let source = WIDEN;
+    let policies = Policies::load(&s.dir.join("policies")).unwrap();
+    let pending = policies.prepare_permit(source).unwrap();
+    policies.save(&pending).unwrap();
+    drop(s.warden);
+    let warden = load(&s.dir, &s.github, &s.studio);
+    assert_eq!(warden.handle(COMMENT, None, 1).decision, Verdict::Allow);
+    assert_eq!(warden.recover_forbids(2).unwrap(), 1);
+    assert_eq!(warden.handle(COMMENT, None, 3).decision, Verdict::Deny);
+    assert_eq!(
+        std::fs::read_dir(s.dir.join("policies")).unwrap().count(),
+        1
+    );
+    let records = records(&s.dir);
+    let recover = records.iter().find(|r| r["op"] == "recover").unwrap();
+    assert_eq!(recover["decision"], "deny");
+    assert_eq!(warden.recover_forbids(4).unwrap(), 0);
+}

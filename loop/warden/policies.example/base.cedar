@@ -17,9 +17,11 @@ permit (
 @reason("main is the owner's")
 forbid (principal, action == Loop::Action::"push", resource == Loop::Branch::"main");
 
-// Merging is the owner's.
+// Merging is the owner's: the gate passes a merge only when the owner answered a merge question
+// for that exact head. A permit for merges would let the gate pass them without one.
 @reason("merging needs the owner")
-forbid (principal, action == Loop::Action::"merge", resource);
+forbid (principal, action == Loop::Action::"merge", resource)
+unless { context.owner_answered };
 
 // Each agent session may have a token for the fork, which V3 Studio must also say is its run's
 // project's repo. Name repos here in lowercase.
