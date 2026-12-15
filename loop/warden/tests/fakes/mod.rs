@@ -44,6 +44,9 @@ pub fn make_key(dir: &Path) -> TestKey {
     }
 }
 
+/// A token `Mode::RunAsToken` gives, which a test also uses as a run's id.
+pub const RUN_AS_TOKEN: &str = "run-named-like-a-token-0123";
+
 /// How the fake answers a token request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -61,6 +64,10 @@ pub enum Mode {
     JwtAsToken,
     /// A token for two repos that also holds the start of the App's JWT.
     TwoReposWithJwtPart,
+    /// HTTP 401 that gives the App's JWT back as a token.
+    RefuseEchoingJwt,
+    /// A good answer whose token is `RUN_AS_TOKEN`, text a request can hold too.
+    RunAsToken,
 }
 
 /// One request the fake saw.
@@ -229,6 +236,23 @@ fn github(
                     201,
                     json!({
                         "token": bearer,
+                        "expires_at": format_utc(now + 3600),
+                        "permissions": asked.body["permissions"].clone(),
+                        "repository_selection": "selected",
+                        "repositories": [{"full_name": "o/r"}],
+                    }),
+                );
+            }
+            if mode == Mode::RefuseEchoingJwt {
+                return (401, json!({"message": "Bad credentials", "token": bearer}));
+            }
+            if mode == Mode::RunAsToken {
+                state.minted.push(RUN_AS_TOKEN.to_owned());
+                let now = loop_warden::server::unix_now();
+                return (
+                    201,
+                    json!({
+                        "token": RUN_AS_TOKEN,
                         "expires_at": format_utc(now + 3600),
                         "permissions": asked.body["permissions"].clone(),
                         "repository_selection": "selected",

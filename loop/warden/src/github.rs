@@ -164,6 +164,7 @@ impl GitHub for HttpGitHub {
             .get(&repo.owner.to_ascii_lowercase())
             .ok_or_else(|| format!("no App installation is configured for {}", repo.owner))?;
         let jwt = self.jwt(now)?;
+        let auth = bearer(&jwt)?;
         let body = token_request(repo);
         let url = self
             .api
@@ -173,14 +174,15 @@ impl GitHub for HttpGitHub {
                 .post(&url)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", bearer(&jwt)?)
+                .header("Authorization", auth.expose_str().unwrap_or_default())
                 .header("Content-Type", "application/json")
                 .send(body.to_string().as_bytes()),
             "GitHub",
         )?;
         if answer.status != 201 {
-            // A refusal shouldn't carry a token, but one that does is revoked, not left live.
-            let stray = stray_token(answer.body.expose());
+            // A refusal shouldn't carry a token, but one that does is revoked, not left live;
+            // the App's JWT given back isn't a token, and isn't sent back to be revoked.
+            let stray = stray_token(answer.body.expose()).filter(|token| *token != jwt);
             // GitHub's own words help, unless they echo the JWT it was sent or that token.
             let mut message = http::error_message(answer.body.expose());
             if jwt.appears_in(message.as_bytes())
@@ -236,12 +238,13 @@ impl GitHub for HttpGitHub {
     }
 
     fn revoke(&self, token: &Secret) -> Result<(), String> {
+        let auth = bearer(token)?;
         let answer = http::call(
             self.agent
                 .delete(self.api.join("/installation/token"))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", bearer(token)?)
+                .header("Authorization", auth.expose_str().unwrap_or_default())
                 .call(),
             "GitHub",
         )?;
@@ -261,9 +264,10 @@ pub fn token_request(repo: &RepoName) -> Value {
     json!({ "repositories": [repo.name], "permissions": permissions })
 }
 
-fn bearer(token: &Secret) -> Result<String, String> {
+/// The header value for `token`, held as a secret; ureq copies it into the request.
+fn bearer(token: &Secret) -> Result<Secret, String> {
     match token.expose_str() {
-        Some(t) if is_token_text(t) => Ok(format!("Bearer {t}")),
+        Some(t) if is_token_text(t) => Ok(token.bearer()),
         _ => Err("a token with characters a header can't carry".into()),
     }
 }

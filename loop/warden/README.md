@@ -83,7 +83,7 @@ nothing until the first four do:
    session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
    is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
    one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
-   in a refusal. An answer that gives the App's own JWT back as the token is refused. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
+   in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the request holds, which would be written to the log with it. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
    again, and a run stopped while GitHub answered gets nothing: its token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
@@ -102,7 +102,8 @@ reasons, an error, or stderr: the record keeps the repo and the token's expiry (
 digests of the request as every record does. In memory they're held in a type that prints as
 `Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
 recorded. GitHub's answer and the reply that carries the token are wiped too, and the token is
-moved out of the parsed answer, not copied. (The HTTP client keeps its own copies of each request's
+moved out of the parsed answer, not copied; the `Authorization` header the warden builds is held
+the same way. (The HTTP client keeps its own copies of each request's
 `Authorization` header and of what it reads, which the warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
 config error names the field, not a refused URL.
 
@@ -153,7 +154,9 @@ won't start if any of them isn't, and its errors name the file, never what's in 
   apart, so a token can't be minted on one server for a repo on another. A repo V3 Studio places
   on another host gets nothing, even with the same owner and name. V3 Studio knows a remote as
   GitHub's only on `github.com`, a `*.ghe.com` host, or a host with a `github` label, so a GitHub
-  Enterprise Server on another name gets nothing either.
+  Enterprise Server on another name gets nothing either. Plain `http://` is taken only for a
+  server on this machine, such as the tests' stand-in; whatever listens on that port is sent the
+  App's JWT, so give a real GitHub's `https://` address.
 - `github.client_id`: the App's client ID (or App ID), which its JWTs are issued as.
 - `github.installations`: the App's installation id on each account whose repos it serves.
 - `github.private_key`: the App's private key, PEM, as GitHub hands it out.

@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use fakes::{FakeGitHub, FakeStudio, FakeStudioHttp, Mode, TestKey, live, make_key, studio_answer};
+use fakes::{
+    FakeGitHub, FakeStudio, FakeStudioHttp, Mode, RUN_AS_TOKEN, TestKey, live, make_key,
+    studio_answer,
+};
 use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::read_private;
 use loop_warden::credentials::Credentials;
@@ -516,6 +519,46 @@ fn the_apps_jwt_given_back_as_the_token_is_refused() {
     let state = s.github.state();
     assert_eq!(state.revoked, state.minted);
     assert_eq!(state.revoked.len(), 1);
+}
+
+#[test]
+fn a_token_that_is_the_requests_own_text_is_refused() {
+    // Handed out, it would be written to the log as the run's id: refused and revoked instead.
+    let s = setup("run-as-token");
+    let w = s.warden();
+    s.studio.set(RUN_AS_TOKEN, "build", Ok(live(Some("o/r"))));
+    s.github.set(Mode::RunAsToken);
+    let reply = ask(
+        &w,
+        credentials(RUN_AS_TOKEN, "build", "o/r"),
+        Some(LAUNCHER),
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert_eq!(
+        reply.reasons,
+        ["GitHub's token is text the request holds, so it was refused"]
+    );
+    let state = s.github.state();
+    assert_eq!(state.minted, [RUN_AS_TOKEN]);
+    assert_eq!(state.revoked, state.minted);
+    drop(state);
+    let last = s.records().pop().unwrap();
+    assert_eq!(last["decision"], "deny", "{last}");
+    assert!(last.get("grant").is_none_or(Value::is_null), "{last}");
+}
+
+#[test]
+fn the_apps_jwt_in_a_refusal_is_not_sent_back_to_be_revoked() {
+    let s = setup("refuse-jwt");
+    let w = s.warden();
+    s.github.set(Mode::RefuseEchoingJwt);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("HTTP 401"), "{:?}", reply.reasons);
+    let state = s.github.state();
+    assert!(state.revoked.is_empty());
+    assert!(state.seen.iter().all(|seen| seen.method == "POST"));
 }
 
 #[test]

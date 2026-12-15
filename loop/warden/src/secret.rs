@@ -34,6 +34,15 @@ impl Secret {
         self.matcher().found_in(text)
     }
 
+    /// `Bearer ` and the secret, for an `Authorization` header: the warden's copy is a secret
+    /// too, wiped when dropped, and sized so it never grows and leaves one behind.
+    pub fn bearer(&self) -> Secret {
+        let mut header = Vec::with_capacity(b"Bearer ".len() + self.0.len());
+        header.extend_from_slice(b"Bearer ");
+        header.extend_from_slice(&self.0);
+        Secret(header)
+    }
+
     /// A matcher for many texts: it sorts the secret's 8-byte windows once.
     pub fn matcher(&self) -> Matcher<'_> {
         let mut parts: Vec<[u8; PART]> = self
@@ -164,6 +173,15 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(!long.appears_in(&vec![b'z'; 256 * 1024]));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn makes_a_header_that_is_a_secret_too() {
+        let header = Secret::new(b"ghs_0123456789abcdef".to_vec()).bearer();
+        assert_eq!(header.expose_str(), Some("Bearer ghs_0123456789abcdef"));
+        // Sized exactly, so building it left no outgrown copy behind.
+        assert_eq!(header.0.capacity(), header.0.len());
+        assert_eq!(format!("{header:?}"), "Secret(redacted)");
     }
 
     #[test]

@@ -318,6 +318,14 @@ impl Warden {
             ));
         }
         scrub(&mut record.reasons, &[&minted.token, &ticket]);
+        // A token that is text the record holds anyway (the run, the step, the repo) would be
+        // written with it: refused, and so revoked below, like any other bad answer.
+        if record.decision == Verdict::Allow && holds(&record, &minted.token) {
+            record.decision = Verdict::Deny;
+            record.grant = None;
+            record.reasons =
+                vec!["GitHub's token is text the request holds, so it was refused".to_owned()];
+        }
         let mut reply = self.record(record);
         drop(policies);
         if reply.decision == Verdict::Allow {
@@ -560,6 +568,25 @@ fn not_a_caller(peer: Option<Peer>) -> String {
 }
 
 /// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
+/// Whether any string in `record` holds the whole of `secret`.
+fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
+    fn any(value: &serde_json::Value, secret: &str) -> bool {
+        match value {
+            serde_json::Value::String(text) => text.contains(secret),
+            serde_json::Value::Array(items) => items.iter().any(|item| any(item, secret)),
+            serde_json::Value::Object(fields) => fields
+                .iter()
+                .any(|(key, item)| key.contains(secret) || any(item, secret)),
+            _ => false,
+        }
+    }
+    match (serde_json::to_value(record), secret.expose_str()) {
+        (Ok(value), Some(secret)) => any(&value, secret),
+        // Unreadable either way: say it does, and the grant is refused.
+        _ => true,
+    }
+}
+
 fn revoke_into(service: &Credentials, token: &crate::secret::Secret, reasons: &mut Vec<String>) {
     if let Err(why) = service.github().revoke(token) {
         reasons.push(clip(

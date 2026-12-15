@@ -214,15 +214,15 @@ impl HttpStudio {
             encode_segment(run),
             encode_segment(step)
         ));
-        let token = self
-            .token
-            .expose_str()
-            .ok_or_else(|| LookupError::Failed("the token isn't text".into()))?;
+        if self.token.expose_str().is_none() {
+            return Err(LookupError::Failed("the token isn't text".into()));
+        }
+        let auth = self.token.bearer();
         let answer = http::call(
             self.agent
                 .get(&url)
                 .header("Accept", "application/json")
-                .header("Authorization", format!("Bearer {token}"))
+                .header("Authorization", auth.expose_str().unwrap_or_default())
                 .call(),
             "V3 Studio",
         )
