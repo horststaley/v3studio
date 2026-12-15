@@ -128,7 +128,8 @@ impl Warden {
     }
 
     /// Saves the forbid, records it, and only then puts it in force. If the record can't be
-    /// written, the saved file is taken back out.
+    /// written, the saved file is taken back out, unless the failed write may have left the
+    /// record in the log: then the file stays, so a restart finds the two agreeing.
     fn forbid(&self, mut record: Record, forbid: &Forbid) -> Reply {
         let mut policies = self.write_policies();
         let pending = policies
@@ -154,7 +155,13 @@ impl Warden {
             policies.commit(pending);
         } else {
             reply.policy_version = policies.version().to_owned();
-            if let Err(why) = policies.unsave(&pending) {
+            if lock(&self.audit).broken() {
+                reply.reasons.push(
+                    "the record may be in the log, so the forbid stays saved, and takes effect at \
+                     the next start"
+                        .into(),
+                );
+            } else if let Err(why) = policies.unsave(&pending) {
                 reply.reasons.push(format!(
                     "the forbid stays saved, and takes effect at the next start: {why}"
                 ));
@@ -291,4 +298,34 @@ fn subject(check: &Check) -> String {
         "Loop::Agent::{:?} Loop::Action::{:?} {resource}",
         check.principal, check.action
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forbid_stays_saved_when_its_record_may_be_in_the_log() {
+        let dir =
+            std::env::temp_dir().join(format!("loop-warden-unit-{}-broken", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("policies")).unwrap();
+        let policies = Policies::load(&dir.join("policies")).unwrap();
+        let warden = Warden::new(policies, AuditLog::open(&dir.join("audit.log")).unwrap());
+        // As after a write that failed and couldn't be cut back off.
+        lock(&warden.audit).break_for_test();
+        let reply = warden.handle(
+            br#"{"op":"forbid","policy":"forbid (principal, action, resource);","reason":"r"}"#,
+            None,
+            1,
+        );
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(
+            reply.reasons.iter().any(|r| r.contains("stays saved")),
+            "{:?}",
+            reply.reasons
+        );
+        let saved = std::fs::read_dir(dir.join("policies")).unwrap().count();
+        assert_eq!(saved, 1);
+    }
 }

@@ -28,7 +28,8 @@ One JSON object per line, answered by one JSON object per line:
 - `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
-  with `truncated` set when older ones matched too.
+  with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
+  a long log can't make it slow, and sets `truncated` once there is older log it didn't search.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -69,7 +70,10 @@ and nothing is allowed if its record can't be written. A write that fails partwa
 off the file, so the log stays whole; if that fails too, every request is denied until a restart.
 `explain` reads the file without holding up other requests. A forbid is saved before its record
 is written, so a crash between the two leaves it saved but unrecorded; on start the warden finds
-any such forbid, keeps it in force, and records it under the op `recover`.
+any such forbid, keeps it in force, and records it under the op `recover`. A forbid whose record
+can't be written is taken back out of the folder, unless the failed write couldn't be cut back
+off: then the record may be in the log, so the forbid stays saved and takes effect at the next
+start, and the log and the folder agree either way.
 
 What makes it append-only:
 

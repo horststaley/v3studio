@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,9 @@ pub const GENESIS: &str = "00000000000000000000000000000000000000000000000000000
 pub const MAX_EXPLAIN: usize = 100;
 /// Most bytes of records one explain answer holds, so a few answers can't exhaust memory.
 pub const MAX_EXPLAIN_BYTES: usize = 1024 * 1024;
+/// Most of the log one explain reads, from its end, so the log's growth can't make an explain
+/// hold its connection for long.
+pub const MAX_EXPLAIN_SCAN: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -147,6 +150,17 @@ impl AuditLog {
         Arc::clone(&self.synced)
     }
 
+    /// Whether a write failed and couldn't be cut back off, so the log may end in a record
+    /// whose append returned an error.
+    pub fn broken(&self) -> bool {
+        self.broken
+    }
+
+    #[cfg(test)]
+    pub(crate) fn break_for_test(&mut self) {
+        self.broken = true;
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -187,19 +201,36 @@ impl AuditLog {
 }
 
 /// The newest records `selector` matches in the first `synced` bytes of the log at `path`, at
-/// most `MAX_EXPLAIN` of them and `MAX_EXPLAIN_BYTES` of their lines, and whether any matching
-/// ones were left out. Takes no lock, and reads no record that isn't synced yet.
+/// most `MAX_EXPLAIN` of them and `MAX_EXPLAIN_BYTES` of their lines, searching only the last
+/// `MAX_EXPLAIN_SCAN` of those bytes; and whether any matching ones were left out, or older
+/// ones went unsearched. Takes no lock, and reads no record that isn't synced yet.
 pub fn explain(
     path: &Path,
     synced: u64,
     selector: &Selector,
 ) -> Result<(Vec<Record>, bool), String> {
+    explain_within(path, synced, MAX_EXPLAIN_SCAN, selector)
+}
+
+fn explain_within(
+    path: &Path,
+    synced: u64,
+    scan: u64,
+    selector: &Selector,
+) -> Result<(Vec<Record>, bool), String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let file = open_read(path).map_err(|e| at(&e))?;
-    let mut reader = BufReader::new(std::io::Read::take(file, synced));
+    let mut file = open_read(path).map_err(|e| at(&e))?;
+    // Start one byte before the window and skip to the first line that begins in it; that byte
+    // is the previous line's newline when the window starts on a line.
+    let start = synced.saturating_sub(scan).saturating_sub(1);
+    file.seek(SeekFrom::Start(start)).map_err(|e| at(&e))?;
+    let mut reader = BufReader::new(std::io::Read::take(file, synced - start));
     let mut found = VecDeque::new();
-    let (mut bytes, mut truncated) = (0usize, false);
+    let (mut bytes, mut truncated) = (0usize, start > 0);
     let mut line = Vec::new();
+    if start > 0 {
+        reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
+    }
     loop {
         line.clear();
         reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
@@ -353,6 +384,27 @@ mod tests {
             explain(&path, synced, &Selector::Time { from: 0, to: 9 }).unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [1]);
         assert!(truncated);
+    }
+
+    #[test]
+    fn explain_searches_only_the_end_of_a_long_log() {
+        let path = temp_log("scan");
+        let mut log = AuditLog::open(&path).unwrap();
+        let mut ends = vec![0];
+        for i in 0..4 {
+            log.append(Record::new(i, None, "check")).unwrap();
+            ends.push(log.synced().load(Ordering::Acquire));
+        }
+        let all = Selector::Time { from: 0, to: 9 };
+        let seqs = |scan| {
+            let (found, truncated) = explain_within(&path, ends[4], scan, &all).unwrap();
+            (found.iter().map(|r| r.seq).collect::<Vec<_>>(), truncated)
+        };
+        assert_eq!(seqs(ends[4]), (vec![1, 2, 3, 4], false));
+        // A window that starts on a line keeps that line; one that starts inside a line skips it.
+        assert_eq!(seqs(ends[4] - ends[2]), (vec![3, 4], true));
+        assert_eq!(seqs(ends[4] - ends[2] - 1), (vec![4], true));
+        assert_eq!(seqs(ends[4] - ends[2] + 1), (vec![3, 4], true));
     }
 
     #[test]
