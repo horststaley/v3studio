@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -60,13 +61,14 @@ impl Policies {
         let entries = fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("reading {}: {e}", dir.display()))?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|n| format!("{}: file name {n:?} is not UTF-8", dir.display()))?;
-            if name.starts_with('.') || !name.ends_with(".cedar") {
+            let name = entry.file_name();
+            let bytes = name.as_bytes();
+            if bytes.starts_with(b".") || !bytes.ends_with(b".cedar") {
                 continue;
             }
+            let name = name
+                .into_string()
+                .map_err(|n| format!("{}: file name {n:?} is not UTF-8", dir.display()))?;
             let path = entry.path();
             let meta =
                 fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -101,11 +103,16 @@ impl Policies {
         })
     }
 
-    /// The forbids the warden saved itself, by policy id, with each one's source digest.
+    /// The forbids the warden saved itself, by policy id, with each one's source digest: files
+    /// named as `prepare_forbid` names them that hold exactly one forbid.
     pub fn saved_forbids(&self) -> Vec<(String, String)> {
         self.files
             .iter()
-            .filter(|(name, _)| is_saved_forbid(name))
+            .filter(|(name, text)| {
+                is_saved_forbid(name)
+                    && Policy::parse(None, text.as_str())
+                        .is_ok_and(|p| p.effect() == Effect::Forbid)
+            })
             .map(|(name, text)| (format!("{name}#0"), sha256_hex(text.as_bytes())))
             .collect()
     }
@@ -147,16 +154,17 @@ impl Policies {
         }
         let name = format!("forbid-{}.cedar", &sha256_hex(source.as_bytes())[..32]);
         let id = format!("{name}#0");
-        if self
-            .files
-            .get(&name)
-            .is_some_and(|existing| existing == source)
-        {
-            return Ok(PendingForbid {
-                id,
-                version: self.version.clone(),
-                change: None,
-            });
+        match self.files.get(&name) {
+            Some(existing) if existing == source => {
+                return Ok(PendingForbid {
+                    id,
+                    version: self.version.clone(),
+                    change: None,
+                });
+            }
+            // Someone edited the file; replacing it could take back what their edit forbids.
+            Some(_) => return Err(format!("{name} exists with other contents; leaving it be")),
+            None => {}
         }
         let alone = PolicySet::from_policies([policy]).map_err(|e| e.to_string())?;
         let result = Validator::new(self.schema.clone()).validate(&alone, ValidationMode::Strict);
@@ -389,13 +397,13 @@ fn read_no_follow(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// Writes `name` in `dir` whole or not at all: a temporary file, synced, then renamed in.
+/// Writes `name` in `dir` whole or not at all: a temporary file, synced, then linked in.
 fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let temp = dir.join(format!(".{name}.tmp"));
     let target = dir.join(name);
     // Only the warden writes this folder, so a temporary file here is one a crash left behind.
     let _ = fs::remove_file(&temp);
-    let mut renamed = false;
+    let mut linked = false;
     let result = (|| -> std::io::Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -405,20 +413,27 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
             .open(&temp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        fs::rename(&temp, &target)?;
-        renamed = true;
+        // A link, unlike a rename, never replaces a file already there.
+        fs::hard_link(&temp, &target)?;
+        linked = true;
+        fs::remove_file(&temp)?;
         File::open(dir)?.sync_all()
     })();
     let Err(e) = result else { return Ok(()) };
     let saving = format!("saving {}: {e}", target.display());
-    if !renamed {
-        let _ = fs::remove_file(&temp);
+    let _ = fs::remove_file(&temp);
+    if !linked {
         return Err(saving);
     }
-    match fs::remove_file(&target).and_then(|()| File::open(dir)?.sync_all()) {
-        Ok(()) => Err(saving),
-        Err(undo) => Err(format!(
+    if let Err(undo) = fs::remove_file(&target) {
+        return Err(format!(
             "{saving}; and removing it again: {undo}, so the forbid may take effect at the next start"
+        ));
+    }
+    match File::open(dir).and_then(|d| d.sync_all()) {
+        Ok(()) => Err(saving),
+        Err(sync) => Err(format!(
+            "{saving}; it was removed again, but syncing the folder failed too: {sync}"
         )),
     }
 }

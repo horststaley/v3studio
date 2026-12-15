@@ -193,8 +193,13 @@ fn the_schema_and_example_policies_validate() {
     assert!(!merge.allow);
     assert_eq!(
         merge.reasons,
-        ["forbid base.cedar#2: merging needs the owner"]
+        ["forbid base.cedar#3: merging needs the owner"]
     );
+    let mut main = check("a", "push", "example/fork", "r1");
+    main.resource.id = "main".into();
+    let main = examples.check(&main);
+    assert!(!main.allow);
+    assert_eq!(main.reasons, ["forbid base.cedar#2: main is the owner's"]);
 }
 
 #[test]

@@ -152,8 +152,16 @@ fn listen(path: &Path) -> Result<UnixListener, String> {
     owned_and_private(dir, &meta, 0o022)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            if UnixStream::connect(path).is_ok() {
-                return Err(format!("{}: another warden is listening", path.display()));
+            // Only a refused connection shows the socket is stale; any other answer may be a live one.
+            match UnixStream::connect(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {}
+                Ok(_) => return Err(format!("{}: another warden is listening", path.display())),
+                Err(e) => {
+                    return Err(format!(
+                        "{}: can't tell if it's in use: {e}",
+                        path.display()
+                    ));
+                }
             }
             fs::remove_file(path).map_err(|e| format!("removing stale {}: {e}", path.display()))?;
         }

@@ -1,7 +1,8 @@
 //! Answers one request line: decide, record, reply.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde::Serialize;
 
@@ -33,6 +34,7 @@ pub struct Warden {
     policies: RwLock<Policies>,
     audit: Mutex<AuditLog>,
     audit_path: PathBuf,
+    synced: Arc<AtomicU64>,
 }
 
 impl Warden {
@@ -40,6 +42,7 @@ impl Warden {
         Warden {
             policies: RwLock::new(policies),
             audit_path: audit.path().to_path_buf(),
+            synced: audit.synced(),
             audit: Mutex::new(audit),
         }
     }
@@ -100,7 +103,11 @@ impl Warden {
             Request::Forbid(forbid) => return self.forbid(record, forbid),
             Request::Permit(_) => record.reasons = vec![PERMIT_STUB.to_owned()],
             Request::Explain(explain) => match explain.selector() {
-                Ok(selector) => match audit::explain(&self.audit_path, &selector) {
+                Ok(selector) => match audit::explain(
+                    &self.audit_path,
+                    self.synced.load(Ordering::Acquire),
+                    &selector,
+                ) {
                     Ok(records) => {
                         found = Some(records);
                         record.decision = Verdict::Allow;

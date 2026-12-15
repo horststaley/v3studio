@@ -12,7 +12,7 @@ One JSON object per line, answered by one JSON object per line:
 
 ```json
 {"op":"check","run":"run-41","pr":"owner/repo#7","principal":"gen-82","action":"push","resource":{"type":"Branch","id":"gen-82-warden","repo":"owner/repo"}}
-{"decision":"allow","reasons":["permit base.cedar#0: agents push ticket branches"],"policy_version":"9f2c…","seq":12}
+{"decision":"allow","reasons":["permit base.cedar#0: agents push their branches"],"policy_version":"9f2c…","seq":12}
 ```
 
 - `check` asks whether `principal` (a `Loop::Agent`) may do `action` on `resource` in run `run`.
@@ -25,9 +25,9 @@ One JSON object per line, answered by one JSON object per line:
   policy, or one the validator rejects or warns about is refused, and so is any forbid once the
   folder holds 1,000 files.
 - `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
-- `explain` returns the newest 100 recorded decisions for one `run`, one `pr`, or a time range
-  `from`/`to` in Unix seconds, inclusive (either end may be left out), with `truncated` set when
-  older ones matched too.
+- `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
+  one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
+  with `truncated` set when older ones matched too.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -58,9 +58,9 @@ contents; it changes when a forbid is added, or when the warden restarts after a
 
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject`, the SHA-256 of each
-input (`request` is the whole line), the `decision`, the `policy_version`, the `reasons`, and
-`prev`, the SHA-256 of the line before. A record is written and synced (with the log's folder, when
-the log is new) before its reply is sent,
+input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
+`decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
+record is written and synced (with the log's folder, when the log is new) before its reply is sent,
 and nothing is allowed if its record can't be written. A write that fails partway is cut back
 off the file, so the log stays whole; if that fails too, every request is denied until a restart.
 `explain` reads the file without holding up other requests. A forbid is saved before its record
@@ -102,14 +102,16 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now loop-warden
 ```
 
-Edit `base.cedar` to the loop's own repos first. The warden refuses to start if the policy folder,
-the audit log or its folder is owned by another user or open to others, and it makes the socket
-mode 0660 in `/run/loop-warden` (mode 0750). Whoever asks the warden must be in the
-`loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reaches the socket alone; the
-group can't read the policies or the log.
+Edit `base.cedar` to the loop's own repos and protected branches first. The warden refuses to
+start if the policy folder, the audit log or its folder is owned by another user or open to others,
+and it makes the socket mode 0660 in `/run/loop-warden` (mode 0750). Whoever asks the warden must
+be in the `loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reaches the socket
+alone; the group can't read the policies or the log.
 
 After editing a policy by hand, `sudo systemctl restart loop-warden`; `journalctl -u loop-warden`
-says why if it won't start.
+says why if it won't start. Files named `forbid-` and 32 hex digits are the ones `forbid` requests
+saved, so give your own files other names. The warden never overwrites one: once you edit a saved
+forbid, the same `forbid` request is refused until you rename or remove the file.
 
 ## Checks
 

@@ -6,6 +6,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,8 @@ pub const VERSION: u32 = 1;
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// Most records one explain answer holds: the newest ones.
 pub const MAX_EXPLAIN: usize = 100;
+/// Most bytes of records one explain answer holds, so a few answers can't exhaust memory.
+pub const MAX_EXPLAIN_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -98,6 +102,8 @@ pub struct AuditLog {
     prev: String,
     /// Set when a failed write couldn't be undone: every later append fails.
     broken: bool,
+    /// The log's length up to its last synced record, which explain reads no further than.
+    synced: Arc<AtomicU64>,
 }
 
 impl AuditLog {
@@ -125,13 +131,20 @@ impl AuditLog {
             return Err(at(&"another warden has it open"));
         }
         let (next_seq, prev) = verify(open_read(path).map_err(|e| at(&e))?).map_err(|e| at(&e))?;
+        let len = file.metadata().map_err(|e| at(&e))?.len();
         Ok(AuditLog {
             path: path.to_path_buf(),
             file,
             next_seq,
             prev,
             broken: false,
+            synced: Arc::new(AtomicU64::new(len)),
         })
+    }
+
+    /// The log's length up to its last synced record, kept current as records are added.
+    pub fn synced(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.synced)
     }
 
     pub fn path(&self) -> &Path {
@@ -152,46 +165,57 @@ impl AuditLog {
         let mut line = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
         let digest = sha256_hex(&line);
         line.push(b'\n');
-        let before = self.file.metadata().map(|m| m.len());
+        let before = self.synced.load(Ordering::Acquire);
         if let Err(e) = self
             .file
             .write_all(&line)
             .and_then(|()| self.file.sync_data())
         {
-            let undone = before.and_then(|len| {
-                self.file.set_len(len)?;
-                self.file.sync_data()
-            });
+            let undone = self
+                .file
+                .set_len(before)
+                .and_then(|()| self.file.sync_data());
             self.broken = undone.is_err();
             return Err(format!("writing {}: {e}", self.path.display()));
         }
+        self.synced
+            .store(before + line.len() as u64, Ordering::Release);
         self.next_seq += 1;
         self.prev = digest;
         Ok(record.seq)
     }
 }
 
-/// The newest records `selector` matches in the log at `path`, at most `MAX_EXPLAIN`, and
-/// whether older ones were left out. Takes no lock: a line still being written is skipped.
-pub fn explain(path: &Path, selector: &Selector) -> Result<(Vec<Record>, bool), String> {
+/// The newest records `selector` matches in the first `synced` bytes of the log at `path`, at
+/// most `MAX_EXPLAIN` of them and `MAX_EXPLAIN_BYTES` of their lines, and whether older ones
+/// were left out. Takes no lock, and reads no record that isn't synced yet.
+pub fn explain(
+    path: &Path,
+    synced: u64,
+    selector: &Selector,
+) -> Result<(Vec<Record>, bool), String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
+    let file = open_read(path).map_err(|e| at(&e))?;
+    let mut reader = BufReader::new(std::io::Read::take(file, synced));
     let mut found = VecDeque::new();
-    let mut truncated = false;
+    let (mut bytes, mut truncated) = (0usize, false);
     let mut line = Vec::new();
     loop {
         line.clear();
         reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
         if line.pop() != Some(b'\n') {
-            return Ok((found.into(), truncated));
+            return Ok((found.into_iter().map(|(r, _)| r).collect(), truncated));
         }
         let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
         if record.matches(selector) {
-            if found.len() == MAX_EXPLAIN {
-                found.pop_front();
+            found.push_back((record, line.len()));
+            bytes += line.len();
+            while found.len() > MAX_EXPLAIN || (bytes > MAX_EXPLAIN_BYTES && found.len() > 1) {
+                if let Some((_, len)) = found.pop_front() {
+                    bytes -= len;
+                }
                 truncated = true;
             }
-            found.push_back(record);
         }
     }
 }
@@ -281,11 +305,33 @@ mod tests {
         drop(log);
         let mut log = AuditLog::open(&path).unwrap();
         assert_eq!(log.append(Record::new(200, None, "explain")).unwrap(), 4);
-        let (found, truncated) = explain(&path, &Selector::Run("r0".into())).unwrap();
+        let (found, truncated) = explain(
+            &path,
+            log.synced().load(Ordering::Acquire),
+            &Selector::Run("r0".into()),
+        )
+        .unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 3]);
         assert!(!truncated);
-        let (found, _) = explain(&path, &Selector::Time { from: 101, to: 200 }).unwrap();
+        let (found, _) = explain(
+            &path,
+            log.synced().load(Ordering::Acquire),
+            &Selector::Time { from: 101, to: 200 },
+        )
+        .unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [2, 3, 4]);
+    }
+
+    #[test]
+    fn explain_reads_only_what_was_synced() {
+        let path = temp_log("synced");
+        let mut log = AuditLog::open(&path).unwrap();
+        log.append(Record::new(1, None, "check")).unwrap();
+        let synced = log.synced().load(Ordering::Acquire);
+        // A record still being written lies past the synced length.
+        log.append(Record::new(2, None, "check")).unwrap();
+        let (found, _) = explain(&path, synced, &Selector::Time { from: 0, to: 9 }).unwrap();
+        assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [1]);
     }
 
     #[test]
@@ -323,7 +369,12 @@ mod tests {
             record.pr = Some("o/r#1".into());
             log.append(record).unwrap();
         }
-        let (found, truncated) = explain(&path, &Selector::Pr("o/r#1".into())).unwrap();
+        let (found, truncated) = explain(
+            &path,
+            log.synced().load(Ordering::Acquire),
+            &Selector::Pr("o/r#1".into()),
+        )
+        .unwrap();
         assert!(truncated);
         assert_eq!(found.len(), MAX_EXPLAIN);
         assert_eq!(found[0].seq, 6);

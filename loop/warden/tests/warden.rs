@@ -382,3 +382,69 @@ fn a_temp_file_left_by_a_crash_doesnt_block_the_forbid() {
         .collect();
     assert_eq!(names, [name]);
 }
+
+#[test]
+fn recovery_claims_only_files_that_hold_one_forbid() {
+    let dir = temp_dir("claims");
+    let fake = format!("forbid-{}.cedar", "0".repeat(32));
+    std::fs::write(
+        dir.join("policies").join(fake),
+        "permit (principal, action, resource);",
+    )
+    .unwrap();
+    let w = warden(&dir, "");
+    assert_eq!(w.recover_forbids(1).unwrap(), 0);
+}
+
+#[test]
+fn a_forbid_never_replaces_an_edited_file_of_its_name() {
+    let dir = temp_dir("edited");
+    let narrow = "forbid (principal, action == Loop::Action::\"push\", resource);";
+    let mut policies = Policies::load(&dir.join("policies")).unwrap();
+    let id = policies.add_forbid(narrow).unwrap();
+    let name = id.trim_end_matches("#0").to_owned();
+    // The owner edits the saved forbid by hand, then the warden restarts.
+    let edited = "forbid (principal, action, resource);";
+    std::fs::write(dir.join("policies").join(&name), edited).unwrap();
+    let mut policies = Policies::load(&dir.join("policies")).unwrap();
+    let err = policies.add_forbid(narrow).unwrap_err();
+    assert!(err.contains("exists with other contents"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("policies").join(&name)).unwrap(),
+        edited
+    );
+}
+
+#[test]
+fn files_the_warden_doesnt_load_may_have_any_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = temp_dir("names");
+    let odd = std::ffi::OsStr::from_bytes(b"backup-\xff");
+    std::fs::write(dir.join("policies").join(odd), "anything").unwrap();
+    assert!(Policies::load(&dir.join("policies")).is_ok());
+}
+
+#[test]
+fn an_explain_answer_stays_within_its_byte_limit() {
+    let dir = temp_dir("bytes");
+    let w = warden(&dir, "permit (principal, action, resource);");
+    let check = format!(
+        r#"{{"op":"check","run":"r1","principal":"{}","action":"push","resource":{{"type":"Branch","id":"b","repo":"o/r"}}}}"#,
+        "a".repeat(60_000)
+    );
+    for i in 0..30 {
+        let reply = w.handle(check.as_bytes(), None, i);
+        assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    }
+    let reply = w.handle(br#"{"op":"explain","run":"r1"}"#, None, 99);
+    let records = reply.records.unwrap();
+    assert!(
+        !records.is_empty() && records.len() < 30,
+        "{}",
+        records.len()
+    );
+    assert_eq!(reply.truncated, Some(true));
+    let size = serde_json::to_vec(&records).unwrap().len();
+    assert!(size <= loop_warden::audit::MAX_EXPLAIN_BYTES, "{size}");
+    assert_eq!(records.last().unwrap().seq, 30);
+}
