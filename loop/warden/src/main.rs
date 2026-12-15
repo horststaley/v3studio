@@ -150,9 +150,17 @@ fn listen(path: &Path) -> Result<(UnixListener, fs::File), String> {
         .write(true)
         .create(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        // Not blocking, so something other than a file there fails rather than hangs.
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&lock_path)
         .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    if !lock
+        .metadata()
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?
+        .is_file()
+    {
+        return Err(format!("{}: not a regular file", lock_path.display()));
+    }
     if lock.try_lock().is_err() {
         return Err(format!(
             "{}: another warden is listening, or starting to",

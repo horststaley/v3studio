@@ -169,6 +169,24 @@ fn starts_after_recording_a_forbid_saved_without_its_record() {
 }
 
 #[test]
+fn refuses_a_socket_lock_that_isnt_a_file() {
+    let Some(dir) = setup("fifo", false) else {
+        return;
+    };
+    // A pipe with no reader would hold a blocking open forever.
+    let fifo = std::ffi::CString::new(
+        dir.join("run/sock.lock")
+            .into_os_string()
+            .into_encoded_bytes(),
+    )
+    .unwrap();
+    // SAFETY: the path is a valid C string for the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let err = start(&dir).err().unwrap();
+    assert!(err.contains("sock.lock"), "{err}");
+}
+
+#[test]
 fn refuses_to_start_with_files_others_can_reach() {
     let Some(dir) = setup("private", false) else {
         return;
