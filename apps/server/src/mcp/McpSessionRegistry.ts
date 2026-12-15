@@ -1,4 +1,9 @@
-import { ProviderInstanceId, ThreadId, type WorkflowAgentRole } from "@t3tools/contracts";
+import {
+  type OrchestrationV2WorkflowOrigin,
+  ProviderInstanceId,
+  ThreadId,
+  type WorkflowAgentRole,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -22,6 +27,7 @@ export interface McpCredentialRequest {
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
   readonly workflowRole?: WorkflowAgentRole | undefined;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
 }
 
 export interface McpIssuedCredential {
@@ -136,6 +142,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
           ...(request.workflowRole === undefined ? {} : { workflowRole: request.workflowRole }),
+          ...(request.workflowRun === undefined ? {} : { workflowRun: request.workflowRun }),
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([

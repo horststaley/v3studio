@@ -2831,6 +2831,23 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
+          // A step with a role makes its threads that step's, role and all. Others carry none.
+          assert.isUndefined((yield* orchestrator.getThreadShell(child.threadId))?.workflowRun);
+          const step = {
+            environmentId: scope.environmentId,
+            runId: "run:create",
+            workflow: "ship",
+            step: "build",
+            role: "builder" as const,
+          };
+          const made = yield* service.createThreads(
+            { ...scope, thread: { ...scope.thread!, workflowRole: "builder", workflowRun: step } },
+            { ...request, clientRequestId: "create-as-builder" },
+          );
+          assert.deepEqual(
+            (yield* orchestrator.getThreadShell(made.threads[0]!.threadId))?.workflowRun,
+            step,
+          );
 
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {

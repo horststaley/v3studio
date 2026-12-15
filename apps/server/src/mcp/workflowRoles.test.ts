@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -28,7 +28,13 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
-import { BUILDER_REFUSED, READ_ONLY_TOOLS } from "./workflowRoles.ts";
+import {
+  BUILDER_REFUSED,
+  credentialStep,
+  READ_ONLY_TOOLS,
+  roleReaches,
+  sameStep,
+} from "./workflowRoles.ts";
 
 const declared: Record<string, Tool.Any> = {
   ...DeviceToolkit.tools,
@@ -54,6 +60,35 @@ it("gives reviewers and dispatch only tools declared read-only, and names only r
     expect(Context.get(tool!.annotations, Tool.Readonly), name).toBe(true);
   }
   for (const name of BUILDER_REFUSED) expect(declared[name], name).toBeDefined();
+});
+
+it("lets a role reach only threads that do no more, and keeps a credential its step still fits", () => {
+  const roles = [undefined, "builder", "reviewer", "dispatch"] as const;
+  assert.deepEqual(
+    roles.map((caller) => roles.filter((target) => roleReaches(caller, target))),
+    [
+      [...roles],
+      ["builder", "reviewer", "dispatch"],
+      ["reviewer", "dispatch"],
+      ["reviewer", "dispatch"],
+    ],
+  );
+  const step = {
+    environmentId: EnvironmentId.make("environment-workflow-roles"),
+    runId: "run-1",
+    workflow: "ship",
+    step: "build",
+  };
+  // A step without a role carries nothing, so its credential stays as one without.
+  assert.deepEqual(credentialStep(step), {});
+  assert.isTrue(sameStep({}, credentialStep(step)));
+  assert.isTrue(sameStep({}, credentialStep(undefined)));
+  const builder = credentialStep({ ...step, role: "builder" });
+  assert.deepEqual(builder, { workflowRole: "builder", workflowRun: { ...step, role: "builder" } });
+  assert.isTrue(sameStep(builder, credentialStep({ ...step, role: "builder" })));
+  assert.isFalse(sameStep({}, builder));
+  assert.isFalse(sameStep(builder, credentialStep({ ...step, step: "test", role: "builder" })));
+  assert.isFalse(sameStep(builder, credentialStep({ ...step, role: "reviewer" })));
 });
 
 // One tool of each kind under its real name: a settings tool, an ordinary write and a read.

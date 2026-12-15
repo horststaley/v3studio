@@ -3785,6 +3785,10 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  // A step with a role makes its threads that step's, role and all.
+                  ...(scope.thread.workflowRun === undefined
+                    ? {}
+                    : { workflowRun: scope.thread.workflowRun }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(

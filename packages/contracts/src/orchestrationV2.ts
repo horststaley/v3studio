@@ -3495,7 +3495,10 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
-    /** Only the server sets this, for a thread that is a workflow run's agent step. */
+    /**
+     * Only the server sets this, for a thread that is a workflow run's agent step, or that a
+     * step with a role starts.
+     */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     importedNativeThread: Schema.optional(
       Schema.Struct({
@@ -3960,6 +3963,8 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    /** Only the server sets this, for a fork a workflow step with a role makes. */
+    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

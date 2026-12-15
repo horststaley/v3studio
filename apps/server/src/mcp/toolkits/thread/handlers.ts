@@ -286,6 +286,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           const targetThreadId = ThreadId.make(`${commandId}:fork`);
           const title = firstLineTitle(input.title);
+          // A step with a role makes its forks that step's, role and all.
+          const workflowRun = (yield* McpInvocationContext.McpInvocationContext).thread
+            ?.workflowRun;
           const result = yield* threads
             .dispatch({
               type: "thread.fork",
@@ -294,6 +297,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               targetThreadId,
               sourcePoint,
               ...(title === undefined ? {} : { title }),
+              ...(workflowRun === undefined ? {} : { workflowRun }),
               createdBy: "agent",
               creationSource: "mcp",
             })

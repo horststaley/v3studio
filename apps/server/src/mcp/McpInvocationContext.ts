@@ -7,6 +7,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2WorkflowOrigin,
   type RuntimeMode,
   type ThreadId,
   type WorkflowAgentRole,
@@ -33,14 +34,20 @@ const ALL_MCP_CAPABILITIES = [
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
-export interface McpThreadCaller {
+/** The workflow step a thread runs as, when that step has a role. */
+export interface McpThreadStep {
+  /** The step's role, which limits the thread's tools. */
+  readonly workflowRole?: WorkflowAgentRole | undefined;
+  /** The step itself: every thread the thread starts is stamped with it, role and all. */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
+}
+
+export interface McpThreadCaller extends McpThreadStep {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
-  /** The role of the workflow step it runs, or its root thread runs, which limits its tools. */
-  readonly workflowRole?: WorkflowAgentRole;
 }
 
 export interface McpClientCaller {

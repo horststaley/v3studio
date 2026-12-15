@@ -1,6 +1,13 @@
-import type { WorkflowAgentRole } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2WorkflowOrigin,
+  ThreadId,
+  WorkflowAgentRole,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
@@ -79,3 +86,58 @@ export const callerRoleAllows = (tool: string): boolean => {
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
   return roleAllows(scope?.thread?.workflowRole, tool);
 };
+
+/** How much a role may do: none is everything, a builder less, a reviewer or dispatcher least. */
+const width = (role: WorkflowAgentRole | undefined) =>
+  role === undefined ? 2 : role === "builder" ? 1 : 0;
+
+/** Whether a thread with `caller`'s role may message or steer one with `target`'s. */
+export const roleReaches = (
+  caller: WorkflowAgentRole | undefined,
+  target: WorkflowAgentRole | undefined,
+): boolean => width(target) <= width(caller);
+
+type Lineaged = Pick<OrchestrationV2AppThread, "workflowRun" | "lineage" | "createdBy">;
+
+/**
+ * The workflow step a thread runs as: its own, or that of the step it is a subagent or an
+ * agent's fork under. A fork or side chat the user makes of a step is their own thread and
+ * has none, but a step's agent can't shed its role by forking itself. None when a read fails.
+ */
+export const workflowOriginOf = Effect.fn("workflowRoles.workflowOriginOf")(function* <E, R>(
+  thread: Lineaged,
+  getThread: (threadId: ThreadId) => Effect.Effect<Lineaged | null, E, R>,
+) {
+  let current = thread;
+  // Bounded so a broken lineage cannot loop.
+  for (let depth = 0; depth < 64; depth++) {
+    if (current.workflowRun !== undefined)
+      return Option.some<OrchestrationV2WorkflowOrigin | undefined>(current.workflowRun);
+    const parentId = current.lineage.parentThreadId;
+    const inherits =
+      current.lineage.relationshipToParent === "subagent" ||
+      (current.lineage.relationshipToParent === "fork" && current.createdBy === "agent");
+    if (!inherits || parentId === null)
+      return Option.some<OrchestrationV2WorkflowOrigin | undefined>(undefined);
+    const parent = yield* getThread(parentId).pipe(Effect.option);
+    if (Option.isNone(parent) || parent.value === null)
+      return Option.none<OrchestrationV2WorkflowOrigin | undefined>();
+    current = parent.value;
+  }
+  return Option.none<OrchestrationV2WorkflowOrigin | undefined>();
+});
+
+/** What a thread's credential carries of the step it runs as: nothing unless it has a role. */
+export const credentialStep = (
+  origin: OrchestrationV2WorkflowOrigin | undefined,
+): McpInvocationContext.McpThreadStep =>
+  origin?.role === undefined ? {} : { workflowRole: origin.role, workflowRun: origin };
+
+/** Whether a credential carrying `held` already carries `wanted`. */
+export const sameStep = (
+  held: McpInvocationContext.McpThreadStep,
+  wanted: McpInvocationContext.McpThreadStep,
+): boolean =>
+  held.workflowRole === wanted.workflowRole &&
+  held.workflowRun?.runId === wanted.workflowRun?.runId &&
+  held.workflowRun?.step === wanted.workflowRun?.step;

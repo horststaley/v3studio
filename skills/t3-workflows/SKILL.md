@@ -164,7 +164,7 @@ Call these directly in the workflow body with `yield*`. Every named primitive st
 | `workspace`       | New thread | `{ type: "root" }` (default) or `{ type: "worktree", baseRef: "origin/main", startFromOrigin: true }`.                                              |
 | `runtimeMode`     | New thread | `"full-access" \| "auto" \| "auto-accept-edits" \| "approval-required"` (waits on thread approvals). Project default if omitted.                    |
 | `interactionMode` | New thread | `"default" \| "plan"`.                                                                                                                              |
-| `role`            | New thread | `"builder"` (no workflow or settings tools) or `"reviewer"` / `"dispatch"` (read-only tools). The server enforces it. Unset: every tool.            |
+| `role`            | New thread | `"builder"` (no workflow or settings tools) or `"reviewer"` / `"dispatch"` (read-only tools). Enforced; its threads inherit it. Unset: every tool.  |
 | `title`           | New thread | Thread title. Defaults to `<workflow>: <step>`.                                                                                                     |
 | `environment`     | New thread | Linked environment id (`v3studio environment list`). Folder paths not yet registered there are registered automatically.                            |
 | `issue`           | Local only | `Issue` or `{ project, url }`. Links the thread to that issue (not applied in linked environments).                                                 |
