@@ -9,7 +9,7 @@ use rustls_pki_types::{PrivatePkcs1KeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 
 use crate::http::{self, Base};
-use crate::secret::Secret;
+use crate::secret::{Secret, wipe};
 
 /// What each session's token may do, and nothing more:
 /// - `contents: write` pushes the session's branch (and reads the code);
@@ -133,18 +133,27 @@ impl HttpGitHub {
         let claims = base64url(claims.to_string().as_bytes());
         let signed = format!("{header}.{claims}");
         let mut signature = vec![0; self.key.public().modulus_len()];
-        self.key
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
-                signed.as_bytes(),
-                &mut signature,
-            )
-            .map_err(|_| "signing the App's JWT failed".to_owned())?;
-        Ok(Secret::from_string(format!(
-            "{signed}.{}",
-            base64url(&signature)
-        )))
+        let signing = self.key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            signed.as_bytes(),
+            &mut signature,
+        );
+        // The signature and its encoding are the JWT's secret part: wiped once it's built.
+        let mut encoded = base64url(&signature).into_bytes();
+        wipe(&mut signature);
+        let jwt = signing
+            .map_err(|_| "signing the App's JWT failed".to_owned())
+            .map(|()| {
+                // Sized once, so no copy of the signature is left behind by a reallocation.
+                let mut jwt = Vec::with_capacity(signed.len() + 1 + encoded.len());
+                jwt.extend_from_slice(signed.as_bytes());
+                jwt.push(b'.');
+                jwt.extend_from_slice(&encoded);
+                Secret::new(jwt)
+            });
+        wipe(&mut encoded);
+        jwt
     }
 }
 

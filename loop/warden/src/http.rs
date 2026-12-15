@@ -46,6 +46,29 @@ impl Base {
         format!("{}{path}", self.0)
     }
 
+    /// The host this base names, in lower case, without its port.
+    pub fn host(&self) -> String {
+        let rest = self.0.split_once("://").map_or("", |(_, rest)| rest);
+        let authority = rest.split('/').next().unwrap_or("");
+        let host = match authority.rsplit_once(':') {
+            Some((host, port)) if !host.contains(']') || host.ends_with(']') => {
+                if port.bytes().all(|b| b.is_ascii_digit()) {
+                    host
+                } else {
+                    authority
+                }
+            }
+            _ => authority,
+        };
+        host.to_ascii_lowercase()
+    }
+
+    /// The path after the host, without a trailing slash: empty for `https://api.github.com`.
+    pub fn path(&self) -> &str {
+        let rest = self.0.split_once("://").map_or("", |(_, rest)| rest);
+        rest.find('/').map_or("", |at| &rest[at..])
+    }
+
     fn is_https(&self) -> bool {
         self.0.starts_with("https://")
     }

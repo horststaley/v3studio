@@ -195,7 +195,9 @@ fn github(
         .strip_prefix("Bearer ")
         .unwrap_or("")
         .to_owned();
-    match (asked.method.as_str(), asked.path.as_str()) {
+    // A GitHub Enterprise Server answers under /api/v3; GitHub itself at the root.
+    let path = asked.path.strip_prefix("/api/v3").unwrap_or(&asked.path);
+    match (asked.method.as_str(), path) {
         ("POST", p) if p.starts_with("/app/installations/") => {
             state.jwts.push(bearer.clone());
             if !jwt_ok(&bearer, key, id) {

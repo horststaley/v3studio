@@ -70,7 +70,7 @@ nothing until the first four do:
 4. The repo asked for is the one V3 Studio names for the step: the GitHub repo that the project of
    the step's thread pushes to, read from its checkout's `origin` remote (not `upstream`, which a
    fork's checkout fetches from), by the host an SSH host alias resolves to. A step with no thread
-   on that server, or a project whose remote isn't on `github.host`, gets nothing.
+   on that server, or a project whose remote isn't on the host of `github.api`, gets nothing.
 5. GitHub mints an installation token for that one repo (the request names it alone) with these
    permissions, each the least the session's work needs:
    - `contents: write`, to push the session's branch;
@@ -96,7 +96,8 @@ Neither, nor the App's key, nor the JWT signed with it, is ever written to the a
 reasons, an error, or stderr: the record keeps the repo and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
 `Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
-recorded. GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
+recorded. (The HTTP client keeps its own copy of each request's `Authorization` header, which the
+warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
 config error names the field, not a refused URL.
 
 ## Spending
@@ -127,7 +128,6 @@ won't start if any of them isn't, and its errors name the file, never what's in 
   "callers": [1001],
   "github": {
     "api": "https://api.github.com",
-    "host": "github.com",
     "client_id": "Iv23…",
     "installations": { "owner": 12345678 },
     "private_key": "/var/lib/loop-warden/github-app.pem"
@@ -141,12 +141,13 @@ won't start if any of them isn't, and its errors name the file, never what's in 
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
-- `github.api` and `github.host`: GitHub's REST API, and the host its repos are on;
-  `https://api.github.com` and `github.com` unless given. A repo V3 Studio places on another host
-  gets nothing, even with the same owner and name. The host takes no port: V3 Studio names a
-  remote's host without one. V3 Studio knows a remote as GitHub's only on
-  `github.com`, a `*.ghe.com` host, or a host with a `github` label, so a GitHub Enterprise Server
-  on another name gets nothing either.
+- `github.api`: GitHub's REST API, `https://api.github.com` unless given; for GHE.com,
+  `https://api.NAME.ghe.com`, and for a GitHub Enterprise Server, `https://HOST/api/v3`. The
+  host its repos are on is read from it (`github.com`, `NAME.ghe.com` or `HOST`), never set
+  apart, so a token can't be minted on one server for a repo on another. A repo V3 Studio places
+  on another host gets nothing, even with the same owner and name. V3 Studio knows a remote as
+  GitHub's only on `github.com`, a `*.ghe.com` host, or a host with a `github` label, so a GitHub
+  Enterprise Server on another name gets nothing either.
 - `github.client_id`: the App's client ID (or App ID), which its JWTs are issued as.
 - `github.installations`: the App's installation id on each account whose repos it serves.
 - `github.private_key`: the App's private key, PEM, as GitHub hands it out.

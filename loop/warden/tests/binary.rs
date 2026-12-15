@@ -237,7 +237,10 @@ fn hands_out_credentials_and_logs_no_secret() {
     let key = fakes::make_key(&dir);
     let github = fakes::FakeGitHub::start(key.public_der.clone(), "Iv1.bin");
     let studio_token = "studio-read-token-0123456789";
-    let studio = fakes::FakeStudioHttp::start(studio_token, fakes::studio_answer());
+    // Served as a GitHub Enterprise Server on 127.0.0.1, so the repo must be on that host.
+    let mut answer = fakes::studio_answer();
+    answer["project"]["repository"]["host"] = json!("127.0.0.1");
+    let studio = fakes::FakeStudioHttp::start(studio_token, answer);
     let private = |name: &str, text: &str| {
         let path = dir.join(name);
         fs::write(&path, text).unwrap();
@@ -247,7 +250,7 @@ fn hands_out_credentials_and_logs_no_secret() {
     let token_path = private("studio-token", &format!("{studio_token}\n"));
     let config = json!({
         "callers": [my_uid()],
-        "github": {"api": github.url, "client_id": "Iv1.bin", "installations": {"o": 7},
+        "github": {"api": format!("{}/api/v3", github.url), "client_id": "Iv1.bin", "installations": {"o": 7},
                    "private_key": key.pem},
         "studio": {"url": studio.url, "token": token_path},
         "daily_floors": {"p": 1000},
@@ -301,6 +304,12 @@ fn hands_out_credentials_and_logs_no_secret() {
     drop(running);
 
     let state = github.state();
+    assert!(
+        state
+            .seen
+            .iter()
+            .all(|seen| seen.path.starts_with("/api/v3/"))
+    );
     let mut secrets = state.minted.clone();
     secrets.extend(state.jwts.iter().cloned());
     secrets.push(ticket);

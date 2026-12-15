@@ -35,20 +35,38 @@ impl Secret {
         if self.0.len() < PART {
             return !self.0.is_empty() && text.windows(self.0.len()).any(|w| w == self.0);
         }
-        self.0
+        // Sorted, so a 256 KiB answer against a 4 KiB token costs a binary search per byte,
+        // not a pass over the token; wiped after, since it holds the secret.
+        let mut parts: Vec<[u8; PART]> = self
+            .0
             .windows(PART)
-            .any(|part| text.windows(PART).any(|w| w == part))
+            .map(|part| part.try_into().expect("a window is PART bytes"))
+            .collect();
+        parts.sort_unstable();
+        parts.dedup();
+        let found = text.windows(PART).any(|w| {
+            parts
+                .binary_search_by(|part| part.as_slice().cmp(w))
+                .is_ok()
+        });
+        wipe(parts.as_flattened_mut());
+        found
     }
 }
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        for byte in self.0.iter_mut() {
-            // SAFETY: `byte` is a valid, aligned, exclusive reference into the vector.
-            unsafe { std::ptr::write_volatile(byte, 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        wipe(&mut self.0);
     }
+}
+
+/// Zeroes `bytes` in a way the compiler won't leave out, for a secret's working copy.
+pub fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, exclusive reference into the slice.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 impl std::fmt::Debug for Secret {
@@ -96,6 +114,25 @@ mod tests {
         let secret = Secret::from_string("ghs_abc".into());
         assert_eq!(format!("{secret:?}"), "Secret(redacted)");
         assert_eq!(serde_json::to_string(&secret).unwrap(), "\"ghs_abc\"");
+    }
+
+    #[test]
+    fn finds_any_eight_bytes_of_itself() {
+        let secret = Secret::new(b"ghs_0123456789abcdefXYZ".to_vec());
+        assert!(secret.appears_in(b"..ghs_0123456789abcdefXYZ.."));
+        assert!(secret.appears_in(b"xx9abcdefX"));
+        assert!(secret.appears_in(b"cdefXYZ ghs_0123"));
+        assert!(!secret.appears_in(b"cdefXYZ ghs_012"));
+        assert!(!secret.appears_in(b""));
+        let short = Secret::new(b"abc".to_vec());
+        assert!(short.appears_in(b"xabcx"));
+        assert!(!short.appears_in(b"xabx"));
+        assert!(!Secret::new(Vec::new()).appears_in(b"anything"));
+        // Long against long stays quick: 4 KiB against 256 KiB.
+        let long = Secret::new((0..4096u32).map(|i| (i * 7 % 251) as u8).collect());
+        let started = std::time::Instant::now();
+        assert!(!long.appears_in(&vec![b'z'; 256 * 1024]));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

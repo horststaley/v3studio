@@ -36,10 +36,6 @@ pub struct GitHubConfig {
     /// The REST API's base URL: `https://api.github.com`, or a GitHub Enterprise server's.
     #[serde(default = "default_api")]
     pub api: String,
-    /// The host GitHub's repos are on, for `api`: a repo V3 Studio places on any other host,
-    /// even with the same owner and name, gets nothing.
-    #[serde(default = "default_host")]
-    pub host: String,
     /// The App's client ID (or its numeric App ID), which its JWTs are issued as.
     pub client_id: String,
     /// The App's installation id on each account whose repos it may mint tokens for.
@@ -62,8 +58,46 @@ fn default_api() -> String {
     "https://api.github.com".into()
 }
 
-fn default_host() -> String {
-    "github.com".into()
+impl GitHubConfig {
+    /// The host GitHub's repos are on, read from `api` so the two can't disagree: a repo V3
+    /// Studio places on any other host, even with the same owner and name, gets nothing.
+    pub fn host(&self) -> Result<String, String> {
+        let refused = || {
+            Err(
+                "github.api must be https://api.github.com, https://api.NAME.ghe.com or a \
+                 GitHub Enterprise Server's https://HOST/api/v3"
+                    .to_owned(),
+            )
+        };
+        let api = Base::parse(&self.api).map_err(|why| format!("github.api: {why}"))?;
+        let host = api.host();
+        let web = match api.path() {
+            "" if host == "api.github.com" => "github.com",
+            "" => match host.strip_prefix("api.") {
+                Some(web) if web.ends_with(".ghe.com") && web.len() > ".ghe.com".len() => web,
+                _ => return refused(),
+            },
+            // GitHub's own hosts aren't a server's: their API has no such path.
+            "/api/v3"
+                if !(host == "github.com"
+                    || host.ends_with(".github.com")
+                    || host.ends_with(".ghe.com")) =>
+            {
+                host.as_str()
+            }
+            _ => return refused(),
+        };
+        // V3 Studio names a remote's host without a port, as a name or an IPv4 address.
+        if web.is_empty()
+            || web.len() > 253
+            || !web
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            return refused();
+        }
+        Ok(web.to_owned())
+    }
 }
 
 impl Config {
@@ -89,6 +123,7 @@ impl Config {
     /// The credentials service this config describes: it reads the App's key and the V3 Studio
     /// token, each from a file only the warden's user can read.
     pub fn credentials(self) -> Result<Credentials, String> {
+        let github_host = self.github.host()?;
         let key = read_private(&self.github.private_key)?;
         let github = HttpGitHub::new(
             Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?,
@@ -102,7 +137,7 @@ impl Config {
             Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
             read_token(&self.studio.token)?,
         )
-        .for_github_host(&self.github.host);
+        .for_github_host(&github_host);
         Ok(Credentials::new(
             Box::new(github),
             Box::new(studio),
@@ -115,18 +150,8 @@ impl Config {
         if self.callers.is_empty() {
             return Err("callers names no uid".into());
         }
-        Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?;
+        self.github.host()?;
         Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?;
-        let host = &self.github.host;
-        if host.is_empty()
-            || host.len() > 253
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        {
-            // No port: V3 Studio names a remote's host without one, so a port could never match.
-            return Err("github.host must be a host name with no port, such as github.com".into());
-        }
         let id = &self.github.client_id;
         if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("github.client_id must be 1 to 100 printable characters".into());
@@ -135,8 +160,9 @@ impl Config {
             return Err("github.installations names no account".into());
         }
         for owner in self.github.installations.keys() {
+            // Not quoted, like every value here: a secret pasted as a key would go to the journal.
             RepoName::parse(&format!("{owner}/x"))
-                .map_err(|_| format!("github.installations: {owner:?} isn't a GitHub account"))?;
+                .map_err(|_| "github.installations: a key isn't a GitHub account".to_owned())?;
         }
         for (name, path) in [
             ("github.private_key", &self.github.private_key),
@@ -146,10 +172,10 @@ impl Config {
                 return Err(format!("{name} must be an absolute path"));
             }
         }
-        if let Some((project, _)) = self.daily_floors.iter().find(|(_, floor)| **floor == 0) {
-            return Err(format!(
-                "daily_floors: {project:?} is 0; leave a project out to let it spend nothing"
-            ));
+        if self.daily_floors.values().any(|floor| *floor == 0) {
+            return Err(
+                "daily_floors: a project's floor is 0; leave it out to let it spend nothing".into(),
+            );
         }
         Ok(())
     }
@@ -245,7 +271,7 @@ mod tests {
         write_private(&path, GOOD);
         let config = Config::load(&path).unwrap();
         assert_eq!(config.github.api, "https://api.github.com");
-        assert_eq!(config.github.host, "github.com");
+        assert_eq!(config.github.host().unwrap(), "github.com");
         assert_eq!(config.daily_floors["p"], 5_000_000);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(Config::load(&path).unwrap_err().contains("lets others in"));
@@ -279,21 +305,70 @@ mod tests {
             let parsed: Config = serde_json::from_value(config).unwrap();
             assert!(parsed.check().is_err(), "{pointer} = {value}");
         }
-        for (field, value) in [
-            ("api", "http://api.github.com"),
-            ("host", ""),
-            ("host", "github.com/o"),
-            ("host", "user@github.com"),
-            ("host", "ghe.example:8443"),
+        for api in [
+            "http://api.github.com",
+            "https://github.com",
+            "https://api.github.com/api/v3",
+            "https://api.github.com.evil.example",
+            "https://api.ghe.com",
+            "https://acme.ghe.com/api/v3",
+            "https://ghe.example/api",
+            "https://ghe.example/api/v4",
+            "https://[2001:db8::1]/api/v3",
         ] {
             let mut config = good.clone();
-            config["github"][field] = serde_json::json!(value);
+            config["github"]["api"] = serde_json::json!(api);
             let parsed: Config = serde_json::from_value(config).unwrap();
-            assert!(parsed.check().is_err(), "{field} = {value}");
+            assert!(parsed.check().is_err(), "api = {api}");
         }
-        let mut extra = good.clone();
-        extra["github"]["permissions"] = serde_json::json!({"administration": "write"});
-        assert!(serde_json::from_value::<Config>(extra).is_err());
+        // The host is the API's own: a separate one could name a repo on another server.
+        for extra in [
+            serde_json::json!({"permissions": {"administration": "write"}}),
+            serde_json::json!({"host": "github.com"}),
+        ] {
+            let mut config = good.clone();
+            let (field, value) = extra.as_object().unwrap().iter().next().unwrap();
+            config["github"][field] = value.clone();
+            assert!(serde_json::from_value::<Config>(config).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn reads_githubs_host_from_its_api() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        for (api, host) in [
+            ("https://api.github.com", "github.com"),
+            ("https://api.github.com/", "github.com"),
+            ("https://API.GitHub.com", "github.com"),
+            ("https://api.acme.ghe.com", "acme.ghe.com"),
+            ("https://ghe.example/api/v3", "ghe.example"),
+            ("https://ghe.example:8443/api/v3/", "ghe.example"),
+            ("http://127.0.0.1:4000/api/v3", "127.0.0.1"),
+        ] {
+            let mut config = good.clone();
+            config["github"]["api"] = serde_json::json!(api);
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert_eq!(parsed.github.host().as_deref(), Ok(host), "{api}");
+            parsed.check().unwrap();
+        }
+    }
+
+    #[test]
+    fn says_what_is_wrong_without_quoting_it() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        for (pointer, value) in [
+            (
+                "/github/installations",
+                serde_json::json!({"ghs_pasted/secret": 7}),
+            ),
+            ("/daily_floors", serde_json::json!({"ghs_pasted/secret": 0})),
+        ] {
+            let mut config = good.clone();
+            *config.pointer_mut(pointer).unwrap() = value;
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            let why = parsed.check().unwrap_err();
+            assert!(!why.contains("pasted"), "{why}");
+        }
     }
 
     #[test]

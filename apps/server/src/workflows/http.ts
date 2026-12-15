@@ -22,8 +22,8 @@ import {
 } from "../auth/http.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import * as Workflows from "./Workflows.ts";
@@ -130,7 +130,7 @@ export const layerStepReader = Layer.effect(
     const workflows = yield* Workflows.Workflows;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
-    const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
     return WorkflowStepReader.of({
       read: makeStepReader<
         | Workflows.WorkflowRunNotFoundError
@@ -147,7 +147,8 @@ export const layerStepReader = Layer.effect(
           projects
             .getById(projectId)
             .pipe(Effect.map(Option.match({ onNone: () => null, onSome: (p) => p.workspaceRoot }))),
-        repositoryIdentity: enrichment.readRepositoryIdentity,
+        // Fresh, not cached: a remote changed a minute ago must not name the old repo.
+        repositoryIdentity: (root) => identities.resolve(root, { refresh: true }),
       }),
     });
   }),
