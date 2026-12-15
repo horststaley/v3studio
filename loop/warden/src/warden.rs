@@ -273,10 +273,16 @@ impl Warden {
                 return self.record(record);
             }
         };
-        // Asked again, so a run stopped while GitHub answered gets nothing.
-        let still = service
-            .live_step(&asked.run, &asked.step)
-            .and_then(|view| Credentials::project_repo(&view, &repo));
+        // Asked again, so a run stopped while GitHub answered gets nothing. Its project's id
+        // isn't quoted: after the mint, nothing V3 Studio says goes in unless it's known words.
+        let still = service.live_step(&asked.run, &asked.step).and_then(|view| {
+            Credentials::project_repo(&view, &repo).map_err(|_| {
+                format!(
+                    "V3 Studio no longer has {} as the run's project's repo",
+                    repo.full()
+                )
+            })
+        });
         if let Err(why) = still {
             record.reasons = vec![clip(&why, MAX_REASON)];
             revoke_into(service, &minted.token, &mut record.reasons);

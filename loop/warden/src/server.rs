@@ -150,8 +150,19 @@ fn read_line(
     }
 }
 
-/// Room for a usual reply: a grant's, with policy reasons of a few dozen characters each.
-const REPLY_ROOM: usize = 32 * 1024;
+/// A writer that only counts what it's given.
+struct Count(usize);
+
+impl Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// Bytes wiped when dropped.
 struct Wiped(Vec<u8>);
@@ -165,9 +176,11 @@ impl Drop for Wiped {
 /// Writes one reply line, all of which must be taken within `within`: a timeout on each write
 /// alone would let a slow reader hold its connection forever.
 fn send(stream: &mut UnixStream, reply: &Reply, within: Duration) -> std::io::Result<()> {
-    // A grant's reply holds its token and ticket, so it's wiped once sent, or not. Room up
-    // front, so a usual reply doesn't grow and leave a copy behind in the old buffer.
-    let mut out = Wiped(Vec::with_capacity(REPLY_ROOM));
+    // A grant's reply holds its token and ticket, so it's wiped once sent, or not. Measured
+    // first, so the buffer never grows and leaves a copy behind in the one it outgrew.
+    let mut size = Count(0);
+    serde_json::to_writer(&mut size, reply).map_err(std::io::Error::other)?;
+    let mut out = Wiped(Vec::with_capacity(size.0 + 1));
     serde_json::to_writer(&mut out.0, reply).map_err(std::io::Error::other)?;
     out.0.push(b'\n');
     let deadline = Instant::now() + within;

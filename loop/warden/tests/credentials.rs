@@ -403,9 +403,53 @@ fn a_late_answer_that_quotes_the_new_token_is_not_recorded() {
     assert!(reply.credentials.is_none());
     assert_eq!(s.github.state().minted, std::slice::from_ref(&token));
     assert_eq!(s.github.state().revoked, std::slice::from_ref(&token));
-    assert!(reply.reasons[0].contains("withheld"), "{:?}", reply.reasons);
+    assert!(
+        reply.reasons[0].contains("no longer has o/r as the run's project's repo"),
+        "{:?}",
+        reply.reasons
+    );
     assert!(!s.audit().contains(&token[4..]));
     assert!(!reply.reasons.iter().any(|r| r.contains(&token[4..])));
+}
+
+#[test]
+fn a_late_answer_in_words_the_warden_doesnt_know_is_not_quoted() {
+    // After the mint, V3 Studio's own words could hold anything, the App's JWT included: only
+    // words the contract names are quoted.
+    let echoed = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJJdjEudGVzdCJ9.c2lnbmF0dXJl";
+    for (n, late) in [
+        StepView {
+            run_status: echoed.into(),
+            ..live(Some("o/r"))
+        },
+        StepView {
+            step_kind: echoed.into(),
+            ..live(Some("o/r"))
+        },
+        StepView {
+            step_status: echoed.into(),
+            ..live(Some("o/r"))
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = setup(&format!("late-words-{n}"));
+        let w = s.warden();
+        s.studio.then("run-1", "build", Ok(late));
+        let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.credentials.is_none());
+        assert!(
+            reply.reasons[0].contains("isn't one the warden knows"),
+            "{:?}",
+            reply.reasons
+        );
+        assert!(!reply.reasons.iter().any(|r| r.contains("eyJ")));
+        assert!(!s.audit().contains("eyJ"));
+        let state = s.github.state();
+        assert_eq!(state.revoked, state.minted);
+    }
 }
 
 #[test]

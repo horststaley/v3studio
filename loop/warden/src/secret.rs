@@ -41,8 +41,9 @@ impl Secret {
             .windows(PART)
             .map(|part| part.try_into().expect("a window is PART bytes"))
             .collect();
+        // Not deduplicated: that would leave windows past the new length, unwiped. The search
+        // works the same with repeats.
         parts.sort_unstable();
-        parts.dedup();
         Matcher {
             secret: &self.0,
             parts,
@@ -150,6 +151,10 @@ mod tests {
         assert!(secret.appears_in(b"cdefXYZ ghs_0123"));
         assert!(!secret.appears_in(b"cdefXYZ ghs_012"));
         assert!(!secret.appears_in(b""));
+        // Repeated blocks: every window is kept (and wiped), and any is found.
+        let repeated = Secret::new(b"abcdefghabcdefghabcdefgh".to_vec());
+        assert!(repeated.appears_in(b"..cdefghab.."));
+        assert!(!repeated.appears_in(b"..cdefghxx.."));
         let short = Secret::new(b"abc".to_vec());
         assert!(short.appears_in(b"xabcx"));
         assert!(!short.appears_in(b"xabx"));

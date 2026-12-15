@@ -24,21 +24,46 @@ pub struct StepView {
 impl StepView {
     /// None if a session may act for this step now, or why not. Only a running agent step of a
     /// run that's running, or waiting on another of its steps, is live.
+    /// V3 Studio's words are quoted only when they're ones the contract names: anything else
+    /// could be any text, even a secret V3 Studio had no business holding.
     pub fn not_live(&self) -> Option<String> {
         if !matches!(self.run_status.as_str(), "running" | "waiting") {
-            return Some(format!("the run is {}", self.run_status));
+            return Some(match known(&self.run_status, RUN_STATUSES) {
+                Some(status) => format!("the run is {status}"),
+                None => "the run's status isn't one the warden knows".into(),
+            });
         }
         if self.step_kind != "agent" {
-            return Some(format!(
-                "the step is a {} step, not an agent's",
-                self.step_kind
-            ));
+            return Some(match known(&self.step_kind, STEP_KINDS) {
+                Some(kind) => format!("the step is a {kind} step, not an agent's"),
+                None => "the step's kind isn't one the warden knows".into(),
+            });
         }
         if self.step_status != "running" {
-            return Some(format!("the step is {}", self.step_status));
+            return Some(match known(&self.step_status, STEP_STATUSES) {
+                Some(status) => format!("the step is {status}"),
+                None => "the step's status isn't one the warden knows".into(),
+            });
         }
         None
     }
+}
+
+/// The contracts' `WorkflowRunStatus`, and `WorkflowStep`'s kinds and statuses.
+const RUN_STATUSES: &[&str] = &[
+    "running",
+    "waiting",
+    "paused",
+    "completed",
+    "stopped",
+    "skipped",
+    "cancelled",
+];
+const STEP_KINDS: &[&str] = &["step", "wait", "agent", "ask", "sleep", "queue"];
+const STEP_STATUSES: &[&str] = &["running", "completed", "failed"];
+
+fn known<'a>(word: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.contains(&word).then_some(word)
 }
 
 /// Why a lookup found nothing to go on.
@@ -385,5 +410,19 @@ mod tests {
             );
         }
         assert!(view("running", "step", "running").not_live().is_some());
+        assert_eq!(
+            view("cancelled", "agent", "running").not_live().as_deref(),
+            Some("the run is cancelled")
+        );
+        // Words the contract doesn't name aren't quoted: they could be anything.
+        for (run, kind, step) in [
+            ("secret-ish", "agent", "running"),
+            ("running", "secret-ish", "running"),
+            ("running", "agent", "secret-ish"),
+        ] {
+            let why = view(run, kind, step).not_live().unwrap();
+            assert!(!why.contains("secret-ish"), "{why}");
+            assert!(why.contains("isn't one the warden knows"), "{why}");
+        }
     }
 }
