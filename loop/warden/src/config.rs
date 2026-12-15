@@ -207,12 +207,13 @@ pub fn read_private(path: &Path) -> Result<Secret, String> {
     if meta.len() > MAX_FILE {
         return Err(at(&format!("longer than {MAX_FILE} bytes")));
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    (&mut file)
-        .take(MAX_FILE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| at(&e))?;
+    // Room for the most a read may take, so the buffer never grows and leaves a copy behind
+    // (the file may have grown since `metadata`), and held as a secret before a failed read can
+    // drop it, so what was read is wiped either way.
+    let mut bytes = Vec::with_capacity(MAX_FILE as usize + 1);
+    let read = (&mut file).take(MAX_FILE + 1).read_to_end(&mut bytes);
     let bytes = Secret::new(bytes);
+    read.map_err(|e| at(&e))?;
     if bytes.expose().len() as u64 > MAX_FILE {
         return Err(at(&format!("longer than {MAX_FILE} bytes")));
     }
