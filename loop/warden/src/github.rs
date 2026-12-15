@@ -1,0 +1,530 @@
+//! GitHub App installation tokens: one repo, the fewest permissions, one hour.
+
+use std::collections::BTreeMap;
+
+use ring::rand::SystemRandom;
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{PrivatePkcs1KeyDer, PrivatePkcs8KeyDer};
+use serde_json::{Value, json};
+
+use crate::http::{self, Base};
+use crate::secret::Secret;
+
+/// What each session's token may do, and nothing more:
+/// - `contents: write` pushes the session's branch (and reads the code);
+/// - `pull_requests: write` opens its PR and answers review comments there;
+/// - `checks: read` and `actions: read` read its PR's CI results and logs, to fix a failure.
+///
+/// GitHub adds `metadata: read` to every token. Left out: `workflows` (so no push can change
+/// CI), `administration`, `issues`, `statuses: write`, `secrets` and the rest.
+pub const PERMISSIONS: &[(&str, &str)] = &[
+    ("actions", "read"),
+    ("checks", "read"),
+    ("contents", "write"),
+    ("pull_requests", "write"),
+];
+
+/// The one permission GitHub grants whether asked or not.
+const IMPLIED: (&str, &str) = ("metadata", "read");
+
+/// An installation token lasts an hour; allow a few minutes of clock difference with GitHub.
+pub const MAX_LIFETIME: u64 = 3600 + 300;
+
+/// `owner/name`, as GitHub allows them. Compared without case, as GitHub does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoName {
+    pub owner: String,
+    pub name: String,
+}
+
+impl RepoName {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let bad = || format!("{text:?} isn't a GitHub repo as owner/name");
+        let (owner, name) = text.split_once('/').ok_or_else(bad)?;
+        let owner_ok = (1..=39).contains(&owner.len())
+            && owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        let name_ok = (1..=100).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            && name != "."
+            && name != "..";
+        if owner_ok && name_ok {
+            Ok(RepoName {
+                owner: owner.to_owned(),
+                name: name.to_owned(),
+            })
+        } else {
+            Err(bad())
+        }
+    }
+
+    pub fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
+    pub fn same(&self, other: &RepoName) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
+/// A token GitHub minted, checked: for one repo, within `PERMISSIONS`, expiring within the hour.
+#[derive(Debug)]
+pub struct Minted {
+    pub token: Secret,
+    /// Unix seconds.
+    pub expires_at: u64,
+    pub permissions: BTreeMap<String, String>,
+}
+
+/// Mints and revokes installation tokens.
+pub trait GitHub: Send + Sync {
+    /// A token for `repo` alone, with `PERMISSIONS`, or why not. Never returns a token wider than
+    /// that: one GitHub answers wider is revoked first.
+    fn mint(&self, repo: &RepoName, now: u64) -> Result<Minted, String>;
+    /// Takes back a token minted here, as when its grant couldn't be recorded.
+    fn revoke(&self, token: &Secret) -> Result<(), String>;
+}
+
+/// GitHub's REST API, as one App.
+pub struct HttpGitHub {
+    api: Base,
+    client_id: String,
+    /// Installation ids by account, lowercased.
+    installations: BTreeMap<String, u64>,
+    key: RsaKeyPair,
+    agent: ureq::Agent,
+}
+
+impl HttpGitHub {
+    /// `key_pem` is the App's private key, PKCS#1 as GitHub hands it out, or PKCS#8.
+    pub fn new(
+        api: Base,
+        client_id: String,
+        installations: BTreeMap<String, u64>,
+        key_pem: &Secret,
+    ) -> Result<Self, String> {
+        let key = parse_key(key_pem.expose())?;
+        let agent = http::agent(&api);
+        Ok(HttpGitHub {
+            api,
+            client_id,
+            installations: installations
+                .into_iter()
+                .map(|(owner, id)| (owner.to_ascii_lowercase(), id))
+                .collect(),
+            key,
+            agent,
+        })
+    }
+
+    /// The App's JWT: RS256, issued a minute back for clock difference, good for nine minutes
+    /// (GitHub takes at most ten).
+    fn jwt(&self, now: u64) -> Result<Secret, String> {
+        let header = base64url(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let claims = json!({
+            "iat": now.saturating_sub(60),
+            "exp": now + 540,
+            "iss": self.client_id,
+        });
+        let claims = base64url(claims.to_string().as_bytes());
+        let signed = format!("{header}.{claims}");
+        let mut signature = vec![0; self.key.public().modulus_len()];
+        self.key
+            .sign(
+                &RSA_PKCS1_SHA256,
+                &SystemRandom::new(),
+                signed.as_bytes(),
+                &mut signature,
+            )
+            .map_err(|_| "signing the App's JWT failed".to_owned())?;
+        Ok(Secret::from_string(format!(
+            "{signed}.{}",
+            base64url(&signature)
+        )))
+    }
+}
+
+impl GitHub for HttpGitHub {
+    fn mint(&self, repo: &RepoName, now: u64) -> Result<Minted, String> {
+        let installation = self
+            .installations
+            .get(&repo.owner.to_ascii_lowercase())
+            .ok_or_else(|| format!("no App installation is configured for {}", repo.owner))?;
+        let jwt = self.jwt(now)?;
+        let body = token_request(repo);
+        let url = self
+            .api
+            .join(&format!("/app/installations/{installation}/access_tokens"));
+        let answer = http::call(
+            self.agent
+                .post(&url)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", bearer(&jwt)?)
+                .header("Content-Type", "application/json")
+                .send(body.to_string().as_bytes()),
+            "GitHub",
+        )?;
+        drop(jwt);
+        if answer.status != 201 {
+            return Err(format!(
+                "GitHub refused the token: HTTP {}{}",
+                answer.status,
+                http::error_message(answer.body.expose())
+            ));
+        }
+        match check_token(answer.body.expose(), repo, now) {
+            Ok(minted) => Ok(minted),
+            Err((why, Some(token))) => match self.revoke(&token) {
+                Ok(()) => Err(format!("{why}; the token was revoked")),
+                Err(e) => Err(format!("{why}; revoking it failed too: {e}")),
+            },
+            Err((why, None)) => Err(why),
+        }
+    }
+
+    fn revoke(&self, token: &Secret) -> Result<(), String> {
+        let answer = http::call(
+            self.agent
+                .delete(self.api.join("/installation/token"))
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", bearer(token)?)
+                .call(),
+            "GitHub",
+        )?;
+        match answer.status {
+            204 => Ok(()),
+            status => Err(format!("GitHub answered the revoke with HTTP {status}")),
+        }
+    }
+}
+
+/// The body that asks for a token: exactly one repo, by name, and `PERMISSIONS`.
+pub fn token_request(repo: &RepoName) -> Value {
+    let permissions: serde_json::Map<String, Value> = PERMISSIONS
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), Value::from(*v)))
+        .collect();
+    json!({ "repositories": [repo.name], "permissions": permissions })
+}
+
+fn bearer(token: &Secret) -> Result<String, String> {
+    match token.expose_str() {
+        Some(t) if is_token_text(t) => Ok(format!("Bearer {t}")),
+        _ => Err("a token with characters a header can't carry".into()),
+    }
+}
+
+/// 16 to 4096 printable ASCII characters without spaces, so a token can go in a header and
+/// nothing else. GitHub's are 40.
+fn is_token_text(text: &str) -> bool {
+    (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// GitHub's answer to a token request, checked. On a failure after a token was found, returns
+/// the token too, so the caller can revoke it. No error quotes the answer.
+pub fn check_token(
+    body: &[u8],
+    repo: &RepoName,
+    now: u64,
+) -> Result<Minted, (String, Option<Secret>)> {
+    let fail = |why: &str| (format!("GitHub's token answer {why}"), None);
+    let answer: Value = serde_json::from_slice(body).map_err(|_| fail("isn't JSON"))?;
+    let token = match answer.get("token").and_then(Value::as_str) {
+        Some(t) if is_token_text(t) => Secret::from_string(t.to_owned()),
+        _ => return Err(fail("has no usable token")),
+    };
+    let refuse = |why: String| Err((format!("GitHub's token {why}"), Some(token.clone())));
+    if answer.get("repository_selection").and_then(Value::as_str) != Some("selected") {
+        return refuse("isn't limited to selected repos".into());
+    }
+    let repos: Vec<_> = answer
+        .get("repositories")
+        .and_then(Value::as_array)
+        .map(|repos| {
+            repos
+                .iter()
+                .map(|r| r.get("full_name").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    let only_ours = match repos.as_slice() {
+        [Some(full)] => RepoName::parse(full).is_ok_and(|r| r.same(repo)),
+        _ => false,
+    };
+    if !only_ours {
+        return refuse(format!("isn't for {} alone", repo.full()));
+    }
+    let mut permissions = BTreeMap::new();
+    for (name, level) in answer
+        .get("permissions")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let level = level.as_str().unwrap_or("");
+        let pair = (name.as_str(), level);
+        if pair != IMPLIED && !PERMISSIONS.contains(&pair) {
+            return refuse("has a permission it wasn't asked for".into());
+        }
+        permissions.insert(name.clone(), level.to_owned());
+    }
+    let expires_at = answer
+        .get("expires_at")
+        .and_then(Value::as_str)
+        .and_then(parse_utc);
+    match expires_at {
+        Some(at) if at > now && at <= now + MAX_LIFETIME => Ok(Minted {
+            token,
+            expires_at: at,
+            permissions,
+        }),
+        _ => refuse("doesn't expire within the hour".into()),
+    }
+}
+
+fn parse_key(pem: &[u8]) -> Result<RsaKeyPair, String> {
+    // Neither error says anything about the key's contents.
+    if let Ok(der) = PrivatePkcs1KeyDer::from_pem_slice(pem) {
+        return RsaKeyPair::from_der(der.secret_pkcs1_der())
+            .map_err(|_| "the App's private key isn't a usable RSA key".to_owned());
+    }
+    if let Ok(der) = PrivatePkcs8KeyDer::from_pem_slice(pem) {
+        return RsaKeyPair::from_pkcs8(der.secret_pkcs8_der())
+            .map_err(|_| "the App's private key isn't a usable RSA key".to_owned());
+    }
+    Err("the App's private key isn't an RSA private key in PEM".to_owned())
+}
+
+/// Base64url without padding, as JWTs use.
+pub fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` as Unix seconds; None for any other form, or a time before 1970.
+pub fn parse_utc(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    if b.len() != 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'Z'
+    {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> {
+        let digits = &text[from..to];
+        digits
+            .bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (hour, minute, second) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > month_days[(month - 1) as usize]
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let seconds = days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+    u64::try_from(seconds).ok()
+}
+
+/// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn format_utc(seconds: u64) -> String {
+    let days = (seconds / 86400) as i64;
+    let rest = seconds % 86400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn parses_repo_names() {
+        let repo = RepoName::parse("Owner-1/repo.name_x").unwrap();
+        assert_eq!(repo.full(), "Owner-1/repo.name_x");
+        assert!(repo.same(&RepoName::parse("owner-1/REPO.name_x").unwrap()));
+        for bad in [
+            "", "o", "o/", "/r", "o/r/x", "o/..", "o/.", "o r/x", "o/r?", "o_x/r", "o/r#1",
+        ] {
+            assert!(RepoName::parse(bad).is_err(), "{bad}");
+        }
+        assert!(RepoName::parse(&format!("{}/r", "o".repeat(40))).is_err());
+        assert!(RepoName::parse(&format!("o/{}", "r".repeat(101))).is_err());
+    }
+
+    #[test]
+    fn the_request_names_one_repo_and_the_fewest_permissions() {
+        let body = token_request(&RepoName::parse("o/r").unwrap());
+        assert_eq!(
+            body,
+            json!({
+                "repositories": ["r"],
+                "permissions": {
+                    "actions": "read",
+                    "checks": "read",
+                    "contents": "write",
+                    "pull_requests": "write",
+                },
+            })
+        );
+    }
+
+    fn answer(extra: Value) -> Vec<u8> {
+        let mut base = json!({
+            "token": "ghs_test0123456789",
+            "expires_at": "2026-12-14T13:00:00Z",
+            "permissions": {"contents": "write", "metadata": "read"},
+            "repository_selection": "selected",
+            "repositories": [{"full_name": "o/r"}],
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        base.to_string().into_bytes()
+    }
+
+    #[test]
+    fn checks_the_token_answer() {
+        let repo = RepoName::parse("O/R").unwrap();
+        let now = parse_utc("2026-12-14T12:00:00Z").unwrap();
+        let minted = check_token(&answer(json!({})), &repo, now).unwrap();
+        assert_eq!(minted.token.expose(), b"ghs_test0123456789");
+        assert_eq!(minted.expires_at, now + 3600);
+        let refused = [
+            json!({"repository_selection": "all"}),
+            json!({"repositories": [{"full_name": "o/r"}, {"full_name": "o/other"}]}),
+            json!({"repositories": [{"full_name": "o/other"}]}),
+            json!({"repositories": []}),
+            json!({"permissions": {"administration": "write"}}),
+            json!({"permissions": {"checks": "write"}}),
+            json!({"expires_at": "2026-12-14T14:00:00Z"}),
+            json!({"expires_at": "2026-12-14T11:59:00Z"}),
+            json!({"expires_at": "soon"}),
+        ];
+        for extra in refused {
+            let (why, token) = check_token(&answer(extra.clone()), &repo, now).unwrap_err();
+            assert!(
+                token.is_some(),
+                "{extra}: the token should come back to revoke"
+            );
+            assert!(!why.contains("ghs_test0123456789"), "{why}");
+        }
+        for body in [
+            b"not json".to_vec(),
+            answer(json!({"token": 5})),
+            answer(json!({"token": "has space in it, sixteen"})),
+            answer(json!({"token": "ghs_short"})),
+        ] {
+            let (why, token) = check_token(&body, &repo, now).unwrap_err();
+            assert!(token.is_none());
+            assert!(!why.contains("ghs_test"));
+        }
+    }
+
+    #[test]
+    fn encodes_base64url() {
+        assert_eq!(base64url(b""), "");
+        assert_eq!(base64url(b"f"), "Zg");
+        assert_eq!(base64url(b"fo"), "Zm8");
+        assert_eq!(base64url(b"foo"), "Zm9v");
+        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn parses_and_formats_utc() {
+        assert_eq!(parse_utc("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_utc("2016-07-11T22:14:10Z"), Some(1468275250));
+        assert_eq!(parse_utc("2024-02-29T00:00:00Z"), Some(1709164800));
+        for bad in [
+            "2023-02-29T00:00:00Z",
+            "2016-07-11 22:14:10Z",
+            "2016-07-11T22:14:10+00:00",
+            "2016-13-11T22:14:10Z",
+            "2016-07-11T24:14:10Z",
+            "1969-12-31T23:59:59Z",
+            "+016-07-11T22:14:10Z",
+        ] {
+            assert_eq!(parse_utc(bad), None, "{bad}");
+        }
+        assert_eq!(format_utc(1468275250), "2016-07-11T22:14:10Z");
+    }
+
+    proptest! {
+        #[test]
+        fn utc_round_trips(seconds in 0u64..253_402_300_800) {
+            prop_assert_eq!(parse_utc(&format_utc(seconds)), Some(seconds));
+        }
+    }
+}

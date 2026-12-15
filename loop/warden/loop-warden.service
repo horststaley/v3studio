@@ -4,7 +4,7 @@ Description=Loop warden: decides what the loop may do, and records why
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/loop-warden --socket /run/loop-warden/sock --policies /var/lib/loop-warden/policies --audit /var/lib/loop-warden/audit.log
+ExecStart=/usr/local/bin/loop-warden --socket /run/loop-warden/sock --policies /var/lib/loop-warden/policies --audit /var/lib/loop-warden/audit.log --config /var/lib/loop-warden/config.json
 Restart=on-failure
 RestartSec=2s
 
@@ -14,7 +14,8 @@ UMask=0077
 # /run/loop-warden: the socket, which members of the loop-warden group may connect to.
 RuntimeDirectory=loop-warden
 RuntimeDirectoryMode=0750
-# /var/lib/loop-warden: policies and the audit log, for this user alone.
+# /var/lib/loop-warden: policies, the audit log, the credentials config, the GitHub App's key and
+# the V3 Studio token, for this user alone.
 StateDirectory=loop-warden
 StateDirectoryMode=0700
 
@@ -25,7 +26,6 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-PrivateNetwork=yes
 PrivateIPC=yes
 ProtectHostname=yes
 ProtectClock=yes
@@ -35,7 +35,8 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectProc=invisible
 ProcSubset=pid
-RestrictAddressFamilies=AF_UNIX
+# The socket, and HTTPS to GitHub and V3 Studio for credentials.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
@@ -43,7 +44,8 @@ RemoveIPC=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 KeyringMode=private
-IPAddressDeny=any
+# GitHub's addresses aren't fixed, so no allow list; but never a cloud metadata service.
+IPAddressDeny=link-local multicast
 DevicePolicy=closed
 SystemCallArchitectures=native
 SystemCallFilter=@system-service

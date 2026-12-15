@@ -20,3 +20,12 @@ forbid (principal, action == Loop::Action::"push", resource == Loop::Branch::"ma
 // Merging is the owner's.
 @reason("merging needs the owner")
 forbid (principal, action == Loop::Action::"merge", resource);
+
+// Each agent session may have a token for the fork, which V3 Studio must also say is its run's
+// project's repo. Name repos here in lowercase.
+@reason("sessions work in the fork")
+permit (
+  principal,
+  action == Loop::Action::"credentials",
+  resource == Loop::Repo::"example/fork"
+);

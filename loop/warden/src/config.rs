@@ -1,0 +1,270 @@
+//! The credentials config: who may ask, the GitHub App, V3 Studio, and each project's daily floor.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::credentials::Credentials;
+use crate::github::{HttpGitHub, RepoName};
+use crate::http::Base;
+use crate::secret::Secret;
+use crate::studio::HttpStudio;
+
+/// Largest config, key or token file the warden reads.
+const MAX_FILE: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The uids that may ask for credentials or spend: the box launcher's.
+    pub callers: BTreeSet<u32>,
+    pub github: GitHubConfig,
+    pub studio: StudioConfig,
+    /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar,
+    /// by project id. A project not named here may spend nothing.
+    #[serde(default)]
+    pub daily_floors: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubConfig {
+    /// The REST API's base URL: `https://api.github.com`, or a GitHub Enterprise server's.
+    #[serde(default = "default_api")]
+    pub api: String,
+    /// The App's client ID (or its numeric App ID), which its JWTs are issued as.
+    pub client_id: String,
+    /// The App's installation id on each account whose repos it may mint tokens for.
+    pub installations: BTreeMap<String, u64>,
+    /// The App's private key, PEM, in a file only the warden's user can read.
+    pub private_key: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioConfig {
+    /// V3 Studio's base URL.
+    pub url: String,
+    /// A V3 Studio access token with only `orchestration:read`, in a file only the warden's
+    /// user can read.
+    pub token: PathBuf,
+}
+
+fn default_api() -> String {
+    "https://api.github.com".into()
+}
+
+impl Config {
+    /// Reads and checks the config at `path`, a file only the warden's user can read.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = read_private(path)?;
+        let config: Config = serde_json::from_slice(text.expose())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        config
+            .check()
+            .map_err(|why| format!("{}: {why}", path.display()))?;
+        Ok(config)
+    }
+
+    /// The credentials service this config describes: it reads the App's key and the V3 Studio
+    /// token, each from a file only the warden's user can read.
+    pub fn credentials(self) -> Result<Credentials, String> {
+        let key = read_private(&self.github.private_key)?;
+        let github = HttpGitHub::new(
+            Base::parse(&self.github.api)?,
+            self.github.client_id,
+            self.github.installations,
+            &key,
+        )
+        .map_err(|why| format!("{}: {why}", self.github.private_key.display()))?;
+        drop(key);
+        let studio = HttpStudio::new(
+            Base::parse(&self.studio.url)?,
+            read_token(&self.studio.token)?,
+        );
+        Ok(Credentials::new(
+            Box::new(github),
+            Box::new(studio),
+            self.callers,
+            self.daily_floors,
+        ))
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if self.callers.is_empty() {
+            return Err("callers names no uid".into());
+        }
+        Base::parse(&self.github.api)?;
+        Base::parse(&self.studio.url)?;
+        let id = &self.github.client_id;
+        if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("github.client_id must be 1 to 100 printable characters".into());
+        }
+        if self.github.installations.is_empty() {
+            return Err("github.installations names no account".into());
+        }
+        for owner in self.github.installations.keys() {
+            RepoName::parse(&format!("{owner}/x"))
+                .map_err(|_| format!("github.installations: {owner:?} isn't a GitHub account"))?;
+        }
+        for (name, path) in [
+            ("github.private_key", &self.github.private_key),
+            ("studio.token", &self.studio.token),
+        ] {
+            if !path.is_absolute() {
+                return Err(format!("{name} must be an absolute path"));
+            }
+        }
+        if let Some((project, _)) = self.daily_floors.iter().find(|(_, floor)| **floor == 0) {
+            return Err(format!(
+                "daily_floors: {project:?} is 0; leave a project out to let it spend nothing"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Reads a file only this user may read: a regular file, not a link, owned by this user, with
+/// no group or other bits, and at most 64 KiB. Errors name the file, never its contents.
+pub fn read_private(path: &Path) -> Result<Secret, String> {
+    let at = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| at(&e))?;
+    let meta = file.metadata().map_err(|e| at(&e))?;
+    if !meta.is_file() {
+        return Err(at(&"not a regular file"));
+    }
+    // SAFETY: geteuid has no preconditions.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(at(&"not owned by the warden's user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(at(&format!(
+            "mode {:o} lets others in; it must be 600 or narrower",
+            meta.mode() & 0o7777
+        )));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(at(&format!("longer than {MAX_FILE} bytes")));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    (&mut file)
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| at(&e))?;
+    let bytes = Secret::new(bytes);
+    if bytes.expose().len() as u64 > MAX_FILE {
+        return Err(at(&format!("longer than {MAX_FILE} bytes")));
+    }
+    Ok(bytes)
+}
+
+/// A token file's contents, without a trailing newline: printable ASCII and nothing else.
+pub fn read_token(path: &Path) -> Result<Secret, String> {
+    let bytes = read_private(path)?;
+    let text = bytes.expose();
+    let end = text
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(0, |i| i + 1);
+    let token = &text[..end];
+    if token.is_empty() || !token.iter().all(u8::is_ascii_graphic) {
+        return Err(format!(
+            "{}: not one token of printable characters",
+            path.display()
+        ));
+    }
+    Ok(Secret::new(token.to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("loop-warden-config-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_private(path: &Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    const GOOD: &str = r#"{
+        "callers": [1000],
+        "github": {"client_id": "Iv1.abc", "installations": {"o": 7}, "private_key": "/k.pem"},
+        "studio": {"url": "http://127.0.0.1:3773", "token": "/t"},
+        "daily_floors": {"p": 5000000}
+    }"#;
+
+    #[test]
+    fn loads_a_private_config() {
+        let dir = temp("load");
+        let path = dir.join("config.json");
+        write_private(&path, GOOD);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.github.api, "https://api.github.com");
+        assert_eq!(config.daily_floors["p"], 5_000_000);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(Config::load(&path).unwrap_err().contains("lets others in"));
+    }
+
+    #[test]
+    fn refuses_a_bad_config() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        let bad = [
+            ("/callers", serde_json::json!([])),
+            ("/studio/url", serde_json::json!("http://localhost.example")),
+            ("/github/client_id", serde_json::json!("")),
+            ("/github/client_id", serde_json::json!("has space")),
+            ("/github/installations", serde_json::json!({})),
+            ("/github/installations", serde_json::json!({"o/x": 1})),
+            ("/github/private_key", serde_json::json!("k.pem")),
+            ("/studio/url", serde_json::json!("http://studio.example")),
+            ("/studio/token", serde_json::json!("t")),
+            ("/daily_floors", serde_json::json!({"p": 0})),
+        ];
+        for (pointer, value) in bad {
+            let mut config = good.clone();
+            *config.pointer_mut(pointer).unwrap() = value.clone();
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert!(parsed.check().is_err(), "{pointer} = {value}");
+        }
+        let mut config = good.clone();
+        config["github"]["api"] = serde_json::json!("http://api.github.com");
+        let parsed: Config = serde_json::from_value(config).unwrap();
+        assert!(parsed.check().is_err());
+        let mut extra = good.clone();
+        extra["github"]["permissions"] = serde_json::json!({"administration": "write"});
+        assert!(serde_json::from_value::<Config>(extra).is_err());
+    }
+
+    #[test]
+    fn reads_a_token_without_saying_it() {
+        let dir = temp("token");
+        let path = dir.join("token");
+        write_private(&path, "abc.def\n");
+        assert_eq!(read_token(&path).unwrap().expose(), b"abc.def");
+        write_private(&path, "abc def secretpart\n");
+        let err = read_token(&path).unwrap_err();
+        assert!(!err.contains("secretpart"), "{err}");
+        write_private(&path, "");
+        assert!(read_token(&path).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o604)).unwrap();
+        assert!(read_private(&path).unwrap_err().contains("lets others in"));
+        std::os::unix::fs::symlink(&path, dir.join("link")).unwrap();
+        assert!(read_private(&dir.join("link")).is_err());
+    }
+}

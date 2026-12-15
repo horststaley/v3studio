@@ -102,6 +102,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { WorkflowRunStepRead } from "./workflow.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -189,6 +190,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "orchestration_thread_snapshot_failed",
   "orchestration_thread_bounded_snapshot_failed",
   "orchestration_thread_history_failed",
+  "workflow_step_read_failed",
   "internal_error",
 ]);
 export type EnvironmentInternalErrorReason = typeof EnvironmentInternalErrorReason.Type;
@@ -308,7 +310,11 @@ export class EnvironmentInternalError extends Schema.TaggedError<EnvironmentInte
   }
 }
 
-export const EnvironmentResourceNotFoundReason = Schema.Literals(["thread_not_found"]);
+export const EnvironmentResourceNotFoundReason = Schema.Literals([
+  "thread_not_found",
+  "workflow_run_not_found",
+  "workflow_step_not_found",
+]);
 export type EnvironmentResourceNotFoundReason = typeof EnvironmentResourceNotFoundReason.Type;
 
 export class EnvironmentResourceNotFoundError extends Schema.TaggedError<EnvironmentResourceNotFoundError>()(
@@ -865,6 +871,21 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+/** A run and one of its steps, by the step's name as the workflow gave it. */
+export const EnvironmentWorkflowStepParams = Schema.Struct({
+  runId: Schema.String,
+  step: Schema.String,
+});
+
+class EnvironmentWorkflowsHttpApi extends HttpApiGroup.make("workflows").add(
+  HttpApiEndpoint.get("step", "/api/workflows/runs/:runId/steps/:step", {
+    headers: OptionalBearerHeaders,
+    params: EnvironmentWorkflowStepParams,
+    success: WorkflowRunStepRead,
+    error: EnvironmentOrchestrationThreadSnapshotErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
   .add(
     HttpApiEndpoint.get("snapshot", "/api/projects", {
@@ -1267,6 +1288,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentMcpOAuthHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
+  .add(EnvironmentWorkflowsHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)

@@ -6,13 +6,19 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuar
 
 use serde::Serialize;
 
-use crate::audit::{self, AuditLog, Peer, Record, Verdict};
+use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
+use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
 use crate::digest::sha256_hex;
+use crate::github::{RepoName, format_utc};
 use crate::policy::{MAX_REASON, Policies};
-use crate::request::{Check, PolicyRequest, Request, clip, parse_request};
+use crate::request::{
+    Check, CredentialsRequest, PolicyRequest, Request, Resource, ResourceKind, SpendRequest, clip,
+    parse_request,
+};
 
 const PERMIT_STUB: &str = "permit requests wait for the owner-answer check, which isn't built yet";
 const OVER_RATE: &str = "over the connection's request rate";
+const NOT_CONFIGURED: &str = "credentials and spending aren't configured on this warden";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
@@ -26,6 +32,11 @@ pub struct Reply {
     pub records: Option<Vec<Record>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+    /// What an allowed credentials request hands the caller. Only this reply carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Granted>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spend: Option<SpendState>,
 }
 
 impl Reply {
@@ -37,6 +48,8 @@ impl Reply {
             seq: None,
             records: None,
             truncated: None,
+            credentials: None,
+            spend: None,
         }
     }
 }
@@ -48,6 +61,7 @@ pub struct Warden {
     audit: Mutex<AuditLog>,
     audit_path: PathBuf,
     synced: Arc<AtomicU64>,
+    credentials: Option<Credentials>,
 }
 
 impl Warden {
@@ -57,7 +71,22 @@ impl Warden {
             audit_path: audit.path().to_path_buf(),
             synced: audit.synced(),
             audit: Mutex::new(audit),
+            credentials: None,
         }
+    }
+
+    /// Hands out credentials and decides spending, with the ledger restored from the log.
+    pub fn with_credentials(mut self, credentials: Credentials, now: u64) -> Result<Self, String> {
+        let day = utc_day(now);
+        let spent = audit::spent_on(&self.audit_path, day)?;
+        credentials.ledger().restore(day, spent);
+        self.credentials = Some(credentials);
+        Ok(self)
+    }
+
+    /// The session a live proxy ticket was issued for.
+    pub fn proxy_session(&self, ticket: &str, now: u64) -> Option<ProxySession> {
+        self.credentials.as_ref()?.proxy_session(ticket, now)
     }
 
     pub fn policy_version(&self) -> String {
@@ -113,6 +142,8 @@ impl Warden {
                 record.reasons = outcome.reasons;
             }
             Request::Forbid(forbid) => return self.forbid(record, forbid),
+            Request::Credentials(asked) => return self.credentials(record, asked, peer, now),
+            Request::Spend(asked) => return self.spend(record, asked, peer, now),
             Request::Permit(_) => {
                 record.policy_version = self.policy_version();
                 record.reasons = vec![PERMIT_STUB.to_owned()];
@@ -185,6 +216,185 @@ impl Warden {
                 ));
             }
         }
+        reply
+    }
+
+    /// Checks the caller, the policies and V3 Studio, mints a token for the one repo, issues a
+    /// proxy ticket, and records the grant before handing either out. A token whose grant isn't
+    /// recorded is revoked, and its ticket withdrawn.
+    fn credentials(
+        &self,
+        mut record: Record,
+        asked: &CredentialsRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.may_ask(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_a_caller(peer)];
+            return self.record(record);
+        }
+        let repo = match RepoName::parse(&asked.repo) {
+            Ok(repo) => repo,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        let check = credentials_check(asked, &repo);
+        let outcome = {
+            let policies = self.read_policies();
+            record.policy_version = policies.version().to_owned();
+            policies.check(&check)
+        };
+        if !outcome.allow {
+            record.reasons = outcome.reasons;
+            return self.record(record);
+        }
+        let view = match service.live_step(&asked.run, &asked.step) {
+            Ok(view) => view,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        if let Err(why) = Credentials::project_repo(&view, &repo) {
+            record.reasons = vec![clip(&why, MAX_REASON)];
+            return self.record(record);
+        }
+        let minted = match service.github().mint(&repo, now) {
+            Ok(minted) => minted,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        let session = ProxySession {
+            run: asked.run.clone(),
+            step: asked.step.clone(),
+            repo: repo.full(),
+            expires_at: minted.expires_at,
+        };
+        let ticket = match service.issue_ticket(session, now) {
+            Ok(ticket) => ticket,
+            Err(why) => {
+                record.reasons = vec![why];
+                revoke_into(service, &minted.token, &mut record.reasons);
+                return self.record(record);
+            }
+        };
+        // Decided again, holding the policies until the grant is recorded, so a forbid recorded
+        // while the token was minted wins.
+        let policies = self.read_policies();
+        let outcome = policies.check(&check);
+        record.policy_version = policies.version().to_owned();
+        record.reasons = outcome.reasons;
+        if outcome.allow {
+            record.decision = Verdict::Allow;
+            record.grant = Some(Grant {
+                repo: repo.full(),
+                expires_at: minted.expires_at,
+            });
+            record.reasons.push(format!(
+                "token and proxy ticket for {} until {}",
+                repo.full(),
+                format_utc(minted.expires_at)
+            ));
+        }
+        scrub(&mut record.reasons, &[&minted.token, &ticket]);
+        let mut reply = self.record(record);
+        drop(policies);
+        if reply.decision == Verdict::Allow {
+            reply.credentials = Some(Granted {
+                repo: repo.full(),
+                token: minted.token,
+                expires_at: format_utc(minted.expires_at),
+                permissions: minted.permissions,
+                proxy_ticket: ticket,
+                proxy_ticket_expires_at: format_utc(minted.expires_at),
+            });
+        } else {
+            service.withdraw_ticket(&ticket);
+            revoke_into(service, &minted.token, &mut reply.reasons);
+            scrub(&mut reply.reasons, &[&minted.token, &ticket]);
+        }
+        reply
+    }
+
+    /// Allows a spend that keeps the step's project within its daily floor, and counts it once
+    /// its record is written.
+    fn spend(
+        &self,
+        mut record: Record,
+        asked: &SpendRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.may_ask(peer.map(|p| p.uid)) {
+            record.reasons = vec![not_a_caller(peer)];
+            return self.record(record);
+        }
+        let view = match service.live_step(&asked.run, &asked.step) {
+            Ok(view) => view,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        let Some(project) = view.project else {
+            record.reasons = vec!["the step has no thread in a project on V3 Studio".to_owned()];
+            return self.record(record);
+        };
+        let Some(floor) = service.daily_floor(&project) else {
+            record.reasons = vec![clip(
+                &format!("project {project:?} has no daily floor set"),
+                MAX_REASON,
+            )];
+            return self.record(record);
+        };
+        let mut ledger = service.ledger();
+        let spent = ledger.spent(&project, now);
+        let total = spent.saturating_add(asked.usd_micros);
+        if total > floor {
+            record.reasons = vec![clip(
+                &format!(
+                    "project {project:?} has spent {spent} of its {floor} today; {} more would pass it",
+                    asked.usd_micros
+                ),
+                MAX_REASON,
+            )];
+        } else {
+            record.decision = Verdict::Allow;
+            record.spend = Some(Spent {
+                project: project.clone(),
+                usd_micros: asked.usd_micros,
+            });
+            record.reasons = vec![clip(
+                &format!("project {project:?} has spent {total} of its {floor} today"),
+                MAX_REASON,
+            )];
+        }
+        let mut reply = self.record(record);
+        let spent_today = if reply.decision == Verdict::Allow {
+            ledger.add(&project, asked.usd_micros, now);
+            total
+        } else {
+            spent
+        };
+        reply.spend = Some(SpendState {
+            project,
+            spent_today,
+            daily_floor: floor,
+        });
         reply
     }
 
@@ -294,6 +504,50 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = explain.run.clone();
             record.pr = explain.pr.clone();
         }
+        Request::Credentials(asked) => {
+            record.run = Some(asked.run.clone());
+            record.step = Some(asked.step.clone());
+            if let Ok(repo) = RepoName::parse(&asked.repo) {
+                record.subject = Some(subject(&credentials_check(asked, &repo)));
+            }
+        }
+        Request::Spend(asked) => {
+            record.run = Some(asked.run.clone());
+            record.step = Some(asked.step.clone());
+        }
+    }
+}
+
+/// The Cedar question a credentials request asks: may the step have credentials for the repo,
+/// named in lowercase as GitHub names are the same in any case.
+fn credentials_check(asked: &CredentialsRequest, repo: &RepoName) -> Check {
+    Check {
+        run: asked.run.clone(),
+        pr: None,
+        principal: asked.step.clone(),
+        action: "credentials".into(),
+        resource: Resource {
+            kind: ResourceKind::Repo,
+            id: repo.full().to_ascii_lowercase(),
+            repo: None,
+        },
+    }
+}
+
+fn not_a_caller(peer: Option<Peer>) -> String {
+    match peer {
+        Some(peer) => format!("uid {} may not ask for credentials or spending", peer.uid),
+        None => "a caller the socket can't name may not ask for credentials or spending".into(),
+    }
+}
+
+/// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
+fn revoke_into(service: &Credentials, token: &crate::secret::Secret, reasons: &mut Vec<String>) {
+    if let Err(why) = service.github().revoke(token) {
+        reasons.push(clip(
+            &format!("revoking the unused token failed: {why}"),
+            MAX_REASON,
+        ));
     }
 }
 
@@ -303,6 +557,8 @@ fn op_name(request: &Request) -> &'static str {
         Request::Forbid(_) => "forbid",
         Request::Permit(_) => "permit",
         Request::Explain(_) => "explain",
+        Request::Credentials(_) => "credentials",
+        Request::Spend(_) => "spend",
     }
 }
 
@@ -338,6 +594,82 @@ mod tests {
 
     fn saved(dir: &std::path::Path) -> usize {
         std::fs::read_dir(dir.join("policies")).unwrap().count()
+    }
+
+    struct OneRepo {
+        revoked: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl crate::github::GitHub for OneRepo {
+        fn mint(&self, _: &RepoName, now: u64) -> Result<crate::github::Minted, String> {
+            Ok(crate::github::Minted {
+                token: crate::secret::Secret::from_string("ghs_unit".into()),
+                expires_at: now + 3600,
+                permissions: Default::default(),
+            })
+        }
+        fn revoke(&self, token: &crate::secret::Secret) -> Result<(), String> {
+            self.revoked.lock().unwrap().push(token.expose().to_vec());
+            Ok(())
+        }
+    }
+
+    struct Live;
+
+    impl crate::studio::Studio for Live {
+        fn step(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::studio::StepView, crate::studio::LookupError> {
+            Ok(crate::studio::StepView {
+                run_status: "running".into(),
+                step_kind: "agent".into(),
+                step_status: "running".into(),
+                project: Some("p".into()),
+                repo: Some("o/r".into()),
+            })
+        }
+    }
+
+    #[test]
+    fn a_grant_that_isnt_recorded_is_revoked_and_its_ticket_withdrawn() {
+        let (dir, warden) = warden("unrecorded-grant");
+        drop(warden);
+        std::fs::write(
+            dir.join("policies/base.cedar"),
+            "permit (principal, action, resource);",
+        )
+        .unwrap();
+        let warden = Warden::new(
+            Policies::load(&dir.join("policies")).unwrap(),
+            AuditLog::open(&dir.join("audit.log")).unwrap(),
+        );
+        let revoked = Arc::new(Mutex::new(Vec::new()));
+        let service = Credentials::new(
+            Box::new(OneRepo {
+                revoked: Arc::clone(&revoked),
+            }),
+            Box::new(Live),
+            [7].into(),
+            Default::default(),
+        );
+        let warden = warden.with_credentials(service, 1).unwrap();
+        lock(&warden.audit).fail_next_after_writing();
+        let peer = Some(Peer {
+            uid: 7,
+            gid: 7,
+            pid: 1,
+        });
+        let reply = warden.handle(
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r"}"#,
+            peer,
+            1,
+        );
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.credentials.is_none());
+        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit".to_vec()]);
+        assert_eq!(warden.credentials.as_ref().unwrap().live_tickets(), 0);
     }
 
     #[test]

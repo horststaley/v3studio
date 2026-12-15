@@ -6,20 +6,24 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use loop_warden::audit::AuditLog;
+use loop_warden::config::Config;
 use loop_warden::policy::Policies;
 use loop_warden::server::{Limits, serve, unix_now};
 use loop_warden::warden::Warden;
 
-const USAGE: &str = "usage: loop-warden [--socket PATH] [--policies DIR] [--audit FILE]
+const USAGE: &str =
+    "usage: loop-warden [--socket PATH] [--policies DIR] [--audit FILE] [--config FILE]
 
   --socket PATH    Unix socket to listen on (default /run/loop-warden/sock)
   --policies DIR   folder of *.cedar policy files (default /var/lib/loop-warden/policies)
-  --audit FILE     append-only audit log (default /var/lib/loop-warden/audit.log)";
+  --audit FILE     append-only audit log (default /var/lib/loop-warden/audit.log)
+  --config FILE    credentials and spending config; without it, both are refused";
 
 struct Options {
     socket: PathBuf,
     policies: PathBuf,
     audit: PathBuf,
+    config: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -48,12 +52,14 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
         socket: PathBuf::from("/run/loop-warden/sock"),
         policies: PathBuf::from("/var/lib/loop-warden/policies"),
         audit: PathBuf::from("/var/lib/loop-warden/audit.log"),
+        config: None,
     };
     while let Some(arg) = args.next() {
         let slot = match arg.as_str() {
             "--socket" => &mut options.socket,
             "--policies" => &mut options.policies,
             "--audit" => &mut options.audit,
+            "--config" => options.config.insert(PathBuf::new()),
             "-h" | "--help" => return Ok(None),
             other => return Err(format!("unknown argument {other:?}")),
         };
@@ -74,7 +80,12 @@ fn run(options: &Options) -> Result<(), String> {
     }
     let policies = Policies::load(&options.policies)?;
     let audit = AuditLog::open(&options.audit)?;
-    let warden = Warden::new(policies, audit);
+    let mut warden = Warden::new(policies, audit);
+    if let Some(config) = &options.config {
+        let credentials = Config::load(config)?.credentials()?;
+        warden = warden.with_credentials(credentials, unix_now())?;
+        eprintln!("loop-warden: credentials and spending configured");
+    }
     let recovered = warden.recover_forbids(unix_now())?;
     if recovered > 0 {
         eprintln!("loop-warden: recorded {recovered} forbid(s) saved without a record");

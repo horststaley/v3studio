@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::github::RepoName;
+
 /// Longest request line, in bytes, without its newline.
 pub const MAX_LINE: usize = 64 * 1024;
 /// Deepest JSON nesting a request may have. The deepest request shape needs 2.
@@ -16,6 +18,32 @@ pub enum Request {
     Forbid(PolicyRequest),
     Permit(PolicyRequest),
     Explain(Explain),
+    Credentials(CredentialsRequest),
+    Spend(SpendRequest),
+}
+
+/// Longest run id or step name a credentials or spend request may carry.
+pub const MAX_NAME: usize = 256;
+/// Most one spend request may ask for, in millionths of a US dollar: a million dollars.
+pub const MAX_SPEND: u64 = 1_000_000_000_000;
+
+/// The box launcher's request as a session starts: a token for `repo`, and a proxy ticket, for
+/// the agent step `step` of run `run`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialsRequest {
+    pub run: String,
+    pub step: String,
+    pub repo: String,
+}
+
+/// May the agent step `step` of run `run` spend `usd_micros` (millionths of a US dollar)?
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpendRequest {
+    pub run: String,
+    pub step: String,
+    pub usd_micros: u64,
 }
 
 /// May `principal` do `action` on `resource`, in run `run`?
@@ -195,7 +223,39 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             optional("pr", &e.pr)?;
             e.selector().map(|_| ())
         }
+        Request::Credentials(c) => {
+            run_or_step("run", &c.run)?;
+            run_or_step("step", &c.step)?;
+            RepoName::parse(&c.repo)
+                .map(|_| ())
+                .map_err(|why| ParseError::Invalid(clip(&why, MAX_ERROR)))
+        }
+        Request::Spend(s) => {
+            run_or_step("run", &s.run)?;
+            run_or_step("step", &s.step)?;
+            if s.usd_micros == 0 || s.usd_micros > MAX_SPEND {
+                return Err(ParseError::Invalid(format!(
+                    "usd_micros must be from 1 to {MAX_SPEND}"
+                )));
+            }
+            Ok(())
+        }
     }
+}
+
+/// A run id or step name: not empty, not too long, and no control characters.
+fn run_or_step(field: &str, value: &str) -> Result<(), ParseError> {
+    if value.is_empty() || value.chars().count() > MAX_NAME {
+        return Err(ParseError::Invalid(format!(
+            "{field} must be 1 to {MAX_NAME} characters"
+        )));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ParseError::Invalid(format!(
+            "{field} has a control character"
+        )));
+    }
+    Ok(())
 }
 
 /// The deepest nesting of `[` and `{` outside JSON strings. Over-counts on malformed input
@@ -261,6 +321,13 @@ mod tests {
         assert!(matches!(permit, Request::Permit(_)));
         let explain = parse_request(br#"{"op":"explain","pr":"o/r#1"}"#).unwrap();
         assert!(matches!(explain, Request::Explain(_)));
+        let credentials =
+            parse_request(br#"{"op":"credentials","run":"r","step":"build","repo":"o/r"}"#)
+                .unwrap();
+        assert!(matches!(credentials, Request::Credentials(_)));
+        let spend =
+            parse_request(br#"{"op":"spend","run":"r","step":"build","usd_micros":1500}"#).unwrap();
+        assert!(matches!(spend, Request::Spend(_)));
     }
 
     #[test]
@@ -281,6 +348,19 @@ mod tests {
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Repo","id":"o/r","repo":"o/r"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Branch","id":"b"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Ticket","id":"b"}}"#,
+            br#"{"op":"credentials","run":"r","step":"s"}"#,
+            br#"{"op":"credentials","run":"","step":"s","repo":"o/r"}"#,
+            br#"{"op":"credentials","run":"r","step":"","repo":"o/r"}"#,
+            br#"{"op":"credentials","run":"r","step":"s\n","repo":"o/r"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r/x"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/.."}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":["o/r","o/q"]}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","token":"x"}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":0}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":-1}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":1000000000001}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"project":"p"}"#,
         ];
         for line in refused {
             assert!(
@@ -290,6 +370,11 @@ mod tests {
             );
         }
         assert!(parse_request(check_line(r#","extra":true"#).as_bytes()).is_err());
+        let long = format!(
+            r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r"}}"#,
+            "r".repeat(MAX_NAME + 1)
+        );
+        assert!(parse_request(long.as_bytes()).is_err());
     }
 
     #[test]

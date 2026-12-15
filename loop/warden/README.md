@@ -2,9 +2,11 @@
 
 The loop's warden decides what the loop may do, by Cedar policy, and records why. It's a small
 service on a Unix socket, run as its own user, `loop-warden`, whose files only that user can read.
+It also hands each agent session a GitHub token for one repo, good for an hour, and decides what
+each project may spend in a day.
 
-This is its core. The gate that asks it before the loop acts, the owner-answer check that lets
-`permit` requests through, and credentials come later.
+The gate that asks it before the loop acts, and the owner-answer check that lets `permit`
+requests through, come later.
 
 ## Requests
 
@@ -31,6 +33,9 @@ One JSON object per line, answered by one JSON object per line:
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
   a long log can't make it slow, and sets `truncated` once there is older log it didn't search.
 
+- `credentials` is the box launcher's, as an agent session starts; see "Credentials" below.
+- `spend` asks whether a session may spend an amount; see "Spending" below.
+
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
 or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
@@ -41,6 +46,106 @@ on one connection, 16 connections at once, 60 seconds to send each whole line an
 read each whole reply, so a client can't hold a connection by trickling bytes either way. A
 malformed request is refused and recorded; an over-long line or a request over the rate is
 refused, recorded (an over-rate request under its own op, run and PR), and closes the connection.
+
+## Credentials
+
+```json
+{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo"}
+{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","token and proxy ticket for owner/repo until 2026-12-14T13:00:00Z"],"policy_version":"9f2c…","seq":13,
+ "credentials":{"repo":"owner/repo","token":"ghs_…","expires_at":"2026-12-14T13:00:00Z","permissions":{"contents":"write",…},"proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z"}}
+```
+
+The warden hands them out only when every one of these holds, in this order, and asks GitHub for
+nothing until the first four do:
+
+1. The caller's uid, from the socket, is one of the config's `callers`: the box launcher's.
+2. The policies permit `Loop::Agent::"<step>"` the action `credentials` on `Loop::Repo::"<repo>"`
+   in the run. The repo is named in lowercase, so write it so in policies. Default deny applies,
+   so each repo needs a permit, and a forbid for the run stops its credentials too.
+3. V3 Studio, asked `GET /api/workflows/runs/<run>/steps/<step>` with a token that holds only
+   `orchestration:read`, says the run is `running` or `waiting` and the step is an `agent` step
+   that is `running`. A paused, finished, stopped, skipped or cancelled run, a finished or failed
+   step, or a step V3 Studio doesn't know is refused.
+4. The repo asked for is the one V3 Studio names for the step: the GitHub repo that the project of
+   the step's thread pushes to, read from its checkout's `origin` remote (not `upstream`, which a
+   fork's checkout fetches from). A step with no thread on that server, or a project with no
+   GitHub remote, gets nothing.
+5. GitHub mints an installation token for that one repo (the request names it alone) with these
+   permissions, each the least the session's work needs:
+   - `contents: write`, to push the session's branch;
+   - `pull_requests: write`, to open its PR and answer review comments on it;
+   - `checks: read` and `actions: read`, to read its PR's CI results and logs.
+
+   GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
+   session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
+   is checked: a token that isn't limited to that one repo, has a permission not asked for, or
+   doesn't expire within the hour is revoked and refused. GitHub's tokens last an hour, which can't
+   be shortened.
+
+6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
+   take. It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
+   so a restart ends them; at most 10,000 live at once.
+7. The grant is recorded. The policies are checked again first, and held until the record is
+   written, so a forbid that landed while GitHub was asked still wins. If the record can't be
+   written, the token is revoked and the ticket withdrawn.
+
+The token and the ticket are in that one reply alone, to the caller that asked, over the socket.
+Neither, nor the App's key, nor the JWT signed with it, is ever written to the audit log, a reply's
+reasons, an error, or stderr: the record keeps the repo and the token's expiry (`grant`), and the
+digests of the request as every record does. In memory they're held in a type that prints as
+`Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
+recorded.
+
+## Spending
+
+```json
+{"op":"spend","run":"run-41","step":"build","usd_micros":1500}
+{"decision":"allow","reasons":["project \"p1\" has spent 451500 of its 20000000 today"],…,"spend":{"project":"p1","spent_today":451500,"daily_floor":20000000}}
+```
+
+Amounts are in millionths of a US dollar. The caller must be one of `callers`, and the run and
+step live, as for credentials; the project is the step's thread's in V3 Studio, never the
+caller's word. A spend is allowed while the project's total for the UTC day, this one included,
+stays within its `daily_floors` entry. A project with no entry may spend nothing. Each allowed
+spend is recorded with its project and amount (`spend`), and the log is the ledger: at start the
+warden adds up the day's allowed spends from it, so a restart forgets nothing.
+
+## The config
+
+Credentials and spending need `--config FILE`, a JSON file only the warden's user can read (mode
+0600, owned by `loop-warden`); without it, both are refused. The key and token it names must be
+the same: regular files, not links, owned by the warden's user, mode 0600 or narrower. The warden
+won't start if any of them isn't, and its errors name the file, never what's in it.
+
+```json
+{
+  "callers": [1001],
+  "github": {
+    "api": "https://api.github.com",
+    "client_id": "Iv23…",
+    "installations": { "owner": 12345678 },
+    "private_key": "/var/lib/loop-warden/github-app.pem"
+  },
+  "studio": {
+    "url": "http://127.0.0.1:3773",
+    "token": "/var/lib/loop-warden/studio-token"
+  },
+  "daily_floors": { "<V3 Studio project id>": 20000000 }
+}
+```
+
+- `callers`: the uids that may ask for credentials or spend, the box launcher's.
+- `github.client_id`: the App's client ID (or App ID), which its JWTs are issued as.
+- `github.installations`: the App's installation id on each account whose repos it serves.
+- `github.private_key`: the App's private key, PEM, as GitHub hands it out.
+- `studio.url`: V3 Studio; `https://`, or `http://` to this machine only.
+- `studio.token`: a V3 Studio access token with only `orchestration:read`, such as
+  `v3studio auth session issue --scope orchestration:read --label loop-warden --token-only`
+  prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
+- `daily_floors`: the most each project may spend in a UTC day.
+
+Neither client follows a redirect or takes a proxy from the environment, each call gives up after
+15 seconds, and an answer over 256 KiB is refused.
 
 ## Policy
 
@@ -108,11 +213,15 @@ sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin lo
 sudo install -m 0644 loop-warden.service /etc/systemd/system/loop-warden.service
 sudo install -d -m 0700 -o loop-warden -g loop-warden /var/lib/loop-warden /var/lib/loop-warden/policies
 sudo install -m 0600 -o loop-warden -g loop-warden policies.example/base.cedar /var/lib/loop-warden/policies/
+# The credentials config, the GitHub App's private key and the V3 Studio token (see "The config").
+sudo install -m 0600 -o loop-warden -g loop-warden config.json github-app.pem studio-token /var/lib/loop-warden/
 sudo systemctl daemon-reload
 sudo systemctl enable --now loop-warden
 ```
 
-Edit `base.cedar` to the loop's own repos and protected branches first. The warden refuses to
+Edit `base.cedar` to the loop's own repos and protected branches first. The unit lets the warden
+reach the network, for GitHub and V3 Studio, but no link-local address (so no cloud metadata
+service) and no multicast. The warden refuses to
 start if the policy folder, the audit log or its folder is owned by another user or open to others,
 and it makes the socket mode 0660 in `/run/loop-warden` (mode 0750). Whoever asks the warden must
 be in the `loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reaches the socket
@@ -128,8 +237,16 @@ forbid, the same `forbid` request is refused until you rename or remove the file
 `cargo test` runs the unit and property tests, the schema validation, and a test of the built
 binary over its socket. `cargo clippy --all-targets` and `cargo fmt --check` run in Fork CI too.
 
-`fuzz/` holds a `cargo-fuzz` target for the request parser. Running it needs nightly:
+The credentials tests run against a fake GitHub on a loopback port, which checks each JWT's
+signature, and a fake V3 Studio. They make a throwaway RSA key with `openssl`; nothing calls the
+real GitHub or holds a real key.
+
+`fuzz/` holds `cargo-fuzz` targets for the request parser (`parse_request`), for credentials and
+spend requests (`credentials_request`), and for GitHub's token answer (`github_answer`). Running
+them needs nightly:
 
 ```sh
 cargo +nightly fuzz run parse_request -- -max_len=70000
+cargo +nightly fuzz run credentials_request -- -max_len=70000
+cargo +nightly fuzz run github_answer -- -max_len=4096
 ```

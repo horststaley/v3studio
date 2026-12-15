@@ -1,0 +1,245 @@
+//! What the warden asks V3 Studio, with a read-only token: is this run's step live, and whose is it.
+
+use serde::Deserialize;
+
+use crate::http::{self, Base, encode_segment};
+use crate::secret::Secret;
+
+/// One step of one run, as V3 Studio has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepView {
+    /// The run's status: `running`, `waiting`, `paused`, `completed`, `stopped`, `skipped` or
+    /// `cancelled`.
+    pub run_status: String,
+    /// The step's kind: `agent` for a step a session runs.
+    pub step_kind: String,
+    /// The step's status: `running`, `completed` or `failed`.
+    pub step_status: String,
+    /// The V3 Studio project of the step's thread; None for a step with no thread on that server.
+    pub project: Option<String>,
+    /// That project's GitHub repo as `owner/name`, if it has one.
+    pub repo: Option<String>,
+}
+
+impl StepView {
+    /// None if a session may act for this step now, or why not. Only a running agent step of a
+    /// run that's running, or waiting on another of its steps, is live.
+    pub fn not_live(&self) -> Option<String> {
+        if !matches!(self.run_status.as_str(), "running" | "waiting") {
+            return Some(format!("the run is {}", self.run_status));
+        }
+        if self.step_kind != "agent" {
+            return Some(format!(
+                "the step is a {} step, not an agent's",
+                self.step_kind
+            ));
+        }
+        if self.step_status != "running" {
+            return Some(format!("the step is {}", self.step_status));
+        }
+        None
+    }
+}
+
+/// Why a lookup found nothing to go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupError {
+    /// V3 Studio has no such run, or no such step in it.
+    NotFound,
+    /// V3 Studio couldn't be asked, or answered in a way the warden doesn't read.
+    Failed(String),
+}
+
+impl std::fmt::Display for LookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LookupError::NotFound => f.write_str("V3 Studio has no such run and step"),
+            LookupError::Failed(why) => write!(f, "V3 Studio: {why}"),
+        }
+    }
+}
+
+/// V3 Studio, read-only.
+pub trait Studio: Send + Sync {
+    fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError>;
+}
+
+/// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps/:step`. Fields it adds later are
+/// ignored here until something reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StepRead {
+    pub run: RunRead,
+    pub step: StepState,
+    pub project: Option<ProjectRead>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRead {
+    pub run_id: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepState {
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    pub thread_id: Option<String>,
+    pub environment_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProjectRead {
+    pub id: String,
+    pub repository: Option<RepositoryRead>,
+}
+
+/// The repo the project's checkout pushes to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RepositoryRead {
+    pub provider: Option<String>,
+    pub owner: String,
+    pub name: String,
+    pub remote: String,
+}
+
+impl From<StepRead> for StepView {
+    /// The project's repo counts only when V3 Studio knows it's on GitHub.
+    fn from(read: StepRead) -> Self {
+        let (project, repo) = match read.project {
+            Some(project) => {
+                let repo = project
+                    .repository
+                    .filter(|r| r.provider.as_deref() == Some("github"))
+                    .map(|r| format!("{}/{}", r.owner, r.name));
+                (Some(project.id), repo)
+            }
+            None => (None, None),
+        };
+        StepView {
+            run_status: read.run.status,
+            step_kind: read.step.kind,
+            step_status: read.step.status,
+            project,
+            repo,
+        }
+    }
+}
+
+/// V3 Studio over HTTP, with a token that holds only `orchestration:read`.
+pub struct HttpStudio {
+    base: Base,
+    token: Secret,
+    agent: ureq::Agent,
+}
+
+impl HttpStudio {
+    pub fn new(base: Base, token: Secret) -> Self {
+        let agent = http::agent(&base);
+        HttpStudio { base, token, agent }
+    }
+
+    /// One step of one run, as V3 Studio answers it.
+    pub fn read_step(&self, run: &str, step: &str) -> Result<StepRead, LookupError> {
+        let url = self.base.join(&format!(
+            "/api/workflows/runs/{}/steps/{}",
+            encode_segment(run),
+            encode_segment(step)
+        ));
+        let token = self
+            .token
+            .expose_str()
+            .ok_or_else(|| LookupError::Failed("the token isn't text".into()))?;
+        let answer = http::call(
+            self.agent
+                .get(&url)
+                .header("Accept", "application/json")
+                .header("Authorization", format!("Bearer {token}"))
+                .call(),
+            "V3 Studio",
+        )
+        .map_err(LookupError::Failed)?;
+        match answer.status {
+            200 => serde_json::from_slice(answer.body.expose())
+                .map_err(|_| LookupError::Failed("its answer didn't parse".into())),
+            404 => Err(LookupError::NotFound),
+            401 | 403 => Err(LookupError::Failed(format!(
+                "it refused the warden's token (HTTP {}); it needs orchestration:read",
+                answer.status
+            ))),
+            status => Err(LookupError::Failed(format!("it answered HTTP {status}"))),
+        }
+    }
+}
+
+impl Studio for HttpStudio {
+    fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError> {
+        self.read_step(run, step).map(StepView::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(run: &str, kind: &str, step: &str) -> StepView {
+        StepView {
+            run_status: run.into(),
+            step_kind: kind.into(),
+            step_status: step.into(),
+            project: Some("p".into()),
+            repo: Some("o/r".into()),
+        }
+    }
+
+    #[test]
+    fn reads_v3_studios_answer() {
+        let answer = r#"{
+            "run": {"runId": "run-1", "status": "running"},
+            "step": {"name": "build", "kind": "agent", "status": "running",
+                     "threadId": "t", "environmentId": null, "later": 1},
+            "project": {"id": "p", "repository":
+                {"provider": "github", "owner": "o", "name": "r", "remote": "origin"}},
+            "questions": []
+        }"#;
+        let read: StepRead = serde_json::from_str(answer).unwrap();
+        assert_eq!(read.step.thread_id.as_deref(), Some("t"));
+        assert_eq!(
+            StepView::from(read.clone()),
+            view("running", "agent", "running")
+        );
+
+        let mut other = read.clone();
+        other
+            .project
+            .as_mut()
+            .unwrap()
+            .repository
+            .as_mut()
+            .unwrap()
+            .provider = Some("gitlab".into());
+        assert_eq!(StepView::from(other).repo, None);
+        let mut none = read;
+        none.project = None;
+        let none = StepView::from(none);
+        assert_eq!((none.project, none.repo), (None, None));
+    }
+
+    #[test]
+    fn only_a_running_agent_step_of_a_live_run_is_live() {
+        assert_eq!(view("running", "agent", "running").not_live(), None);
+        assert_eq!(view("waiting", "agent", "running").not_live(), None);
+        for run in ["paused", "completed", "stopped", "skipped", "cancelled", ""] {
+            assert!(view(run, "agent", "running").not_live().is_some(), "{run}");
+        }
+        for step in ["completed", "failed", ""] {
+            assert!(
+                view("running", "agent", step).not_live().is_some(),
+                "{step}"
+            );
+        }
+        assert!(view("running", "step", "running").not_live().is_some());
+    }
+}

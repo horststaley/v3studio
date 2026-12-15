@@ -1,0 +1,524 @@
+//! Credentials and spending end to end, against a fake GitHub over HTTP and a fake V3 Studio.
+
+mod fakes;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use fakes::{FakeGitHub, FakeStudio, FakeStudioHttp, Mode, TestKey, live, make_key, studio_answer};
+use loop_warden::audit::{AuditLog, Peer, Verdict};
+use loop_warden::config::read_private;
+use loop_warden::credentials::Credentials;
+use loop_warden::github::{HttpGitHub, PERMISSIONS};
+use loop_warden::http::Base;
+use loop_warden::policy::Policies;
+use loop_warden::secret::Secret;
+use loop_warden::server::unix_now;
+use loop_warden::studio::{HttpStudio, LookupError, StepView, Studio};
+use loop_warden::warden::{Reply, Warden};
+use serde_json::{Value, json};
+
+const LAUNCHER: Peer = Peer {
+    uid: 4242,
+    gid: 4242,
+    pid: 1,
+};
+const CLIENT_ID: &str = "Iv1.test";
+const POLICY: &str =
+    r#"permit (principal, action == Loop::Action::"credentials", resource == Loop::Repo::"o/r");"#;
+
+struct Setup {
+    dir: PathBuf,
+    key: TestKey,
+    github: FakeGitHub,
+    studio: FakeStudio,
+}
+
+fn setup(name: &str) -> Setup {
+    let dir = std::env::temp_dir().join(format!("loop-warden-creds-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("policies")).unwrap();
+    std::fs::write(dir.join("policies/base.cedar"), POLICY).unwrap();
+    let key = make_key(&dir);
+    let github = FakeGitHub::start(key.public_der.clone(), CLIENT_ID);
+    let studio = FakeStudio::default();
+    studio.set("run-1", "build", Ok(live(Some("o/r"))));
+    Setup {
+        dir,
+        key,
+        github,
+        studio,
+    }
+}
+
+fn floors() -> BTreeMap<String, u64> {
+    BTreeMap::from([("p".to_owned(), 1_000)])
+}
+
+impl Setup {
+    fn warden(&self) -> Warden {
+        let github = HttpGitHub::new(
+            Base::parse(&self.github.url).unwrap(),
+            CLIENT_ID.into(),
+            BTreeMap::from([("O".to_owned(), 7)]),
+            &read_private(&self.key.pem).unwrap(),
+        )
+        .unwrap();
+        let credentials = Credentials::new(
+            Box::new(github),
+            Box::new(self.studio.clone()),
+            BTreeSet::from([LAUNCHER.uid]),
+            floors(),
+        );
+        Warden::new(
+            Policies::load(&self.dir.join("policies")).unwrap(),
+            AuditLog::open(&self.dir.join("audit.log")).unwrap(),
+        )
+        .with_credentials(credentials, unix_now())
+        .unwrap()
+    }
+
+    fn audit(&self) -> String {
+        std::fs::read_to_string(self.dir.join("audit.log")).unwrap()
+    }
+
+    fn records(&self) -> Vec<Value> {
+        self.audit()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+}
+
+fn ask(warden: &Warden, request: Value, peer: Option<Peer>) -> Reply {
+    warden.handle(request.to_string().as_bytes(), peer, unix_now())
+}
+
+fn credentials(run: &str, step: &str, repo: &str) -> Value {
+    json!({"op": "credentials", "run": run, "step": step, "repo": repo})
+}
+
+#[test]
+fn grants_a_token_for_the_runs_repo_alone() {
+    let s = setup("grant");
+    let w = s.warden();
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let granted = reply.credentials.as_ref().unwrap();
+    assert_eq!(granted.repo, "o/r");
+    assert!(granted.token.expose_str().unwrap().starts_with("ghs_fake"));
+    let ticket = granted.proxy_ticket.expose_str().unwrap();
+    assert!(ticket.starts_with("wpt_"));
+    assert_eq!(granted.expires_at, granted.proxy_ticket_expires_at);
+
+    // GitHub was asked once, as installation 7, for exactly one repo and the fewest permissions,
+    // with a JWT the App's key signed.
+    let state = s.github.state();
+    assert_eq!(state.seen.len(), 1);
+    let seen = &state.seen[0];
+    assert_eq!(seen.method, "POST");
+    assert_eq!(seen.path, "/app/installations/7/access_tokens");
+    assert_eq!(seen.body["repositories"], json!(["r"]));
+    assert_eq!(seen.body.as_object().unwrap().len(), 2, "{}", seen.body);
+    let permissions: BTreeMap<String, String> =
+        serde_json::from_value(seen.body["permissions"].clone()).unwrap();
+    let expected: BTreeMap<String, String> = PERMISSIONS
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    assert_eq!(permissions, expected);
+    assert_eq!(state.bad_jwts, 0);
+    drop(state);
+
+    // The proxy will find the session by its ticket.
+    let session = w.proxy_session(ticket, unix_now()).unwrap();
+    assert_eq!(
+        (
+            session.run.as_str(),
+            session.step.as_str(),
+            session.repo.as_str()
+        ),
+        ("run-1", "build", "o/r")
+    );
+    assert!(w.proxy_session("wpt_unknown", unix_now()).is_none());
+
+    // The record keeps the repo and the expiry, and nothing of the token.
+    let records = s.records();
+    let record = records.last().unwrap();
+    assert_eq!(record["op"], "credentials");
+    assert_eq!(record["decision"], "allow");
+    assert_eq!(record["run"], "run-1");
+    assert_eq!(record["step"], "build");
+    assert_eq!(record["grant"]["repo"], "o/r");
+    assert!(record["grant"]["expires_at"].as_u64().unwrap() > unix_now());
+    assert_eq!(record["grant"].as_object().unwrap().len(), 2);
+}
+
+#[test]
+fn refuses_a_dead_run_a_finished_step_or_another_repo() {
+    let s = setup("refuse");
+    let w = s.warden();
+    let view = |run: &str, kind: &str, step: &str| {
+        Ok(StepView {
+            run_status: run.into(),
+            step_kind: kind.into(),
+            step_status: step.into(),
+            ..live(Some("o/r"))
+        })
+    };
+    let cases: Vec<(&str, Result<StepView, LookupError>, &str)> = vec![
+        (
+            "completed run",
+            view("completed", "agent", "running"),
+            "the run is completed",
+        ),
+        (
+            "cancelled run",
+            view("cancelled", "agent", "running"),
+            "the run is cancelled",
+        ),
+        (
+            "stopped run",
+            view("stopped", "agent", "running"),
+            "the run is stopped",
+        ),
+        (
+            "paused run",
+            view("paused", "agent", "running"),
+            "the run is paused",
+        ),
+        (
+            "finished step",
+            view("running", "agent", "completed"),
+            "the step is completed",
+        ),
+        (
+            "failed step",
+            view("running", "agent", "failed"),
+            "the step is failed",
+        ),
+        (
+            "not an agent",
+            view("running", "ask", "running"),
+            "not an agent's",
+        ),
+        ("unknown", Err(LookupError::NotFound), "has no step"),
+        (
+            "down",
+            Err(LookupError::Failed("didn't answer".into())),
+            "didn't answer",
+        ),
+        (
+            "other repo",
+            Ok(live(Some("o/other"))),
+            "isn't the repo of the run's project",
+        ),
+        ("no repo", Ok(live(None)), "has no GitHub repo"),
+    ];
+    for (name, found, why) in cases {
+        s.studio.set("run-x", name, found);
+        let reply = ask(&w, credentials("run-x", name, "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert!(reply.credentials.is_none());
+        assert!(
+            reply.reasons.iter().any(|r| r.contains(why)),
+            "{name}: {:?}",
+            reply.reasons
+        );
+    }
+    // A repo the policies don't permit is refused before V3 Studio or GitHub is asked.
+    s.studio.set("run-1", "build", Ok(live(Some("o/q"))));
+    let reply = ask(&w, credentials("run-1", "build", "o/q"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert_eq!(reply.reasons, ["no permit allows it"]);
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn only_the_launcher_may_ask() {
+    let s = setup("callers");
+    let w = s.warden();
+    let other = Peer { uid: 1, ..LAUNCHER };
+    for peer in [Some(other), None] {
+        let reply = ask(&w, credentials("run-1", "build", "o/r"), peer);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(
+            reply.reasons[0].contains("may not ask"),
+            "{:?}",
+            reply.reasons
+        );
+        let spend = ask(
+            &w,
+            json!({"op":"spend","run":"run-1","step":"build","usd_micros":1}),
+            peer,
+        );
+        assert_eq!(spend.decision, Verdict::Deny);
+    }
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn a_forbid_stops_credentials_for_its_run() {
+    let s = setup("forbid");
+    let w = s.warden();
+    let forbid = json!({"op":"forbid","reason":"stop run-1",
+        "policy":"forbid (principal, action, resource) when { context.run_id == \"run-1\" };"});
+    assert_eq!(ask(&w, forbid, None).decision, Verdict::Allow);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn a_token_wider_than_asked_is_revoked_not_handed_out() {
+    let s = setup("wide");
+    let w = s.warden();
+    s.github.set(Mode::TwoRepos);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert!(
+        reply.reasons[0].contains("isn't for o/r alone") && reply.reasons[0].contains("revoked"),
+        "{:?}",
+        reply.reasons
+    );
+    let state = s.github.state();
+    assert_eq!(state.revoked, state.minted);
+    assert_eq!(state.revoked.len(), 1);
+    drop(state);
+
+    s.github.set(Mode::Refuse);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("HTTP 422"), "{:?}", reply.reasons);
+}
+
+#[test]
+fn logs_and_audit_never_hold_the_token_ticket_or_key() {
+    let s = setup("grep");
+    let w = s.warden();
+    let mut replies = Vec::new();
+    replies.push(ask(
+        &w,
+        credentials("run-1", "build", "o/r"),
+        Some(LAUNCHER),
+    ));
+    replies.push(ask(
+        &w,
+        credentials("run-1", "build", "o/r"),
+        Some(LAUNCHER),
+    ));
+    s.github.set(Mode::TwoRepos);
+    replies.push(ask(
+        &w,
+        credentials("run-1", "build", "o/r"),
+        Some(LAUNCHER),
+    ));
+    s.github.set(Mode::Refuse);
+    replies.push(ask(
+        &w,
+        credentials("run-1", "build", "o/r"),
+        Some(LAUNCHER),
+    ));
+    s.github.set(Mode::Good);
+    replies.push(ask(&w, credentials("run-x", "gone", "o/r"), Some(LAUNCHER)));
+    let explained = ask(&w, json!({"op":"explain","run":"run-1"}), None);
+    let explained = serde_json::to_string(&explained).unwrap();
+
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 3);
+    let mut secrets: Vec<String> = state.minted.clone();
+    secrets.extend(state.jwts.iter().cloned());
+    for reply in &replies {
+        if let Some(granted) = &reply.credentials {
+            secrets.push(granted.proxy_ticket.expose_str().unwrap().to_owned());
+        }
+    }
+    // Three tokens minted, four JWTs (the refused request had one too), two tickets.
+    assert_eq!(secrets.len(), 3 + 4 + 2);
+    // Every line of the key's body.
+    let pem = String::from_utf8(read_private(&s.key.pem).unwrap().expose().to_vec()).unwrap();
+    secrets.extend(
+        pem.lines()
+            .filter(|l| !l.starts_with("-----") && l.len() > 16)
+            .map(str::to_owned),
+    );
+    let audit = s.audit();
+    for secret in &secrets {
+        assert!(
+            !audit.contains(secret.as_str()),
+            "the audit log holds a secret"
+        );
+        assert!(
+            !explained.contains(secret.as_str()),
+            "explain holds a secret"
+        );
+        for reply in &replies {
+            assert!(
+                !reply.reasons.iter().any(|r| r.contains(secret.as_str())),
+                "a reason holds a secret"
+            );
+            // Nothing but the credentials field may carry one, and only the caller's own.
+            let mut bare = reply.clone();
+            bare.credentials = None;
+            assert!(
+                !serde_json::to_string(&bare)
+                    .unwrap()
+                    .contains(secret.as_str()),
+                "a reply holds a secret outside its credentials"
+            );
+        }
+    }
+    // A reply's Debug, which a failed assertion prints, shows no token either.
+    let debug = format!("{replies:?}");
+    for secret in &secrets {
+        assert!(!debug.contains(secret.as_str()), "Debug shows a secret");
+    }
+}
+
+#[test]
+fn spending_stops_at_the_projects_daily_floor_and_survives_a_restart() {
+    let s = setup("spend");
+    let spend = |usd_micros: u64| json!({"op":"spend","run":"run-1","step":"build","usd_micros":usd_micros});
+    let w = s.warden();
+    let first = ask(&w, spend(600), Some(LAUNCHER));
+    assert_eq!(first.decision, Verdict::Allow, "{:?}", first.reasons);
+    assert_eq!(first.spend.as_ref().unwrap().spent_today, 600);
+    let over = ask(&w, spend(401), Some(LAUNCHER));
+    assert_eq!(over.decision, Verdict::Deny);
+    assert_eq!(over.spend.as_ref().unwrap().spent_today, 600);
+    drop(w);
+
+    // The log is the ledger: a restart remembers what was spent today.
+    let w = s.warden();
+    assert_eq!(ask(&w, spend(401), Some(LAUNCHER)).decision, Verdict::Deny);
+    let last = ask(&w, spend(400), Some(LAUNCHER));
+    assert_eq!(last.decision, Verdict::Allow);
+    assert_eq!(last.spend.as_ref().unwrap().spent_today, 1_000);
+    assert_eq!(ask(&w, spend(1), Some(LAUNCHER)).decision, Verdict::Deny);
+
+    // A project with no floor spends nothing, and a dead step spends nothing.
+    s.studio.set(
+        "run-2",
+        "build",
+        Ok(StepView {
+            project: Some("q".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = ask(
+        &w,
+        json!({"op":"spend","run":"run-2","step":"build","usd_micros":1}),
+        Some(LAUNCHER),
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("no daily floor"),
+        "{:?}",
+        reply.reasons
+    );
+    s.studio.set(
+        "run-3",
+        "build",
+        Ok(StepView {
+            run_status: "completed".into(),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = ask(
+        &w,
+        json!({"op":"spend","run":"run-3","step":"build","usd_micros":1}),
+        Some(LAUNCHER),
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+
+    let allowed: u64 = s
+        .records()
+        .iter()
+        .filter(|r| r["op"] == "spend" && r["decision"] == "allow")
+        .map(|r| r["spend"]["usd_micros"].as_u64().unwrap())
+        .sum();
+    assert_eq!(allowed, 1_000);
+}
+
+#[test]
+fn an_unconfigured_warden_refuses_credentials_and_spending() {
+    let s = setup("unconfigured");
+    let w = Warden::new(
+        Policies::load(&s.dir.join("policies")).unwrap(),
+        AuditLog::open(&s.dir.join("audit.log")).unwrap(),
+    );
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("aren't configured"));
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn the_studio_client_reads_the_step_route_with_its_token() {
+    let fake = FakeStudioHttp::start("studio-token-0123456789", studio_answer());
+    let client = |token: &str| {
+        HttpStudio::new(
+            Base::parse(&fake.url).unwrap(),
+            Secret::from_string(token.into()),
+        )
+    };
+    let studio = client("studio-token-0123456789");
+    let view = studio.step("run-1", "build stage/1").unwrap();
+    assert_eq!(view, live(Some("o/r")));
+    assert_eq!(
+        fake.asked.lock().unwrap()[0],
+        (
+            "/api/workflows/runs/run-1/steps/build%20stage%2F1".to_owned(),
+            "Bearer studio-token-0123456789".to_owned()
+        )
+    );
+    assert_eq!(studio.step("run-2", "build"), Err(LookupError::NotFound));
+    match client("wrong-token-0123456789").step("run-1", "build") {
+        Err(LookupError::Failed(why)) => {
+            assert!(why.contains("refused the warden's token"), "{why}");
+            assert!(!why.contains("wrong-token"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn grants_through_both_http_clients() {
+    let s = setup("http-studio");
+    let fake = FakeStudioHttp::start("studio-token-0123456789", studio_answer());
+    let github = HttpGitHub::new(
+        Base::parse(&s.github.url).unwrap(),
+        CLIENT_ID.into(),
+        BTreeMap::from([("o".to_owned(), 7)]),
+        &read_private(&s.key.pem).unwrap(),
+    )
+    .unwrap();
+    let studio = HttpStudio::new(
+        Base::parse(&fake.url).unwrap(),
+        Secret::from_string("studio-token-0123456789".into()),
+    );
+    let w = Warden::new(
+        Policies::load(&s.dir.join("policies")).unwrap(),
+        AuditLog::open(&s.dir.join("audit.log")).unwrap(),
+    )
+    .with_credentials(
+        Credentials::new(
+            Box::new(github),
+            Box::new(studio),
+            BTreeSet::from([LAUNCHER.uid]),
+            floors(),
+        ),
+        unix_now(),
+    )
+    .unwrap();
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let reply = ask(&w, credentials("run-2", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("has no step"),
+        "{:?}",
+        reply.reasons
+    );
+}

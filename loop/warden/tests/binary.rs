@@ -9,6 +9,8 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
+mod fakes;
+
 struct Running(Child);
 
 impl Drop for Running {
@@ -218,4 +220,111 @@ fn refuses_to_start_with_files_others_can_reach() {
 fn my_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
+}
+
+/// The built binary hands out credentials over its socket, against the fake GitHub and V3
+/// Studio, and neither its stderr nor its audit log holds the token, ticket, JWT or key.
+#[test]
+fn hands_out_credentials_and_logs_no_secret() {
+    let Some(dir) = setup("credentials", true) else {
+        return;
+    };
+    fs::write(
+        dir.join("policies/base.cedar"),
+        r#"permit (principal, action == Loop::Action::"credentials", resource == Loop::Repo::"o/r");"#,
+    )
+    .unwrap();
+    let key = fakes::make_key(&dir);
+    let github = fakes::FakeGitHub::start(key.public_der.clone(), "Iv1.bin");
+    let studio_token = "studio-read-token-0123456789";
+    let studio = fakes::FakeStudioHttp::start(studio_token, fakes::studio_answer());
+    let private = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    };
+    let token_path = private("studio-token", &format!("{studio_token}\n"));
+    let config = json!({
+        "callers": [my_uid()],
+        "github": {"api": github.url, "client_id": "Iv1.bin", "installations": {"o": 7},
+                   "private_key": key.pem},
+        "studio": {"url": studio.url, "token": token_path},
+        "daily_floors": {"p": 1000},
+    });
+    let config = private("config.json", &config.to_string());
+
+    let log = dir.join("stderr.log");
+    let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+        .arg("--socket")
+        .arg(dir.join("run/sock"))
+        .arg("--policies")
+        .arg(dir.join("policies"))
+        .arg("--audit")
+        .arg(dir.join("audit.log"))
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut running = Running(child);
+    for _ in 0..500 {
+        if fs::read_to_string(&log).unwrap().contains("listening on") {
+            break;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none(),
+            "{}",
+            fs::read_to_string(&log).unwrap()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    let asked = json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r"});
+    let granted = ask(&mut reader, &asked);
+    assert_eq!(granted["decision"], "allow", "{granted}");
+    let ticket = granted["credentials"]["proxy_ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let spent = ask(
+        &mut reader,
+        &json!({"op":"spend","run":"run-1","step":"build","usd_micros":10}),
+    );
+    assert_eq!(spent["decision"], "allow", "{spent}");
+    github.set(fakes::Mode::TwoRepos);
+    assert_eq!(ask(&mut reader, &asked)["decision"], "deny");
+    drop(reader);
+    drop(running);
+
+    let state = github.state();
+    let mut secrets = state.minted.clone();
+    secrets.extend(state.jwts.iter().cloned());
+    secrets.push(ticket);
+    secrets.push(studio_token.to_owned());
+    let pem = fs::read_to_string(&key.pem).unwrap();
+    secrets.extend(
+        pem.lines()
+            .filter(|l| !l.starts_with("-----") && l.len() > 16)
+            .map(str::to_owned),
+    );
+    let (stderr, audit) = (
+        fs::read_to_string(&log).unwrap(),
+        fs::read_to_string(dir.join("audit.log")).unwrap(),
+    );
+    assert!(audit.contains("\"grant\":{\"repo\":\"o/r\""), "{audit}");
+    for secret in &secrets {
+        assert!(!stderr.contains(secret.as_str()), "stderr holds a secret");
+        assert!(
+            !audit.contains(secret.as_str()),
+            "the audit log holds a secret"
+        );
+    }
+    // V3 Studio was asked with its read-only token, for the step by name.
+    let asked = studio.asked.lock().unwrap();
+    assert_eq!(asked[0].0, "/api/workflows/runs/run-1/steps/build");
+    assert_eq!(asked[0].1, format!("Bearer {studio_token}"));
 }

@@ -14,4 +14,7 @@ namespace Loop {
   action "comment" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
   action "merge" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
   action "run_workflow" appliesTo { principal: [Agent], resource: [Repo], context: Run };
+  // A workflow's agent step (the principal, by step name) asks for a token for one repo, named
+  // in lowercase.
+  action "credentials" appliesTo { principal: [Agent], resource: [Repo], context: Run };
 }
