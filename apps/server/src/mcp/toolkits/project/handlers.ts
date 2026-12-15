@@ -655,13 +655,13 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run. A thread a
-        // step with a role launches is that step's too, role and all.
-        ...(linkOrigin !== undefined && input.workflowRun !== undefined
-          ? { workflowRun: input.workflowRun }
-          : workflowRun === undefined
-            ? {}
-            : { workflowRun }),
+        // A thread a step with a role launches is that step's, role and all. Otherwise only the
+        // link itself may name a run: not a thread, though one a link started has its origin.
+        ...(workflowRun !== undefined
+          ? { workflowRun }
+          : caller === undefined && linkOrigin !== undefined && input.workflowRun !== undefined
+            ? { workflowRun: input.workflowRun }
+            : {}),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {

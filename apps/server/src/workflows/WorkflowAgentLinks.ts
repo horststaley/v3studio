@@ -217,6 +217,12 @@ export const make = Effect.gen(function* () {
     // An older machine would drop the role and give the step every tool.
     if (input.origin.role !== undefined) {
       const holdsRoles = yield* links.resolve(environment as EnvironmentId).pipe(
+        // Asleep or out of reach is worth the same tries as the launch after it.
+        Effect.retry({
+          schedule: retried.schedule,
+          times: retried.times,
+          while: (error) => error.reason === "unreachable",
+        }),
         Effect.map((peer) => peer.capabilities.workflowRoles === true),
         Effect.mapError(
           (error) =>

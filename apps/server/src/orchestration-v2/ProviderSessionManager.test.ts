@@ -2024,6 +2024,25 @@ it.effect(
         assert.isTrue(yield* manager.isLive(own));
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(own));
+
+        // A session of its own for a thread that can't be read doesn't start without them.
+        const unread = ThreadId.make("thread-provider-session-manager-codex-unread");
+        const unreadSession = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: unread,
+        });
+        const before = opened.length;
+        const refused = yield* manager
+          .open({
+            threadId: unread,
+            providerSessionId: unreadSession,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.flip);
+        assert.include(JSON.stringify(refused), "could not be read to start its session");
+        assert.equal(opened.length, before);
+        assert.isFalse(yield* manager.isLive(unreadSession));
       }).pipe(
         Effect.provide(
           layerTest({

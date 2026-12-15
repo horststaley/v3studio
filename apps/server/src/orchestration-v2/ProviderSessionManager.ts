@@ -3619,7 +3619,8 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               // A workflow step's own session starts its process with its run and step; an
-              // instance's shared session, which other threads use too, never does.
+              // instance's shared session, which other threads use too, never does. A thread that
+              // can't be read doesn't start without them: it may be a step's.
               const stepEnvironment =
                 input.providerSessionId ===
                 idAllocator.derive.providerSession({
@@ -3632,7 +3633,14 @@ export const layerWithOptions = (
                           ? undefined
                           : workflowStepEnvironment(thread.workflowRun),
                       ),
-                      Effect.orElseSucceed(() => undefined),
+                      Effect.mapError(
+                        (error) =>
+                          new ProviderSessionOpenError({
+                            instanceId: input.modelSelection.instanceId,
+                            providerSessionId: input.providerSessionId,
+                            cause: `Thread ${input.threadId} could not be read to start its session: ${error.message}`,
+                          }),
+                      ),
                     );
               const runtime = yield* installationGate
                 .execute(

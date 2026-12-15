@@ -136,6 +136,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           relationshipToParent: "fork",
           rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
           ...(input.sideChat ? { sideChat: true } : {}),
+          // Shown under its run, as every thread of a step is.
+          ...(input.workflowRun === undefined ? {} : { workflowStep: true }),
         },
         forkedFrom:
           sourceRun === null

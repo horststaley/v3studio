@@ -9,6 +9,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
   type OrchestrationV2WorkflowOrigin,
   ProjectId,
@@ -821,7 +822,11 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
     ...(role === undefined ? {} : { role }),
   });
   /** A thread with an active run, so its agent may act, that is `workflowRun`'s step if given. */
-  const liveThread = (id: string, workflowRun?: OrchestrationV2WorkflowOrigin) =>
+  const liveThread = (
+    id: string,
+    workflowRun?: OrchestrationV2WorkflowOrigin,
+    linkOrigin?: OrchestrationV2LinkOrigin,
+  ) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make(`thread:${id}`);
@@ -837,6 +842,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
         branch: null,
         worktreePath: null,
         ...(workflowRun === undefined ? {} : { workflowRun }),
+        ...(linkOrigin === undefined ? {} : { linkOrigin }),
         createdBy: "system",
         creationSource: "server",
       });
@@ -881,6 +887,27 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
 
       const launched = yield* projections.getThreadShell(yield* launch(builder, "Worker"));
       assert.deepEqual(launched?.workflowRun, step);
+      // Naming another run doesn't shed the role, even for a step a link started here.
+      const roleless = origin("other");
+      const linkedStep = origin("build-linked", "builder");
+      const linkedBuilder = agentOf(
+        yield* liveThread("builder-linked", linkedStep, {
+          sessionId: "laptop",
+          label: "T3 Code · laptop",
+          access: "full-access",
+        }),
+        linkedStep,
+      );
+      for (const caller of [builder, linkedBuilder]) {
+        const named = yield* launch(caller, "Names a run", { workflowRun: roleless });
+        assert.deepEqual(
+          (yield* projections.getThreadShell(named))?.workflowRun,
+          caller.thread?.workflowRun,
+        );
+      }
+      // The link itself still names the run of the step it starts here.
+      const linkLaunch = yield* launch(laptop, "A linked step", { workflowRun: roleless });
+      assert.deepEqual((yield* projections.getThreadShell(linkLaunch))?.workflowRun, roleless);
       // Its session's credential reads the role from the stamp: the builder's tools.
       const read = yield* workflowOriginOf(launched!, () => Effect.die("no parent read"));
       assert.deepEqual(Option.getOrUndefined(read)?.role, "builder");
@@ -909,10 +936,16 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
             }),
           ),
           Effect.provide(ThreadForkService.layer),
-          Effect.map(({ targetThread }) => targetThread.workflowRun),
+          Effect.map(({ targetThread }) => targetThread),
         );
-      assert.deepEqual(yield* forked(step), step);
-      assert.isUndefined(yield* forked());
+      const agentFork = yield* forked(step);
+      assert.deepEqual(agentFork.workflowRun, step);
+      // Shown under the run, as a launched thread of the step is.
+      assert.isTrue(agentFork.lineage.workflowStep);
+      assert.isTrue(launched?.lineage.workflowStep);
+      const userFork = yield* forked();
+      assert.isUndefined(userFork.workflowRun);
+      assert.isUndefined(userFork.lineage.workflowStep);
       // A client can't name one: its fork command loses it on the way in.
       const clientFork = ThreadManagement.withCreationProvenance(
         {

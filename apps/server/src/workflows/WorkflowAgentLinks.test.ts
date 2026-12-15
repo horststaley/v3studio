@@ -1,4 +1,4 @@
-import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { EnvironmentId, OrchestratorMcpFailure, PeerLinkError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,10 @@ const peer = (
   answers: Record<string, ReadonlyArray<unknown>>,
   disabled?: string,
   capabilities: Record<string, boolean> = { workflowRoles: true },
+  /** How resolving the link fails, in order, before it answers. */
+  resolveFailures: ReadonlyArray<PeerLinkError["reason"]> = [],
 ) => {
+  const failures = [...resolveFailures];
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -46,7 +49,13 @@ const peer = (
     ),
     Layer.mock(PeerLinks.PeerLinks)({
       disabled,
-      resolve: () => Effect.succeed({ capabilities } as never),
+      resolve: () =>
+        Effect.suspend(() => {
+          const reason = failures.shift();
+          return reason === undefined
+            ? Effect.succeed({ capabilities } as never)
+            : Effect.fail(new PeerLinkError({ reason, message: `Link ${reason}.` }));
+        }),
     }),
   );
   return { calls, layer };
@@ -172,6 +181,25 @@ it.effect("starts a step with a role only where the machine holds it to the role
     );
     assert.include(error.reason, 'cannot hold a step to its role "reviewer"');
     assert.deepStrictEqual(older.calls, []);
+
+    // A machine out of reach for a while is asked again; a link that is gone is not.
+    const asleep = peer(answers, undefined, undefined, ["unreachable", "unreachable"]);
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+      ),
+      asleep.layer,
+    ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+    assert.equal(asleep.calls.at(-1)?.tool, "t3_thread_launch");
+    const gone = peer(answers, undefined, undefined, ["unknown_link", "unknown_link"]);
+    const goneError = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(reviewer, "env-b", "workflow:k", EnvironmentId.make("env-a")).pipe(Effect.flip),
+      ),
+      gone.layer,
+    );
+    assert.include(goneError.reason, "Link unknown_link.");
+    assert.deepStrictEqual(gone.calls, []);
 
     // A step with no role starts there as before.
     yield* Effect.provide(
