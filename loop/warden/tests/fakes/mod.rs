@@ -47,6 +47,9 @@ pub fn make_key(dir: &Path) -> TestKey {
 /// A token `Mode::RunAsToken` gives, which a test also uses as a run's id.
 pub const RUN_AS_TOKEN: &str = "run-named-like-a-token-0123";
 
+/// A token `Mode::GenesisToken` gives: the chain digest a new audit log's first record carries.
+pub const GENESIS_TOKEN: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
 /// How the fake answers a token request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -68,6 +71,8 @@ pub enum Mode {
     RefuseEchoingJwt,
     /// A good answer whose token is `RUN_AS_TOKEN`, text a request can hold too.
     RunAsToken,
+    /// A good answer whose token is `GENESIS_TOKEN`, text the first record holds as its `prev`.
+    GenesisToken,
 }
 
 /// One request the fake saw.
@@ -246,13 +251,18 @@ fn github(
             if mode == Mode::RefuseEchoingJwt {
                 return (401, json!({"message": "Bad credentials", "token": bearer}));
             }
-            if mode == Mode::RunAsToken {
-                state.minted.push(RUN_AS_TOKEN.to_owned());
+            let fixed = match mode {
+                Mode::RunAsToken => Some(RUN_AS_TOKEN),
+                Mode::GenesisToken => Some(GENESIS_TOKEN),
+                _ => None,
+            };
+            if let Some(token) = fixed {
+                state.minted.push(token.to_owned());
                 let now = loop_warden::server::unix_now();
                 return (
                     201,
                     json!({
-                        "token": RUN_AS_TOKEN,
+                        "token": token,
                         "expires_at": format_utc(now + 3600),
                         "permissions": asked.body["permissions"].clone(),
                         "repository_selection": "selected",

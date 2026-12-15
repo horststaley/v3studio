@@ -199,6 +199,14 @@ impl AuditLog {
         &self.path
     }
 
+    /// Gives `record` the version, sequence number and chain digest it will be written with, so
+    /// a caller holding the log can check the line it is about to write.
+    pub fn stamp(&self, record: &mut Record) {
+        record.v = VERSION;
+        record.seq = self.next_seq;
+        record.prev = self.prev.clone();
+    }
+
     /// Appends `record`, giving it the next sequence number and the chain's digest, and syncs it
     /// to disk. Returns its sequence number. A failed write is cut back off the file.
     pub fn append(&mut self, mut record: Record) -> Result<u64, AppendError> {
@@ -212,9 +220,7 @@ impl AuditLog {
                 false,
             ));
         }
-        record.v = VERSION;
-        record.seq = self.next_seq;
-        record.prev = self.prev.clone();
+        self.stamp(&mut record);
         let mut line = serde_json::to_vec(&record).map_err(|e| failed(e.to_string(), false))?;
         let digest = sha256_hex(&line);
         line.push(b'\n');

@@ -318,15 +318,20 @@ impl Warden {
             ));
         }
         scrub(&mut record.reasons, &[&minted.token, &ticket]);
-        // A token that is text the record holds anyway (the run, the step, the repo) would be
-        // written with it: refused, and so revoked below, like any other bad answer.
+        // A token that is text the record holds anyway (the run, the step, the repo, the chain's
+        // digest) would be written with it: refused, and so revoked below, like any other bad
+        // answer. The log is held from the check to the write, so the line checked is the line
+        // written.
+        let mut audit = lock(&self.audit);
+        audit.stamp(&mut record);
         if record.decision == Verdict::Allow && holds(&record, &minted.token) {
             record.decision = Verdict::Deny;
             record.grant = None;
             record.reasons =
-                vec!["GitHub's token is text the request holds, so it was refused".to_owned()];
+                vec!["GitHub's token is text the record holds, so it was refused".to_owned()];
         }
-        let mut reply = self.record(record);
+        let mut reply = append_to(&mut audit, record).0;
+        drop(audit);
         drop(policies);
         if reply.decision == Verdict::Allow {
             reply.credentials = Some(Granted {
@@ -459,25 +464,7 @@ impl Warden {
     /// Appends `record` and answers with it, saying too whether a failed record may be in the
     /// log all the same.
     fn append(&self, record: Record) -> (Reply, bool) {
-        let (decision, reasons, policy_version) = (
-            record.decision,
-            record.reasons.clone(),
-            record.policy_version.clone(),
-        );
-        match lock(&self.audit).append(record) {
-            Ok(seq) => {
-                let mut reply = Reply::new(decision, reasons, policy_version);
-                reply.seq = Some(seq);
-                (reply, false)
-            }
-            Err(e) => {
-                let why = format!("audit log unavailable, so denied: {}", e.message);
-                (
-                    Reply::new(Verdict::Deny, vec![why], policy_version),
-                    e.may_remain,
-                )
-            }
-        }
+        append_to(&mut lock(&self.audit), record)
     }
 
     fn read_policies(&self) -> RwLockReadGuard<'_, Policies> {
@@ -486,6 +473,30 @@ impl Warden {
 
     fn write_policies(&self) -> RwLockWriteGuard<'_, Policies> {
         self.policies.write().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Appends `record` to the log held and answers with it, saying too whether a failed record
+/// may be in the log all the same.
+fn append_to(audit: &mut AuditLog, record: Record) -> (Reply, bool) {
+    let (decision, reasons, policy_version) = (
+        record.decision,
+        record.reasons.clone(),
+        record.policy_version.clone(),
+    );
+    match audit.append(record) {
+        Ok(seq) => {
+            let mut reply = Reply::new(decision, reasons, policy_version);
+            reply.seq = Some(seq);
+            (reply, false)
+        }
+        Err(e) => {
+            let why = format!("audit log unavailable, so denied: {}", e.message);
+            (
+                Reply::new(Verdict::Deny, vec![why], policy_version),
+                e.may_remain,
+            )
+        }
     }
 }
 

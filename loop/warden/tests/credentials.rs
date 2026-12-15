@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use fakes::{
-    FakeGitHub, FakeStudio, FakeStudioHttp, Mode, RUN_AS_TOKEN, TestKey, live, make_key,
-    studio_answer,
+    FakeGitHub, FakeStudio, FakeStudioHttp, GENESIS_TOKEN, Mode, RUN_AS_TOKEN, TestKey, live,
+    make_key, studio_answer,
 };
 use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::read_private;
@@ -537,7 +537,7 @@ fn a_token_that_is_the_requests_own_text_is_refused() {
     assert!(reply.credentials.is_none());
     assert_eq!(
         reply.reasons,
-        ["GitHub's token is text the request holds, so it was refused"]
+        ["GitHub's token is text the record holds, so it was refused"]
     );
     let state = s.github.state();
     assert_eq!(state.minted, [RUN_AS_TOKEN]);
@@ -546,6 +546,32 @@ fn a_token_that_is_the_requests_own_text_is_refused() {
     let last = s.records().pop().unwrap();
     assert_eq!(last["decision"], "deny", "{last}");
     assert!(last.get("grant").is_none_or(Value::is_null), "{last}");
+}
+
+#[test]
+fn a_token_that_is_the_records_chain_digest_is_refused() {
+    // A new log's first record carries sixty-four zeroes as its `prev`: a token of just that
+    // would be written there.
+    let s = setup("genesis-token");
+    let w = s.warden();
+    assert!(s.records().is_empty());
+    s.github.set(Mode::GenesisToken);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert_eq!(
+        reply.reasons,
+        ["GitHub's token is text the record holds, so it was refused"]
+    );
+    let state = s.github.state();
+    assert_eq!(state.minted, [GENESIS_TOKEN]);
+    assert_eq!(state.revoked, state.minted);
+    drop(state);
+    let records = s.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["prev"], GENESIS_TOKEN);
+    assert_eq!(records[0]["decision"], "deny", "{}", records[0]);
+    assert!(records[0].get("grant").is_none_or(Value::is_null));
 }
 
 #[test]
