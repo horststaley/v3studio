@@ -59,6 +59,8 @@ pub enum Mode {
     RefuseWithToken,
     /// A good answer, but with the App's JWT as the token.
     JwtAsToken,
+    /// A token for two repos that also holds the start of the App's JWT.
+    TwoReposWithJwtPart,
 }
 
 /// One request the fake saw.
@@ -204,6 +206,21 @@ fn github(
                 );
             }
             let mode = *mode.lock().unwrap();
+            if mode == Mode::TwoReposWithJwtPart {
+                let token = format!("ghs_{}", &bearer[..24]);
+                state.minted.push(token.clone());
+                let now = loop_warden::server::unix_now();
+                return (
+                    201,
+                    json!({
+                        "token": token,
+                        "expires_at": format_utc(now + 3600),
+                        "permissions": asked.body["permissions"].clone(),
+                        "repository_selection": "selected",
+                        "repositories": [{"full_name": "o/r"}, {"full_name": "o/other"}],
+                    }),
+                );
+            }
             if mode == Mode::JwtAsToken {
                 let now = loop_warden::server::unix_now();
                 return (

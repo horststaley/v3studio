@@ -194,15 +194,27 @@ impl GitHub for HttpGitHub {
         }
         let checked = check_token(answer.body.expose(), repo, now);
         // The App's own JWT handed back as the token would let the caller act as the App: it is
-        // refused, and not sent back to be revoked.
-        let echoed = match &checked {
-            Ok(minted) => jwt.appears_in(minted.token.expose()),
-            Err((_, Some(token))) => jwt.appears_in(token.expose()),
-            Err((_, None)) => false,
+        // refused. The JWT itself isn't sent back to be revoked; a token that merely holds part
+        // of it is another token, and is.
+        let returned = match &checked {
+            Ok(minted) => Some(minted.token.clone()),
+            Err((_, Some(token))) => Some(token.clone()),
+            Err((_, None)) => None,
         };
+        let echoed = returned
+            .as_ref()
+            .is_some_and(|token| jwt.appears_in(token.expose()));
+        let other = returned.filter(|token| *token != jwt);
         drop(jwt);
         if echoed {
-            return Err("GitHub's answer gave the App's JWT back as the token".into());
+            let why = "GitHub's answer gave the App's JWT back as the token".to_owned();
+            return Err(match other {
+                None => why,
+                Some(token) => match self.revoke(&token) {
+                    Ok(()) => format!("{why}; the token was revoked"),
+                    Err(e) => format!("{why}; revoking it failed too: {e}"),
+                },
+            });
         }
         match checked {
             Ok(minted) => Ok(minted),

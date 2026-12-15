@@ -360,6 +360,17 @@ fn the_apps_jwt_given_back_as_the_token_is_refused() {
     assert!(state.revoked.is_empty());
     let jwt = &state.jwts[0];
     assert!(!s.audit().contains(&jwt[jwt.len() - 32..]));
+    drop(state);
+
+    // A token that only holds part of the JWT is another token, refused and revoked.
+    s.github.set(Mode::TwoReposWithJwtPart);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert!(reply.reasons[0].contains("revoked"), "{:?}", reply.reasons);
+    let state = s.github.state();
+    assert_eq!(state.revoked, state.minted);
+    assert_eq!(state.revoked.len(), 1);
 }
 
 #[test]

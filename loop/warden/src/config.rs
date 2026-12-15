@@ -70,8 +70,16 @@ impl Config {
     /// Reads and checks the config at `path`, a file only the warden's user can read.
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = read_private(path)?;
-        let config: Config = serde_json::from_slice(text.expose())
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        // Named by place, not by serde's words, which quote the value: a secret pasted where a
+        // number belongs would go to the journal.
+        let config: Config = serde_json::from_slice(text.expose()).map_err(|e| {
+            format!(
+                "{}: not a config the warden reads, at line {} column {}",
+                path.display(),
+                e.line(),
+                e.column()
+            )
+        })?;
         config
             .check()
             .map_err(|why| format!("{}: {why}", path.display()))?;
@@ -241,6 +249,13 @@ mod tests {
         assert_eq!(config.daily_floors["p"], 5_000_000);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(Config::load(&path).unwrap_err().contains("lets others in"));
+        // A secret pasted in the wrong place isn't quoted back.
+        let pasted = GOOD.replace(r#"{"o": 7}"#, r#"{"o": "ghs_pastedsecret0123456789"}"#);
+        assert_ne!(pasted, GOOD);
+        write_private(&path, &pasted);
+        let why = Config::load(&path).unwrap_err();
+        assert!(why.contains("line"), "{why}");
+        assert!(!why.contains("pastedsecret"), "{why}");
     }
 
     #[test]
