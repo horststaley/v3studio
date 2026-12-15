@@ -11447,6 +11447,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /** Names the step that continues a step's thread; see the command. */
+  /** A run in one of these has ended: its turn starts no program. */
+  const WORKFLOW_STEP_RUN_ENDED: ReadonlySet<string> = new Set([
+    "completed",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "rolled_back",
+  ]);
   const dispatchThreadWorkflowStepContinue = Effect.fn(
     "orchestrationV2.dispatch.threadWorkflowStepContinue",
   )(function* (
@@ -11479,6 +11487,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin.step === command.step)
     ) {
       return;
+    }
+    // The step is the thread's, not each turn's: a turn still to start or still running would
+    // start its program as the new step. Checked here, under the thread's lock, so no send
+    // queues a turn between the check and the change.
+    const { runs } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (runs.some((run) => !WORKFLOW_STEP_RUN_ENDED.has(run.status))) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} still has a turn of step "${origin.step}" of run ${origin.runId} queued or running, so another step cannot continue it yet.`,
+      });
     }
     const now = yield* DateTime.now;
     yield* emit(

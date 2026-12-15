@@ -4403,6 +4403,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const environmentId = EnvironmentId.make("runtime-layer-test");
       const projectId = ProjectId.make("workflow-continue");
       const stepThreadId = ThreadId.make("workflow-continue-step");
@@ -4447,7 +4449,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         commandId: CommandId.make(`${archivedThreadId}:archive`),
         threadId: archivedThreadId,
       });
-      const { refused, busy } = yield* Effect.gen(function* () {
+      const { refused, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         const continueAs = (threadId: ThreadId, runId: string, step: string) =>
           agents.start({
@@ -4465,11 +4467,40 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         for (const threadId of [stepThreadId, userThreadId]) {
           yield* continueAs(threadId, "run-b", "check");
         }
-        return {
-          refused: yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check")),
-          // Check's turn is still queued: another step taking the thread would start it as itself.
-          busy: yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify")),
-        };
+        const refused = yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check"));
+        // Check's turn is still queued: another step taking the thread would start it as itself.
+        const busy = yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify"));
+        const stepNow = Effect.map(
+          orchestrator.getThreadProjection(stepThreadId),
+          (projection) => projection.thread.workflowRun?.step,
+        );
+        const busyLeft = yield* stepNow;
+        // Once a step's turns end, another step may take the thread. A retry of check then takes
+        // it back, rather than replaying the change it made when the thread was write's.
+        const endTurns = Effect.gen(function* () {
+          const { runs } = yield* orchestrator.getThreadProjection(stepThreadId);
+          for (const run of runs) {
+            if (
+              ["completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(
+                run.status,
+              )
+            )
+              continue;
+            yield* threadManagement.interruptThread({
+              projectId,
+              commandId: CommandId.make(`${run.id}:end`),
+              threadId: stepThreadId,
+              runId: run.id,
+            });
+          }
+          yield* effectWorker.drain();
+        });
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-c", "verify");
+        const tookOver = yield* stepNow;
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-b", "check");
+        return { refused, busy, busyLeft, tookOver };
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
       const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
@@ -4490,10 +4521,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         claudeQueryEnvironment({ PATH: "/usr/bin" }, user, undefined).T3CODE_WORKFLOW_STEP,
       );
       assert.include(busy.reason, 'still has a turn of step "check" of run run-b');
-      assert.equal(
-        (yield* orchestrator.getThreadProjection(stepThreadId)).thread.workflowRun?.step,
-        "check",
-      );
+      assert.equal(busyLeft, "check");
+      assert.equal(tookOver, "verify");
       // A thread the send would refuse stays the step's that had it.
       assert.include(refused.reason, "is archived");
       const archived = (yield* orchestrator.getThreadProjection(archivedThreadId)).thread;

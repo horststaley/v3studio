@@ -206,7 +206,7 @@ const make = Effect.gen(function* () {
               });
             }
             // What the send would refuse is refused before the thread changes hands. A send that
-            // fails later leaves the thread this step's, and a retry of the step replays both.
+            // fails later leaves the thread this step's; a retry of the step takes it again.
             if (shell.archivedAt !== null) {
               return yield* new WorkflowAgentError({
                 reason: `Thread ${input.thread} is archived, so it cannot be continued.`,
@@ -219,29 +219,43 @@ const make = Effect.gen(function* () {
             if (outputProblem !== null) {
               return yield* new WorkflowAgentError({ reason: outputProblem });
             }
-            // The thread's step is the thread's, not each turn's: the program a queued or running
-            // turn of another step starts must not start as this one.
+            // The step is the thread's, not each turn's: a turn of another step still to start
+            // or running would start its program as this one. Refused here, with no receipt, so
+            // a retry once that turn ends goes through; the orchestrator checks again under the
+            // thread's lock.
+            const { runs } = yield* threads
+              .getThreadRecords(threadId, ["runs"])
+              .pipe(Effect.mapError(failed("Could not read the thread to continue")));
             const held = shell.workflowRun;
             if (
               held !== undefined &&
-              (held.runId !== input.origin.runId || held.step !== input.origin.step)
+              (held.runId !== input.origin.runId || held.step !== input.origin.step) &&
+              runs.some((run) => !RUN_ENDED.has(run.status))
             ) {
-              const { runs } = yield* threads
-                .getThreadRecords(threadId, ["runs"])
-                .pipe(Effect.mapError(failed("Could not read the thread to continue")));
-              if (runs.some((run) => !RUN_ENDED.has(run.status))) {
-                return yield* new WorkflowAgentError({
-                  reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so this step cannot continue it yet.`,
-                });
-              }
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so another step cannot continue it yet.`,
+              });
             }
-            // A step's thread now serves this step, so the program its next session starts asks for
-            // this step's credentials rather than those of the step that started it. It changes
-            // before the send, which may start that session.
+            // Named by the step, by whose the thread was and by its turns so far, so a retry after
+            // another step took the thread, or after a turn the orchestrator refused for, makes
+            // the change afresh rather than replaying one that no longer holds.
+            const continueId = yield* idOf(
+              [
+                input.key,
+                "continue",
+                held?.environmentId ?? "",
+                held?.runId ?? "",
+                held?.step ?? "",
+                String(runs.length),
+              ].join("\u0000"),
+            );
+            // A step's thread now serves this step, so the program its next session starts asks
+            // for this step's credentials rather than those of the step that started it. It
+            // changes before the send, which may start that session.
             yield* threads
               .dispatch({
                 type: "thread.workflow-step.continue",
-                commandId: CommandId.make(`${id}:continue`),
+                commandId: CommandId.make(continueId),
                 threadId,
                 environmentId: here,
                 runId: input.origin.runId,
