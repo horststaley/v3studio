@@ -36,6 +36,10 @@ pub struct GitHubConfig {
     /// The REST API's base URL: `https://api.github.com`, or a GitHub Enterprise server's.
     #[serde(default = "default_api")]
     pub api: String,
+    /// The host GitHub's repos are on, for `api`: a repo V3 Studio places on any other host,
+    /// even with the same owner and name, gets nothing.
+    #[serde(default = "default_host")]
+    pub host: String,
     /// The App's client ID (or its numeric App ID), which its JWTs are issued as.
     pub client_id: String,
     /// The App's installation id on each account whose repos it may mint tokens for.
@@ -56,6 +60,10 @@ pub struct StudioConfig {
 
 fn default_api() -> String {
     "https://api.github.com".into()
+}
+
+fn default_host() -> String {
+    "github.com".into()
 }
 
 impl Config {
@@ -85,7 +93,8 @@ impl Config {
         let studio = HttpStudio::new(
             Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
             read_token(&self.studio.token)?,
-        );
+        )
+        .for_github_host(&self.github.host);
         Ok(Credentials::new(
             Box::new(github),
             Box::new(studio),
@@ -100,6 +109,15 @@ impl Config {
         }
         Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?;
         Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?;
+        let host = &self.github.host;
+        if host.is_empty()
+            || host.len() > 253
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+        {
+            return Err("github.host must be a host name, such as github.com".into());
+        }
         let id = &self.github.client_id;
         if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("github.client_id must be 1 to 100 printable characters".into());
@@ -216,6 +234,7 @@ mod tests {
         write_private(&path, GOOD);
         let config = Config::load(&path).unwrap();
         assert_eq!(config.github.api, "https://api.github.com");
+        assert_eq!(config.github.host, "github.com");
         assert_eq!(config.daily_floors["p"], 5_000_000);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(Config::load(&path).unwrap_err().contains("lets others in"));
@@ -242,10 +261,17 @@ mod tests {
             let parsed: Config = serde_json::from_value(config).unwrap();
             assert!(parsed.check().is_err(), "{pointer} = {value}");
         }
-        let mut config = good.clone();
-        config["github"]["api"] = serde_json::json!("http://api.github.com");
-        let parsed: Config = serde_json::from_value(config).unwrap();
-        assert!(parsed.check().is_err());
+        for (field, value) in [
+            ("api", "http://api.github.com"),
+            ("host", ""),
+            ("host", "github.com/o"),
+            ("host", "user@github.com"),
+        ] {
+            let mut config = good.clone();
+            config["github"][field] = serde_json::json!(value);
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert!(parsed.check().is_err(), "{field} = {value}");
+        }
         let mut extra = good.clone();
         extra["github"]["permissions"] = serde_json::json!({"administration": "write"});
         assert!(serde_json::from_value::<Config>(extra).is_err());

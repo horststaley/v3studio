@@ -273,6 +273,15 @@ impl Warden {
                 return self.record(record);
             }
         };
+        // Asked again, so a run stopped while GitHub answered gets nothing.
+        let still = service
+            .live_step(&asked.run, &asked.step)
+            .and_then(|view| Credentials::project_repo(&view, &repo));
+        if let Err(why) = still {
+            record.reasons = vec![clip(&why, MAX_REASON)];
+            revoke_into(service, &minted.token, &mut record.reasons);
+            return self.record(record);
+        }
         let session = ProxySession {
             run: asked.run.clone(),
             step: asked.step.clone(),
@@ -362,6 +371,11 @@ impl Warden {
             return self.record(record);
         };
         let mut ledger = service.ledger();
+        if ledger.behind(now) {
+            record.reasons =
+                vec!["the UTC day turned while this spend was asked; ask again".to_owned()];
+            return self.record(record);
+        }
         let spent = ledger.spent(&project, now);
         let total = spent.saturating_add(asked.usd_micros);
         if total > floor {
@@ -670,6 +684,47 @@ mod tests {
         assert!(reply.credentials.is_none());
         assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit".to_vec()]);
         assert_eq!(warden.credentials.as_ref().unwrap().live_tickets(), 0);
+    }
+
+    #[test]
+    fn a_spend_asked_before_midnight_and_answered_after_is_refused() {
+        let (dir, warden) = warden("midnight");
+        drop(warden);
+        let open = |now: u64| {
+            let service = Credentials::new(
+                Box::new(OneRepo {
+                    revoked: Default::default(),
+                }),
+                Box::new(Live),
+                [7].into(),
+                [("p".to_owned(), 1000)].into(),
+            );
+            Warden::new(
+                Policies::load(&dir.join("policies")).unwrap(),
+                AuditLog::open(&dir.join("audit.log")).unwrap(),
+            )
+            .with_credentials(service, now)
+            .unwrap()
+        };
+        let peer = Some(Peer {
+            uid: 7,
+            gid: 7,
+            pid: 1,
+        });
+        let spend = |warden: &Warden, micros: u64, now: u64| {
+            let line = format!(r#"{{"op":"spend","run":"r","step":"s","usd_micros":{micros}}}"#);
+            warden.handle(line.as_bytes(), peer, now).decision
+        };
+        const MIDNIGHT: u64 = 20 * 86400;
+        let warden = open(MIDNIGHT - 100);
+        assert_eq!(spend(&warden, 600, MIDNIGHT + 10), Verdict::Allow);
+        // Stamped before midnight, answered after the ledger moved on: refused, not counted.
+        assert_eq!(spend(&warden, 400, MIDNIGHT - 5), Verdict::Deny);
+        drop(warden);
+        // After a restart the day's total is the same 600, so 400 more fits and 1 more doesn't.
+        let warden = open(MIDNIGHT + 20);
+        assert_eq!(spend(&warden, 400, MIDNIGHT + 30), Verdict::Allow);
+        assert_eq!(spend(&warden, 1, MIDNIGHT + 40), Verdict::Deny);
     }
 
     #[test]

@@ -205,7 +205,10 @@ fn github(
             if mode == Mode::RefuseWithToken {
                 let token = format!("ghs_stray{:032}", state.minted.len() + 1);
                 state.minted.push(token.clone());
-                return (403, json!({"message": "Forbidden", "token": token}));
+                return (
+                    403,
+                    json!({"message": format!("Forbidden: {token}"), "token": token}),
+                );
             }
             if mode == Mode::Echo {
                 return (
@@ -310,7 +313,8 @@ pub fn studio_answer() -> Value {
                  "result": null, "said": null,
                  "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null},
         "project": {"id": "p", "repository":
-            {"provider": "github", "owner": "o", "name": "r", "remote": "origin"}},
+            {"provider": "github", "host": "github.com", "owner": "o", "name": "r",
+             "remote": "origin"}},
     })
 }
 
@@ -377,6 +381,8 @@ type Steps = HashMap<(String, String), Result<StepView, LookupError>>;
 #[derive(Default, Clone)]
 pub struct FakeStudio {
     pub steps: Arc<Mutex<Steps>>,
+    /// What a step becomes once it has been read, as when its run is cancelled meanwhile.
+    pub then: Arc<Mutex<Steps>>,
 }
 
 impl FakeStudio {
@@ -386,16 +392,28 @@ impl FakeStudio {
             .unwrap()
             .insert((run.to_owned(), step.to_owned()), view);
     }
+
+    /// After the next read of this step, it answers `view`.
+    pub fn then(&self, run: &str, step: &str, view: Result<StepView, LookupError>) {
+        self.then
+            .lock()
+            .unwrap()
+            .insert((run.to_owned(), step.to_owned()), view);
+    }
 }
 
 impl Studio for FakeStudio {
     fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError> {
-        self.steps
-            .lock()
-            .unwrap()
-            .get(&(run.to_owned(), step.to_owned()))
+        let key = (run.to_owned(), step.to_owned());
+        let mut steps = self.steps.lock().unwrap();
+        let view = steps
+            .get(&key)
             .cloned()
-            .unwrap_or(Err(LookupError::NotFound))
+            .unwrap_or(Err(LookupError::NotFound));
+        if let Some(next) = self.then.lock().unwrap().remove(&key) {
+            steps.insert(key, next);
+        }
+        view
     }
 }
 

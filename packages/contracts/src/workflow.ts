@@ -108,6 +108,8 @@ export type WorkflowStep = typeof WorkflowStep.Type;
 export const WorkflowStepRepository = Schema.Struct({
   /** The forge V3 Studio recognizes the remote as, such as `github`; null when it knows none. */
   provider: Schema.NullOr(Schema.String),
+  /** The host the remote resolves to, past any SSH host alias, such as `github.com`. */
+  host: Schema.String,
   owner: Schema.String,
   name: Schema.String,
   /** The git remote it was read from. */

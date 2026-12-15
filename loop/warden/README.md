@@ -70,7 +70,7 @@ nothing until the first four do:
 4. The repo asked for is the one V3 Studio names for the step: the GitHub repo that the project of
    the step's thread pushes to, read from its checkout's `origin` remote (not `upstream`, which a
    fork's checkout fetches from), by the host an SSH host alias resolves to. A step with no thread
-   on that server, or a project with no GitHub remote, gets nothing.
+   on that server, or a project whose remote isn't on `github.host`, gets nothing.
 5. GitHub mints an installation token for that one repo (the request names it alone) with these
    permissions, each the least the session's work needs:
    - `contents: write`, to push the session's branch;
@@ -81,7 +81,8 @@ nothing until the first four do:
    session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
    is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
    one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
-   in a refusal. GitHub's tokens last an hour, which can't be shortened.
+   in a refusal. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
+   again, and a run stopped while GitHub answered gets nothing: its token is revoked.
 
 6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
    take. It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
@@ -110,8 +111,9 @@ step live, as for credentials; the project is the step's thread's in V3 Studio, 
 caller's word. A spend is allowed while the project's total for the UTC day, this one included,
 stays within its `daily_floors` entry. A project with no entry may spend nothing. Each allowed
 spend is recorded with its project and amount (`spend`), and the log is the ledger: at start the
-warden adds up the day's allowed spends from it, so a restart forgets nothing. The day only moves
-forward: a spend asked before midnight and answered after counts against the new day.
+warden adds up the day's allowed spends from it, so a restart forgets nothing. A spend asked
+before UTC midnight and answered after the ledger has moved to the new day is refused, to be asked
+again, so each allowed spend is recorded on the day it's counted against.
 
 ## The config
 
@@ -125,6 +127,7 @@ won't start if any of them isn't, and its errors name the file, never what's in 
   "callers": [1001],
   "github": {
     "api": "https://api.github.com",
+    "host": "github.com",
     "client_id": "Iv23…",
     "installations": { "owner": 12345678 },
     "private_key": "/var/lib/loop-warden/github-app.pem"
@@ -138,6 +141,9 @@ won't start if any of them isn't, and its errors name the file, never what's in 
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
+- `github.api` and `github.host`: GitHub's REST API, and the host its repos are on;
+  `https://api.github.com` and `github.com` unless given. A repo V3 Studio places on another host
+  gets nothing, even with the same owner and name.
 - `github.client_id`: the App's client ID (or App ID), which its JWTs are issued as.
 - `github.installations`: the App's installation id on each account whose repos it serves.
 - `github.private_key`: the App's private key, PEM, as GitHub hands it out.

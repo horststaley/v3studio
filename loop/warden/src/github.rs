@@ -170,15 +170,20 @@ impl GitHub for HttpGitHub {
             "GitHub",
         )?;
         if answer.status != 201 {
-            // GitHub's own words help, unless they echo the JWT it was sent.
+            // A refusal shouldn't carry a token, but one that does is revoked, not left live.
+            let stray = stray_token(answer.body.expose());
+            // GitHub's own words help, unless they echo the JWT it was sent or that token.
             let mut message = http::error_message(answer.body.expose());
-            if jwt.appears_in(message.as_bytes()) {
-                message = ": its message quoted the App's JWT and is withheld".into();
+            if jwt.appears_in(message.as_bytes())
+                || stray
+                    .as_ref()
+                    .is_some_and(|token| token.appears_in(message.as_bytes()))
+            {
+                message = ": its message quoted a credential and is withheld".into();
             }
             drop(jwt);
             let why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
-            // A refusal shouldn't carry a token, but one that does is revoked, not left live.
-            return Err(match stray_token(answer.body.expose()) {
+            return Err(match stray {
                 None => why,
                 Some(token) => match self.revoke(&token) {
                     Ok(()) => format!("{why}; a token in it was revoked"),

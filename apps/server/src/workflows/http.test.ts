@@ -105,7 +105,13 @@ describe("pushRepository", () => {
           "Fork/Repo",
         ]),
       ),
-    ).toEqual({ provider: "github", owner: "Fork", name: "Repo", remote: "origin" });
+    ).toEqual({
+      provider: "github",
+      host: "github.com",
+      owner: "Fork",
+      name: "Repo",
+      remote: "origin",
+    });
   });
 
   it("reads the identity's own remote when there is no other origin", () => {
@@ -118,7 +124,27 @@ describe("pushRepository", () => {
           "owner/repo",
         ]),
       ),
-    ).toEqual({ provider: "github", owner: "owner", name: "repo", remote: "origin" });
+    ).toEqual({
+      provider: "github",
+      host: "github.com",
+      owner: "owner",
+      name: "repo",
+      remote: "origin",
+    });
+  });
+
+  it("names the host, so GitHub Enterprise isn't taken for github.com", () => {
+    expect(
+      WorkflowHttp.pushRepository(
+        identity(["origin", "git@acme.ghe.com:acme/kit.git", "acme.ghe.com/acme/kit", "acme/kit"]),
+      ),
+    ).toEqual({
+      provider: "github",
+      host: "acme.ghe.com",
+      owner: "acme",
+      name: "kit",
+      remote: "origin",
+    });
   });
 
   it("knows a remote behind an SSH host alias by the host it resolves to", () => {
@@ -126,7 +152,13 @@ describe("pushRepository", () => {
       WorkflowHttp.pushRepository(
         identity(upstream, ["origin", "git@github.com-work:me/repo.git", "github.com/me/repo"]),
       ),
-    ).toEqual({ provider: "github", owner: "me", name: "repo", remote: "origin" });
+    ).toEqual({
+      provider: "github",
+      host: "github.com",
+      owner: "me",
+      name: "repo",
+      remote: "origin",
+    });
   });
 
   it("names no repo for a path that isn't an owner and a name, or no identity", () => {
@@ -172,7 +204,13 @@ describe("makeStepReader", () => {
         step: step("build"),
         project: {
           id: "project-1",
-          repository: { provider: "github", owner: "fork", name: "repo", remote: "origin" },
+          repository: {
+            provider: "github",
+            host: "github.com",
+            owner: "fork",
+            name: "repo",
+            remote: "origin",
+          },
         },
       });
     }),

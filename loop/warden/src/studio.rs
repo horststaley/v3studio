@@ -103,30 +103,36 @@ pub struct ProjectRead {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RepositoryRead {
     pub provider: Option<String>,
+    /// The host the remote resolves to, past any SSH host alias, such as `github.com`.
+    pub host: String,
     pub owner: String,
     pub name: String,
     pub remote: String,
 }
 
-impl From<StepRead> for StepView {
-    /// The project's repo counts only when V3 Studio knows it's on GitHub, and the project only
-    /// when the step's thread is on that server.
-    fn from(read: StepRead) -> Self {
-        let here = read.step.thread_id.is_some() && read.step.environment_id.is_none();
-        let (project, repo) = match read.project.filter(|_| here) {
+impl StepRead {
+    /// What the warden goes on. The project counts only when the step's thread is on that
+    /// server, and its repo only when it's on GitHub at `github_host`, the host whose API the
+    /// warden mints tokens from: the same owner and name elsewhere are another repo.
+    pub fn view(self, github_host: &str) -> StepView {
+        let here = self.step.thread_id.is_some() && self.step.environment_id.is_none();
+        let (project, repo) = match self.project.filter(|_| here) {
             Some(project) => {
                 let repo = project
                     .repository
-                    .filter(|r| r.provider.as_deref() == Some("github"))
+                    .filter(|r| {
+                        r.provider.as_deref() == Some("github")
+                            && r.host.eq_ignore_ascii_case(github_host)
+                    })
                     .map(|r| format!("{}/{}", r.owner, r.name));
                 (Some(project.id), repo)
             }
             None => (None, None),
         };
         StepView {
-            run_status: read.run.status,
-            step_kind: read.step.kind,
-            step_status: read.step.status,
+            run_status: self.run.status,
+            step_kind: self.step.kind,
+            step_status: self.step.status,
             project,
             repo,
         }
@@ -138,12 +144,25 @@ pub struct HttpStudio {
     base: Base,
     token: Secret,
     agent: ureq::Agent,
+    github_host: String,
 }
 
 impl HttpStudio {
+    /// A client that counts a repo on `github.com` alone; see `for_github_host`.
     pub fn new(base: Base, token: Secret) -> Self {
         let agent = http::agent(&base);
-        HttpStudio { base, token, agent }
+        HttpStudio {
+            base,
+            token,
+            agent,
+            github_host: "github.com".into(),
+        }
+    }
+
+    /// Counts a repo only on `host`, the GitHub the warden mints tokens for.
+    pub fn for_github_host(mut self, host: &str) -> Self {
+        self.github_host = host.to_owned();
+        self
     }
 
     /// One step of one run, as V3 Studio answers it.
@@ -174,7 +193,15 @@ impl HttpStudio {
         }
         match answer.status {
             200 => {
-                let read: StepRead = serde_json::from_slice(answer.body.expose())
+                let parsed: serde_json::Value = serde_json::from_slice(answer.body.expose())
+                    .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
+                // Checked again as decoded, since a `\u` escape hides it from the bytes.
+                if quotes(&parsed, &self.token) {
+                    return Err(LookupError::Failed(
+                        "its answer quoted the warden's token".into(),
+                    ));
+                }
+                let read: StepRead = serde_json::from_value(parsed)
                     .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
                 if read.run.run_id != run || read.step.name != step {
                     return Err(LookupError::Failed(
@@ -193,9 +220,23 @@ impl HttpStudio {
     }
 }
 
+/// Whether any string in `value`, keys included, holds any part of `secret`.
+fn quotes(value: &serde_json::Value, secret: &Secret) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => secret.appears_in(text.as_bytes()),
+        Value::Array(items) => items.iter().any(|item| quotes(item, secret)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| secret.appears_in(key.as_bytes()) || quotes(item, secret)),
+        _ => false,
+    }
+}
+
 impl Studio for HttpStudio {
     fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError> {
-        self.read_step(run, step).map(StepView::from)
+        self.read_step(run, step)
+            .map(|read| read.view(&self.github_host))
     }
 }
 
@@ -214,6 +255,23 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_token_hidden_by_json_escapes() {
+        let token = Secret::from_string("studio-token-0123456789".into());
+        // Every character `\u`-escaped: the bytes hold none of the token, the decoded text does.
+        let hidden: String = "studio-token-0123456789"
+            .bytes()
+            .map(|b| format!("\\u{b:04x}"))
+            .collect();
+        let escaped = format!(r#"{{"project": {{"id": "{hidden}"}}}}"#);
+        assert!(!token.appears_in(escaped.as_bytes()));
+        assert!(quotes(&serde_json::from_str(&escaped).unwrap(), &token));
+        let in_key = format!(r#"{{"x": [{{"{hidden}": 1}}]}}"#);
+        assert!(quotes(&serde_json::from_str(&in_key).unwrap(), &token));
+        let clean = r#"{"project": {"id": "p", "n": [1, true, null]}}"#;
+        assert!(!quotes(&serde_json::from_str(clean).unwrap(), &token));
+    }
+
+    #[test]
     fn reads_v3_studios_answer() {
         let answer = r#"{
             "run": {"runId": "run-1", "workflow": "loop", "status": "running"},
@@ -222,16 +280,20 @@ mod tests {
                      "result": {"any": "json"}, "said": null,
                      "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null, "later": 1},
             "project": {"id": "p", "repository":
-                {"provider": "github", "owner": "o", "name": "r", "remote": "origin"}},
+                {"provider": "github", "host": "github.com", "owner": "o",
+                 "name": "r", "remote": "origin"}},
             "questions": []
         }"#;
         let read: StepRead = serde_json::from_str(answer).unwrap();
         assert_eq!(read.step.thread_id.as_deref(), Some("t"));
         assert_eq!(read.run.workflow, "loop");
         assert_eq!(
-            StepView::from(read.clone()),
+            read.clone().view("github.com"),
             view("running", "agent", "running")
         );
+        assert_eq!(read.clone().view("GitHub.com").repo, Some("o/r".into()));
+        // The same owner and name on another GitHub are another repo.
+        assert_eq!(read.clone().view("ghe.example").repo, None);
 
         let mut other = read.clone();
         other
@@ -242,10 +304,10 @@ mod tests {
             .as_mut()
             .unwrap()
             .provider = Some("gitlab".into());
-        assert_eq!(StepView::from(other).repo, None);
+        assert_eq!(other.view("github.com").repo, None);
         let mut none = read;
         none.project = None;
-        let none = StepView::from(none);
+        let none = none.view("github.com");
         assert_eq!((none.project, none.repo), (None, None));
     }
 

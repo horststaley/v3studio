@@ -45,6 +45,7 @@ export function pushRepository(identity: RepositoryIdentity | null): WorkflowSte
   return {
     provider:
       sourceControlDefinitions.recognizeRemote(`https://${host}/${owner}/${name}`)?.kind ?? null,
+    host: host.toLowerCase(),
     owner,
     name,
     remote,

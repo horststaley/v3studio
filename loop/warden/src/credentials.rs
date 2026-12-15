@@ -200,8 +200,14 @@ impl Ledger {
         *total = total.saturating_add(amount);
     }
 
-    /// Moves to `now`'s day. Never back: a request that began before midnight and is answered
-    /// after another day's spends counts against that day, not a day whose totals are gone.
+    /// Whether `now` is a day the ledger has already left: a request that began before midnight
+    /// and is answered after another day's spends. Its record would carry the old day, so it is
+    /// refused rather than counted against either.
+    pub fn behind(&self, now: u64) -> bool {
+        utc_day(now) < self.day
+    }
+
+    /// Moves to `now`'s day, never back.
     fn roll(&mut self, now: u64) {
         let day = utc_day(now);
         if day > self.day {
@@ -302,9 +308,10 @@ mod tests {
         assert_eq!(ledger.spent("p", 2 * 86400), 0);
         // A request that began yesterday doesn't take the ledger back and wipe today.
         ledger.add("p", 600, 2 * 86400 + 1);
-        ledger.add("p", 100, 2 * 86400 - 1);
-        assert_eq!(ledger.spent("p", 2 * 86400 - 5), 700);
-        assert_eq!(ledger.spent("p", 2 * 86400 + 5), 700);
+        assert!(ledger.behind(2 * 86400 - 1));
+        assert!(!ledger.behind(2 * 86400 + 2));
+        assert_eq!(ledger.spent("p", 2 * 86400 - 5), 600);
+        assert_eq!(ledger.spent("p", 2 * 86400 + 5), 600);
     }
 
     #[test]

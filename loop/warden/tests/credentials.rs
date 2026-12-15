@@ -294,6 +294,31 @@ fn a_token_wider_than_asked_is_revoked_not_handed_out() {
 }
 
 #[test]
+fn a_run_cancelled_while_github_answers_gets_nothing() {
+    let s = setup("cancelled");
+    let w = s.warden();
+    s.studio.then(
+        "run-1",
+        "build",
+        Ok(StepView {
+            run_status: "cancelled".into(),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert!(
+        reply.reasons[0].contains("the run is cancelled"),
+        "{:?}",
+        reply.reasons
+    );
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 1);
+    assert_eq!(state.revoked, state.minted);
+}
+
+#[test]
 fn a_token_in_a_refusal_is_revoked() {
     let s = setup("stray");
     let w = s.warden();
@@ -303,10 +328,16 @@ fn a_token_in_a_refusal_is_revoked() {
     assert!(reply.credentials.is_none());
     assert!(reply.reasons[0].contains("HTTP 403"), "{:?}", reply.reasons);
     assert!(reply.reasons[0].contains("revoked"), "{:?}", reply.reasons);
+    // Its message quoted the token, so it isn't quoted on.
+    assert!(reply.reasons[0].contains("withheld"), "{:?}", reply.reasons);
     let state = s.github.state();
     assert_eq!(state.minted.len(), 1);
     assert_eq!(state.revoked, state.minted);
-    assert!(!reply.reasons[0].contains(&state.minted[0]));
+    let audit = s.audit();
+    // The fake's token is `ghs_stray` and digits, so its prefix marks any part of it.
+    for text in [reply.reasons[0].as_str(), audit.as_str()] {
+        assert!(!text.contains("ghs_stray"), "{text}");
+    }
 }
 
 #[test]
