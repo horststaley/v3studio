@@ -265,6 +265,11 @@ impl Config {
         for (repo, settings) in &gate.repos {
             let name = RepoName::parse(repo)
                 .map_err(|_| "gate.repos: a key isn't owner/repo".to_owned())?;
+            // GitHub's names ignore case and Cedar's ids don't: one spelling, so a request in
+            // another case is a repo the gate doesn't serve, and a policy has one name to match.
+            if *repo != repo.to_ascii_lowercase() {
+                return Err("gate.repos: a key isn't in lower case".into());
+            }
             let installed = self
                 .github
                 .installations
@@ -518,6 +523,7 @@ mod tests {
                 "/gate",
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": [" "]}})),
             ),
+            ("/gate", gate(serde_json::json!({"o/GHS_pasted": {}}))),
             (
                 "/gate",
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": ["loop/gate"]}})),

@@ -371,8 +371,13 @@ impl Pulls for HttpGitHub {
             let (runs, total) = parse_check_runs(&value)?;
             let done = runs.is_empty();
             found.extend(runs);
-            if done || found.len() >= total {
+            if found.len() >= total {
                 break;
+            }
+            if done {
+                return Err(format!(
+                    "GitHub's check runs on {head} ended before its count"
+                ));
             }
             if page == MAX_PAGES {
                 return Err(format!("{head} has more than {} check runs", found.len()));
@@ -398,8 +403,13 @@ impl Pulls for HttpGitHub {
             let (page_statuses, total) = parse_statuses(&value)?;
             let done = page_statuses.is_empty();
             statuses.extend(page_statuses);
-            if done || statuses.len() >= total {
+            if statuses.len() >= total {
                 break;
+            }
+            if done {
+                return Err(format!(
+                    "GitHub's statuses on {head} ended before its count"
+                ));
             }
             if page == MAX_PAGES {
                 return Err(format!("{head} has more than {} statuses", statuses.len()));

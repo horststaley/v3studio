@@ -815,10 +815,18 @@ fn a_failed_post_or_read_refuses_and_is_recorded() {
 #[test]
 fn a_repo_outside_the_config_is_refused() {
     let s = setup("repo", BASE);
-    let line = format!(r#"{{"op":"gate","run":"run-1","pr":"o/x#7","head":"{HEAD}"}}"#);
-    let reply = s.warden.handle(line.as_bytes(), None, 1);
-    assert_eq!(reply.decision, Verdict::Deny);
-    assert!(reply.reasons[0].contains("isn't a repo the gate serves"));
+    // Nor is a served repo named in another case: a policy naming it in lower case wouldn't
+    // match it.
+    for pr in ["o/x#7", "O/r#7", "o/R#7"] {
+        let line = format!(r#"{{"op":"gate","run":"run-1","pr":"{pr}","head":"{HEAD}"}}"#);
+        let reply = s.warden.handle(line.as_bytes(), None, 1);
+        assert_eq!(reply.decision, Verdict::Deny, "{pr}");
+        assert!(
+            reply.reasons[0].contains("isn't a repo the gate serves"),
+            "{pr}"
+        );
+    }
+    assert!(s.hub().posted.is_empty());
 }
 
 #[test]

@@ -259,6 +259,51 @@ fn a_commit_past_githubs_check_suite_limit_is_refused() {
 }
 
 #[test]
+fn pages_that_end_before_githubs_count_are_refused() {
+    for short in ["/check-runs", "/status"] {
+        let Some(pem) = key() else {
+            eprintln!("skipped: no openssl here");
+            return;
+        };
+        let Some((url, _)) = serve(Box::new(move |seen| {
+            let ok = |body: Value| (200, vec![], body.to_string());
+            let first = seen.path.ends_with("page=1");
+            match seen.path.as_str() {
+                "/app/installations/7/access_tokens" => {
+                    (201, vec![], token_answer(gate_permissions()))
+                }
+                // A first page of one, a count of 101, then an empty page.
+                path if path.contains("/check-runs") => {
+                    let count = if short == "/check-runs" { 101 } else { 1 };
+                    let runs = if first {
+                        json!([{"name": "Lint", "status": "completed", "conclusion": "success"}])
+                    } else {
+                        json!([])
+                    };
+                    ok(json!({"total_count": count, "check_runs": runs}))
+                }
+                path if path.contains("/check-suites") => {
+                    ok(json!({"total_count": 1, "check_suites": []}))
+                }
+                _ => {
+                    let count = if short == "/status" { 101 } else { 1 };
+                    let statuses = if first {
+                        json!([{"context": "ci/x", "state": "success"}])
+                    } else {
+                        json!([])
+                    };
+                    ok(json!({"total_count": count, "statuses": statuses}))
+                }
+            }
+        })) else {
+            return;
+        };
+        let err = app(&url, pem).checks("o/r", HEAD).unwrap_err();
+        assert!(err.contains("ended before its count"), "{short}: {err}");
+    }
+}
+
+#[test]
 fn a_github_refusal_is_an_error() {
     let Some(pem) = key() else {
         eprintln!("skipped: no openssl here");

@@ -35,7 +35,9 @@ One JSON object per line, answered by one JSON object per line:
   with the body exactly the policy in a `cedar` block (see "What the owner is shown" below). It must be
   exactly one static permit that the validator passes in strict mode without a warning, within the
   same limits as a forbid, its text no longer than 64 KiB. It's saved, recorded and put in force as a forbid is, and a forbid still
-  wins over it.
+  wins over it. It's added as the answer read: an answer changed or the question asked again
+  after that read is no different from one changed after the permit is in force. To take a
+  permit back, send a forbid.
 - `gate` posts `loop/gate` on a PR's head: `{"op":"gate","run":"run-41","pr":"owner/repo#7","head":"<40 hex>"}`.
   See "The gate" below.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
@@ -197,9 +199,10 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 - `daily_floors`: the most each project may spend in a UTC day.
 - `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
 - `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
-- `gate.repos`: the repos the gate serves; it refuses any other. Each needs an installation in
-  `github.installations`. `required_checks` may not name `loop/gate`; `hold_labels` is
-  `["loop/hold"]` unless given.
+- `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
+  named in another case. GitHub's names ignore case and Cedar's don't, so a policy names a gated
+  repo and its PRs in lower case too. Each needs an installation in `github.installations`.
+  `required_checks` may not name `loop/gate`; `hold_labels` is `["loop/hold"]` unless given.
 
 Each address must name a host of letters, digits, `-` and `.`, or a bracketed IPv6 address, with
 any port a number from 1 to 65535, and no user part, query, fragment or space, or the warden
@@ -315,7 +318,10 @@ were, and the PR is still open at `head`, on the same base, with no hold label, 
 posted. A head that moved, a PR that closed, was held or
 got a new base, a run that changed, or a post that failed is recorded as a second, refusing record
 that names the first, and the reply refuses. The checks aren't read again: a check that fails in
-those few seconds is caught by the base branch's own rules at merge. Policies can't change from the decision to the post: a forbid sent meanwhile waits, then
+those few seconds is caught by the base branch's own rules at merge. A step added to the run after
+its last read, such as a new review round, is a change after the decision, as one added after the
+post would be: the status names the run and the record, and what merges must gate again when
+anything changed. Policies can't change from the decision to the post: a forbid sent meanwhile waits, then
 takes effect.
 
 The status belongs to the commit, not the PR: GitHub shows it on any PR whose head is that commit,
