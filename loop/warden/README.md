@@ -262,8 +262,9 @@ warden itself, never taken from the request:
    suite and the latest status of that context. That can refuse a head where an older suite's run
    of a name failed; re-run it or leave the name out of what's required. A check a rule requires
    from one GitHub App counts only when that App ran it. `loop/gate` itself never counts, and
-   if the rules require it from any source, or from an App other than the warden's own, the
-   gate refuses: then something else could post it with no gate at all. With nothing
+   if the rules require it from any source (even beside a rule that requires it from the
+   warden's App), or from an App other than the warden's own, the gate refuses: then something
+   else could post it with no gate at all. With nothing
    required, the gate refuses: nothing could say the head is green. No hold is set: the PR has
    none of the repo's `hold_labels` (by default `loop/hold`). A hold label pauses the loop, but
    it isn't the owner's alone: sessions' tokens have `pull_requests: write`, which can take a

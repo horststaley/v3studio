@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use crate::config::GATE_CONTEXT;
 use crate::request::{PrRef, is_commit_id};
 
 /// A PR as GitHub has it now.
@@ -162,6 +163,14 @@ pub fn parse_required(rules: &[Value]) -> Result<Required, String> {
                         .ok_or("a required check's app id isn't a number")?,
                 ),
             };
+            // Refused here, before `require` folds it into a rule that pins it to an App: any
+            // status writer could still meet this rule, with no gate at all.
+            if name == GATE_CONTEXT && app.is_none() {
+                return Err(format!(
+                    "a rule requires {GATE_CONTEXT} from any source, so another status writer \
+                     could stand in for the gate; require it from the warden's GitHub App"
+                ));
+            }
             require(&mut required, name, app)?;
         }
     }
@@ -236,6 +245,16 @@ mod tests {
             ]}}),
         ]);
         assert!(two_apps.is_err());
+        // `loop/gate` from any source refuses, even beside a rule that pins it to an App.
+        let pinned = json!({"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "loop/gate", "integration_id": 99}]}});
+        let anyone = json!({"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "loop/gate"}]}});
+        assert!(parse_required(std::slice::from_ref(&pinned)).is_ok());
+        for rules in [[pinned.clone(), anyone.clone()], [anyone, pinned]] {
+            let why = parse_required(&rules).unwrap_err();
+            assert!(why.contains("from any source"), "{why}");
+        }
         assert_eq!(encode_branch("a/b c#"), "a/b%20c%23");
     }
 }
