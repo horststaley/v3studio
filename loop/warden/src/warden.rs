@@ -578,8 +578,7 @@ fn not_a_caller(peer: Option<Peer>) -> String {
     }
 }
 
-/// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
-/// Whether any string in `record` holds the whole of `secret`.
+/// Whether any string or key in `record` holds the whole of `secret`.
 fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
     fn any(value: &serde_json::Value, secret: &str) -> bool {
         match value {
@@ -598,6 +597,7 @@ fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
     }
 }
 
+/// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
 fn revoke_into(service: &Credentials, token: &crate::secret::Secret, reasons: &mut Vec<String>) {
     if let Err(why) = service.github().revoke(token) {
         reasons.push(clip(
