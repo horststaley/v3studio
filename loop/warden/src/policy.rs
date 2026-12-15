@@ -19,6 +19,8 @@ pub const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
 
 /// Deepest expression a forbid request's policy may have.
 const MAX_POLICY_DEPTH: usize = 32;
+/// Most policy files the folder may hold before a forbid request is refused.
+pub const MAX_POLICY_FILES: usize = 1000;
 /// Largest policy file the folder may hold.
 const MAX_POLICY_FILE: u64 = 1024 * 1024;
 
@@ -119,18 +121,33 @@ impl Policies {
     /// Adds one forbid, given as Cedar source, and saves it to the folder. Returns its policy id.
     /// Leaves everything unchanged on any error.
     pub fn add_forbid(&mut self, source: &str) -> Result<String, String> {
+        let pending = self.prepare_forbid(source)?;
+        self.save(&pending)?;
+        let id = pending.id.clone();
+        self.commit(pending);
+        Ok(id)
+    }
+
+    /// Checks a forbid, given as Cedar source, and builds the policy set it would make. Nothing
+    /// changes until `save` and `commit`.
+    pub fn prepare_forbid(&self, source: &str) -> Result<PendingForbid, String> {
         let policy = Policy::parse_with_depth_limit(None, source, MAX_POLICY_DEPTH)
             .map_err(|e| format!("not one Cedar policy: {}", clip_errors(&e.to_string())))?;
         if policy.effect() != Effect::Forbid {
             return Err("a forbid request takes a forbid policy only".into());
         }
         let name = format!("forbid-{}.cedar", &sha256_hex(source.as_bytes())[..32]);
+        let id = format!("{name}#0");
         if self
             .files
             .get(&name)
             .is_some_and(|existing| existing == source)
         {
-            return Ok(format!("{name}#0"));
+            return Ok(PendingForbid {
+                id,
+                version: self.version.clone(),
+                change: None,
+            });
         }
         let alone = PolicySet::from_policies([policy]).map_err(|e| e.to_string())?;
         let result = Validator::new(self.schema.clone()).validate(&alone, ValidationMode::Strict);
@@ -139,17 +156,71 @@ impl Policies {
                 "refused, as the validator warns: {warning}"
             )));
         }
+        if self.files.len() >= MAX_POLICY_FILES {
+            return Err(format!(
+                "the policy folder holds {MAX_POLICY_FILES} files already; fold some forbids together"
+            ));
+        }
         let mut files = self.files.clone();
         files.insert(name.clone(), source.to_owned());
         let set = build_set(&self.schema, &files)?;
-        if let Some(dir) = &self.dir {
-            write_new_file(dir, &name, source)?;
-        }
-        self.version = version_of(&files);
-        self.files = files;
-        self.set = set;
-        Ok(format!("{name}#0"))
+        Ok(PendingForbid {
+            id,
+            version: version_of(&files),
+            change: Some(Change {
+                name,
+                source: source.to_owned(),
+                files,
+                set,
+            }),
+        })
     }
+
+    /// Saves a prepared forbid's file to the folder. It isn't in force until `commit`.
+    pub fn save(&self, pending: &PendingForbid) -> Result<(), String> {
+        match (&self.dir, &pending.change) {
+            (Some(dir), Some(change)) => write_new_file(dir, &change.name, &change.source),
+            _ => Ok(()),
+        }
+    }
+
+    /// Removes a saved forbid's file again, for one that won't be committed.
+    pub fn unsave(&self, pending: &PendingForbid) -> Result<(), String> {
+        match (&self.dir, &pending.change) {
+            (Some(dir), Some(change)) => {
+                let path = dir.join(&change.name);
+                fs::remove_file(&path)
+                    .and_then(|()| File::open(dir)?.sync_all())
+                    .map_err(|e| format!("removing {}: {e}", path.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Puts a prepared forbid in force.
+    pub fn commit(&mut self, pending: PendingForbid) {
+        if let Some(change) = pending.change {
+            self.version = pending.version;
+            self.files = change.files;
+            self.set = change.set;
+        }
+    }
+}
+
+/// A forbid that passed every check, with the policy set it makes.
+pub struct PendingForbid {
+    pub id: String,
+    /// The policy version once it's in force.
+    pub version: String,
+    /// None when the same forbid is in force already.
+    change: Option<Change>,
+}
+
+struct Change {
+    name: String,
+    source: String,
+    files: BTreeMap<String, String>,
+    set: PolicySet,
 }
 
 /// The decision for one request, under Cedar's rules plus one of ours: an erroring policy denies.
@@ -306,6 +377,7 @@ fn read_no_follow(path: &Path) -> Result<String, String> {
 fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let temp = dir.join(format!(".{name}.tmp"));
     let target = dir.join(name);
+    let mut renamed = false;
     let result = (|| -> std::io::Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -316,10 +388,11 @@ fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::rename(&temp, &target)?;
+        renamed = true;
         File::open(dir)?.sync_all()
     })();
     if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(if renamed { &target } else { &temp });
     }
     result.map_err(|e| format!("saving {}: {e}", target.display()))
 }

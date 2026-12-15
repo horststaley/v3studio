@@ -1,9 +1,9 @@
 //! Requests end to end: parsed, decided, recorded, explained.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use loop_warden::audit::{AuditLog, Verdict};
@@ -38,11 +38,11 @@ fn audit_lines(dir: &Path) -> Vec<Value> {
 #[test]
 fn checks_forbids_and_explains() {
     let dir = temp_dir("flow");
-    let mut w = warden(
+    let w = warden(
         &dir,
         "permit (principal, action == Loop::Action::\"push\", resource);",
     );
-    let first_version = w.policies().version().to_owned();
+    let first_version = w.policy_version();
 
     let allowed = w.handle(PUSH, None, 10);
     assert_eq!(allowed.decision, Verdict::Allow);
@@ -81,11 +81,11 @@ fn checks_forbids_and_explains() {
 
     // The forbid outlives a restart.
     drop(w);
-    let mut w = Warden::new(
+    let w = Warden::new(
         Policies::load(&dir.join("policies")).unwrap(),
         AuditLog::open(&dir.join("audit.log")).unwrap(),
     );
-    assert_eq!(w.policies().version(), added.policy_version);
+    assert_eq!(w.policy_version(), added.policy_version);
     assert_eq!(w.handle(PUSH, None, 16).decision, Verdict::Deny);
 
     let lines = audit_lines(&dir);
@@ -101,15 +101,15 @@ fn checks_forbids_and_explains() {
 #[test]
 fn permit_requests_are_refused_and_change_nothing() {
     let dir = temp_dir("permit");
-    let mut w = warden(&dir, "");
-    let version = w.policies().version().to_owned();
+    let w = warden(&dir, "");
+    let version = w.policy_version();
     let reply = w.handle(
         br#"{"op":"permit","policy":"permit (principal, action, resource);","reason":"go"}"#,
         None,
         1,
     );
     assert_eq!(reply.decision, Verdict::Deny);
-    assert_eq!(w.policies().version(), version);
+    assert_eq!(w.policy_version(), version);
     assert_eq!(w.handle(PUSH, None, 2).reasons, ["no permit allows it"]);
     assert_eq!(std::fs::read_dir(dir.join("policies")).unwrap().count(), 1);
 }
@@ -117,7 +117,7 @@ fn permit_requests_are_refused_and_change_nothing() {
 #[test]
 fn malformed_requests_are_refused_and_recorded() {
     let dir = temp_dir("malformed");
-    let mut w = warden(&dir, "permit (principal, action, resource);");
+    let w = warden(&dir, "permit (principal, action, resource);");
     for line in [&b"{"[..], b"\xff", b"", b"{\"op\":\"check\"}", &[b'['; 100]] {
         let reply = w.handle(line, None, 1);
         assert_eq!(reply.decision, Verdict::Deny);
@@ -155,7 +155,7 @@ fn round_trip(
 #[test]
 fn a_connection_is_rate_limited_and_closed() {
     let dir = temp_dir("rate");
-    let w = Mutex::new(warden(&dir, "permit (principal, action, resource);"));
+    let w = warden(&dir, "permit (principal, action, resource);");
     let (mut client, server) = UnixStream::pair().unwrap();
     let limits = Limits {
         burst: 3,
@@ -177,12 +177,19 @@ fn a_connection_is_rate_limited_and_closed() {
         assert_eq!(reader.read_line(&mut rest).unwrap(), 0);
         handle.join().unwrap().unwrap();
     });
+    // The refused request is still found by its run.
+    let explained = w.handle(br#"{"op":"explain","run":"r1"}"#, None, 1);
+    let records = explained.records.unwrap();
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[3].op, "check");
+    assert_eq!(records[3].decision, Verdict::Deny);
+    assert_eq!(records[3].reasons, ["over the connection's request rate"]);
 }
 
 #[test]
 fn an_over_long_line_is_refused_and_closed() {
     let dir = temp_dir("long");
-    let w = Mutex::new(warden(&dir, ""));
+    let w = warden(&dir, "");
     let (mut client, server) = UnixStream::pair().unwrap();
     std::thread::scope(|s| {
         let handle = s.spawn(|| connection(server, &w, Limits::default()));
@@ -200,4 +207,124 @@ fn an_over_long_line_is_refused_and_closed() {
         handle.join().unwrap().unwrap();
         drop(writer.join().unwrap());
     });
+}
+
+#[test]
+fn a_line_trickled_a_byte_at_a_time_is_cut_off() {
+    let dir = temp_dir("trickle");
+    let w = warden(&dir, "");
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let limits = Limits {
+        idle: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    std::thread::scope(|s| {
+        let handle = s.spawn(|| connection(server, &w, limits));
+        let started = std::time::Instant::now();
+        // Each byte comes well within the deadline, but the line never ends.
+        while client.write_all(b" ").is_ok() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        handle.join().unwrap().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    });
+}
+
+#[test]
+fn a_second_warden_cant_open_the_same_log() {
+    let dir = temp_dir("second");
+    let _first = warden(&dir, "");
+    let err = AuditLog::open(&dir.join("audit.log")).unwrap_err();
+    assert!(err.contains("another warden has it open"), "{err}");
+}
+
+#[test]
+fn a_slow_reader_is_cut_off() {
+    let dir = temp_dir("slow-reader");
+    let w = warden(&dir, "permit (principal, action, resource);");
+    // A reply of 100 records, each with a long subject: far more than the socket buffers hold.
+    let long = format!(
+        r#"{{"op":"check","run":"r1","principal":"{}","action":"push","resource":{{"type":"Branch","id":"b","repo":"o/r"}}}}"#,
+        "a".repeat(4000)
+    );
+    for i in 0..100 {
+        w.handle(long.as_bytes(), None, i);
+    }
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let small: libc::c_int = 4096;
+    for (fd, opt) in [
+        (server.as_raw_fd(), libc::SO_SNDBUF),
+        (client.as_raw_fd(), libc::SO_RCVBUF),
+    ] {
+        // SAFETY: `small` outlives the call, and the length is its size.
+        let rc = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                opt,
+                (&raw const small).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(rc, 0);
+    }
+    let limits = Limits {
+        write: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    std::thread::scope(|s| {
+        let handle = s.spawn(|| connection(server, &w, limits));
+        client
+            .write_all(b"{\"op\":\"explain\",\"run\":\"r1\"}\n")
+            .unwrap();
+        // Sending nothing more, so the connection ends as soon as the reply is out.
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let started = std::time::Instant::now();
+        let mut chunk = [0u8; 4096];
+        // Each write is taken well within the deadline, but the whole reply never is.
+        while !handle.is_finished() && started.elapsed() < Duration::from_secs(10) {
+            let _ = std::io::Read::read(&mut client, &mut chunk);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        handle.join().unwrap().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    });
+}
+
+#[test]
+fn a_forbid_is_in_force_only_once_committed() {
+    let dir = temp_dir("pending");
+    let mut policies = Policies::load(&dir.join("policies")).unwrap();
+    let version = policies.version().to_owned();
+    let pending = policies
+        .prepare_forbid("forbid (principal, action, resource);")
+        .unwrap();
+    assert_eq!(policies.version(), version);
+    policies.save(&pending).unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("policies")).unwrap().count(), 1);
+    policies.unsave(&pending).unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("policies")).unwrap().count(), 0);
+    assert_eq!(policies.version(), version);
+    policies.save(&pending).unwrap();
+    let next = pending.version.clone();
+    policies.commit(pending);
+    assert_eq!(policies.version(), next);
+}
+
+#[test]
+fn the_connection_limit_reply_has_the_policy_version() {
+    let dir = temp_dir("limit");
+    let w = warden(&dir, "");
+    let reply = w.too_many_connections();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert_eq!(reply.policy_version, w.policy_version());
+    assert_eq!(reply.seq, None);
 }

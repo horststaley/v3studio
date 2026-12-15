@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cedar_policy::{PolicySet, ValidationMode, Validator};
-use loop_warden::policy::{Policies, schema};
+use loop_warden::policy::{MAX_POLICY_FILES, Policies, schema};
 use loop_warden::request::{Check, Resource, ResourceKind};
 use proptest::prelude::*;
 
@@ -254,4 +254,14 @@ fn add_forbid_refuses_all_but_one_forbid() {
             .unwrap(),
         added
     );
+}
+
+#[test]
+fn add_forbid_stops_at_the_file_limit() {
+    let files = (0..MAX_POLICY_FILES).map(|i| (format!("f{i}.cedar"), String::new()));
+    let mut set = Policies::from_files(files.collect()).unwrap();
+    let err = set
+        .add_forbid("forbid (principal, action, resource);")
+        .unwrap_err();
+    assert!(err.contains("holds 1000 files"), "{err}");
 }

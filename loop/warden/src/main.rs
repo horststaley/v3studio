@@ -1,9 +1,9 @@
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use loop_warden::audit::AuditLog;
 use loop_warden::policy::Policies;
@@ -81,7 +81,7 @@ fn run(options: &Options) -> Result<(), String> {
     );
     serve(
         listener,
-        Arc::new(Mutex::new(Warden::new(policies, audit))),
+        Arc::new(Warden::new(policies, audit)),
         Limits::default(),
     );
     Ok(())
@@ -145,6 +145,9 @@ fn listen(path: &Path) -> Result<UnixListener, String> {
     owned_and_private(dir, &meta, 0o022)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
+            if UnixStream::connect(path).is_ok() {
+                return Err(format!("{}: another warden is listening", path.display()));
+            }
             fs::remove_file(path).map_err(|e| format!("removing stale {}: {e}", path.display()))?;
         }
         Ok(_) => return Err(format!("{}: exists and isn't a socket", path.display())),

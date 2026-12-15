@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -93,25 +94,35 @@ pub struct AuditLog {
     file: File,
     next_seq: u64,
     prev: String,
-    /// Set after a failed write, which may have left part of a line: every later append fails.
+    /// Set when a failed write couldn't be undone: every later append fails.
     broken: bool,
 }
 
 impl AuditLog {
-    /// Opens the log for appending, after checking every record's sequence and chain.
+    /// Opens the log for appending, locks it against a second warden, and checks every
+    /// record's sequence and chain.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let (next_seq, prev) = match open_read(path) {
-            Ok(file) => verify(file).map_err(|e| format!("{}: {e}", path.display()))?,
-            Err(e) if e.kind() == ErrorKind::NotFound => (1, GENESIS.to_owned()),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
+        let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let file = OpenOptions::new()
             .append(true)
             .create(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| at(&e))?;
+        // The log's folder entry must outlast a crash too, or a fresh log would restart the chain.
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| at(&e))?;
+        // SAFETY: the descriptor is open for the call; the lock lasts as long as `file`.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(at(&"another warden has it open"));
+        }
+        let (next_seq, prev) = verify(open_read(path).map_err(|e| at(&e))?).map_err(|e| at(&e))?;
         Ok(AuditLog {
             path: path.to_path_buf(),
             file,
@@ -121,11 +132,17 @@ impl AuditLog {
         })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Appends `record`, giving it the next sequence number and the chain's digest, and syncs it
-    /// to disk. Returns its sequence number.
+    /// to disk. Returns its sequence number. A failed write is cut back off the file.
     pub fn append(&mut self, mut record: Record) -> Result<u64, String> {
         if self.broken {
-            return Err("an earlier write failed; restart the warden to check the log".into());
+            return Err(
+                "an earlier write couldn't be undone; restart the warden to check the log".into(),
+            );
         }
         record.v = VERSION;
         record.seq = self.next_seq;
@@ -133,38 +150,47 @@ impl AuditLog {
         let mut line = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
         let digest = sha256_hex(&line);
         line.push(b'\n');
+        let before = self.file.metadata().map(|m| m.len());
         if let Err(e) = self
             .file
             .write_all(&line)
             .and_then(|()| self.file.sync_data())
         {
-            self.broken = true;
+            let undone = before.and_then(|len| {
+                self.file.set_len(len)?;
+                self.file.sync_data()
+            });
+            self.broken = undone.is_err();
             return Err(format!("writing {}: {e}", self.path.display()));
         }
         self.next_seq += 1;
         self.prev = digest;
         Ok(record.seq)
     }
+}
 
-    /// The newest records `selector` matches, at most `MAX_EXPLAIN`, and whether older ones
-    /// were left out.
-    pub fn explain(&self, selector: &Selector) -> Result<(Vec<Record>, bool), String> {
-        let file = open_read(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        let mut found = VecDeque::new();
-        let mut truncated = false;
-        for line in BufReader::new(file).lines() {
-            let line = line.map_err(|e| format!("{}: {e}", self.path.display()))?;
-            let record: Record =
-                serde_json::from_str(&line).map_err(|e| format!("{}: {e}", self.path.display()))?;
-            if record.matches(selector) {
-                if found.len() == MAX_EXPLAIN {
-                    found.pop_front();
-                    truncated = true;
-                }
-                found.push_back(record);
-            }
+/// The newest records `selector` matches in the log at `path`, at most `MAX_EXPLAIN`, and
+/// whether older ones were left out. Takes no lock: a line still being written is skipped.
+pub fn explain(path: &Path, selector: &Selector) -> Result<(Vec<Record>, bool), String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let mut reader = BufReader::new(open_read(path).map_err(|e| at(&e))?);
+    let mut found = VecDeque::new();
+    let mut truncated = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line).map_err(|e| at(&e))?;
+        if line.pop() != Some(b'\n') {
+            return Ok((found.into(), truncated));
         }
-        Ok((found.into(), truncated))
+        let record: Record = serde_json::from_slice(&line).map_err(|e| at(&e))?;
+        if record.matches(selector) {
+            if found.len() == MAX_EXPLAIN {
+                found.pop_front();
+                truncated = true;
+            }
+            found.push_back(record);
+        }
     }
 }
 
@@ -231,10 +257,10 @@ mod tests {
         drop(log);
         let mut log = AuditLog::open(&path).unwrap();
         assert_eq!(log.append(Record::new(200, None, "explain")).unwrap(), 4);
-        let (found, truncated) = log.explain(&Selector::Run("r0".into())).unwrap();
+        let (found, truncated) = explain(&path, &Selector::Run("r0".into())).unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 3]);
         assert!(!truncated);
-        let (found, _) = log.explain(&Selector::Time { from: 101, to: 200 }).unwrap();
+        let (found, _) = explain(&path, &Selector::Time { from: 101, to: 200 }).unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [2, 3, 4]);
     }
 
@@ -273,7 +299,7 @@ mod tests {
             record.pr = Some("o/r#1".into());
             log.append(record).unwrap();
         }
-        let (found, truncated) = log.explain(&Selector::Pr("o/r#1".into())).unwrap();
+        let (found, truncated) = explain(&path, &Selector::Pr("o/r#1".into())).unwrap();
         assert!(truncated);
         assert_eq!(found.len(), MAX_EXPLAIN);
         assert_eq!(found[0].seq, 6);

@@ -20,20 +20,24 @@ One JSON object per line, answered by one JSON object per line:
   only labels the record for `explain`.
 - `forbid` adds one Cedar forbid policy at once, since a forbid can only narrow what's allowed:
   `{"op":"forbid","policy":"forbid (principal, action, resource) when { context.run_id == \"run-41\" };","reason":"stop run-41"}`.
-  It's saved to the policy folder and lasts across restarts. A permit, a template, more than one
-  policy, or one the validator rejects or warns about is refused.
+  It's saved to the policy folder, takes effect once its record is written, and lasts across
+  restarts. A permit, a template, more than one
+  policy, or one the validator rejects or warns about is refused, and so is any forbid once the
+  folder holds 1,000 files.
 - `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
 - `explain` returns the newest 100 recorded decisions for one `run`, one `pr`, or a time range
   `from`/`to` in Unix seconds, inclusive (either end may be left out), with `truncated` set when
   older ones matched too.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
-under, and `seq`, the audit record it made. `allow` on `forbid` and `explain` means it was done.
+under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
+or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done.
 
 Each request is bounded: 64 KiB a line, JSON nested 8 deep, 20 requests at once then 10 a second
-on one connection, 16 connections at once, 60 seconds idle. A malformed request is refused and
-recorded; an over-long line or a request over the rate is refused, recorded, and closes the
-connection.
+on one connection, 16 connections at once, 60 seconds to send each whole line and 10 seconds to
+read each whole reply, so a client can't hold a connection by trickling bytes either way. A
+malformed request is refused and recorded; an over-long line or a request over the rate is
+refused, recorded (an over-rate request under its own op, run and PR), and closes the connection.
 
 ## Policy
 
@@ -55,13 +59,18 @@ contents; it changes when a forbid is added, or when the warden restarts after a
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject`, the SHA-256 of each
 input (`request` is the whole line), the `decision`, the `policy_version`, the `reasons`, and
-`prev`, the SHA-256 of the line before. A record is written and synced before its reply is sent,
-and nothing is allowed if its record can't be written.
+`prev`, the SHA-256 of the line before. A record is written and synced (with the log's folder, when
+the log is new) before its reply is sent,
+and nothing is allowed if its record can't be written. A write that fails partway is cut back
+off the file, so the log stays whole; if that fails too, every request is denied until a restart.
+`explain` reads the file without holding up other requests.
 
 What makes it append-only:
 
 - The warden opens it with `O_APPEND` (and `O_NOFOLLOW`), so its writes only ever add to the end,
-  and it never opens it for writing any other way.
+  and it never opens it for writing any other way. It holds an exclusive `flock` on it, so a second
+  warden started on the same log refuses to run rather than interleave records, and it won't
+  replace a socket another warden is still listening on.
 - The file is mode 0600, in a folder of mode 0700, both owned by `loop-warden`: no other user but
   root can read or change it.
 - The unit's sandbox lets the warden write only its own state folder.

@@ -2,11 +2,10 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -48,32 +47,34 @@ fn setup(name: &str, socket: bool) -> Option<PathBuf> {
 }
 
 fn start(dir: &Path) -> Result<Running, String> {
+    start_with(dir, "audit.log")
+}
+
+fn start_with(dir: &Path, audit: &str) -> Result<Running, String> {
     let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
         .arg("--socket")
         .arg(dir.join("run/sock"))
         .arg("--policies")
         .arg(dir.join("policies"))
         .arg("--audit")
-        .arg(dir.join("audit.log"))
+        .arg(dir.join(audit))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut running = Running(child);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if let Some(status) = running.0.try_wait().unwrap() {
-            let mut err = String::new();
-            std::io::Read::read_to_string(running.0.stderr.as_mut().unwrap(), &mut err).unwrap();
-            return Err(format!("exited {status}: {err}"));
-        }
-        if fs::symlink_metadata(dir.join("run/sock")).is_ok_and(|m| m.file_type().is_socket()) {
-            return Ok(running);
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    // The warden says it's listening on stderr once the socket is up, or why it stopped.
+    let mut said = String::new();
+    BufReader::new(running.0.stderr.as_mut().unwrap())
+        .read_line(&mut said)
+        .unwrap();
+    if said.contains("listening on") {
+        Ok(running)
+    } else {
+        let status = running.0.wait().unwrap();
+        Err(format!("exited {status}: {said}"))
     }
-    Err("never listened".into())
 }
 
 fn ask(reader: &mut BufReader<UnixStream>, request: &Value) -> Value {
@@ -102,6 +103,12 @@ fn serves_requests_over_its_socket() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o660);
+
+    // A second warden can share neither the log nor a socket that's in use.
+    let err = start(&dir).err().unwrap();
+    assert!(err.contains("another warden has it open"), "{err}");
+    let err = start_with(&dir, "other.log").err().unwrap();
+    assert!(err.contains("another warden is listening"), "{err}");
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
     let push = json!({"op":"check","run":"r1","principal":"a","action":"push",
