@@ -404,12 +404,47 @@ fn a_late_answer_that_quotes_the_new_token_is_not_recorded() {
     assert_eq!(s.github.state().minted, std::slice::from_ref(&token));
     assert_eq!(s.github.state().revoked, std::slice::from_ref(&token));
     assert!(
-        reply.reasons[0].contains("no longer has o/r as the run's project's repo"),
+        reply.reasons[0].contains("o/r isn't the repo of the run's project"),
         "{:?}",
         reply.reasons
     );
     assert!(!s.audit().contains(&token[4..]));
     assert!(!reply.reasons.iter().any(|r| r.contains(&token[4..])));
+}
+
+#[test]
+fn v3_studios_project_id_is_never_quoted() {
+    // The project id is V3 Studio's text, which could be anything: no reason quotes it, before
+    // a mint or for a spend, until it's a project the config names.
+    let s = setup("project-words");
+    let w = s.warden();
+    let echoed = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJJdjEudGVzdCJ9.c2lnbmF0dXJl";
+    for (step, repo) in [("other", Some("o/other")), ("none", None)] {
+        s.studio.set(
+            "run-1",
+            step,
+            Ok(StepView {
+                project: Some(echoed.into()),
+                ..live(repo)
+            }),
+        );
+        let reply = ask(&w, credentials("run-1", step, "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{step}");
+        assert!(!reply.reasons.iter().any(|r| r.contains("eyJ")), "{step}");
+        let spent = ask(
+            &w,
+            json!({"op":"spend","run":"run-1","step":step,"usd_micros":1}),
+            Some(LAUNCHER),
+        );
+        assert_eq!(spent.decision, Verdict::Deny, "{step}");
+        assert!(
+            spent.reasons == ["the run's project has no daily floor set"],
+            "{:?}",
+            spent.reasons
+        );
+    }
+    assert!(s.github.state().seen.is_empty());
+    assert!(!s.audit().contains("eyJ"));
 }
 
 #[test]

@@ -86,8 +86,8 @@ nothing until the first four do:
    in a refusal. An answer that gives the App's own JWT back as the token is refused. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
    again, and a run stopped while GitHub answered gets nothing: its token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
-   kind or status), and after the mint it names no project id, so V3 Studio can't put anything
-   else, a secret included, in the record.
+   kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
+   can't put anything else, a secret included, in the record.
 
 6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
    take. It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,

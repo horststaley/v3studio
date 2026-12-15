@@ -91,19 +91,20 @@ impl Credentials {
         }
     }
 
-    /// The repo `asked` names, if it's the step's project's repo.
+    /// The repo `asked` names, if it's the step's project's repo. The project's id isn't quoted:
+    /// it's V3 Studio's text, which could be anything, a secret included.
     pub fn project_repo(view: &StepView, asked: &RepoName) -> Result<(), String> {
-        let project = view
-            .project
+        if view.project.is_none() {
+            return Err("the step has no thread in a project on V3 Studio".into());
+        }
+        let theirs = view
+            .repo
             .as_deref()
-            .ok_or("the step has no thread in a project on V3 Studio")?;
-        let theirs = view.repo.as_deref().ok_or_else(|| {
-            format!("the run's project {project:?} has no GitHub repo in V3 Studio")
-        })?;
+            .ok_or("the run's project has no GitHub repo in V3 Studio")?;
         match RepoName::parse(theirs) {
             Ok(theirs) if theirs.same(asked) => Ok(()),
             _ => Err(format!(
-                "{} isn't the repo of the run's project {project:?}",
+                "{} isn't the repo of the run's project",
                 asked.full()
             )),
         }
