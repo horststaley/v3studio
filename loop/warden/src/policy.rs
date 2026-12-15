@@ -1,0 +1,333 @@
+//! Cedar policies: loaded from a folder, checked against the loop's schema, and decided on.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use cedar_policy::{
+    Authorizer, Context, Decision, Effect, Entities, Entity, EntityId, EntityTypeName, EntityUid,
+    Policy, PolicyId, PolicySet, Request, Schema, ValidationMode, Validator,
+};
+
+use crate::digest::sha256_hex;
+use crate::request::{Check, ResourceKind};
+
+pub const SCHEMA: &str = include_str!("../schema/loop.cedarschema");
+
+/// Deepest expression a forbid request's policy may have.
+const MAX_POLICY_DEPTH: usize = 32;
+/// Largest policy file the folder may hold.
+const MAX_POLICY_FILE: u64 = 1024 * 1024;
+
+pub fn schema() -> Schema {
+    let (schema, _warnings) =
+        Schema::from_cedarschema_str(SCHEMA).expect("the built-in schema parses");
+    schema
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub allow: bool,
+    pub reasons: Vec<String>,
+}
+
+impl Outcome {
+    fn deny(reason: impl Into<String>) -> Self {
+        Outcome {
+            allow: false,
+            reasons: vec![reason.into()],
+        }
+    }
+}
+
+pub struct Policies {
+    dir: Option<PathBuf>,
+    schema: Schema,
+    files: BTreeMap<String, String>,
+    set: PolicySet,
+    version: String,
+}
+
+impl Policies {
+    /// Loads every `*.cedar` file in `dir`. Any file that fails to parse or validate stops the load.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let mut files = BTreeMap::new();
+        let entries = fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("reading {}: {e}", dir.display()))?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|n| format!("{}: file name {n:?} is not UTF-8", dir.display()))?;
+            if name.starts_with('.') || !name.ends_with(".cedar") {
+                continue;
+            }
+            let path = entry.path();
+            let meta =
+                fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if !meta.file_type().is_file() {
+                return Err(format!("{}: not a regular file", path.display()));
+            }
+            if meta.len() > MAX_POLICY_FILE {
+                return Err(format!(
+                    "{}: larger than {MAX_POLICY_FILE} bytes",
+                    path.display()
+                ));
+            }
+            let text = read_no_follow(&path)?;
+            files.insert(name, text);
+        }
+        let mut policies = Self::from_files(files)?;
+        policies.dir = Some(dir.to_path_buf());
+        Ok(policies)
+    }
+
+    /// Builds a policy set from named Cedar sources, kept in memory only.
+    pub fn from_files(files: BTreeMap<String, String>) -> Result<Self, String> {
+        let schema = schema();
+        let set = build_set(&schema, &files)?;
+        let version = version_of(&files);
+        Ok(Policies {
+            dir: None,
+            schema,
+            files,
+            set,
+            version,
+        })
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn set(&self) -> &PolicySet {
+        &self.set
+    }
+
+    /// Default deny, forbid wins, and any policy error denies.
+    pub fn check(&self, check: &Check) -> Outcome {
+        let (request, entities) = match build_request(&self.schema, check) {
+            Ok(built) => built,
+            Err(why) => return Outcome::deny(why),
+        };
+        decide(&self.set, &request, &entities)
+    }
+
+    /// Adds one forbid, given as Cedar source, and saves it to the folder. Returns its policy id.
+    /// Leaves everything unchanged on any error.
+    pub fn add_forbid(&mut self, source: &str) -> Result<String, String> {
+        let policy = Policy::parse_with_depth_limit(None, source, MAX_POLICY_DEPTH)
+            .map_err(|e| format!("not one Cedar policy: {}", clip_errors(&e.to_string())))?;
+        if policy.effect() != Effect::Forbid {
+            return Err("a forbid request takes a forbid policy only".into());
+        }
+        let name = format!("forbid-{}.cedar", &sha256_hex(source.as_bytes())[..32]);
+        if self
+            .files
+            .get(&name)
+            .is_some_and(|existing| existing == source)
+        {
+            return Ok(format!("{name}#0"));
+        }
+        let alone = PolicySet::from_policies([policy]).map_err(|e| e.to_string())?;
+        let result = Validator::new(self.schema.clone()).validate(&alone, ValidationMode::Strict);
+        if let Some(warning) = result.validation_warnings().next() {
+            return Err(clip_errors(&format!(
+                "refused, as the validator warns: {warning}"
+            )));
+        }
+        let mut files = self.files.clone();
+        files.insert(name.clone(), source.to_owned());
+        let set = build_set(&self.schema, &files)?;
+        if let Some(dir) = &self.dir {
+            write_new_file(dir, &name, source)?;
+        }
+        self.version = version_of(&files);
+        self.files = files;
+        self.set = set;
+        Ok(format!("{name}#0"))
+    }
+}
+
+/// The decision for one request, under Cedar's rules plus one of ours: an erroring policy denies.
+pub fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcome {
+    let response = Authorizer::new().is_authorized(request, set, entities);
+    let diagnostics = response.diagnostics();
+    let errors: Vec<String> = diagnostics
+        .errors()
+        .map(|e| format!("policy error, so denied: {e}"))
+        .collect();
+    if !errors.is_empty() {
+        return Outcome {
+            allow: false,
+            reasons: errors,
+        };
+    }
+    let reasons: Vec<String> = diagnostics.reason().map(|id| describe(set, id)).collect();
+    match response.decision() {
+        Decision::Allow => Outcome {
+            allow: true,
+            reasons,
+        },
+        Decision::Deny if reasons.is_empty() => Outcome::deny("no permit allows it"),
+        Decision::Deny => Outcome {
+            allow: false,
+            reasons,
+        },
+    }
+}
+
+fn describe(set: &PolicySet, id: &PolicyId) -> String {
+    let effect = match set.policy(id).map(Policy::effect) {
+        Some(Effect::Permit) => "permit",
+        Some(Effect::Forbid) => "forbid",
+        None => "policy",
+    };
+    match set.annotation(id, "reason") {
+        Some(reason) => format!("{effect} {id}: {reason}"),
+        None => format!("{effect} {id}"),
+    }
+}
+
+fn build_set(schema: &Schema, files: &BTreeMap<String, String>) -> Result<PolicySet, String> {
+    let mut set = PolicySet::new();
+    for (name, text) in files {
+        let parsed = PolicySet::from_str(text)
+            .map_err(|e| format!("{name}: {}", clip_errors(&e.to_string())))?;
+        if parsed.templates().next().is_some() {
+            return Err(format!("{name}: templates aren't supported"));
+        }
+        let mut numbered: Vec<(usize, &Policy)> = parsed
+            .policies()
+            .map(|p| {
+                let n = p
+                    .id()
+                    .to_string()
+                    .trim_start_matches("policy")
+                    .parse()
+                    .unwrap_or(usize::MAX);
+                (n, p)
+            })
+            .collect();
+        numbered.sort_by_key(|(n, _)| *n);
+        for (i, (_, policy)) in numbered.into_iter().enumerate() {
+            let id = PolicyId::new(format!("{name}#{i}"));
+            set.add(policy.new_id(id))
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    let result = Validator::new(schema.clone()).validate(&set, ValidationMode::Strict);
+    if !result.validation_passed() {
+        let errors: Vec<String> = result.validation_errors().map(|e| e.to_string()).collect();
+        return Err(clip_errors(&format!(
+            "policies fail validation: {}",
+            errors.join("; ")
+        )));
+    }
+    Ok(set)
+}
+
+fn version_of(files: &BTreeMap<String, String>) -> String {
+    let mut all = Vec::new();
+    for (name, text) in files {
+        for part in [name.as_bytes(), text.as_bytes()] {
+            all.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            all.extend_from_slice(part);
+        }
+    }
+    sha256_hex(&all)
+}
+
+fn type_name(name: &str) -> EntityTypeName {
+    EntityTypeName::from_str(name).expect("a schema type name parses")
+}
+
+fn uid(kind: &str, id: &str) -> EntityUid {
+    EntityUid::from_type_name_and_id(type_name(kind), EntityId::new(id))
+}
+
+fn build_request(schema: &Schema, check: &Check) -> Result<(Request, Entities), String> {
+    let principal = uid("Loop::Agent", &check.principal);
+    let action = uid("Loop::Action", &check.action);
+    let resource = &check.resource;
+    let mut entities = vec![Entity::new_no_attrs(principal.clone(), HashSet::new())];
+    let resource_uid = match resource.kind {
+        ResourceKind::Repo => uid("Loop::Repo", &resource.id),
+        ResourceKind::Branch => uid("Loop::Branch", &resource.id),
+        ResourceKind::PullRequest => uid("Loop::PullRequest", &resource.id),
+    };
+    let mut parents = HashSet::new();
+    if let Some(repo) = &resource.repo {
+        let repo = uid("Loop::Repo", repo);
+        entities.push(Entity::new_no_attrs(repo.clone(), HashSet::new()));
+        parents.insert(repo);
+    }
+    entities.push(Entity::new_no_attrs(resource_uid.clone(), parents));
+    let entities = Entities::from_entities(entities, Some(schema))
+        .map_err(|e| format!("bad entities: {}", clip_errors(&e.to_string())))?;
+    let context = Context::from_json_value(
+        serde_json::json!({ "run_id": check.run }),
+        Some((schema, &action)),
+    )
+    .map_err(|e| format!("bad context: {}", clip_errors(&e.to_string())))?;
+    let request =
+        Request::new(principal, action, resource_uid, context, Some(schema)).map_err(|e| {
+            format!(
+                "not a request the schema allows: {}",
+                clip_errors(&e.to_string())
+            )
+        })?;
+    Ok((request, entities))
+}
+
+fn read_no_follow(path: &Path) -> Result<String, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut text = String::new();
+    file.take(MAX_POLICY_FILE + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if text.len() as u64 > MAX_POLICY_FILE {
+        return Err(format!(
+            "{}: larger than {MAX_POLICY_FILE} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
+/// Writes `name` in `dir` whole or not at all: a temporary file, synced, then renamed in.
+fn write_new_file(dir: &Path, name: &str, text: &str) -> Result<(), String> {
+    let temp = dir.join(format!(".{name}.tmp"));
+    let target = dir.join(name);
+    let result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, &target)?;
+        File::open(dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| format!("saving {}: {e}", target.display()))
+}
+
+fn clip_errors(text: &str) -> String {
+    const MAX: usize = 500;
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}

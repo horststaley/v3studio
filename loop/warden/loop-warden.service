@@ -1,0 +1,59 @@
+# The loop's warden. See README.md here for installing it by hand.
+[Unit]
+Description=Loop warden: decides what the loop may do, and records why
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/loop-warden --socket /run/loop-warden/sock --policies /var/lib/loop-warden/policies --audit /var/lib/loop-warden/audit.log
+Restart=on-failure
+RestartSec=2s
+
+User=loop-warden
+Group=loop-warden
+UMask=0077
+# /run/loop-warden: the socket, which members of the loop-warden group may connect to.
+RuntimeDirectory=loop-warden
+RuntimeDirectoryMode=0750
+# /var/lib/loop-warden: policies and the audit log, for this user alone.
+StateDirectory=loop-warden
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateIPC=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+IPAddressDeny=any
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap @clock @module
+SystemCallErrorNumber=EPERM
+
+# Bounds on what a flood of connections can take.
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

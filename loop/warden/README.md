@@ -1,0 +1,110 @@
+# loop-warden
+
+The loop's warden decides what the loop may do, by Cedar policy, and records why. It's a small
+service on a Unix socket, run as its own user, `loop-warden`, whose files only that user can read.
+
+This is its core. The gate that asks it before the loop acts, the owner-answer check that lets
+`permit` requests through, and credentials come later.
+
+## Requests
+
+One JSON object per line, answered by one JSON object per line:
+
+```json
+{"op":"check","run":"run-41","pr":"owner/repo#7","principal":"gen-82","action":"push","resource":{"type":"Branch","id":"gen-82-warden","repo":"owner/repo"}}
+{"decision":"allow","reasons":["permit base.cedar#0: agents push ticket branches"],"policy_version":"9f2c…","seq":12}
+```
+
+- `check` asks whether `principal` (a `Loop::Agent`) may do `action` on `resource` in run `run`.
+  The resource is a `Repo`, or a `Branch` or `PullRequest` with its `repo`. `pr` is optional, and
+  only labels the record for `explain`.
+- `forbid` adds one Cedar forbid policy at once, since a forbid can only narrow what's allowed:
+  `{"op":"forbid","policy":"forbid (principal, action, resource) when { context.run_id == \"run-41\" };","reason":"stop run-41"}`.
+  It's saved to the policy folder and lasts across restarts. A permit, a template, more than one
+  policy, or one the validator rejects or warns about is refused.
+- `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
+- `explain` returns the newest 100 recorded decisions for one `run`, one `pr`, or a time range
+  `from`/`to` in Unix seconds, inclusive (either end may be left out), with `truncated` set when
+  older ones matched too.
+
+Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
+under, and `seq`, the audit record it made. `allow` on `forbid` and `explain` means it was done.
+
+Each request is bounded: 64 KiB a line, JSON nested 8 deep, 20 requests at once then 10 a second
+on one connection, 16 connections at once, 60 seconds idle. A malformed request is refused and
+recorded; an over-long line or a request over the rate is refused, recorded, and closes the
+connection.
+
+## Policy
+
+Policies are the `*.cedar` files in the policy folder, checked in strict mode against the schema
+in `schema/loop.cedarschema`, which names the loop's principals, actions and resources. The
+warden won't start if any file fails to parse or validate. `policies.example/` shows the form.
+
+- Everything is denied unless a permit allows it.
+- A forbid always wins over a permit.
+- A policy that errors while being evaluated denies the request. Cedar itself would skip it, which
+  would let a permit through a forbid that errored.
+
+A policy's id in reasons is its file and its place in the file (`base.cedar#2`), followed by its
+`@reason("…")` annotation if it has one. The policy version is a SHA-256 over every file's name and
+contents; it changes when a forbid is added, or when the warden restarts after a file was changed.
+
+## The audit log
+
+One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
+`op`, `run`, `pr`, a `check`'s principal, action and resource as `subject`, the SHA-256 of each
+input (`request` is the whole line), the `decision`, the `policy_version`, the `reasons`, and
+`prev`, the SHA-256 of the line before. A record is written and synced before its reply is sent,
+and nothing is allowed if its record can't be written.
+
+What makes it append-only:
+
+- The warden opens it with `O_APPEND` (and `O_NOFOLLOW`), so its writes only ever add to the end,
+  and it never opens it for writing any other way.
+- The file is mode 0600, in a folder of mode 0700, both owned by `loop-warden`: no other user but
+  root can read or change it.
+- The unit's sandbox lets the warden write only its own state folder.
+- On start the warden checks every record's `seq` and `prev`, and won't start if a record is
+  missing, changed, reordered or cut short.
+
+What it doesn't stop: root, or anything running as `loop-warden`, can rewrite or truncate the file.
+The chain shows a change to any record but the last ones, unless whoever changed them rewrote every
+record after too. For a log even the warden's user can't rewrite, have root mark it append-only:
+`sudo chattr +a /var/lib/loop-warden/audit.log` (the warden's `O_APPEND` writes still work), and copy
+it off the machine now and then.
+
+## Running it
+
+Installing is by hand, as root. On a systemd machine:
+
+```sh
+cargo build --release --locked
+sudo install -m 0755 target/release/loop-warden /usr/local/bin/loop-warden
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin loop-warden
+sudo install -m 0644 loop-warden.service /etc/systemd/system/loop-warden.service
+sudo install -d -m 0700 -o loop-warden -g loop-warden /var/lib/loop-warden /var/lib/loop-warden/policies
+sudo install -m 0600 -o loop-warden -g loop-warden policies.example/base.cedar /var/lib/loop-warden/policies/
+sudo systemctl daemon-reload
+sudo systemctl enable --now loop-warden
+```
+
+Edit `base.cedar` to the loop's own repos first. The warden refuses to start if the policy folder,
+the audit log or its folder is owned by another user or open to others, and it makes the socket
+mode 0660 in `/run/loop-warden` (mode 0750). Whoever asks the warden must be in the
+`loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reaches the socket alone; the
+group can't read the policies or the log.
+
+After editing a policy by hand, `sudo systemctl restart loop-warden`; `journalctl -u loop-warden`
+says why if it won't start.
+
+## Checks
+
+`cargo test` runs the unit and property tests, the schema validation, and a test of the built
+binary over its socket. `cargo clippy --all-targets` and `cargo fmt --check` run in Fork CI too.
+
+`fuzz/` holds a `cargo-fuzz` target for the request parser. Running it needs nightly:
+
+```sh
+cargo +nightly fuzz run parse_request -- -max_len=70000
+```

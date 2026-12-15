@@ -1,0 +1,17 @@
+// What the loop's agents may ask to do. Every action runs inside a loop run, named by run_id.
+namespace Loop {
+  // A ticket thread, the dispatcher or a workflow, acting for the owner.
+  entity Agent;
+
+  entity Repo;
+  entity Branch in [Repo];
+  entity PullRequest in [Repo];
+
+  type Run = { run_id: String };
+
+  action "push" appliesTo { principal: [Agent], resource: [Branch], context: Run };
+  action "open_pr" appliesTo { principal: [Agent], resource: [Repo], context: Run };
+  action "comment" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
+  action "merge" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
+  action "run_workflow" appliesTo { principal: [Agent], resource: [Repo], context: Run };
+}
