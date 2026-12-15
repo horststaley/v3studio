@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  type AuthClientMetadata,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -4977,6 +4978,7 @@ const workflowStep: WorkflowStep = {
 const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   calls: Array<unknown>,
+  current: AuthClientMetadata = { label: "Pixel 9", deviceType: "mobile" },
 ) {
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
@@ -4993,7 +4995,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
       listClientSessions: () =>
         Effect.succeed([
           { current: false, client: { label: "Desktop", deviceType: "desktop" } },
-          { current: true, client: { label: "Pixel 9", deviceType: "mobile" } },
+          { current: true, client: current },
         ] as never),
     }),
     Layer.mock(Workflows.Workflows)({
@@ -5152,6 +5154,29 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
       Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("an app's answer to a workflow question records the session it was signed in as", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const app = yield* makeWorkflowClient(scopes, calls);
+    // A token issued with `auth session issue` is a bot's, whatever it is called.
+    const issued = yield* makeWorkflowClient(scopes, calls, {
+      label: "Pixel 9",
+      deviceType: "bot",
+    });
+
+    for (const client of [app, issued]) {
+      yield* client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" });
+    }
+    assert.deepEqual(
+      calls,
+      [{ label: "Pixel 9", sessionId: "workflow-test" }, { label: "Pixel 9" }].map(
+        (answeredBy) => ({ answer: ["run-1", "approve"], value: { choice: "yes" }, answeredBy }),
+      ),
+    );
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 

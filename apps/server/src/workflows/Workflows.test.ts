@@ -3216,6 +3216,41 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a question asked before answers kept who gave them keeps no sender's word for it either",
+  () =>
+    Effect.gen(function* () {
+      const { boot, database } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("described", {}, { idempotencyKey: "old" });
+          yield* workflows.waitFor(runId, status("waiting"));
+          // As such a question was kept: open to any other field, with no stamp of its own.
+          const sql = yield* Effect.provide(SqlClient.SqlClient, database);
+          const [row] = yield* sql<{ schema_json: string }>`
+            SELECT schema_json FROM workflow_waits WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          const schema = JSON.parse(row!.schema_json);
+          for (const choice of schema.anyOf) {
+            for (const field of Object.keys(claimed)) delete choice.properties[field];
+          }
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${JSON.stringify(schema)}
+            WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          yield* workflows.signal(
+            { runId, wait: "wanted" },
+            { choice: "Yes", ...claimed },
+            { id: "old-signal", answeredBy: "t3 workflow signal" },
+          );
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.deepStrictEqual(done.result, { choice: "Yes" });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 /** What the run's `merge` question was answered with. */
 const mergeAnswer = (steps: ReadonlyArray<{ readonly name: string; readonly result: unknown }>) =>
   steps.find((step) => step.name === "merge")!.result as { readonly answeredAt: string };
@@ -3276,6 +3311,84 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a signal that reuses the id of another session's kept answer is not stamped as it", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const start = { project: "p1" };
+        const held = yield* workflows.start("fix", start, { idempotencyKey: "held" });
+        const open = yield* workflows.start("fix", start, { idempotencyKey: "open" });
+        yield* agents.started(held.runId, "write/0");
+        yield* agents.started(open.runId, "write/0");
+        yield* agents.end(open.runId, "write/0", { output: { branch: "fix/1" } });
+        yield* workflows.waitFor(open.runId, (run) => run.detail === "merge");
+        // An app's answer kept for a question that has not opened yet.
+        assert.equal(
+          yield* workflows.signal(
+            { runId: held.runId, wait: "merge" },
+            { choice: "Merge" },
+            { id: "reused", answeredBy: "Laptop", answeredBySession: "session-laptop" },
+          ),
+          "buffered",
+        );
+        assert.equal(
+          yield* workflows.signal(
+            { runId: open.runId, wait: "merge" },
+            { choice: "Leave" },
+            { id: "reused", answeredBy: "t3 workflow signal" },
+          ),
+          "delivered",
+        );
+        yield* workflows.waitFor(open.runId, status("stopped"));
+        const { answeredAt: _at, ...answer } = mergeAnswer(
+          (yield* workflows.get(open.runId)).steps,
+        );
+        assert.deepStrictEqual(answer, { choice: "Leave", answeredBy: "t3 workflow signal" });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run replayed after a restart keeps the session that answered its question", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "r" });
+        yield* agents.started(runId, "write/0");
+        yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
+        yield* workflows.waitFor(runId, (run) => run.detail === "merge");
+        yield* workflows.answer(
+          runId,
+          "merge",
+          { choice: "Merge" },
+          { label: "Laptop", sessionId: "session-laptop" },
+        );
+        yield* agents.started(runId, "land/0");
+        return runId;
+      }),
+    );
+    // The server restarts while the run lands, and replays the question's answer from its journal.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* agents.end(runId, "land/0", { reply: "merged as abc123" });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "fix/1: merged as abc123");
+        const { answeredAt: _at, ...answer } = mergeAnswer((yield* workflows.get(runId)).steps);
+        assert.deepStrictEqual(answer, {
+          choice: "Merge",
+          answeredBy: "Laptop",
+          answeredBySession: "session-laptop",
+        });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a run says what it is about, and is found by it", () =>

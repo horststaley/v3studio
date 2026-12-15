@@ -3071,14 +3071,16 @@ export const layerWsRpc = (
           workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
           serverAuth.listClientSessions(currentSessionId).pipe(
-            Effect.map((sessions) =>
-              EnvironmentAuth.clientSessionLabel(
-                sessions.find((session) => session.current)?.client,
-              ),
-            ),
-            Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+            Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+            Effect.orElseSucceed(() => undefined),
             // The label names it to others; the session tells its own client the answer is its own.
-            Effect.map((label) => ({ label, sessionId: currentSessionId })),
+            // A token issued from the command line is a bot's, not a signed-in app's.
+            Effect.map((client) => ({
+              label: EnvironmentAuth.clientSessionLabel(client),
+              ...(client === undefined || client.deviceType === "bot"
+                ? {}
+                : { sessionId: currentSessionId }),
+            })),
             Effect.flatMap((answeredBy) =>
               workflows.answer(
                 input.runId,
