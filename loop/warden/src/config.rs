@@ -114,9 +114,10 @@ impl Config {
             || host.len() > 253
             || !host
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
         {
-            return Err("github.host must be a host name, such as github.com".into());
+            // No port: V3 Studio names a remote's host without one, so a port could never match.
+            return Err("github.host must be a host name with no port, such as github.com".into());
         }
         let id = &self.github.client_id;
         if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
@@ -193,9 +194,11 @@ pub fn read_token(path: &Path) -> Result<Secret, String> {
         .rposition(|b| !b.is_ascii_whitespace())
         .map_or(0, |i| i + 1);
     let token = &text[..end];
-    if token.is_empty() || !token.iter().all(u8::is_ascii_graphic) {
+    // At least 16 characters: a shorter one is a mistake, and its few bytes would turn up in
+    // V3 Studio's answers by chance and read as the answer quoting it.
+    if !(16..=4096).contains(&token.len()) || !token.iter().all(u8::is_ascii_graphic) {
         return Err(format!(
-            "{}: not one token of printable characters",
+            "{}: not one token of 16 to 4096 printable characters",
             path.display()
         ));
     }
@@ -266,6 +269,7 @@ mod tests {
             ("host", ""),
             ("host", "github.com/o"),
             ("host", "user@github.com"),
+            ("host", "ghe.example:8443"),
         ] {
             let mut config = good.clone();
             config["github"][field] = serde_json::json!(value);
@@ -281,8 +285,10 @@ mod tests {
     fn reads_a_token_without_saying_it() {
         let dir = temp("token");
         let path = dir.join("token");
+        write_private(&path, "abc.def.0123456789\n");
+        assert_eq!(read_token(&path).unwrap().expose(), b"abc.def.0123456789");
         write_private(&path, "abc.def\n");
-        assert_eq!(read_token(&path).unwrap().expose(), b"abc.def");
+        assert!(read_token(&path).is_err());
         write_private(&path, "abc def secretpart\n");
         let err = read_token(&path).unwrap_err();
         assert!(!err.contains("secretpart"), "{err}");

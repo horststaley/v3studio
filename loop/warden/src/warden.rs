@@ -280,6 +280,8 @@ impl Warden {
         if let Err(why) = still {
             record.reasons = vec![clip(&why, MAX_REASON)];
             revoke_into(service, &minted.token, &mut record.reasons);
+            // V3 Studio's words, after the token exists: checked against it like any grant's.
+            scrub(&mut record.reasons, &[&minted.token]);
             return self.record(record);
         }
         let session = ProxySession {
@@ -293,6 +295,7 @@ impl Warden {
             Err(why) => {
                 record.reasons = vec![why];
                 revoke_into(service, &minted.token, &mut record.reasons);
+                scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
         };

@@ -143,12 +143,15 @@ won't start if any of them isn't, and its errors name the file, never what's in 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
 - `github.api` and `github.host`: GitHub's REST API, and the host its repos are on;
   `https://api.github.com` and `github.com` unless given. A repo V3 Studio places on another host
-  gets nothing, even with the same owner and name.
+  gets nothing, even with the same owner and name. The host takes no port: V3 Studio names a
+  remote's host without one. V3 Studio knows a remote as GitHub's only on
+  `github.com`, a `*.ghe.com` host, or a host with a `github` label, so a GitHub Enterprise Server
+  on another name gets nothing either.
 - `github.client_id`: the App's client ID (or App ID), which its JWTs are issued as.
 - `github.installations`: the App's installation id on each account whose repos it serves.
 - `github.private_key`: the App's private key, PEM, as GitHub hands it out.
 - `studio.url`: V3 Studio; `https://`, or `http://` to this machine only.
-- `studio.token`: a V3 Studio access token with only `orchestration:read`, such as
+- `studio.token`: a V3 Studio access token, 16 to 4096 characters, with only `orchestration:read`, such as
   `v3studio auth session issue --scope orchestration:read --label loop-warden --token-only`
   prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
 - `daily_floors`: the most each project may spend in a UTC day.

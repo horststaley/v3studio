@@ -178,6 +178,7 @@ impl GitHub for HttpGitHub {
                 || stray
                     .as_ref()
                     .is_some_and(|token| token.appears_in(message.as_bytes()))
+                || names_a_token(&message)
             {
                 message = ": its message quoted a credential and is withheld".into();
             }
@@ -239,6 +240,13 @@ fn bearer(token: &Secret) -> Result<String, String> {
 /// nothing else. GitHub's are 40.
 fn is_token_text(text: &str) -> bool {
     (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Whether `text` holds something shaped like a GitHub token, by the prefixes GitHub gives them.
+fn names_a_token(text: &str) -> bool {
+    ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+        .iter()
+        .any(|prefix| text.contains(prefix))
 }
 
 /// A usable `token` in an answer that wasn't a grant.
@@ -524,6 +532,13 @@ mod tests {
             assert!(token.is_none());
             assert!(!why.contains("ghs_test"));
         }
+    }
+
+    #[test]
+    fn knows_a_token_by_its_prefix() {
+        assert!(names_a_token(": Bad credentials for ghs_abc"));
+        assert!(names_a_token(": github_pat_11ABC"));
+        assert!(!names_a_token(": Resource not accessible by integration"));
     }
 
     #[test]

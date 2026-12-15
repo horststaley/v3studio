@@ -319,6 +319,30 @@ fn a_run_cancelled_while_github_answers_gets_nothing() {
 }
 
 #[test]
+fn a_late_answer_that_quotes_the_new_token_is_not_recorded() {
+    let s = setup("late-echo");
+    let w = s.warden();
+    // The fake's first token, which V3 Studio's second answer names as the project.
+    let token = format!("ghs_fake{:032}", 1);
+    s.studio.then(
+        "run-1",
+        "build",
+        Ok(StepView {
+            project: Some(token.clone()),
+            ..live(Some("o/other"))
+        }),
+    );
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert_eq!(s.github.state().minted, std::slice::from_ref(&token));
+    assert_eq!(s.github.state().revoked, std::slice::from_ref(&token));
+    assert!(reply.reasons[0].contains("withheld"), "{:?}", reply.reasons);
+    assert!(!s.audit().contains(&token[4..]));
+    assert!(!reply.reasons.iter().any(|r| r.contains(&token[4..])));
+}
+
+#[test]
 fn a_token_in_a_refusal_is_revoked() {
     let s = setup("stray");
     let w = s.warden();
