@@ -187,8 +187,8 @@ impl AuditLog {
 }
 
 /// The newest records `selector` matches in the first `synced` bytes of the log at `path`, at
-/// most `MAX_EXPLAIN` of them and `MAX_EXPLAIN_BYTES` of their lines, and whether older ones
-/// were left out. Takes no lock, and reads no record that isn't synced yet.
+/// most `MAX_EXPLAIN` of them and `MAX_EXPLAIN_BYTES` of their lines, and whether any matching
+/// ones were left out. Takes no lock, and reads no record that isn't synced yet.
 pub fn explain(
     path: &Path,
     synced: u64,
@@ -210,7 +210,7 @@ pub fn explain(
         if record.matches(selector) {
             found.push_back((record, line.len()));
             bytes += line.len();
-            while found.len() > MAX_EXPLAIN || (bytes > MAX_EXPLAIN_BYTES && found.len() > 1) {
+            while found.len() > MAX_EXPLAIN || bytes > MAX_EXPLAIN_BYTES {
                 if let Some((_, len)) = found.pop_front() {
                     bytes -= len;
                 }
@@ -320,6 +320,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found.iter().map(|r| r.seq).collect::<Vec<_>>(), [2, 3, 4]);
+    }
+
+    #[test]
+    fn explain_leaves_out_a_record_over_its_byte_limit() {
+        let path = temp_log("huge");
+        let mut log = AuditLog::open(&path).unwrap();
+        let mut record = Record::new(1, None, "check");
+        record.reasons = vec!["x".repeat(MAX_EXPLAIN_BYTES)];
+        log.append(record).unwrap();
+        let synced = log.synced().load(Ordering::Acquire);
+        let (found, truncated) =
+            explain(&path, synced, &Selector::Time { from: 0, to: 9 }).unwrap();
+        assert!(found.is_empty());
+        assert!(truncated);
     }
 
     #[test]

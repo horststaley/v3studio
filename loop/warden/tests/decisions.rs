@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cedar_policy::{PolicySet, ValidationMode, Validator};
-use loop_warden::policy::{MAX_POLICY_FILES, Policies, schema};
+use loop_warden::policy::{MAX_POLICY_BYTES, MAX_POLICY_FILES, MAX_REASONS, Policies, schema};
 use loop_warden::request::{Check, Resource, ResourceKind};
 use proptest::prelude::*;
 
@@ -269,4 +269,39 @@ fn add_forbid_stops_at_the_file_limit() {
         .add_forbid("forbid (principal, action, resource);")
         .unwrap_err();
     assert!(err.contains("holds 1000 files"), "{err}");
+}
+
+#[test]
+fn the_folder_holds_only_so_much_policy() {
+    // A comment as big as fits with ten bytes to spare: room for no forbid.
+    let big = format!("// {}\n", "x".repeat(MAX_POLICY_BYTES - 14));
+    let comment = "// a little more\n".to_owned();
+    let mut set = Policies::from_files([("big.cedar".to_owned(), big.clone())].into()).unwrap();
+    let err = set
+        .add_forbid("forbid (principal, action, resource);")
+        .unwrap_err();
+    assert!(err.contains("would pass"), "{err}");
+    let over = [
+        ("big.cedar".to_owned(), big),
+        ("more.cedar".to_owned(), comment),
+    ];
+    let err = Policies::from_files(over.into()).err().unwrap();
+    assert!(err.contains("in all"), "{err}");
+}
+
+#[test]
+fn a_decision_gives_only_so_many_reasons() {
+    let long = "y".repeat(10_000);
+    let files = (0..MAX_REASONS + 5).map(|i| {
+        let text = format!(
+            "@reason(\"{long}\") forbid (principal, action, resource) when {{ context.run_id == \"r1\" }};"
+        );
+        (format!("f{i}.cedar"), text)
+    });
+    let set = Policies::from_files(files.collect()).unwrap();
+    let outcome = set.check(&check("a", "push", "o/r", "r1"));
+    assert!(!outcome.allow);
+    assert_eq!(outcome.reasons.len(), MAX_REASONS + 1);
+    assert_eq!(outcome.reasons[MAX_REASONS], "and 5 more");
+    assert!(outcome.reasons.iter().all(|r| r.chars().count() <= 501));
 }

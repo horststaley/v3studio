@@ -23,7 +23,7 @@ One JSON object per line, answered by one JSON object per line:
   It's saved to the policy folder, takes effect once its record is written, and lasts across
   restarts. A permit, a template, more than one
   policy, or one the validator rejects or warns about is refused, and so is any forbid once the
-  folder holds 1,000 files.
+  folder holds 1,000 files or would pass 4 MiB of policy in all.
 - `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
@@ -31,7 +31,8 @@ One JSON object per line, answered by one JSON object per line:
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
-or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done.
+or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
+decision gives at most 20 reasons, each cut to 500 characters, then how many more there were.
 
 Each request is bounded: 64 KiB a line, JSON nested 8 deep, 20 requests at once then 10 a second
 on one connection, 16 connections at once, 60 seconds to send each whole line and 10 seconds to
@@ -43,7 +44,8 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 
 Policies are the `*.cedar` files in the policy folder, checked in strict mode against the schema
 in `schema/loop.cedarschema`, which names the loop's principals, actions and resources. The
-warden won't start if any file fails to parse or validate. `policies.example/` shows the form.
+warden won't start if any file fails to parse or validate, is over 1 MiB, or brings the folder
+over 4 MiB in all. `policies.example/` shows the form.
 
 - Everything is denied unless a permit allows it.
 - A forbid always wins over a permit.

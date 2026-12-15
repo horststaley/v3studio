@@ -24,6 +24,20 @@ const MAX_POLICY_DEPTH: usize = 32;
 pub const MAX_POLICY_FILES: usize = 1000;
 /// Largest policy file the folder may hold.
 const MAX_POLICY_FILE: u64 = 1024 * 1024;
+/// Most policy text the folder may hold in all. Each forbid rebuilds and revalidates the whole
+/// set, so this bounds the time and memory one forbid takes, and the warden's memory at start.
+pub const MAX_POLICY_BYTES: usize = 4 * 1024 * 1024;
+
+fn total_bytes(files: &BTreeMap<String, String>) -> usize {
+    files.values().map(String::len).sum()
+}
+
+fn too_big(dir: &Path) -> String {
+    format!(
+        "{}: its policy files hold more than {MAX_POLICY_BYTES} bytes in all",
+        dir.display()
+    )
+}
 
 pub fn schema() -> Schema {
     let (schema, _warnings) =
@@ -58,6 +72,7 @@ impl Policies {
     /// Loads every `*.cedar` file in `dir`. Any file that fails to parse or validate stops the load.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let mut files = BTreeMap::new();
+        let mut total = 0;
         let entries = fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("reading {}: {e}", dir.display()))?;
@@ -82,6 +97,10 @@ impl Policies {
                 ));
             }
             let text = read_no_follow(&path)?;
+            total += text.len();
+            if total > MAX_POLICY_BYTES {
+                return Err(too_big(dir));
+            }
             files.insert(name, text);
         }
         let mut policies = Self::from_files(files)?;
@@ -91,6 +110,9 @@ impl Policies {
 
     /// Builds a policy set from named Cedar sources, kept in memory only.
     pub fn from_files(files: BTreeMap<String, String>) -> Result<Self, String> {
+        if total_bytes(&files) > MAX_POLICY_BYTES {
+            return Err(too_big(Path::new("policies")));
+        }
         let schema = schema();
         let set = build_set(&schema, &files)?;
         let version = version_of(&files);
@@ -178,6 +200,11 @@ impl Policies {
                 "the policy folder holds {MAX_POLICY_FILES} files already; fold some forbids together"
             ));
         }
+        if total_bytes(&self.files) + source.len() > MAX_POLICY_BYTES {
+            return Err(format!(
+                "the policy folder would pass {MAX_POLICY_BYTES} bytes; fold some forbids together"
+            ));
+        }
         let mut files = self.files.clone();
         files.insert(name.clone(), source.to_owned());
         let set = build_set(&self.schema, &files)?;
@@ -251,10 +278,10 @@ pub fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcom
     if !errors.is_empty() {
         return Outcome {
             allow: false,
-            reasons: errors,
+            reasons: bound(errors),
         };
     }
-    let reasons: Vec<String> = diagnostics.reason().map(|id| describe(set, id)).collect();
+    let reasons = bound(diagnostics.reason().map(|id| describe(set, id)).collect());
     match response.decision() {
         Decision::Allow => Outcome {
             allow: true,
@@ -266,6 +293,23 @@ pub fn decide(set: &PolicySet, request: &Request, entities: &Entities) -> Outcom
             reasons,
         },
     }
+}
+
+/// Most reasons one decision gives, so its record and reply stay small however many policies
+/// match.
+pub const MAX_REASONS: usize = 20;
+
+/// Keeps the first `MAX_REASONS` reasons, each clipped, and says how many more there were.
+fn bound(mut reasons: Vec<String>) -> Vec<String> {
+    let more = reasons.len().saturating_sub(MAX_REASONS);
+    reasons.truncate(MAX_REASONS);
+    for reason in &mut reasons {
+        *reason = clip_errors(reason);
+    }
+    if more > 0 {
+        reasons.push(format!("and {more} more"));
+    }
+    reasons
 }
 
 fn describe(set: &PolicySet, id: &PolicyId) -> String {

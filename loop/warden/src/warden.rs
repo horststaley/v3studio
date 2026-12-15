@@ -186,6 +186,8 @@ impl Warden {
         Ok(lost.len())
     }
 
+    /// Appends `record` and answers with it. A record without a policy version takes the current
+    /// one under the policies' read lock, so a caller holding the write lock must set it first.
     fn record(&self, mut record: Record) -> Reply {
         if record.policy_version.is_empty() {
             record.policy_version = self.policy_version();
