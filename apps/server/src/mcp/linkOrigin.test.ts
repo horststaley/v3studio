@@ -885,8 +885,12 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
       const step = origin("build", "builder");
       const builder = agentOf(yield* liveThread("builder", step), step);
 
-      const launched = yield* projections.getThreadShell(yield* launch(builder, "Worker"));
+      // With Thread groups on too: the worker is shown under the run, in no group.
+      const launched = yield* projections.getThreadShell(
+        yield* launch({ ...builder, threadGroups: true }, "Worker"),
+      );
       assert.deepEqual(launched?.workflowRun, step);
+      assert.isUndefined(launched?.group ?? undefined);
       // Naming another run doesn't shed the role, even for a step a link started here.
       const roleless = origin("other");
       const linkedStep = origin("build-linked", "builder");

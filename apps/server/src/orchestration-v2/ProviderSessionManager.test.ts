@@ -2043,6 +2043,9 @@ it.effect(
         assert.include(JSON.stringify(refused), "could not be read to start its session");
         assert.equal(opened.length, before);
         assert.isFalse(yield* manager.isLive(unreadSession));
+        // It refuses before anything is set up: no credential is left for the thread.
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        assert.isUndefined(yield* mcpSessions.read(unread));
       }).pipe(
         Effect.provide(
           layerTest({
@@ -2050,6 +2053,40 @@ it.effect(
             beforeOpen: (input) =>
               Effect.sync(() => {
                 opened.push([input.providerSessionId, input.environment]);
+              }),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 opens a provider's own session per thread without reading the thread's step",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const opened: Array<Readonly<Record<string, string>> | undefined> = [];
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        // Such a provider reads the step from the thread when it starts the thread's process, so
+        // a thread this read can't find opens as before.
+        const threadId = ThreadId.make("thread-provider-session-manager-exclusive-unread");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.deepEqual(opened, [undefined]);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                opened.push(input.environment);
               }),
           }),
         ),

@@ -2841,12 +2841,20 @@ describe("OrchestratorMcpService provider resolution", () => {
             role: "builder" as const,
           };
           const made = yield* service.createThreads(
-            { ...scope, thread: { ...scope.thread!, workflowRole: "builder", workflowRun: step } },
+            {
+              ...scope,
+              threadGroups: true,
+              thread: { ...scope.thread!, workflowRole: "builder", workflowRun: step },
+            },
             { ...request, clientRequestId: "create-as-builder" },
           );
-          assert.deepEqual(
-            (yield* orchestrator.getThreadShell(made.threads[0]!.threadId))?.workflowRun,
-            step,
+          const madeShell = yield* orchestrator.getThreadShell(made.threads[0]!.threadId);
+          assert.deepEqual(madeShell?.workflowRun, step);
+          // Shown under the run, in no group, even with Thread groups on.
+          assert.isTrue(madeShell?.lineage.workflowStep);
+          assert.isUndefined(madeShell?.group ?? undefined);
+          assert.isUndefined(
+            (yield* orchestrator.getThreadShell(parentThreadId))?.group ?? undefined,
           );
 
           // The creation receipt exists, but this prompt has not been accepted yet.

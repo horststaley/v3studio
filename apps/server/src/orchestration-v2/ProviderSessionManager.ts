@@ -3596,6 +3596,39 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+              // A provider that shares one process per instance gives a workflow step a session of
+              // its own, whose process starts with the step's run and step; the shared one never
+              // does. Read before anything is set up, so a step's thread that can't be read starts
+              // nothing. Providers with a process per thread read it from the thread themselves.
+              const ownSessionOfSharingProvider =
+                input.providerSessionId !==
+                  idAllocator.derive.providerSession({
+                    providerInstanceId: input.modelSelection.instanceId,
+                  }) &&
+                (yield* adapter.getCapabilities().pipe(
+                  Effect.map(
+                    (capabilities) =>
+                      capabilities.sessions.supportsMultipleProviderThreadsPerSession,
+                  ),
+                  Effect.orElseSucceed(() => true),
+                ));
+              const stepEnvironment = !ownSessionOfSharingProvider
+                ? undefined
+                : yield* projectionStore.getThread(input.threadId).pipe(
+                    Effect.map((thread) =>
+                      thread.workflowRun === undefined
+                        ? undefined
+                        : workflowStepEnvironment(thread.workflowRun),
+                    ),
+                    Effect.mapError(
+                      (error) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause: `Thread ${input.threadId} could not be read to start its session: ${error.message}`,
+                        }),
+                    ),
+                  );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3618,30 +3651,6 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
-              // A workflow step's own session starts its process with its run and step; an
-              // instance's shared session, which other threads use too, never does. A thread that
-              // can't be read doesn't start without them: it may be a step's.
-              const stepEnvironment =
-                input.providerSessionId ===
-                idAllocator.derive.providerSession({
-                  providerInstanceId: input.modelSelection.instanceId,
-                })
-                  ? undefined
-                  : yield* projectionStore.getThread(input.threadId).pipe(
-                      Effect.map((thread) =>
-                        thread.workflowRun === undefined
-                          ? undefined
-                          : workflowStepEnvironment(thread.workflowRun),
-                      ),
-                      Effect.mapError(
-                        (error) =>
-                          new ProviderSessionOpenError({
-                            instanceId: input.modelSelection.instanceId,
-                            providerSessionId: input.providerSessionId,
-                            cause: `Thread ${input.threadId} could not be read to start its session: ${error.message}`,
-                          }),
-                      ),
-                    );
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
