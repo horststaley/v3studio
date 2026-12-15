@@ -154,13 +154,14 @@ fn listen(path: &Path) -> Result<(UnixListener, fs::File), String> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&lock_path)
         .map_err(|e| format!("{}: {e}", lock_path.display()))?;
-    if !lock
+    let meta = lock
         .metadata()
-        .map_err(|e| format!("{}: {e}", lock_path.display()))?
-        .is_file()
-    {
+        .map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    if !meta.is_file() {
         return Err(format!("{}: not a regular file", lock_path.display()));
     }
+    // Anyone who could open it could hold its lock and keep every warden from starting.
+    owned_and_private(&lock_path, &meta, 0o077)?;
     if lock.try_lock().is_err() {
         return Err(format!(
             "{}: another warden is listening, or starting to",

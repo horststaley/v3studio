@@ -187,6 +187,20 @@ fn refuses_a_socket_lock_that_isnt_a_file() {
 }
 
 #[test]
+fn refuses_a_socket_lock_others_can_open() {
+    let Some(dir) = setup("open-lock", false) else {
+        return;
+    };
+    fs::write(dir.join("run/sock.lock"), "").unwrap();
+    fs::set_permissions(dir.join("run/sock.lock"), fs::Permissions::from_mode(0o666)).unwrap();
+    let err = start(&dir).err().unwrap();
+    assert!(
+        err.contains("sock.lock") && err.contains("lets others in"),
+        "{err}"
+    );
+}
+
+#[test]
 fn refuses_to_start_with_files_others_can_reach() {
     let Some(dir) = setup("private", false) else {
         return;
