@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use fakes::{
-    FakeGitHub, FakeStudio, FakeStudioHttp, GENESIS_TOKEN, Mode, RUN_AS_TOKEN, TestKey, live,
-    make_key, studio_answer,
+    FakeGitHub, FakeStudio, FakeStudioHttp, GENESIS_TOKEN, Mode, PUNCTUATION_TOKEN, RUN_AS_TOKEN,
+    TestKey, live, make_key, studio_answer,
 };
 use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::read_private;
@@ -572,6 +572,27 @@ fn a_token_that_is_the_records_chain_digest_is_refused() {
     assert_eq!(records[0]["prev"], GENESIS_TOKEN);
     assert_eq!(records[0]["decision"], "deny", "{}", records[0]);
     assert!(records[0].get("grant").is_none_or(Value::is_null));
+}
+
+#[test]
+fn a_token_that_spans_fields_of_the_records_line_is_refused() {
+    // No string or key holds it, but the line written does, across two fields.
+    let s = setup("punctuation-token");
+    let w = s.warden();
+    s.github.set(Mode::PunctuationToken);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert_eq!(
+        reply.reasons,
+        ["GitHub's token is text the record holds, so it was refused"]
+    );
+    let state = s.github.state();
+    assert_eq!(state.minted, [PUNCTUATION_TOKEN]);
+    assert_eq!(state.revoked, state.minted);
+    drop(state);
+    let last = s.records().pop().unwrap();
+    assert_eq!(last["decision"], "deny", "{last}");
 }
 
 #[test]

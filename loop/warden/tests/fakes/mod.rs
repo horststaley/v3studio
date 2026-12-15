@@ -47,6 +47,9 @@ pub fn make_key(dir: &Path) -> TestKey {
 /// A token `Mode::RunAsToken` gives, which a test also uses as a run's id.
 pub const RUN_AS_TOKEN: &str = "run-named-like-a-token-0123";
 
+/// A token `Mode::PunctuationToken` gives: JSON's own text, spanning two fields of a record's line.
+pub const PUNCTUATION_TOKEN: &str = "\",\"policy_version\":\"";
+
 /// A token `Mode::GenesisToken` gives: the chain digest a new audit log's first record carries.
 pub const GENESIS_TOKEN: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -73,6 +76,8 @@ pub enum Mode {
     RunAsToken,
     /// A good answer whose token is `GENESIS_TOKEN`, text the first record holds as its `prev`.
     GenesisToken,
+    /// A good answer whose token is `PUNCTUATION_TOKEN`, which no field holds but the line does.
+    PunctuationToken,
 }
 
 /// One request the fake saw.
@@ -254,6 +259,7 @@ fn github(
             let fixed = match mode {
                 Mode::RunAsToken => Some(RUN_AS_TOKEN),
                 Mode::GenesisToken => Some(GENESIS_TOKEN),
+                Mode::PunctuationToken => Some(PUNCTUATION_TOKEN),
                 _ => None,
             };
             if let Some(token) = fixed {

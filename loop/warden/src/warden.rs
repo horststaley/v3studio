@@ -578,7 +578,9 @@ fn not_a_caller(peer: Option<Peer>) -> String {
     }
 }
 
-/// Whether any string or key in `record` holds the whole of `secret`.
+/// Whether the line `record` is written as, or any string or key in it once decoded, holds the
+/// whole of `secret`: a token of JSON's own punctuation could span fields in the line, and one
+/// with escaped characters would be in a decoded string but not the line.
 fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
     fn any(value: &serde_json::Value, secret: &str) -> bool {
         match value {
@@ -589,6 +591,15 @@ fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
                 .any(|(key, item)| key.contains(secret) || any(item, secret)),
             _ => false,
         }
+    }
+    let line = match serde_json::to_vec(record) {
+        Ok(line) => line,
+        // Unwritable: say it does, and the grant is refused.
+        Err(_) => return true,
+    };
+    let bytes = secret.expose();
+    if bytes.is_empty() || line.windows(bytes.len()).any(|window| window == bytes) {
+        return true;
     }
     match (serde_json::to_value(record), secret.expose_str()) {
         (Ok(value), Some(secret)) => any(&value, secret),
