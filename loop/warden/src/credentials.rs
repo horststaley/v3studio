@@ -200,9 +200,11 @@ impl Ledger {
         *total = total.saturating_add(amount);
     }
 
+    /// Moves to `now`'s day. Never back: a request that began before midnight and is answered
+    /// after another day's spends counts against that day, not a day whose totals are gone.
     fn roll(&mut self, now: u64) {
         let day = utc_day(now);
-        if day != self.day {
+        if day > self.day {
             self.day = day;
             self.spent.clear();
         }
@@ -217,20 +219,10 @@ pub fn utc_day(now: u64) -> u64 {
 /// was withheld. No reason should; this is the last guard before the log.
 pub fn scrub(reasons: &mut [String], secrets: &[&Secret]) {
     for reason in reasons.iter_mut() {
-        if secrets.iter().any(|s| leaks(reason.as_bytes(), s.expose())) {
+        if secrets.iter().any(|s| s.appears_in(reason.as_bytes())) {
             *reason = "a reason was withheld: it held a credential".into();
         }
     }
-}
-
-fn leaks(text: &[u8], secret: &[u8]) -> bool {
-    const PART: usize = 8;
-    if secret.len() < PART {
-        return !secret.is_empty() && text.windows(secret.len()).any(|w| w == secret);
-    }
-    secret
-        .windows(PART)
-        .any(|part| text.windows(PART).any(|w| w == part))
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
@@ -308,6 +300,11 @@ mod tests {
         assert_eq!(ledger.spent("p", 86400 + 30), 12);
         assert_eq!(ledger.spent("q", 86400 + 30), 0);
         assert_eq!(ledger.spent("p", 2 * 86400), 0);
+        // A request that began yesterday doesn't take the ledger back and wipe today.
+        ledger.add("p", 600, 2 * 86400 + 1);
+        ledger.add("p", 100, 2 * 86400 - 1);
+        assert_eq!(ledger.spent("p", 2 * 86400 - 5), 700);
+        assert_eq!(ledger.spent("p", 2 * 86400 + 5), 700);
     }
 
     #[test]

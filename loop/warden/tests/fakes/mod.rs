@@ -53,6 +53,10 @@ pub enum Mode {
     TwoRepos,
     /// HTTP 422, as when the App lacks a permission.
     Refuse,
+    /// HTTP 401 whose message quotes the request's Authorization header.
+    Echo,
+    /// HTTP 403 that carries a token anyway.
+    RefuseWithToken,
 }
 
 /// One request the fake saw.
@@ -198,6 +202,17 @@ fn github(
                 );
             }
             let mode = *mode.lock().unwrap();
+            if mode == Mode::RefuseWithToken {
+                let token = format!("ghs_stray{:032}", state.minted.len() + 1);
+                state.minted.push(token.clone());
+                return (403, json!({"message": "Forbidden", "token": token}));
+            }
+            if mode == Mode::Echo {
+                return (
+                    401,
+                    json!({"message": format!("Bad credentials: {}", asked.authorization)}),
+                );
+            }
             if mode == Mode::Refuse {
                 return (
                     422,
@@ -236,8 +251,9 @@ fn github(
     }
 }
 
-/// V3 Studio's step route over HTTP: answers `answer` for any step of run `run-1`, to the
-/// bearer of `token` alone, and keeps each request's path and authorization.
+/// V3 Studio's step route over HTTP: answers `answer` for the step of run `run-1` it names (or,
+/// from `start_for_any_step`, for any step at all), to the bearer of `token` alone, and keeps
+/// each request's path and authorization.
 pub struct FakeStudioHttp {
     pub url: String,
     pub asked: Arc<Mutex<Vec<(String, String)>>>,
@@ -245,6 +261,25 @@ pub struct FakeStudioHttp {
 
 impl FakeStudioHttp {
     pub fn start(token: &str, answer: Value) -> Self {
+        let name = answer["step"]["name"].as_str().unwrap_or("");
+        let path = format!(
+            "/api/workflows/runs/run-1/steps/{}",
+            loop_warden::http::encode_segment(name)
+        );
+        Self::serve(token, answer, move |asked| asked == path)
+    }
+
+    pub fn start_for_any_step(token: &str, answer: Value) -> Self {
+        Self::serve(token, answer, |asked| {
+            asked.starts_with("/api/workflows/runs/run-1/steps/")
+        })
+    }
+
+    fn serve(
+        token: &str,
+        answer: Value,
+        answers: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (seen, token) = (Arc::clone(&asked), format!("Bearer {token}"));
         let url = serve_http(move |request| {
@@ -254,9 +289,7 @@ impl FakeStudioHttp {
             if request.authorization != token {
                 return (401, json!({"code": "unauthorized"}));
             }
-            if request.method != "GET"
-                || !request.path.starts_with("/api/workflows/runs/run-1/steps/")
-            {
+            if request.method != "GET" || !answers(&request.path) {
                 return (
                     404,
                     json!({"code": "not_found", "reason": "workflow_run_not_found"}),
@@ -271,9 +304,11 @@ impl FakeStudioHttp {
 /// What V3 Studio answers for a running agent step whose project pushes to `o/r`.
 pub fn studio_answer() -> Value {
     json!({
-        "run": {"runId": "run-1", "status": "running"},
-        "step": {"name": "build", "kind": "agent", "status": "running",
-                 "threadId": "thread-1", "environmentId": null},
+        "run": {"runId": "run-1", "workflow": "loop", "status": "running"},
+        "step": {"name": "build", "kind": "agent", "status": "running", "attempts": 1,
+                 "detail": null, "threadId": "thread-1", "environmentId": null,
+                 "result": null, "said": null,
+                 "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null},
         "project": {"id": "p", "repository":
             {"provider": "github", "owner": "o", "name": "r", "remote": "origin"}},
     })

@@ -65,11 +65,12 @@ nothing until the first four do:
 3. V3 Studio, asked `GET /api/workflows/runs/<run>/steps/<step>` with a token that holds only
    `orchestration:read`, says the run is `running` or `waiting` and the step is an `agent` step
    that is `running`. A paused, finished, stopped, skipped or cancelled run, a finished or failed
-   step, or a step V3 Studio doesn't know is refused.
+   step, or a step V3 Studio doesn't know is refused, and so is an answer for another run or step,
+   or one that quotes the warden's token.
 4. The repo asked for is the one V3 Studio names for the step: the GitHub repo that the project of
    the step's thread pushes to, read from its checkout's `origin` remote (not `upstream`, which a
-   fork's checkout fetches from). A step with no thread on that server, or a project with no
-   GitHub remote, gets nothing.
+   fork's checkout fetches from), by the host an SSH host alias resolves to. A step with no thread
+   on that server, or a project with no GitHub remote, gets nothing.
 5. GitHub mints an installation token for that one repo (the request names it alone) with these
    permissions, each the least the session's work needs:
    - `contents: write`, to push the session's branch;
@@ -78,9 +79,9 @@ nothing until the first four do:
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
    session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
-   is checked: a token that isn't limited to that one repo, has a permission not asked for, or
-   doesn't expire within the hour is revoked and refused. GitHub's tokens last an hour, which can't
-   be shortened.
+   is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
+   one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
+   in a refusal. GitHub's tokens last an hour, which can't be shortened.
 
 6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
    take. It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
@@ -94,7 +95,8 @@ Neither, nor the App's key, nor the JWT signed with it, is ever written to the a
 reasons, an error, or stderr: the record keeps the repo and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
 `Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
-recorded.
+recorded. GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
+config error names the field, not a refused URL.
 
 ## Spending
 
@@ -108,7 +110,8 @@ step live, as for credentials; the project is the step's thread's in V3 Studio, 
 caller's word. A spend is allowed while the project's total for the UTC day, this one included,
 stays within its `daily_floors` entry. A project with no entry may spend nothing. Each allowed
 spend is recorded with its project and amount (`spend`), and the log is the ledger: at start the
-warden adds up the day's allowed spends from it, so a restart forgets nothing.
+warden adds up the day's allowed spends from it, so a restart forgets nothing. The day only moves
+forward: a spend asked before midnight and answered after counts against the new day.
 
 ## The config
 

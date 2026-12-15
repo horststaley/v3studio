@@ -116,20 +116,18 @@ export const WorkflowStepRepository = Schema.Struct({
 export type WorkflowStepRepository = typeof WorkflowStepRepository.Type;
 
 /**
- * One step of one run as it stands, for a service that acts for it, such as the loop's warden
- * handing the step's session its credentials. Read-only; more of a step may be added here.
+ * One step of one run as it stands, for a service that acts for it: the loop's warden handing the
+ * step's session its credentials, or gating on a question step's request and answer. Read-only.
  */
 export const WorkflowRunStepRead = Schema.Struct({
-  run: Schema.Struct({ runId: Schema.String, status: WorkflowRunStatus }),
-  step: Schema.Struct({
-    name: Schema.String,
-    kind: WorkflowStep.fields.kind,
-    status: WorkflowStep.fields.status,
-    /** The thread an agent step runs in; null for a step with none. */
-    threadId: Schema.NullOr(Schema.String),
-    /** The linked environment that thread is in; null when it is this one. */
-    environmentId: Schema.NullOr(Schema.String),
+  /** The run, with its workflow's name. */
+  run: Schema.Struct({
+    runId: Schema.String,
+    workflow: Schema.String,
+    status: WorkflowRunStatus,
   }),
+  /** The step as the run's detail has it. */
+  step: WorkflowStep,
   /**
    * The project of the step's thread, with the repo its checkout pushes to. Null for a step with
    * no thread here, or a thread or project this server no longer has.

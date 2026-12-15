@@ -169,14 +169,24 @@ impl GitHub for HttpGitHub {
                 .send(body.to_string().as_bytes()),
             "GitHub",
         )?;
-        drop(jwt);
         if answer.status != 201 {
-            return Err(format!(
-                "GitHub refused the token: HTTP {}{}",
-                answer.status,
-                http::error_message(answer.body.expose())
-            ));
+            // GitHub's own words help, unless they echo the JWT it was sent.
+            let mut message = http::error_message(answer.body.expose());
+            if jwt.appears_in(message.as_bytes()) {
+                message = ": its message quoted the App's JWT and is withheld".into();
+            }
+            drop(jwt);
+            let why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
+            // A refusal shouldn't carry a token, but one that does is revoked, not left live.
+            return Err(match stray_token(answer.body.expose()) {
+                None => why,
+                Some(token) => match self.revoke(&token) {
+                    Ok(()) => format!("{why}; a token in it was revoked"),
+                    Err(e) => format!("{why}; revoking a token in it failed: {e}"),
+                },
+            });
         }
+        drop(jwt);
         match check_token(answer.body.expose(), repo, now) {
             Ok(minted) => Ok(minted),
             Err((why, Some(token))) => match self.revoke(&token) {
@@ -226,6 +236,13 @@ fn is_token_text(text: &str) -> bool {
     (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// A usable `token` in an answer that wasn't a grant.
+fn stray_token(body: &[u8]) -> Option<Secret> {
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    let token = answer.get("token")?.as_str()?;
+    is_token_text(token).then(|| Secret::from_string(token.to_owned()))
+}
+
 /// GitHub's answer to a token request, checked. On a failure after a token was found, returns
 /// the token too, so the caller can revoke it. No error quotes the answer.
 pub fn check_token(
@@ -273,6 +290,13 @@ pub fn check_token(
             return refuse("has a permission it wasn't asked for".into());
         }
         permissions.insert(name.clone(), level.to_owned());
+    }
+    // And every one asked for, so the answer is the grant asked for and not merely within it.
+    if !PERMISSIONS
+        .iter()
+        .all(|(name, level)| permissions.get(*name).map(String::as_str) == Some(*level))
+    {
+        return refuse("lacks a permission it was asked for".into());
     }
     let expires_at = answer
         .get("expires_at")
@@ -445,7 +469,8 @@ mod tests {
         let mut base = json!({
             "token": "ghs_test0123456789",
             "expires_at": "2026-12-14T13:00:00Z",
-            "permissions": {"contents": "write", "metadata": "read"},
+            "permissions": {"actions": "read", "checks": "read", "contents": "write",
+                            "metadata": "read", "pull_requests": "write"},
             "repository_selection": "selected",
             "repositories": [{"full_name": "o/r"}],
         });
@@ -469,6 +494,9 @@ mod tests {
             json!({"repositories": []}),
             json!({"permissions": {"administration": "write"}}),
             json!({"permissions": {"checks": "write"}}),
+            json!({"permissions": {"contents": "write", "metadata": "read"}}),
+            json!({"permissions": {}}),
+            json!({"permissions": null}),
             json!({"expires_at": "2026-12-14T14:00:00Z"}),
             json!({"expires_at": "2026-12-14T11:59:00Z"}),
             json!({"expires_at": "soon"}),

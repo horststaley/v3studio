@@ -7,7 +7,6 @@ import {
   type WorkflowRunStepRead,
   type WorkflowStepRepository,
 } from "@t3tools/contracts";
-import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,22 +29,22 @@ import type { WorkflowRun, WorkflowStep } from "./WorkflowStore.ts";
 import * as Workflows from "./Workflows.ts";
 
 /**
- * The repo a checkout with this identity pushes to: its `origin` remote when it has one, since
- * the identity itself prefers `upstream`, which a fork's checkout fetches from but can't push to.
- * Null unless the remote's path is exactly an owner and a name.
+ * The repo a checkout pushes to: `origin` when it names another repo, as the identity prefers
+ * `upstream`, which a fork can't push to. The host comes from the canonical key, past any SSH
+ * host alias. Null unless the path is exactly an owner and a name.
  */
 export function pushRepository(identity: RepositoryIdentity | null): WorkflowStepRepository | null {
   if (identity === null) return null;
-  const [remote, url] =
-    identity.origin === undefined
-      ? [identity.locator.remoteName, identity.locator.remoteUrl]
-      : ["origin", identity.origin.remoteUrl];
-  if (url === undefined) return null;
-  const segments = (repositoryPathFromRemoteUrl(url) ?? "").split("/");
+  const pushed = identity.origin ?? identity;
+  const remote = identity.origin === undefined ? identity.locator.remoteName : "origin";
+  const [host, ...keyPath] = pushed.canonicalKey.split("/");
+  // The display name keeps the remote's own spelling of the path; the key may not.
+  const segments = (pushed.displayName ?? keyPath.join("/")).split("/");
   const [owner, name] = segments;
-  if (segments.length !== 2 || !owner || !name) return null;
+  if (!host || segments.length !== 2 || !owner || !name) return null;
   return {
-    provider: sourceControlDefinitions.recognizeRemote(url)?.kind ?? null,
+    provider:
+      sourceControlDefinitions.recognizeRemote(`https://${host}/${owner}/${name}`)?.kind ?? null,
     owner,
     name,
     remote,
@@ -108,14 +107,8 @@ export const makeStepReader =
         return { id: projectId, repository: pushRepository(identity) };
       }).pipe(Effect.mapError(failed));
       return {
-        run: { runId: detail.run.runId, status: detail.run.status },
-        step: {
-          name: step.name,
-          kind: step.kind,
-          status: step.status,
-          threadId: step.threadId,
-          environmentId: step.environmentId,
-        },
+        run: { runId: detail.run.runId, workflow: detail.run.workflow, status: detail.run.status },
+        step,
         project,
       } satisfies WorkflowRunStepRead;
     });

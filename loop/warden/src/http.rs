@@ -19,7 +19,8 @@ pub struct Base(String);
 
 impl Base {
     pub fn parse(url: &str) -> Result<Self, String> {
-        let bad = |why: &str| Err(format!("{url:?}: {why}"));
+        // The URL isn't quoted: a bad one could hold a password, and this goes to the journal.
+        let bad = |why: &str| Err(format!("the URL is refused: {why}"));
         let (https, rest) = if let Some(rest) = url.strip_prefix("https://") {
             (true, rest)
         } else if let Some(rest) = url.strip_prefix("http://") {
@@ -205,6 +206,9 @@ mod tests {
         ] {
             assert!(Base::parse(bad).is_err(), "{bad}");
         }
+        // A refused URL isn't quoted: it could hold a password.
+        let why = Base::parse("https://me:hunter2-secret@api.github.com").unwrap_err();
+        assert!(!why.contains("hunter2"), "{why}");
         assert_eq!(
             Base::parse("https://ghe.example/api/v3/")
                 .unwrap()

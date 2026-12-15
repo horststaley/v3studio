@@ -14,6 +14,13 @@ fuzz_target!(|body: &[u8]| {
                 let pair = (name.as_str(), level.as_str());
                 assert!(pair == ("metadata", "read") || PERMISSIONS.contains(&pair));
             }
+            // And every permission asked for, at the level asked.
+            for (name, level) in PERMISSIONS {
+                assert_eq!(
+                    minted.permissions.get(*name).map(String::as_str),
+                    Some(*level)
+                );
+            }
         }
         Err((why, token)) => {
             // No error quotes the token GitHub sent.

@@ -64,8 +64,9 @@ pub trait Studio: Send + Sync {
     fn step(&self, run: &str, step: &str) -> Result<StepView, LookupError>;
 }
 
-/// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps/:step`. Fields it adds later are
-/// ignored here until something reads them.
+/// V3 Studio's answer to `GET /api/workflows/runs/:runId/steps/:step`: the run, the step as the
+/// contracts' `WorkflowStep`, and the step's project. Only the fields named here are read; the
+/// rest (a step's result, a question's request) are ignored until something needs them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StepRead {
     pub run: RunRead,
@@ -77,6 +78,8 @@ pub struct StepRead {
 #[serde(rename_all = "camelCase")]
 pub struct RunRead {
     pub run_id: String,
+    /// The workflow's name.
+    pub workflow: String,
     pub status: String,
 }
 
@@ -106,9 +109,11 @@ pub struct RepositoryRead {
 }
 
 impl From<StepRead> for StepView {
-    /// The project's repo counts only when V3 Studio knows it's on GitHub.
+    /// The project's repo counts only when V3 Studio knows it's on GitHub, and the project only
+    /// when the step's thread is on that server.
     fn from(read: StepRead) -> Self {
-        let (project, repo) = match read.project {
+        let here = read.step.thread_id.is_some() && read.step.environment_id.is_none();
+        let (project, repo) = match read.project.filter(|_| here) {
             Some(project) => {
                 let repo = project
                     .repository
@@ -161,9 +166,23 @@ impl HttpStudio {
             "V3 Studio",
         )
         .map_err(LookupError::Failed)?;
+        // Its words go into reasons and the audit log, so they mustn't hold the token it was sent.
+        if self.token.appears_in(answer.body.expose()) {
+            return Err(LookupError::Failed(
+                "its answer quoted the warden's token".into(),
+            ));
+        }
         match answer.status {
-            200 => serde_json::from_slice(answer.body.expose())
-                .map_err(|_| LookupError::Failed("its answer didn't parse".into())),
+            200 => {
+                let read: StepRead = serde_json::from_slice(answer.body.expose())
+                    .map_err(|_| LookupError::Failed("its answer didn't parse".into()))?;
+                if read.run.run_id != run || read.step.name != step {
+                    return Err(LookupError::Failed(
+                        "it answered for another run or step".into(),
+                    ));
+                }
+                Ok(read)
+            }
             404 => Err(LookupError::NotFound),
             401 | 403 => Err(LookupError::Failed(format!(
                 "it refused the warden's token (HTTP {}); it needs orchestration:read",
@@ -197,15 +216,18 @@ mod tests {
     #[test]
     fn reads_v3_studios_answer() {
         let answer = r#"{
-            "run": {"runId": "run-1", "status": "running"},
-            "step": {"name": "build", "kind": "agent", "status": "running",
-                     "threadId": "t", "environmentId": null, "later": 1},
+            "run": {"runId": "run-1", "workflow": "loop", "status": "running"},
+            "step": {"name": "build", "kind": "agent", "status": "running", "attempts": 1,
+                     "detail": null, "threadId": "t", "environmentId": null,
+                     "result": {"any": "json"}, "said": null,
+                     "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null, "later": 1},
             "project": {"id": "p", "repository":
                 {"provider": "github", "owner": "o", "name": "r", "remote": "origin"}},
             "questions": []
         }"#;
         let read: StepRead = serde_json::from_str(answer).unwrap();
         assert_eq!(read.step.thread_id.as_deref(), Some("t"));
+        assert_eq!(read.run.workflow, "loop");
         assert_eq!(
             StepView::from(read.clone()),
             view("running", "agent", "running")

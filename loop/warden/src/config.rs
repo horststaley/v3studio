@@ -75,7 +75,7 @@ impl Config {
     pub fn credentials(self) -> Result<Credentials, String> {
         let key = read_private(&self.github.private_key)?;
         let github = HttpGitHub::new(
-            Base::parse(&self.github.api)?,
+            Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?,
             self.github.client_id,
             self.github.installations,
             &key,
@@ -83,7 +83,7 @@ impl Config {
         .map_err(|why| format!("{}: {why}", self.github.private_key.display()))?;
         drop(key);
         let studio = HttpStudio::new(
-            Base::parse(&self.studio.url)?,
+            Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
             read_token(&self.studio.token)?,
         );
         Ok(Credentials::new(
@@ -98,8 +98,8 @@ impl Config {
         if self.callers.is_empty() {
             return Err("callers names no uid".into());
         }
-        Base::parse(&self.github.api)?;
-        Base::parse(&self.studio.url)?;
+        Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?;
+        Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?;
         let id = &self.github.client_id;
         if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("github.client_id must be 1 to 100 printable characters".into());

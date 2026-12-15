@@ -29,16 +29,28 @@ class WorkflowTestApi extends HttpApi.make("environment").add(
 
 const decodeStep = Schema.decodeUnknownSync(Schema.toCodecJson(WorkflowRunStepRead));
 
-const identity = (remotes: {
-  readonly primary: [string, string];
-  readonly origin?: string;
-}): RepositoryIdentity => ({
-  canonicalKey: "github.com/upstream/repo",
-  locator: { source: "git-remote", remoteName: remotes.primary[0], remoteUrl: remotes.primary[1] },
-  ...(remotes.origin === undefined
+/** An identity as the resolver makes one: `[remote, url, canonical key, display name]`. */
+type Remote = readonly [string, string, string, string?];
+const identity = (primary: Remote, origin?: Remote): RepositoryIdentity => ({
+  canonicalKey: primary[2],
+  locator: { source: "git-remote", remoteName: primary[0], remoteUrl: primary[1] },
+  ...(primary[3] === undefined ? {} : { displayName: primary[3] }),
+  ...(origin === undefined
     ? {}
-    : { origin: { canonicalKey: "github.com/fork/repo", remoteUrl: remotes.origin } }),
+    : {
+        origin: {
+          canonicalKey: origin[2],
+          remoteUrl: origin[1],
+          ...(origin[3] === undefined ? {} : { displayName: origin[3] }),
+        },
+      }),
 });
+const upstream: Remote = [
+  "upstream",
+  "https://github.com/upstream/repo.git",
+  "github.com/upstream/repo",
+  "upstream/repo",
+];
 
 const run: WorkflowRun = {
   runId: "run-1",
@@ -76,7 +88,7 @@ const step = (name: string, fields: Partial<WorkflowStep> = {}): WorkflowStep =>
 const steps = [
   step("build"),
   step("review done", { status: "completed" }),
-  step("a/b"),
+  step("review/2/glm", { kind: "ask", result: { verdict: "no findings" } }),
   step("ask", { kind: "ask", threadId: null }),
   step("elsewhere", { environmentId: "env-2" }),
   step("gone", { threadId: "thread-gone" }),
@@ -86,10 +98,12 @@ describe("pushRepository", () => {
   it("reads a fork's origin, not the upstream the identity is named by", () => {
     expect(
       WorkflowHttp.pushRepository(
-        identity({
-          primary: ["upstream", "https://github.com/upstream/repo.git"],
-          origin: "git@github.com:Fork/Repo.git",
-        }),
+        identity(upstream, [
+          "origin",
+          "git@github.com:Fork/Repo.git",
+          "github.com/fork/repo",
+          "Fork/Repo",
+        ]),
       ),
     ).toEqual({ provider: "github", owner: "Fork", name: "Repo", remote: "origin" });
   });
@@ -97,15 +111,33 @@ describe("pushRepository", () => {
   it("reads the identity's own remote when there is no other origin", () => {
     expect(
       WorkflowHttp.pushRepository(
-        identity({ primary: ["origin", "https://github.com/owner/repo"] }),
+        identity([
+          "origin",
+          "https://github.com/owner/repo",
+          "github.com/owner/repo",
+          "owner/repo",
+        ]),
       ),
     ).toEqual({ provider: "github", owner: "owner", name: "repo", remote: "origin" });
+  });
+
+  it("knows a remote behind an SSH host alias by the host it resolves to", () => {
+    expect(
+      WorkflowHttp.pushRepository(
+        identity(upstream, ["origin", "git@github.com-work:me/repo.git", "github.com/me/repo"]),
+      ),
+    ).toEqual({ provider: "github", owner: "me", name: "repo", remote: "origin" });
   });
 
   it("names no repo for a path that isn't an owner and a name, or no identity", () => {
     expect(
       WorkflowHttp.pushRepository(
-        identity({ primary: ["origin", "https://gitlab.com/group/sub/repo.git"] }),
+        identity([
+          "origin",
+          "https://gitlab.com/group/sub/repo.git",
+          "gitlab.com/group/sub/repo",
+          "group/sub/repo",
+        ]),
       ),
     ).toBeNull();
     expect(WorkflowHttp.pushRepository(null)).toBeNull();
@@ -123,10 +155,12 @@ const read = WorkflowHttp.makeStepReader({
   projectRoot: (projectId) => Effect.succeed(projectId === "project-1" ? "/work/repo" : null),
   repositoryIdentity: () =>
     Effect.succeed(
-      identity({
-        primary: ["upstream", "https://github.com/upstream/repo.git"],
-        origin: "https://github.com/fork/repo.git",
-      }),
+      identity(upstream, [
+        "origin",
+        "https://github.com/fork/repo.git",
+        "github.com/fork/repo",
+        "fork/repo",
+      ]),
     ),
 });
 
@@ -134,14 +168,8 @@ describe("makeStepReader", () => {
   it.effect("names a step's project and the repo its checkout pushes to", () =>
     Effect.gen(function* () {
       expect(yield* read("run-1", "build")).toEqual({
-        run: { runId: "run-1", status: "running" },
-        step: {
-          name: "build",
-          kind: "agent",
-          status: "running",
-          threadId: "thread-1",
-          environmentId: null,
-        },
+        run: { runId: "run-1", workflow: "loop", status: "running" },
+        step: step("build"),
         project: {
           id: "project-1",
           repository: { provider: "github", owner: "fork", name: "repo", remote: "origin" },
@@ -218,7 +246,10 @@ it.effect("serves the read over HTTP to orchestration:read alone", () =>
       expect((yield* body("/api/workflows/runs/run-1/steps/review%20done")).step.status).toBe(
         "completed",
       );
-      expect((yield* body("/api/workflows/runs/run-1/steps/a%2Fb")).step.name).toBe("a/b");
+      // A step name with slashes is one segment, percent-encoded.
+      expect((yield* body("/api/workflows/runs/run-1/steps/review%2F2%2Fglm")).step).toEqual(
+        step("review/2/glm", { kind: "ask", result: { verdict: "no findings" } }),
+      );
 
       expect((yield* get("/api/workflows/runs/run-2/steps/build")).status).toBe(404);
       expect((yield* get("/api/workflows/runs/run-1/steps/missing")).status).toBe(404);

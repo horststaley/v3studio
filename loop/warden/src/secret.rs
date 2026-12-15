@@ -28,6 +28,17 @@ impl Secret {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Whether `text` holds the secret or any 8 bytes of it in a row.
+    pub fn appears_in(&self, text: &[u8]) -> bool {
+        const PART: usize = 8;
+        if self.0.len() < PART {
+            return !self.0.is_empty() && text.windows(self.0.len()).any(|w| w == self.0);
+        }
+        self.0
+            .windows(PART)
+            .any(|part| text.windows(PART).any(|w| w == part))
+    }
 }
 
 impl Drop for Secret {

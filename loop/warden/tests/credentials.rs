@@ -294,6 +294,44 @@ fn a_token_wider_than_asked_is_revoked_not_handed_out() {
 }
 
 #[test]
+fn a_token_in_a_refusal_is_revoked() {
+    let s = setup("stray");
+    let w = s.warden();
+    s.github.set(Mode::RefuseWithToken);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.credentials.is_none());
+    assert!(reply.reasons[0].contains("HTTP 403"), "{:?}", reply.reasons);
+    assert!(reply.reasons[0].contains("revoked"), "{:?}", reply.reasons);
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 1);
+    assert_eq!(state.revoked, state.minted);
+    assert!(!reply.reasons[0].contains(&state.minted[0]));
+}
+
+#[test]
+fn an_error_that_echoes_the_jwt_is_not_quoted() {
+    let s = setup("echo");
+    let w = s.warden();
+    s.github.set(Mode::Echo);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("HTTP 401"), "{:?}", reply.reasons);
+    assert!(reply.reasons[0].contains("withheld"), "{:?}", reply.reasons);
+    let jwt = s.github.state().jwts[0].clone();
+    let audit = s.audit();
+    // Not the JWT, nor any 16 characters of it.
+    for part in jwt.as_bytes().windows(16) {
+        let part = std::str::from_utf8(part).unwrap();
+        assert!(!audit.contains(part), "the audit log quotes the JWT");
+        assert!(
+            !reply.reasons.iter().any(|r| r.contains(part)),
+            "a reason quotes the JWT"
+        );
+    }
+}
+
+#[test]
 fn logs_and_audit_never_hold_the_token_ticket_or_key() {
     let s = setup("grep");
     let w = s.warden();
@@ -456,7 +494,9 @@ fn an_unconfigured_warden_refuses_credentials_and_spending() {
 
 #[test]
 fn the_studio_client_reads_the_step_route_with_its_token() {
-    let fake = FakeStudioHttp::start("studio-token-0123456789", studio_answer());
+    let mut answer = studio_answer();
+    answer["step"]["name"] = json!("build stage/1");
+    let fake = FakeStudioHttp::start("studio-token-0123456789", answer);
     let client = |token: &str| {
         HttpStudio::new(
             Base::parse(&fake.url).unwrap(),
@@ -474,13 +514,58 @@ fn the_studio_client_reads_the_step_route_with_its_token() {
         )
     );
     assert_eq!(studio.step("run-2", "build"), Err(LookupError::NotFound));
-    match client("wrong-token-0123456789").step("run-1", "build") {
+    assert_eq!(studio.step("run-1", "other"), Err(LookupError::NotFound));
+    match client("wrong-token-0123456789").step("run-1", "build stage/1") {
         Err(LookupError::Failed(why)) => {
             assert!(why.contains("refused the warden's token"), "{why}");
             assert!(!why.contains("wrong-token"), "{why}");
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn the_studio_client_takes_an_answer_only_for_what_it_asked() {
+    let token = "studio-token-0123456789";
+    let studio = |answer: Value| {
+        let fake = FakeStudioHttp::start_for_any_step(token, answer);
+        let client = HttpStudio::new(
+            Base::parse(&fake.url).unwrap(),
+            Secret::from_string(token.into()),
+        );
+        (fake, client)
+    };
+    let failed = |result: Result<_, LookupError>| match result {
+        Err(LookupError::Failed(why)) => why,
+        other => panic!("{other:?}"),
+    };
+
+    // An answer for another step, or another run, is no answer.
+    let (_fake, client) = studio(studio_answer());
+    assert!(failed(client.step("run-1", "deploy")).contains("another run or step"));
+    let mut other_run = studio_answer();
+    other_run["run"]["runId"] = json!("run-9");
+    let (_fake, client) = studio(other_run);
+    assert!(failed(client.step("run-1", "build")).contains("another run or step"));
+
+    // An answer that echoes the token it was sent is refused without quoting it.
+    let mut echo = studio_answer();
+    echo["run"]["status"] = json!(token);
+    let (_fake, client) = studio(echo);
+    let why = failed(client.step("run-1", "build"));
+    assert!(why.contains("quoted the warden's token"), "{why}");
+    assert!(!why.contains("0123456789"), "{why}");
+
+    // A project counts only for a step whose thread is on that server.
+    let mut elsewhere = studio_answer();
+    elsewhere["step"]["environmentId"] = json!("env-2");
+    let (_fake, client) = studio(elsewhere);
+    let view = client.step("run-1", "build").unwrap();
+    assert_eq!((view.project, view.repo), (None, None));
+    let mut threadless = studio_answer();
+    threadless["step"]["threadId"] = Value::Null;
+    let (_fake, client) = studio(threadless);
+    assert_eq!(client.step("run-1", "build").unwrap().repo, None);
 }
 
 #[test]
