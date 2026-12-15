@@ -14,6 +14,8 @@ pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
 pub const TOKEN: &str = "ghs_testtoken0123456789";
 pub const TICKET: &str = "wpt_testticket0123456789";
+/// As V3 Studio makes them: `encodeURIComponent` leaves `%`, `!`, `'`, `(` and `)`.
+pub const THREAD: &str = "node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3A(it's)!";
 
 /// In CI every test must run: a missing tool or a sandbox that refuses one fails instead.
 pub fn skip(why: &str) -> bool {
@@ -207,7 +209,8 @@ esac
         let mut c = Command::new(self.libexec.join("loop-box-stub"));
         c.current_dir(&self.worktree)
             .env_remove("T3CODE_WORKFLOW_RUN_ID")
-            .env_remove("T3CODE_WORKFLOW_STEP");
+            .env_remove("T3CODE_WORKFLOW_STEP")
+            .env_remove("T3CODE_THREAD_ID");
         c
     }
 
@@ -222,7 +225,7 @@ esac
             .env("PATH", "/usr/bin:/bin")
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
-            .env("T3CODE_THREAD_ID", "thread-1")
+            .env("T3CODE_THREAD_ID", THREAD)
             .args(["inner", "run", "stub", run, STEP])
             .arg(&self.worktree)
             .arg("--")

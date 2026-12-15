@@ -4407,6 +4407,14 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       const projectId = ProjectId.make("workflow-continue");
       const stepThreadId = ThreadId.make("workflow-continue-step");
       const userThreadId = ThreadId.make("workflow-continue-user");
+      const archivedThreadId = ThreadId.make("workflow-continue-archived");
+      const firstStep = {
+        environmentId: EnvironmentId.make("linked-machine"),
+        runId: "run-a",
+        workflow: "fix",
+        step: "write",
+        role: "builder" as const,
+      };
       yield* projects.create({
         commandId: CommandId.make(`${projectId}:project`),
         projectId,
@@ -4414,17 +4422,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         workspaceRoot: "/tmp/workflow-continue",
       });
       for (const [threadId, workflowRun] of [
-        [
-          stepThreadId,
-          {
-            environmentId: EnvironmentId.make("linked-machine"),
-            runId: "run-a",
-            workflow: "fix",
-            step: "write",
-            role: "builder" as const,
-          },
-        ],
+        [stepThreadId, firstStep],
         [userThreadId, undefined],
+        [archivedThreadId, firstStep],
       ] as const) {
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4442,10 +4442,15 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           ...(workflowRun === undefined ? {} : { workflowRun }),
         });
       }
-      yield* Effect.gen(function* () {
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${archivedThreadId}:archive`),
+        threadId: archivedThreadId,
+      });
+      const refused = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
-        for (const threadId of [stepThreadId, userThreadId]) {
-          yield* agents.start({
+        const continueAsCheck = (threadId: ThreadId) =>
+          agents.start({
             key: `run-b/check/${threadId}`,
             origin: { runId: "run-b", workflow: "review", step: "check" },
             title: "review: check",
@@ -4457,7 +4462,10 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
             thread: threadId,
             issue: undefined,
           });
+        for (const threadId of [stepThreadId, userThreadId]) {
+          yield* continueAsCheck(threadId);
         }
+        return yield* Effect.flip(continueAsCheck(archivedThreadId));
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
       const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
@@ -4477,6 +4485,10 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       assert.isUndefined(
         claudeQueryEnvironment({ PATH: "/usr/bin" }, user, undefined).T3CODE_WORKFLOW_STEP,
       );
+      // A thread the send would refuse stays the step's that had it.
+      assert.include(refused.reason, "is archived");
+      const archived = (yield* orchestrator.getThreadProjection(archivedThreadId)).thread;
+      assert.deepEqual(archived.workflowRun, firstStep);
     }),
   );
 });

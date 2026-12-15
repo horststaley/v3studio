@@ -15,16 +15,16 @@ pub fn run_or_step(field: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A V3 Studio thread id, as it reaches the box's environment.
+/// The longest thread id the box takes. V3 Studio's are any text; its own run to about 100 bytes.
+pub const MAX_THREAD_ID: usize = 1024;
+
+/// A V3 Studio thread id, as it reaches the box's environment: by name, never in an argument, so
+/// any text but a control character will do (`%`, `!` and `'` come from `encodeURIComponent`).
 pub fn thread_id(value: &str) -> Result<(), String> {
-    if value.is_empty() || value.len() > MAX_NAME || !value.bytes().all(id_byte) {
+    if value.is_empty() || value.len() > MAX_THREAD_ID || value.chars().any(char::is_control) {
         return Err("T3CODE_THREAD_ID isn't a thread id".into());
     }
     Ok(())
-}
-
-fn id_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"-_.:".contains(&b)
 }
 
 /// A secret from the warden: printable ASCII, so it can't break the environment it rides in.
@@ -198,7 +198,13 @@ mod tests {
     #[test]
     fn thread_ids_and_secrets_are_plain() {
         assert!(thread_id("thread:3f2c-1").is_ok());
-        assert!(thread_id("a b").is_err());
+        assert!(
+            thread_id("node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3Ar1-(it's)!")
+                .is_ok()
+        );
+        assert!(thread_id("").is_err());
+        assert!(thread_id("a\nb").is_err());
+        assert!(thread_id(&"a".repeat(MAX_THREAD_ID + 1)).is_err());
         assert!(secret("token", "ghs_abc").is_ok());
         assert!(secret("token", "a b").is_err());
         assert!(secret("token", "").is_err());

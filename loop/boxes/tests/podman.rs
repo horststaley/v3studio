@@ -134,6 +134,8 @@ echo "pids=$(cat /sys/fs/cgroup/pids.max)"
 grep -E '^(CapEff|NoNewPrivs):' /proc/self/status | tr -d ' \t' | tr ':' '='
 echo "siblings=$(ls {wt}/.. | tr '\n' ' ')"
 say outside "test -e {root}/outside.txt"
+# The keep-id user couldn't write the image's root folders anyway: look at the mount itself.
+echo "root_mount=$(awk '$5 == "/" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 say root_writable "touch /etc/x"
 say worktree_writable "echo from-box > {wt}/from-box"
 say ip "timeout 5 wget -q -T 3 -O /dev/null http://1.1.1.1/"
@@ -161,6 +163,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "NoNewPrivs=1".into(),
         "siblings=wt-1 ".into(),
         "outside=no".into(),
+        "root_mount=ro".into(),
         "root_writable=no".into(),
         "worktree_writable=yes".into(),
         "ip=no".into(),

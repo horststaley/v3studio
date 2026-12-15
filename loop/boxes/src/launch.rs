@@ -30,18 +30,27 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     };
     // V3 Studio sets these only for a workflow step's session. Everything else it runs with this
     // binary (a version probe, Claude's compaction, an ordinary thread) runs as it would unboxed.
-    let run = std::env::var("T3CODE_WORKFLOW_RUN_ID").unwrap_or_default();
-    if run.is_empty() {
-        let e = Command::new(&program.host_program).args(&args).exec();
-        return format!("can't start {}: {e}", program.host_program.display());
-    }
-    let Ok(step) = std::env::var("T3CODE_WORKFLOW_STEP") else {
-        return "T3CODE_WORKFLOW_RUN_ID is set without T3CODE_WORKFLOW_STEP".into();
+    // Only an absent run is unboxed: one that is set, even empty or not UTF-8, is a step's.
+    let run = match optional_env("T3CODE_WORKFLOW_RUN_ID") {
+        Ok(Some(run)) => run,
+        Ok(None) => {
+            let e = Command::new(&program.host_program).args(&args).exec();
+            return format!("can't start {}: {e}", program.host_program.display());
+        }
+        Err(e) => return e,
+    };
+    let step = match optional_env("T3CODE_WORKFLOW_STEP") {
+        Ok(Some(step)) => step,
+        Ok(None) => return "T3CODE_WORKFLOW_RUN_ID is set without T3CODE_WORKFLOW_STEP".into(),
+        Err(e) => return e,
     };
     if let Err(e) = names::run_or_step("run", &run).and(names::run_or_step("step", &step)) {
         return e;
     }
-    let thread = std::env::var("T3CODE_THREAD_ID").ok();
+    let thread = match optional_env("T3CODE_THREAD_ID") {
+        Ok(thread) => thread,
+        Err(e) => return e,
+    };
     if let Some(thread) = &thread
         && let Err(e) = names::thread_id(thread)
     {
@@ -133,9 +142,12 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(v) => v,
         Err(e) => return e,
     };
-    let thread = std::env::var("T3CODE_THREAD_ID").unwrap_or_default();
-    if !thread.is_empty()
-        && let Err(e) = names::thread_id(&thread)
+    let thread = match optional_env("T3CODE_THREAD_ID") {
+        Ok(thread) => thread,
+        Err(e) => return e,
+    };
+    if let Some(thread) = &thread
+        && let Err(e) = names::thread_id(thread)
     {
         return e;
     }
@@ -158,10 +170,12 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     podman
         .env("GH_TOKEN", token)
         .env("LOOP_PROXY_TICKET", ticket)
-        .env("T3CODE_THREAD_ID", thread)
         .env("T3CODE_WORKFLOW_RUN_ID", run)
         .env("T3CODE_WORKFLOW_STEP", step)
         .args(podman_args);
+    if let Some(thread) = thread {
+        podman.env("T3CODE_THREAD_ID", thread);
+    }
     let e = podman.exec();
     format!("can't start {}: {e}", config.podman.display())
 }
@@ -274,6 +288,17 @@ fn checked_worktree(text: &str) -> Result<String, String> {
         return Err(format!("{text} isn't a folder"));
     }
     Ok(text.to_string())
+}
+
+/// A variable that may be absent. One that is set must be UTF-8.
+fn optional_env(name: &str) -> Result<Option<String>, String> {
+    match std::env::var_os(name) {
+        None => Ok(None),
+        Some(value) => value
+            .into_string()
+            .map(Some)
+            .map_err(|_| format!("{name} isn't UTF-8")),
+    }
 }
 
 fn secret_from_env(name: &str) -> Result<String, String> {

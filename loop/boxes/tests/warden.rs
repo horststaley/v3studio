@@ -54,7 +54,7 @@ fn step(bed: &Bed, args: &[&str]) -> std::process::Command {
     let mut c = bed.provider();
     c.env("T3CODE_WORKFLOW_RUN_ID", RUN)
         .env("T3CODE_WORKFLOW_STEP", STEP)
-        .env("T3CODE_THREAD_ID", "thread-1")
+        .env("T3CODE_THREAD_ID", THREAD)
         .env("ANTHROPIC_API_KEY", "the owner's own")
         .args(args);
     c
@@ -95,6 +95,10 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     );
     assert!(!sudo.iter().any(|a| a.contains(TOKEN) || a.contains(TICKET)));
     assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    assert_eq!(
+        bed.provider_env("T3CODE_THREAD_ID").as_deref(),
+        Some(THREAD)
+    );
     assert_eq!(bed.provider_env("ANTHROPIC_API_KEY"), None);
     assert_eq!(bed.recorded("provider.args").unwrap(), ["-p", "two words"]);
 }

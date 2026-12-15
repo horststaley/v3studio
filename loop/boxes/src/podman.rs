@@ -50,6 +50,8 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         format!("--label={LABEL_RUN}={}", b.run),
         format!("--label={LABEL_STEP}={}", b.step),
         "--pull=missing".into(),
+        // A pull's progress would land on the program's stderr; its errors still do.
+        "--quiet".into(),
         format!("--network={}", b.network),
         "--userns=keep-id".into(),
         "--cap-drop=all".into(),
@@ -182,6 +184,8 @@ mod tests {
             "--interactive",
             "--log-driver=passthrough",
             "--init",
+            "--pull=missing",
+            "--quiet",
             "--network=loop-box",
             "--userns=keep-id",
             "--cap-drop=all",

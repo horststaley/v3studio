@@ -71,6 +71,9 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   in the box, and V3 Studio's MCP server, on the host's loopback, isn't reachable from it.
 - **Credentials past the hour.** The warden's token lasts GitHub's hour; a box that runs longer
   keeps it, dead, until the proxy hands out fresh ones.
+- **A step continued on a linked machine.** On this machine, a step that continues another step's
+  thread gives it its own run and step. On a linked machine the thread keeps the first step's, so
+  a box there would ask the warden for that step's credentials.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.

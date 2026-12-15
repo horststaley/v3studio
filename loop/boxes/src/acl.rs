@@ -191,25 +191,33 @@ impl Walk {
             self.walked.skipped_not_owned += 1;
         }
         for (name, kind) in entries(&fd)? {
-            match kind {
-                libc::DT_DIR | libc::DT_UNKNOWN => match open_dir(Some(&fd), &name) {
-                    Ok(child) => self.dir(child, depth + 1)?,
-                    // Not a folder after all (or no longer one): look at it as a file.
-                    Err(e) if is_not_dir(&e) => self.other(&fd, &name)?,
-                    // A folder a box made and closed to the owner keeps only what the box gave it.
-                    Err(e) if gone(&e) || e.raw_os_error() == Some(libc::EACCES) => {
-                        self.walked.skipped_not_owned += 1;
-                    }
-                    Err(e) => return Err(e),
-                },
-                libc::DT_REG => self.other(&fd, &name)?,
-                _ => {}
-            }
+            self.entry(&fd, &name, kind, depth)?;
         }
         Ok(())
     }
 
-    /// A regular file, opened as a path so nothing is read and a FIFO can't block.
+    /// One name in a folder, by the kind the folder reports. A filesystem that reports none
+    /// (`DT_UNKNOWN`) has each name opened as a folder, then as a file; a link is neither.
+    fn entry(&mut self, parent: &OwnedFd, name: &CStr, kind: u8, depth: usize) -> io::Result<()> {
+        match kind {
+            libc::DT_DIR | libc::DT_UNKNOWN => match open_dir(Some(parent), name) {
+                Ok(child) => self.dir(child, depth + 1),
+                // Not a folder after all (or no longer one): look at it as a file.
+                Err(e) if is_not_dir(&e) => self.other(parent, name),
+                // A folder a box made and closed to the owner keeps only what the box gave it.
+                Err(e) if gone(&e) || e.raw_os_error() == Some(libc::EACCES) => {
+                    self.walked.skipped_not_owned += 1;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            libc::DT_REG => self.other(parent, name),
+            _ => Ok(()),
+        }
+    }
+
+    /// A regular file, opened as a path so nothing is read and a FIFO can't block. With
+    /// `O_NOFOLLOW`, a link opens as itself, and is left alone.
     fn other(&mut self, parent: &OwnedFd, name: &CStr) -> io::Result<()> {
         let fd = match openat(
             Some(parent),
@@ -430,6 +438,40 @@ fn set_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_on_a_filesystem_that_reports_no_kinds_is_left_alone() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let root =
+            std::env::temp_dir().join(format!("loop-box-acl-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (outside, wt) = (root.join("outside"), root.join("wt"));
+        std::fs::create_dir_all(outside.join("dir")).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(outside.join("file"), "host").unwrap();
+        std::fs::write(wt.join("plain"), "mine").unwrap();
+        symlink(outside.join("file"), wt.join("file-link")).unwrap();
+        symlink(outside.join("dir"), wt.join("dir-link")).unwrap();
+        symlink(root.join("nowhere"), wt.join("dangling")).unwrap();
+
+        let meta = std::fs::metadata(&wt).unwrap();
+        let mut walk = Walk {
+            owner: meta.uid(),
+            // Its own uid: a sandbox may map no other one for an ACL to name.
+            agent: meta.uid(),
+            device: meta.dev() as libc::dev_t,
+            walked: Walked::default(),
+        };
+        let fd = open_dir(None, &cstring(&wt).unwrap()).unwrap();
+        for name in [c"file-link", c"dir-link", c"dangling"] {
+            walk.entry(&fd, name, libc::DT_UNKNOWN, 0).unwrap();
+        }
+        assert_eq!(walk.walked.changed, 0, "a link's target was shared");
+        // The same path does reach a file.
+        walk.entry(&fd, c"plain", libc::DT_UNKNOWN, 0).unwrap();
+        assert_eq!(walk.walked.changed, 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn round_trips_the_kernel_s_format() {

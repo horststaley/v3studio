@@ -28,6 +28,7 @@ import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrat
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -189,8 +190,23 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        // What the send would refuse is refused before the thread changes hands. A send that
+        // fails later leaves the thread this step's, and a retry of the step replays both.
+        if (shell.archivedAt !== null) {
+          return yield* new WorkflowAgentError({
+            reason: `Thread ${input.thread} is archived, so it cannot be continued.`,
+          });
+        }
+        const outputProblem =
+          input.outputSchema === undefined
+            ? null
+            : outputRequestProblem(input.outputSchema, { text: input.prompt });
+        if (outputProblem !== null) {
+          return yield* new WorkflowAgentError({ reason: outputProblem });
+        }
         // A step's thread now serves this step, so the program its next session starts asks for
-        // this step's credentials rather than those of the step that started it.
+        // this step's credentials rather than those of the step that started it. It changes
+        // before the send, which may start that session.
         yield* threads
           .dispatch({
             type: "thread.workflow-step.continue",

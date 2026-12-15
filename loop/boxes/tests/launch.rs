@@ -64,7 +64,7 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     );
     assert_eq!(
         bed.provider_env("T3CODE_THREAD_ID").as_deref(),
-        Some("thread-1")
+        Some(THREAD)
     );
     assert_eq!(bed.provider_env("LOOP_BOX_GITHUB_TOKEN"), None);
     assert!(
@@ -129,6 +129,35 @@ fn a_step_with_no_warden_starts_nothing() {
     refused(&out, "can't reach the warden");
     assert!(bed.recorded("sudo.args").is_none());
     assert!(bed.recorded("provider.args").is_none());
+}
+
+#[test]
+fn a_run_that_is_set_but_unusable_starts_nothing() {
+    use std::os::unix::ffi::OsStrExt;
+    let bed = Bed::new("bad-run");
+    let not_utf8 = std::ffi::OsStr::from_bytes(b"run-\xff");
+    for (run, why) in [
+        (std::ffi::OsStr::new(""), "run must be 1 to"),
+        (not_utf8, "T3CODE_WORKFLOW_RUN_ID isn't UTF-8"),
+    ] {
+        let out = run_with(
+            bed.provider()
+                .env("T3CODE_WORKFLOW_RUN_ID", run)
+                .env("T3CODE_WORKFLOW_STEP", STEP),
+            b"",
+        );
+        refused(&out, why);
+        assert!(bed.recorded("provider.args").is_none(), "ran unboxed");
+        assert!(bed.recorded("sudo.args").is_none());
+    }
+    let out = run_with(
+        bed.provider()
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP)
+            .env("T3CODE_THREAD_ID", not_utf8),
+        b"",
+    );
+    refused(&out, "T3CODE_THREAD_ID isn't UTF-8");
 }
 
 #[test]
