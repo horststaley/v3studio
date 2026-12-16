@@ -4590,6 +4590,22 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           ({ runs }) => runs.find((run) => run.id === checkRun.id)?.status,
         );
         assert.equal(yield* checkRunNow, "running");
+        // Even when the stop read the thread before check took it: the step is checked on the
+        // read that picks the run to stop.
+        const shell = yield* threadManagement.getThreadShell(stepThreadId);
+        const staleRead = vi.spyOn(threadManagement, "getThreadShell").mockReturnValue(
+          Effect.succeed(
+            shell === null
+              ? null
+              : {
+                  ...shell,
+                  workflowRun: { ...shell.workflowRun!, runId: "run-e", step: "second" },
+                },
+          ),
+        );
+        assert.equal(yield* stopAs("run-e", "second"), "ended");
+        staleRead.mockRestore();
+        assert.equal(yield* checkRunNow, "running");
         // Check itself, cancelled before its turn is recorded, still stops it.
         assert.equal(yield* stopAs("run-b", "check"), "stopped");
         return { refused, notAStep, busy, busyLeft, tookOver };

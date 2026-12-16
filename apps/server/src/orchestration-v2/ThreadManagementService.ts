@@ -227,6 +227,11 @@ export interface ThreadManagementInterruptInput {
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
   readonly reason?: string;
+  /**
+   * Stop the thread only while it still serves this workflow step. Checked on the same read that
+   * picks the run, so a run of a step that took the thread since is never the one stopped.
+   */
+  readonly workflowStep?: { readonly runId: string; readonly step: string };
 }
 
 export type ThreadManagementInterruptResult =
@@ -1552,6 +1557,13 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.interruptThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    const serving = target.thread.workflowRun;
+    if (
+      input.workflowStep !== undefined &&
+      (serving?.runId !== input.workflowStep.runId || serving.step !== input.workflowStep.step)
+    ) {
+      return { type: "no_active_run" } as const;
+    }
     const explicitRun =
       input.runId === undefined
         ? undefined

@@ -422,14 +422,6 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
       if (shell === null) return "ended" as const;
-      const held = shell.workflowRun;
-      if (
-        target.turnId === undefined &&
-        target.origin !== undefined &&
-        (held?.runId !== target.origin.runId || held.step !== target.origin.step)
-      ) {
-        return "ended" as const;
-      }
       const stopped = yield* threads
         .interruptThread({
           projectId: shell.projectId,
@@ -439,7 +431,11 @@ const make = Effect.gen(function* () {
           ),
           reason: "Its workflow run was cancelled",
           ...(target.turnId === undefined
-            ? {}
+            ? // Without a turn, only while the thread is still the step's: another step may
+              // have taken it since this one named it.
+              target.origin === undefined
+              ? {}
+              : { workflowStep: target.origin }
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
