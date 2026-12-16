@@ -371,11 +371,15 @@ exactly this, with nothing around it:
 
 - A `permit` question: the policy in `data.policy`, verbatim, in a fenced `cedar` block, which
   is `"```cedar\n" + policy + "\n```"`. A policy holding a backtick is refused, since no
-  fence could show it whole.
+  fence could show it whole, and so is one holding `**` or `__`, which the phone drops even
+  inside the block.
 - A `merge` question: `Merge <owner/repo#n> into <base> at <40-hex head>`, naming the same PR,
   base and head as `data.pr`, `data.base` and `data.head`, for example
   `Merge owner/repo#7 into main at 0123…cdef` with the head in full. The base must be the one the
-  PR merges into when the gate runs.
+  PR merges into when the gate runs. The web app renders a body as Markdown and the phone drops
+  `**`, `__` and backticks, so the body may hold only letters, digits, spaces, `.`, `/`, `#`, `-`,
+  and `_` between two letters or digits: a base with anything else, such as `` `main` `` or
+  `_main_`, which would show as `main`, holds the merge.
 
 The match is exact: a body that holds the text among other Markdown, or shows another policy,
 PR, base or head, is refused, never taken as consent. Workflows that ask these questions put any

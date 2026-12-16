@@ -15,15 +15,34 @@ pub const PERMIT: &str = "Permit";
 /// The body a permit question must show for `policy`: the apps show a question's title, choices
 /// and `data.body`, never `data.policy`, so the owner approves only text the body is exactly.
 /// Exactly, as the body is Markdown, which can hide text it merely contains. None for a policy
-/// with a backtick, which could end the block early.
+/// with a backtick, which could end the block early, or with `**` or `__`, which the phone's
+/// plain text drops even inside the block.
 pub fn permit_body(policy: &str) -> Option<String> {
-    (!policy.contains('`')).then(|| format!("```cedar\n{policy}\n```"))
+    let shown = !policy.contains('`') && !policy.contains("**") && !policy.contains("__");
+    shown.then(|| format!("```cedar\n{policy}\n```"))
 }
 
 /// The body a merge question must show, for the same reason: the PR, the base it merges into,
-/// and the head it merges.
-pub fn merge_body(pr: &str, base: &str, head: &str) -> String {
-    format!("Merge {pr} into {base} at {head}")
+/// and the head it merges. None when the apps could show it as other text (see `shows_as_written`).
+pub fn merge_body(pr: &str, base: &str, head: &str) -> Option<String> {
+    let body = format!("Merge {pr} into {base} at {head}");
+    shows_as_written(&body).then_some(body)
+}
+
+/// Text that both apps show as written: the web app renders a body as Markdown, and the phone
+/// drops `**`, `__` and backticks. Letters, digits, spaces, `.`, `/`, `#` and `-` are shown as
+/// they are, and so is `_` between two letters or digits; next to anything else it can open or
+/// close emphasis. Anything else may be shown as other text, so it's refused.
+pub fn shows_as_written(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let word = |i: Option<usize>| {
+        i.and_then(|i| bytes.get(i))
+            .is_some_and(u8::is_ascii_alphanumeric)
+    };
+    bytes.iter().enumerate().all(|(i, b)| match b {
+        b'_' => word(i.checked_sub(1)) && word(Some(i + 1)),
+        b => b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'/' | b'#' | b'-'),
+    })
 }
 
 /// An answer that passed the check, and what its question asked.
@@ -126,5 +145,38 @@ mod tests {
         let mut agent = answered;
         agent.kind = "agent".into();
         assert!(owner_answer(&agent, "merge", &confirmed).is_err());
+    }
+
+    #[test]
+    fn takes_only_bodies_the_apps_show_as_written() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        for base in ["main", "release/1.2", "team-a/main", "release_1", "a_b_c"] {
+            assert_eq!(
+                merge_body("o/r#7", base, head),
+                Some(format!("Merge o/r#7 into {base} at {head}")),
+                "{base}"
+            );
+        }
+        for base in [
+            "_main",
+            "main_",
+            "a__b",
+            "a/_b",
+            "`main`",
+            "**main**",
+            "*main*",
+            "~~main~~",
+            "[main](x)",
+            "<b>main",
+            "ma\\in",
+            "ma\nin",
+            "mäin",
+        ] {
+            assert_eq!(merge_body("o/r#7", base, head), None, "{base}");
+        }
+        assert!(permit_body("permit (principal, action, resource);").is_some());
+        for policy in ["a `b`", "a **b**", "a __b__"] {
+            assert_eq!(permit_body(policy), None, "{policy}");
+        }
     }
 }

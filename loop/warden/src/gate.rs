@@ -238,7 +238,7 @@ fn merge_allowed(
             || data["pr"] != Value::String(gate.pr.clone())
             || data["base"] != Value::String(base.clone())
             || data["head"] != Value::String(gate.head.clone())
-            || data["body"] != Value::String(merge_body(&gate.pr, base, &gate.head))
+            || merge_body(&gate.pr, base, &gate.head).is_none_or(|body| data["body"] != body)
         {
             ignored.push(format!(
                 "the run's step {:?} isn't the merge question for {} into its base at this head",

@@ -580,6 +580,33 @@ fn only_the_configured_reviewers_are_read() {
 }
 
 #[test]
+fn a_merge_answer_holds_for_a_base_the_apps_would_show_otherwise() {
+    // The web app renders the body as Markdown and the phone drops `__` and backticks, so these
+    // would show as `main`; even asked and answered for exactly that base, it holds.
+    for base in ["`main`", "_main_", "ma__in", "**main**", "main_", "a/_b_"] {
+        let s = setup("merge-markdown-base", BASE);
+        s.hub().pull.as_mut().unwrap().base = base.into();
+        s.edit_run(|run| {
+            let data = &mut run.steps.last_mut().unwrap().request["data"];
+            data["base"] = json!(base);
+            data["body"] = json!(format!("Merge o/r#7 into {base} at {HEAD}"));
+        });
+        refused_only(&s.gate(), "merge");
+        assert!(s.hub().posted.is_empty(), "{base}");
+    }
+    // A plain `_` between letters shows as written.
+    let s = setup("merge-underscore-base", BASE);
+    s.hub().pull.as_mut().unwrap().base = "release_1".into();
+    s.edit_run(|run| {
+        let data = &mut run.steps.last_mut().unwrap().request["data"];
+        data["base"] = json!("release_1");
+        data["body"] = json!(format!("Merge o/r#7 into release_1 at {HEAD}"));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+}
+
+#[test]
 fn a_merge_answer_holds_only_for_the_base_it_named() {
     // The owner answered Merge into "base"; the PR has since been retargeted.
     let s = setup("merge-retargeted", BASE);
@@ -1082,8 +1109,17 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
             json!({"choice": "Permit", "answeredBySession": PHONE}),
         )
     };
-    let cases: [(&str, Step); 15] = [
+    let cases: [(&str, Step); 17] = [
         ("other-body", shown(blanket, cedar_block(WIDEN))),
+        // The phone drops `**` and `__` even in the block: it would show another repo.
+        (
+            "underscores",
+            permit_question(&WIDEN.replace("o/r", "o/r__"), Some(PHONE), "Permit"),
+        ),
+        (
+            "asterisks",
+            permit_question(&WIDEN.replace("o/r", "o/r**"), Some(PHONE), "Permit"),
+        ),
         (
             "wrapped-body",
             shown(
@@ -1168,7 +1204,7 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
         assert!(reply.seq.is_some(), "{name}");
         let expected = match name {
             "long" => "longer than 65536 bytes",
-            "backtick" => "holds a backtick",
+            "backtick" | "underscores" | "asterisks" => "holds a backtick, `**` or `__`",
             "other-body" | "wrapped-body" | "unfenced-body" | "no-body" => {
                 "isn't exactly its policy in a cedar block"
             }
