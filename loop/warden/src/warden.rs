@@ -32,11 +32,12 @@ const OVER_OUTSIDE_RATE: &str = "over the warden's rate for gate and permit requ
 const OUTSIDE_BUSY: &str = "another gate or permit request is under way; send it again after";
 
 /// Gate and permit requests read GitHub and V3 Studio, so they share one bucket across every
-/// connection: a client that reconnects gets no new tokens. Each costs the most GitHub calls a
-/// gate can make: an App token, the PR twice, `MAX_PAGES` each of rules, check runs and
-/// statuses, the commit's check suite count, the post, and revoking the token when an answer
-/// quotes it. So the warden takes 10 at once, then one every 15 seconds: at most about 3,750
-/// calls in an hour, under GitHub's 5,000 for the App.
+/// connection: a client that reconnects gets no new tokens. Each costs the most calls a gate can
+/// make on the installation's limit: an App token, the PR twice, `MAX_PAGES` each of rules, check
+/// runs and statuses, the commit's check suite count, the post, and revoking the token when an
+/// answer quotes it. So the warden takes 10 at once, then one every 15 seconds: at most about
+/// 3,750 calls in an hour, under GitHub's 5,000 for an installation. The App's own id, kept once
+/// read with its JWT, counts on the App's own limit, not the installation's.
 const OUTSIDE_BURST: u64 = 10 * OUTSIDE_COST;
 const OUTSIDE_COST: u64 = 6 + 3 * MAX_PAGES as u64;
 const OUTSIDE_PER_SECOND: u64 = 1;

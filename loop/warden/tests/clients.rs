@@ -429,11 +429,13 @@ fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
     }
 }
 
-/// The most GitHub calls one gate makes: an App token, the PR twice, 3 pages each of rules, check
-/// runs and statuses, the check suite count, the post, and revoking a token an answer quoted.
-/// The warden charges a gate request for this many.
+/// The most calls one gate makes on the installation's limit: an App token, the PR twice, 3 pages
+/// each of rules, check runs and statuses, the check suite count, the post, and revoking a token
+/// an answer quoted. The warden charges a gate request for this many. The App's own id, kept once
+/// read with its JWT (see `the_apps_own_id_is_read_once_with_its_jwt`), is on the App's
+/// limit instead.
 #[test]
-fn a_gate_makes_at_most_fifteen_github_calls() {
+fn a_gate_makes_at_most_fifteen_installation_calls() {
     let Some(pem) = key() else {
         eprintln!("skipped: no openssl here");
         return;

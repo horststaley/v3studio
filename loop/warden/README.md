@@ -57,11 +57,12 @@ couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
 all connections share one rate for them: 10 at once, then one every 15 seconds. A gate makes at
-most 15 GitHub calls (an App token, the PR twice, up to 3 pages each of rules, check runs and
-statuses, the commit's check suite count, the post, and revoking the token if an answer quotes
-it; a commit with more, or rules that fill all 3 pages, is refused), so this
+most 15 calls on the installation's limit (an App token, the PR twice, up to 3 pages each of
+rules, check runs and statuses, the commit's check suite count, the post, and revoking the token
+if an answer quotes it; a commit with more, or rules that fill all 3 pages, is refused), so this
 keeps a runaway client under about 3,750 calls an hour, within GitHub's 5,000 for an
-installation, and a client that reconnects gets no fresh tokens. Sessions' tokens come from the
+installation (the App's own id, read with the App's JWT and kept once read, is on the App's
+limit), and a client that reconnects gets no fresh tokens. Sessions' tokens come from the
 same installation and share that limit, so a runaway gate client can slow them. One sent while another is under way is
 refused at once rather than queued, so waiting gates hold no connection a `forbid` needs, and
 other requests keep their own per-connection rate.
