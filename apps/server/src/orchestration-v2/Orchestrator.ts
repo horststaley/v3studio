@@ -11463,6 +11463,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { readonly type: "thread.workflow-step.continue" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const { thread } = yield* projectionStore
       .getThreadRecords(command.threadId, [])
@@ -11499,8 +11500,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The step is the thread's, not each turn's: a turn still to start or still running would
     // start its program as the new step. Checked here, under the thread's lock, so no send
     // queues a turn between the check and the change.
-    const { runs } = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs"])
+    const { runs, providerSessions } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs", "providerSessions"])
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -11534,6 +11535,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
       },
     });
+    // A session still open started its program, and got its MCP credential, as the step before.
+    // Detached, the next turn starts both afresh as this step. No turn is queued or running.
+    const detail = "Workflow step changed.";
+    for (const session of providerSessions) {
+      if (session.status === "stopped" || session.status === "error") continue;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "provider-session.detached",
+        threadId: command.threadId,
+        driver: session.driver,
+        providerInstanceId: session.providerInstanceId,
+        occurredAt: now,
+        payload: { providerSessionId: session.id, detachedAt: now, reason: detail },
+      });
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "provider-session.detach", providerSessionId: session.id, detail },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
   });
 
   /** Moves a thread through a handoff to a linked environment; see the command. */
@@ -18379,7 +18406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
       case "thread.workflow-step.continue":
-        yield* dispatchThreadWorkflowStepContinue(command, events);
+        yield* dispatchThreadWorkflowStepContinue(command, events, effects);
         break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
@@ -18574,7 +18601,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // A step's continuation is refused while another step's turn is under way, which
+            // can end and start again in place; its retry must be judged afresh, not replayed.
+            (cause._tag === "OrchestratorCommandRejectedError" &&
+              command.type === "thread.workflow-step.continue")
           ) {
             return yield* cause;
           }

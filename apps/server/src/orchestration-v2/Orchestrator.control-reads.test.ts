@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -503,6 +504,113 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a step that takes another step's thread replaces its open session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:workflow-step-session");
+    const sessionId = ProviderSessionId.make("session:workflow-step-session");
+    const environmentId = EnvironmentId.make("environment:workflow-step-session");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-workflow-step-session"),
+      threadId,
+      projectId: ProjectId.make("project:workflow-step-session"),
+      title: "Step",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      workflowRun: { environmentId, runId: "run", workflow: "fix", step: "write" },
+    });
+    yield* projections.apply({
+      id: EventId.make("session:workflow-step-session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const continueAs = (commandId: CommandId, step: string) =>
+      orchestrator.dispatch({
+        type: "thread.workflow-step.continue",
+        commandId,
+        threadId,
+        environmentId,
+        runId: "run",
+        workflow: "fix",
+        step,
+      });
+
+    // While the write step's turn prepares, the check step is refused, and leaves no receipt:
+    // once that turn has failed, the same command goes through.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("workflow-step-session:write-turn"),
+      threadId,
+      messageId: MessageId.make("workflow-step-session:write-turn"),
+      text: "Write it.",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "system",
+      creationSource: "server",
+    });
+    const writeTurn = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    assert.equal(writeTurn.status, "preparing");
+    const taken = CommandId.make("workflow-step-session:check");
+    const busy = yield* Effect.flip(continueAs(taken, "check"));
+    assert.equal(busy._tag, "OrchestratorCommandRejectedError");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:write-turn-failed"),
+      type: "run.updated",
+      threadId,
+      runId: writeTurn.id,
+      occurredAt: now,
+      payload: { ...writeTurn, status: "failed", completedAt: now },
+    });
+    // The session's program and MCP credential were the write step's: the check step's next
+    // turn starts them afresh.
+    yield* continueAs(taken, "check");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "check",
+    );
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(taken)).map((effect) => effect.request),
+      [
+        {
+          type: "provider-session.detach",
+          providerSessionId: sessionId,
+          detail: "Workflow step changed.",
+        },
+      ],
+    );
+    // The step that already has the thread leaves its session alone.
+    const again = CommandId.make("workflow-step-session:check-again");
+    yield* continueAs(again, "check");
+    assert.deepEqual(yield* outbox.listByCommandId(again), []);
   }).pipe(Effect.provide(layerTest)),
 );
 

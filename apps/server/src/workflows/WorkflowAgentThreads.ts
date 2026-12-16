@@ -255,6 +255,7 @@ const make = Effect.gen(function* () {
                 String(runs.length),
               ].join("\u0000"),
             );
+            if (input.onThread !== undefined) yield* input.onThread(threadId);
             // A step's thread now serves this step, so the program its next session starts asks
             // for this step's credentials rather than those of the step that started it. It
             // changes before the send, which may start that session.
@@ -316,6 +317,7 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      if (input.onThread !== undefined) yield* input.onThread(id);
       const launched = yield* launches
         .launch({
           commandId,

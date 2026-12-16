@@ -4456,6 +4456,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         commandId: CommandId.make(`${archivedThreadId}:archive`),
         threadId: archivedThreadId,
       });
+      // Each thread the step was told of, with the turns it had then.
+      const told = yield* Ref.make<Array<{ threadId: string; runs: number }>>([]);
       const { refused, notAStep, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         const continueAs = (threadId: ThreadId, runId: string, step: string) =>
@@ -4470,8 +4472,15 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
             environment: undefined,
             thread: threadId,
             issue: undefined,
+            onThread: (toldId) =>
+              Effect.flatMap(orchestrator.getThreadProjection(ThreadId.make(toldId)), ({ runs }) =>
+                Ref.update(told, (all) => [...all, { threadId: toldId, runs: runs.length }]),
+              ).pipe(Effect.orDie),
           });
         yield* continueAs(stepThreadId, "run-b", "check");
+        // The step learns its thread before the turn that may start the thread's program.
+        assert.deepEqual(yield* Ref.get(told), [{ threadId: stepThreadId, runs: 0 }]);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(stepThreadId)).runs, 1);
         // A thread no step started is the owner's, whose programs run unboxed.
         const notAStep = yield* Effect.flip(continueAs(userThreadId, "run-b", "check"));
         const refused = yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check"));

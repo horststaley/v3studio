@@ -333,6 +333,34 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
   ),
 );
 
+it.effect("a step's thread is known before its turn, which a launcher's request reads", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r",
+        workflow: "fix",
+        version: 1,
+        engineTag: "fix@1",
+        idempotencyKey: "r",
+        input: {},
+      });
+      yield* store.stepStarted("r", "write", "agent");
+      // A step continued on a linked machine before, now continued here: its old turn and
+      // machine go with the thread it had.
+      yield* store.stepThread("r", "write", "thread-old", "env-b", "turn-old");
+      yield* store.stepThreadFirst("r", "write", "thread-1");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1" } },
+      ]);
+      yield* store.stepThread("r", "write", "thread-1", null, "turn-1");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1", turnId: "turn-1" } },
+      ]);
+    }),
+  ),
+);
+
 it.effect("one buffered signal goes to one wait, and a claimed wait keeps what woke it", () =>
   withStore(
     Effect.gen(function* () {
