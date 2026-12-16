@@ -11502,15 +11502,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
       );
     }
-    // A thread whose provider conversation is on its instance's shared session (a Codex step's
-    // thread from before steps had sessions of their own) reopens that session on its next turn,
-    // whose process never starts with a step, so its program would run unboxed. Refused even
-    // for the step that already has it, whose next turn would reopen it the same way.
+    // A Codex step's thread still on the instance's shared session (from before steps had their
+    // own) would reopen it, and that process never starts with a step: refused, for the step that
+    // has it too. Providers whose steps always share (OpenCode) stay there; no launcher boxes them.
     const activeProviderThread = providerThreads.find(
       (providerThread) => providerThread.id === thread.activeProviderThreadId,
     );
     if (
       activeProviderThread !== undefined &&
+      hasOwnProviderSession({
+        driver: activeProviderThread.driver,
+        sharesSessions: true,
+        thread: { workflowRun: origin },
+      }) &&
       activeProviderThread.providerSessionId ===
         IdAllocator.derive.providerSession({
           providerInstanceId: activeProviderThread.providerInstanceId,

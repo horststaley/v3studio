@@ -777,6 +777,23 @@ it.effect("a step that takes another step's thread replaces its open session", (
       "runs on its provider's shared session",
       asCheck,
     );
+    // A provider whose steps always share a session (OpenCode) is on it as ever: its step's
+    // correction turn goes through.
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:shared-opencode"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...(yield* projections.getThreadRecords(threadId, [
+          "providerThreads",
+        ])).providerThreads.find((providerThread) => providerThread.id === legacyProviderThreadId)!,
+        driver: ProviderDriverKind.make("opencode"),
+      },
+    });
+    const sharing = CommandId.make("workflow-step-session:shared-opencode-same-step");
+    yield* orchestrator.dispatch({ ...asCheck, commandId: sharing });
+    assert.deepEqual(yield* outbox.listByCommandId(sharing), []);
     yield* patch({}, "workflow-step-session:restored");
     // An archived thread is refused, as the send that follows would be, and keeps its step.
     yield* orchestrator.dispatch({
