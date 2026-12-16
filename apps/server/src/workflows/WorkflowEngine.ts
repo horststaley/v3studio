@@ -1303,7 +1303,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
-      const answered = (yield* answerOf(late, value, sender)) ?? woke;
+      // Refused, it is not kept either: no later asking of the question could take it.
+      const answered =
+        (yield* answerOf(late, value, sender).pipe(
+          Effect.tapError(() => store.mailDelete(options.id)),
+        )) ?? woke;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
@@ -1336,7 +1340,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (wait === undefined || wait.request_json === null) return;
       // Named by this asking of the question, so every answer to it is one signal.
       yield* signal({ runId, wait: name }, value, {
-        id: `answer:${wait.token}`,
+        id: `answer:${wait.token}:${wait.asking}`,
         ...(answeredBy === undefined
           ? {}
           : { answeredBy: answeredBy.label, answeredBySession: answeredBy.sessionId }),

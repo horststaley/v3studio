@@ -3407,6 +3407,57 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a question open from before askings were named gets one at start, and its answer names it",
+  () =>
+    Effect.gen(function* () {
+      const { boot, database } = yield* harness();
+      const runId = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("described", {}, { idempotencyKey: "open" });
+          yield* workflows.waitFor(runId, status("waiting"));
+          // As the server before askings kept it: no asking, and a schema that takes none.
+          const sql = yield* Effect.provide(SqlClient.SqlClient, database);
+          const [row] = yield* sql<{ schema_json: string }>`
+            SELECT schema_json FROM workflow_waits WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          const schema = JSON.parse(row!.schema_json);
+          for (const choice of schema.anyOf) delete choice.properties.asking;
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${JSON.stringify(schema)}
+            WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          yield* sql`UPDATE workflow_step_requests SET asking = NULL`;
+          return runId;
+        }),
+      );
+      // The server restarts on this change.
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const asking = yield* askingOf(runId, "wanted");
+          yield* workflows.answer(
+            runId,
+            "wanted",
+            { choice: "Yes", asking },
+            { label: "Laptop", sessionId: "session-laptop" },
+          );
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          const { answeredAt: _at, ...answer } = done.result as { readonly answeredAt: string };
+          assert.deepStrictEqual(answer, {
+            choice: "Yes",
+            answeredBy: "Laptop",
+            answeredBySession: "session-laptop",
+            asking,
+          });
+          const step = (yield* workflows.get(runId)).steps.find((it) => it.name === "wanted");
+          assert.equal(step?.asking, asking);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 /** What the run's `merge` question was answered with. */
 const mergeAnswer = (steps: ReadonlyArray<{ readonly name: string; readonly result: unknown }>) =>
   steps.find((step) => step.name === "merge")!.result as { readonly answeredAt: string };

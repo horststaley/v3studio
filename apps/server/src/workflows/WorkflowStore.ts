@@ -234,6 +234,24 @@ const senderText = (sender: SignalSender) =>
     answeredAt: sender.answeredAt,
   });
 const senderOf = (text: string) => jsonValue(text) as unknown as SignalSender;
+/** An answer's schema from before askings, taking `asking` wherever it takes `answeredAt`. */
+const withAsking = (schema: Schema.Json): Schema.Json => {
+  if (Array.isArray(schema)) return schema.map(withAsking);
+  if (schema === null || typeof schema !== "object") return schema;
+  const node = Object.fromEntries(
+    Object.entries(schema).map(([key, value]) => [key, withAsking(value)]),
+  ) as Record<string, Schema.Json>;
+  const properties = node["properties"];
+  if (
+    properties !== null &&
+    typeof properties === "object" &&
+    !Array.isArray(properties) &&
+    "answeredAt" in properties
+  ) {
+    node["properties"] = { ...properties, asking: properties["answeredAt"] ?? null };
+  }
+  return node;
+};
 // A tuple, so no name or key can be read as part of the other.
 const mailAddress = (address: SignalAddress) =>
   JSON.stringify(
@@ -640,14 +658,37 @@ export const make = Effect.gen(function* () {
       ),
     )
     .pipe(Effect.orDie);
-  // Questions still open from before askings were named get one now. A question that has closed
-  // keeps none, and its answer names none: nothing can tell which asking that answer was for.
-  yield* sql`
-    UPDATE workflow_step_requests SET asking = ${newAsking}
-    WHERE asking IS NULL AND (run_id, name) IN (
-      SELECT run_id, name FROM workflow_waits WHERE request_json IS NOT NULL
+  // Questions still open from before askings were named get one now, and their answers take it as
+  // a question asked now does. A question that has closed keeps none, and its answer names none:
+  // nothing can tell which asking that answer was for.
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const unnamed = yield* sql<{ run_id: string; name: string; schema_json: string }>`
+          SELECT run_id, name, schema_json FROM workflow_waits w
+          WHERE request_json IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM workflow_step_requests q
+            WHERE q.run_id = w.run_id AND q.name = w.name AND q.asking IS NOT NULL
+          )
+        `;
+        for (const wait of unnamed) {
+          if (!wait.schema_json.includes('"answeredAt"') || wait.schema_json.includes('"asking"')) {
+            continue;
+          }
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${jsonText(withAsking(jsonValue(wait.schema_json)))}
+            WHERE run_id = ${wait.run_id} AND name = ${wait.name}
+          `;
+        }
+        yield* sql`
+          UPDATE workflow_step_requests SET asking = ${newAsking}
+          WHERE asking IS NULL AND (run_id, name) IN (
+            SELECT run_id, name FROM workflow_waits WHERE request_json IS NOT NULL
+          )
+        `;
+      }),
     )
-  `.pipe(Effect.orDie);
+    .pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
