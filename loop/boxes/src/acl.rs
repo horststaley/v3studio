@@ -175,6 +175,7 @@ pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked,
         owner,
         agent,
         device,
+        umask: umask(),
         walked,
         names: 0,
         max_names: MAX_NAMES,
@@ -188,6 +189,8 @@ struct Walk {
     owner: u32,
     agent: u32,
     device: libc::dev_t,
+    /// The owner's umask, which a folder's default ACL would otherwise override for new files.
+    umask: u32,
     walked: Walked,
     names: u64,
     max_names: u64,
@@ -295,7 +298,11 @@ impl Walk {
         let mut changed = set_at(fd, path, ACCESS, now.as_deref(), &wanted)?;
         if is_dir {
             let now = get_at(fd, None, DEFAULT)?;
-            let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+            // A default ACL replaces the umask of whoever creates a file in the folder, so a new
+            // one starts from the folder's mode less the owner's umask, not the mode alone.
+            let entries = now
+                .clone()
+                .unwrap_or_else(|| from_mode(st.st_mode & !self.umask));
             let all = R | W | X;
             let wanted = grant(&entries, &[(self.agent, all), (self.owner, all)]);
             changed |= set_at(fd, None, DEFAULT, now.as_deref(), &wanted)?;
@@ -305,6 +312,20 @@ impl Walk {
         }
         Ok(())
     }
+}
+
+/// This process's umask, from procfs (reading it with umask(2) would change it meanwhile). If it
+/// can't be read, the strictest one: new files then open to no one but the owner and the agents.
+fn umask() -> u32 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Umask:"))
+                .and_then(|mask| u32::from_str_radix(mask.trim(), 8).ok())
+        })
+        .unwrap_or(0o077)
 }
 
 fn gone(e: &io::Error) -> bool {
@@ -514,6 +535,7 @@ mod tests {
             // Its own uid: a sandbox may map no other one for an ACL to name.
             agent: meta.uid(),
             device: meta.dev() as libc::dev_t,
+            umask: 0o022,
             walked: Walked::default(),
             names: 0,
             max_names: MAX_NAMES,
@@ -528,6 +550,47 @@ mod tests {
             .unwrap();
         assert_eq!(walk.walked.changed, 1);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_default_acl_keeps_the_owners_umask() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("loop-box-acl-umask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let default_of = |umask: u32| {
+            let dir = root.join(format!("{umask:o}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let meta = std::fs::metadata(&dir).unwrap();
+            let mut walk = Walk {
+                owner: meta.uid(),
+                agent: meta.uid(),
+                device: meta.dev() as libc::dev_t,
+                umask,
+                walked: Walked::default(),
+                names: 0,
+                max_names: MAX_NAMES,
+            };
+            walk.dir(open_dir(None, &cstring(&dir).unwrap()).unwrap(), 0)
+                .unwrap();
+            let fd = open_dir(None, &cstring(&dir).unwrap()).unwrap();
+            let entries = get_at(&fd, None, DEFAULT).unwrap().unwrap();
+            let perm = |tag| entries.iter().find(|e| e.tag == tag).unwrap().perm;
+            (perm(USER_OBJ), perm(GROUP_OBJ), perm(OTHER))
+        };
+        assert_eq!(default_of(0o077), (7, 0, 0));
+        assert_eq!(default_of(0o022), (7, 5, 5));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reads_its_own_umask() {
+        let read = umask();
+        // Set to what was read, so the mask other tests create files under doesn't change if the
+        // read was right. SAFETY: umask(2) only swaps this process's mask; it is put back at once.
+        let was = unsafe { libc::umask(read as libc::mode_t) };
+        unsafe { libc::umask(was) };
+        assert_eq!(read, was as u32);
     }
 
     #[test]
@@ -547,6 +610,7 @@ mod tests {
                 owner: meta.uid(),
                 agent: meta.uid(),
                 device: meta.dev() as libc::dev_t,
+                umask: 0o022,
                 walked: Walked::default(),
                 names: 0,
                 max_names,

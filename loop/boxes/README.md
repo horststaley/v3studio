@@ -112,7 +112,9 @@ folder above the worktree that the owner owns and others can't search (the home,
 `~/.t3/worktrees`, the project's folder). It does this at every launch, so files the owner made
 since are covered, and changes only what differs. Adding `loop-agent` widens an ACL's mask, so
 every other user and group in it first keeps only what the old mask let it have: no one else gains
-access.
+access. A default ACL takes the place of the umask of whoever creates a file in the folder, so a
+folder that has none gets one made from its mode less the owner's umask (the launcher's), not its
+mode alone: with a umask of 077, new files there stay closed to the folder's group and others.
 
 An idmapped mount would map the owner's files to the box without touching them, but making one
 takes `CAP_SYS_ADMIN` in the filesystem's user namespace, which for a host filesystem is root's:
