@@ -8,7 +8,7 @@ use std::time::Instant;
 use cedar_policy::Effect;
 use serde::Serialize;
 
-use crate::answer::{PERMIT, owner_answer, permit_body};
+use crate::answer::{MAX_PERMIT, PERMIT, owner_answer, permit_body};
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
@@ -19,8 +19,8 @@ use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
-    Check, CredentialsRequest, Gate, MAX_LINE, Permit, PolicyRequest, PrRef, Request, Resource,
-    ResourceKind, SpendRequest, clip, parse_request,
+    Check, CredentialsRequest, Gate, Permit, PolicyRequest, PrRef, Request, Resource, ResourceKind,
+    SpendRequest, clip, parse_request,
 };
 use crate::runs::{Runs, read_run};
 
@@ -451,9 +451,9 @@ impl Warden {
             record.reasons = vec!["the question's data holds no policy text".to_owned()];
             return self.record(record);
         };
-        // No longer than a forbid request could carry.
-        if policy.len() > MAX_LINE {
-            record.reasons = vec![format!("the policy text is longer than {MAX_LINE} bytes")];
+        // Short enough that its question fits one step read, whatever its text escapes to.
+        if policy.len() > MAX_PERMIT {
+            record.reasons = vec![format!("the policy text is longer than {MAX_PERMIT} bytes")];
             return self.record(record);
         }
         // What the owner saw is the body; anything but the policy shown exactly is no consent.

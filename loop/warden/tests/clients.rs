@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use loop_warden::answer::{MAX_PERMIT, permit_body};
 use loop_warden::github::{HttpGitHub, format_utc};
 use loop_warden::http::Base;
 use loop_warden::pulls::Pulls;
@@ -575,6 +576,41 @@ fn the_apps_own_id_is_read_once_with_its_jwt() {
         return;
     };
     assert!(app(&url, pem).app_id().is_err());
+}
+
+#[test]
+fn a_permit_question_at_the_longest_policy_fits_one_step_read() {
+    // The longest policy the warden takes, its comment all backslashes, which JSON doubles: the
+    // question carries it twice, as the policy and in the body.
+    let start = r#"permit (principal, action == Loop::Action::"comment", resource);"#;
+    let policy = format!("{start}\n// {}", "\\".repeat(MAX_PERMIT - start.len() - 4));
+    assert_eq!(policy.len(), MAX_PERMIT);
+    let body = permit_body(&policy).unwrap();
+    let answer = json!({
+        "run": {"runId": "run-1", "workflow": "ticket", "status": "running"},
+        "step": {"name": "widen", "kind": "ask", "status": "completed",
+                 "threadId": null, "environmentId": null,
+                 "result": {"choice": "Permit", "answeredBySession": "phone",
+                            "reason": "r".repeat(8_000)},
+                 "request": {"kind": "permit", "title": "t".repeat(1_000),
+                             "choices": ["Permit", "Decline"],
+                             "data": {"policy": policy, "body": body}}},
+        "project": null,
+    })
+    .to_string();
+    assert!(answer.len() > 4 * MAX_PERMIT);
+    let Some((url, _)) = serve(Box::new(move |_| (200, vec![], answer.clone()))) else {
+        return;
+    };
+    let studio = HttpStudio::new(
+        Base::parse(&url).unwrap(),
+        Secret::from_string("read-only-token-0123".into()),
+    );
+    let read = studio.step("run-1", "widen").unwrap().unwrap();
+    assert_eq!(
+        read.step.request["data"]["policy"].as_str().unwrap().len(),
+        MAX_PERMIT
+    );
 }
 
 #[test]

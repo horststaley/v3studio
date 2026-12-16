@@ -34,7 +34,8 @@ One JSON object per line, answered by one JSON object per line:
   `Permit`, and the question's `data` holds the policy as `{"policy": "permit (…);", "body": …}`,
   with the body exactly the policy in a `cedar` block (see "What the owner is shown" below). It must be
   exactly one static permit that the validator passes in strict mode without a warning, within the
-  same limits as a forbid, its text no longer than 64 KiB. It's saved, recorded and put in force as a forbid is, and a forbid still
+  same limits as a forbid, its text no longer than 51 KiB (52,428 bytes, so the question, which
+  carries it twice, fits one 256 KiB step read however its text escapes). It's saved, recorded and put in force as a forbid is, and a forbid still
   wins over it. It's added as the answer read: an answer changed or the question asked again
   after that read is no different from one changed after the permit is in force. To take a
   permit back, send a forbid.
@@ -376,6 +377,9 @@ sessions**, the `confirmed_sessions` list in the config. That list is the only t
   (`v3studio workflow show <run>`) and copy that step's `answeredBySession`. Add it only for a
   device you just used yourself. Take a session off the list when you sign that device out or
   lose it, and restart the warden.
+- V3 Studio keeps a step's result only up to 8,000 characters and stores a longer one cut short,
+  so an answer whose reason runs past that can't be read as an answer, and holds. Answer
+  `Merge` or `Permit` with a short reason, or none.
 - The config, the App's key and V3 Studio's token must each be owned by `loop-warden` with no
   group or other bits (mode 0600), in a folder no one else may write; the warden won't start
   otherwise.

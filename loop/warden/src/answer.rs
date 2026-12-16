@@ -12,6 +12,11 @@ pub const MERGE: &str = "Merge";
 /// The choice that approves a `permit` question.
 pub const PERMIT: &str = "Permit";
 
+/// The longest permit policy the warden takes. Its question carries it twice, as `data.policy`
+/// and in `data.body`, and JSON escaping at most doubles each copy, so the question's step stays
+/// within one step read with a fifth of the read left for the rest of it.
+pub const MAX_PERMIT: usize = crate::http::MAX_BODY as usize / 5;
+
 /// The body a permit question must show for `policy`: the apps show a question's title, choices
 /// and `data.body`, never `data.policy`, so the owner approves only text the body is exactly.
 /// Exactly, as the body is Markdown, which can hide text it merely contains. None for a policy

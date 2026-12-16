@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
+use loop_warden::answer::MAX_PERMIT;
 use loop_warden::audit::{AuditLog, Verdict};
 use loop_warden::config::GateConfig;
 use loop_warden::policy::Policies;
@@ -1139,8 +1140,9 @@ fn an_answered_permit_question_adds_its_policy() {
 
 #[test]
 fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
-    // A permit of valid Cedar padded past 64 KiB: refused for its length before it's parsed.
-    let long = format!("{WIDEN}{}", " ".repeat(64 * 1024));
+    // A permit of valid Cedar padded one byte past the limit: refused for its length before
+    // it's parsed.
+    let long = format!("{WIDEN}{}", " ".repeat(MAX_PERMIT + 1 - WIDEN.len()));
     // What the owner is shown is the body, so only the policy shown exactly is consent.
     let blanket = "permit (principal, action, resource);";
     let shown = |policy: &str, body: String| {
@@ -1262,7 +1264,7 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
         assert_eq!(reply.decision, Verdict::Deny, "{name}");
         assert!(reply.seq.is_some(), "{name}");
         let expected = match name {
-            "long" => "longer than 65536 bytes",
+            "long" => "longer than 52428 bytes",
             "backtick" | "underscores" | "asterisks" | "bidi-annotation" | "bidi-comment" => {
                 "holds a backtick, `**`, `__` or something other than printable ASCII"
             }
