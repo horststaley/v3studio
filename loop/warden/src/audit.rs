@@ -407,8 +407,8 @@ pub fn verify(file: impl std::io::Read) -> Result<(u64, String, Holds), String> 
                 "record {next_seq} doesn't chain to the one before it"
             ));
         }
-        holds.apply(&record);
         prev = sha256_hex(&line);
+        holds.apply(&record, &prev);
         next_seq += 1;
     }
 }

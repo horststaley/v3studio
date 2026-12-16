@@ -17,7 +17,7 @@ use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, 
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
 use crate::github::{RepoName, format_utc};
-use crate::holds::{Hold, HoldChange, Holds, answered_at, hold_body, hold_key, release_body};
+use crate::holds::{Hold, HoldChange, Holds, hold_body, hold_key, release_body};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
@@ -582,18 +582,18 @@ impl Warden {
         self.append_hold(&mut holds, record)
     }
 
-    /// Ends a hold: the one the owner's answer to a release question names, if the answer came
-    /// after the hold was set, or one root or the warden's own user names over the socket.
+    /// Ends a hold: the one the owner's answer to a release question names by its number and
+    /// code, or one root or the warden's own user names by its number over the socket.
     fn release(&self, mut record: Record, asked: &ReleaseRequest, peer: Option<Peer>) -> Reply {
         record.policy_version = self.policy_version();
         let Some(outside) = &self.outside else {
             record.reasons = vec![GATE_NOT_CONFIGURED.to_owned()];
             return self.record(record);
         };
-        // The answer's time, when it's an answer: it must come after the hold.
-        let (pr, hold, answered, why) = match (&asked.run, &asked.question, &asked.pr, asked.hold) {
+        // An answer names the hold by its number and code; root names it by its number.
+        let (pr, hold, why) = match (&asked.run, &asked.question, &asked.pr, asked.hold) {
             (Some(run), Some(question), _, _) => match release_answer(outside, run, question) {
-                Ok((pr, hold, answered, why)) => (pr, hold, Some(answered), why),
+                Ok((pr, name, why)) => (pr, Err(name), why),
                 Err(why) => {
                     record.reasons = vec![clip(&why, MAX_REASON)];
                     return self.record(record);
@@ -602,8 +602,7 @@ impl Warden {
             (_, _, Some(pr), Some(hold)) => match self.owner_on_socket(peer) {
                 Ok(uid) => (
                     pr.clone(),
-                    hold,
-                    None,
+                    Ok(hold),
                     format!("released by uid {uid} over the warden's socket"),
                 ),
                 Err(why) => {
@@ -616,7 +615,10 @@ impl Warden {
                 return self.record(record);
             }
         };
-        record.subject = Some(format!("hold {hold}"));
+        record.subject = Some(match &hold {
+            Ok(number) => format!("hold {number}"),
+            Err(name) => clip(&format!("hold {name}"), MAX_REASON),
+        });
         let key = match served(outside, &pr) {
             Ok(key) => key,
             Err(why) => {
@@ -630,14 +632,18 @@ impl Warden {
             record.reasons = vec![why];
             return self.record(record);
         }
-        let found = match answered {
-            Some(at) => holds.may_release(hold, &key, at),
-            None => holds.find(hold, &key).map(|_| ()),
+        let found = match &hold {
+            Ok(number) => holds.find(*number, &key),
+            Err(name) => holds.named(name, &key),
         };
-        if let Err(why) = found {
-            record.reasons = vec![clip(&why, MAX_REASON)];
-            return self.record(record);
-        }
+        let hold = match found {
+            Ok(live) => live.hold,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        record.subject = Some(format!("hold {hold}"));
         record.hold = Some(HoldChange {
             pr: key,
             releases: Some(hold),
@@ -670,13 +676,17 @@ impl Warden {
         let mut audit = lock(&self.audit);
         audit.stamp(&mut record);
         let written = record.clone();
+        // The line's digest, as the log chains it and a restart reads it: the hold's code.
+        let digest = serde_json::to_vec(&written)
+            .map(|line| sha256_hex(&line))
+            .unwrap_or_default();
         let (mut reply, may_remain) = append_to(&mut audit, record);
         drop(audit);
         let setting = written.hold.as_ref().is_some_and(|h| h.releases.is_none());
         if reply.decision == Verdict::Allow {
-            holds.apply(&written);
+            holds.apply(&written, &digest);
         } else if may_remain && setting {
-            holds.apply(&written);
+            holds.apply(&written, &digest);
             reply.reasons.push(format!(
                 "the record may be in the log, so hold {} is in force",
                 written.seq
@@ -1152,31 +1162,29 @@ fn hold_answer(outside: &Outside, run: &str, question: &str) -> Result<(String, 
 }
 
 /// The PR and hold a release question names, when the owner answered `Release` from a confirmed
-/// session to a question whose body is exactly `Release hold <n> on <pr>`, with when they
-/// answered and who released it.
+/// session to a question whose body is exactly `Release hold <number>-<code> on <pr>`, with who
+/// released it.
 fn release_answer(
     outside: &Outside,
     run: &str,
     question: &str,
-) -> Result<(String, u64, Option<u64>, String), String> {
+) -> Result<(String, String, String), String> {
     let step = read_question(outside, run, question)?;
     let (pr, body, session) = answered(outside, &step, "release", RELEASE)?;
-    let Some(hold) = step.request["data"]["hold"].as_u64() else {
+    let Some(hold) = step.request["data"]["hold"].as_str() else {
         return Err("the release question's data names no hold".into());
     };
     let shown = release_body(hold, pr);
     if !shows_as_written(&shown) || body != shown {
         return Err(
-            "the release question's body isn't exactly `Release hold <n> on <pr>` as the apps \
-             show it, so the owner wasn't shown what they answered"
+            "the release question's body isn't exactly `Release hold <number>-<code> on <pr>` as \
+             the apps show it, so the owner wasn't shown what they answered"
                 .into(),
         );
     }
-    let at = step.result["answeredAt"].as_str().and_then(answered_at);
     Ok((
         pr.to_owned(),
-        hold,
-        at,
+        hold.to_owned(),
         format!(
             "released by the owner from session {session}, answering {question:?} of run {run:?}"
         ),

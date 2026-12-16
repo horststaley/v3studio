@@ -273,6 +273,7 @@ fn facts(case: &Case) -> Facts {
     let holds = match case.held {
         true => vec![Hold {
             hold: 3,
+            code: "0123456789ab".into(),
             pr: PRS[0].into(),
             time: 0,
             why: "held by the owner".into(),

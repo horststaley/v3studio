@@ -128,7 +128,7 @@ pub fn held(holds: &[&Hold]) -> String {
         .map(|hold| {
             format!(
                 "hold {} since {} ({})",
-                hold.hold,
+                hold.name(),
                 format_utc(hold.time),
                 hold.why
             )

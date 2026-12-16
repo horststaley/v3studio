@@ -371,10 +371,12 @@ clears one. Only the owner sets or releases a hold, in one of two ways:
   - `{"op":"hold","run":"run-41","question":"hold/7"}` sets a hold when the question is of kind
     `hold`, answered `Hold`, with `data` `{"pr": "owner/repo#7", "body": "Hold owner/repo#7"}`.
   - `{"op":"release","run":"run-41","question":"release/7"}` ends one when the question is of
-    kind `release`, answered `Release`, with `data` `{"pr": "owner/repo#7", "hold": 42, "body":
-    "Release hold 42 on owner/repo#7"}`, and V3 Studio stamped the answer (`answeredAt`) no
-    earlier than the hold was set: an answer given before a hold existed can't mean that hold.
-    A release names one hold, so it can't end a hold the owner set after it was asked.
+    kind `release`, answered `Release`, with `data` `{"pr": "owner/repo#7", "hold":
+    "42-1f0c9a7e3b2d", "body": "Release hold 42-1f0c9a7e3b2d on owner/repo#7"}`. A release
+    names one hold, by its number and its code: the first 12 hex digits of the SHA-256 of the
+    line that recorded the hold, which `holds` lists. No one can know the code before the hold
+    is set, so a question asked before then, and an answer given to it, can't release that hold,
+    whatever the clocks say.
 
   The body must be exactly that text, with nothing around it, and one the apps show as written
   (see "What the owner is shown"), or the request is refused. Each question sets or releases a
@@ -385,25 +387,25 @@ clears one. Only the owner sets or releases a hold, in one of two ways:
   change the warden's config and files:
 
   ```sh
-  sudo loop-warden hold owner/repo#7 "waiting on the release notes"
+  sudo loop-warden hold owner/repo#7 -- "waiting on the release notes"
   sudo loop-warden holds [owner/repo#7]
   sudo loop-warden release owner/repo#7 42
   ```
 
   Each sends one request over the socket and prints the reply; `--socket PATH` names another
-  socket. They send `{"op":"hold","pr":"owner/repo#7","reason":"…"}`, with a reason of 1 to 200
+  socket, and after `--` every word is an argument, so a reason may start with `--`. They send `{"op":"hold","pr":"owner/repo#7","reason":"…"}`, with a reason of 1 to 200
   characters, and `{"op":"release","pr":"owner/repo#7","hold":42}`. The warden takes either only
   from a peer whose uid, as the kernel reports it, is root's or its own. Anyone else is refused,
   the box launcher and every session among them, so keep the warden running as its own user.
 
 A hold is in force once its record is written. Hold and release requests read only V3 Studio, so
-they don't take a gate's or permit's turn, nor count on their shared rate. A PR may have several, and the gate refuses while
-any is. Holds are for the repos the gate serves; a PR named in any case is held under its name in
+they don't take a gate's or permit's turn, nor count on their shared rate. A PR may have several,
+and the gate refuses while any is. Holds are for the repos the gate serves; a PR named in any case is held under its name in
 lower case, as GitHub's names ignore case.
 
 `{"op":"holds"}` lists the holds in force, or one PR's with `"pr"`, for any client: each hold's
-number (`hold`, the seq of the record that set it, which a release names), its PR, when it was
-set, and who set it and how (`why`). A gate a hold refuses says the same, so the owner sees why a
+number (`hold`, the seq of the record that set it) and `code`, which a release names, its PR,
+when it was set, and who set it and how (`why`). A gate a hold refuses says the same, so the owner sees why a
 PR is held wherever they read the gate's reply, and `explain` for the PR shows each hold and
 release.
 

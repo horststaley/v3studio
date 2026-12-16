@@ -409,6 +409,13 @@ fn holds_and_releases_from_the_command_line_across_a_restart() {
     assert_eq!(listed["holds"], json!([]), "{listed}");
     let (allowed, again) = cli(&["release", "o/r#7", &hold.to_string()]);
     assert!(!allowed, "{again}");
+    // After `--`, a reason may look like an option.
+    let (allowed, held) = cli(&["hold", "o/r#7", "--", "--socket"]);
+    assert!(allowed, "{held}");
+    assert!(
+        held["reasons"][0].as_str().unwrap().ends_with(": --socket"),
+        "{held}"
+    );
     drop(warden);
 }
 

@@ -23,11 +23,11 @@ const USAGE: &str =
                    spend, gate and permit requests are refused
 
        loop-warden holds [OWNER/REPO#N] [--socket PATH]
-       loop-warden hold OWNER/REPO#N REASON [--socket PATH]
+       loop-warden hold OWNER/REPO#N [--] REASON [--socket PATH]
        loop-warden release OWNER/REPO#N HOLD [--socket PATH]
 
   Ask a running warden for the holds in force, or, as root or the warden's own user, hold a PR
-  or release one of its holds. Prints the warden's reply.";
+  or release one of its holds. Prints the warden's reply. After `--`, every word is an argument.";
 
 /// Longest a CLI request waits for its reply: a hold waits for a gate that is posting, which
 /// can take a gate's whole read of its run.
@@ -101,9 +101,13 @@ fn client(args: &[String]) -> Result<bool, String> {
     let mut socket = PathBuf::from("/run/loop-warden/sock");
     let mut words = Vec::new();
     let mut rest = args.iter();
+    // After `--`, every word is an argument, so a reason may be `--socket` too.
+    let mut options = true;
     while let Some(arg) = rest.next() {
-        if arg == "--socket" {
+        if options && arg == "--socket" {
             socket = PathBuf::from(rest.next().ok_or("--socket needs a value")?);
+        } else if options && arg == "--" {
+            options = false;
         } else {
             words.push(arg.as_str());
         }

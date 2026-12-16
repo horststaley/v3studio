@@ -1,13 +1,13 @@
 #![no_main]
 
-//! Hold and release requests, V3 Studio's answer times, and the holds a run of records leaves in
-//! force, against a model: a hold stays until an allowed release names it on its own PR.
+//! Hold and release requests, and the holds a run of records leaves in force, against a model: a
+//! hold stays until an allowed release names it on its own PR.
 
 use std::collections::BTreeMap;
 
 use libfuzzer_sys::fuzz_target;
 use loop_warden::audit::{Record, Verdict};
-use loop_warden::holds::{HoldChange, Holds, answered_at};
+use loop_warden::holds::{HoldChange, Holds};
 use loop_warden::request::{Request, parse_request};
 
 const PRS: [&str; 2] = ["o/r#7", "o/r#8"];
@@ -24,11 +24,6 @@ fuzz_target!(|data: &[u8]| {
                 != (release.pr.is_some() && release.hold.is_some())
         ),
         _ => {}
-    }
-    if let Ok(text) = std::str::from_utf8(data)
-        && answered_at(text).is_some()
-    {
-        assert!(text.ends_with('Z') && text.len() >= 20);
     }
 
     // Each 4 bytes: an op, whether it was allowed, a PR, and the hold a release names.
@@ -51,7 +46,7 @@ fuzz_target!(|data: &[u8]| {
             pr: pr.to_owned(),
             releases,
         });
-        holds.apply(&record);
+        holds.apply(&record, "0123456789abcdef");
         match (op, allowed, releases) {
             ("hold", true, None) => {
                 model.insert(seq, pr);

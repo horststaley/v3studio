@@ -8,8 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::audit::{Record, Verdict};
-use crate::github::parse_utc;
 use crate::request::PrRef;
+
+/// How many hex digits of its record's line digest a hold's code takes.
+pub const CODE_LEN: usize = 12;
 
 /// What a hold or release record keeps beside the record's own fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +30,9 @@ pub struct HoldChange {
 pub struct Hold {
     /// The seq of the record that set it.
     pub hold: u64,
+    /// The first hex digits of the SHA-256 of that record's line, which no one can know before
+    /// the hold is set: a release question names the hold with it.
+    pub code: String,
     pub pr: String,
     /// Unix seconds.
     pub time: u64,
@@ -52,22 +57,16 @@ pub fn hold_body(pr: &str) -> String {
     format!("Hold {pr}")
 }
 
-/// The body a release question must show, exactly.
-pub fn release_body(hold: u64, pr: &str) -> String {
+/// The body a release question must show, exactly, for the hold its data names (`42-<code>`).
+pub fn release_body(hold: &str, pr: &str) -> String {
     format!("Release hold {hold} on {pr}")
 }
 
-/// V3 Studio's `answeredAt`, `YYYY-MM-DDTHH:MM:SS` with an optional fraction and `Z`, as Unix
-/// seconds, the fraction dropped. None for anything else.
-pub fn answered_at(text: &str) -> Option<u64> {
-    let (seconds, fraction) = match text.split_once('.') {
-        Some((seconds, rest)) => (seconds, rest.strip_suffix('Z')?),
-        None => (text.strip_suffix('Z')?, "0"),
-    };
-    if fraction.is_empty() || fraction.len() > 9 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+impl Hold {
+    /// How a release question names it: its number and its code, `42-<code>`.
+    pub fn name(&self) -> String {
+        format!("{}-{}", self.hold, self.code)
     }
-    parse_utc(&format!("{seconds}Z"))
 }
 
 impl Holds {
@@ -94,21 +93,22 @@ impl Holds {
             .ok_or_else(|| format!("{pr} has no hold {hold} in force"))
     }
 
-    /// Whether an answer given at `answered` (Unix seconds) may release `hold` on `pr`: the hold
-    /// is in force on that PR, and wasn't set after the answer, which then couldn't have meant it.
-    pub fn may_release(&self, hold: u64, pr: &str, answered: Option<u64>) -> Result<(), String> {
-        let live = self.find(hold, pr)?;
-        match answered {
-            Some(at) if at >= live.time => Ok(()),
-            Some(_) => Err(format!(
-                "the answer was given before hold {hold} was set, so it can't mean that hold"
-            )),
-            None => Err("the answer has no time V3 Studio stamped".into()),
-        }
+    /// The hold a release question names as `<number>-<code>`, if it's in force on `pr` with that
+    /// code. The code comes from the hold's own record, so a question that names it was asked
+    /// after the hold was set: an answer given before can't release it.
+    pub fn named(&self, name: &str, pr: &str) -> Result<&Hold, String> {
+        let refused = || format!("{pr} has no hold {name:?} in force");
+        let (hold, _) = name.split_once('-').ok_or_else(refused)?;
+        let hold: u64 = hold.parse().map_err(|_| refused())?;
+        self.find(hold, pr)
+            .ok()
+            .filter(|live| live.name() == name)
+            .ok_or_else(refused)
     }
 
-    /// Folds in one record, as it was written. Only an allowed hold or release changes anything.
-    pub fn apply(&mut self, record: &Record) {
+    /// Folds in one record, as it was written, `digest` being the SHA-256 of its line. Only an
+    /// allowed hold or release changes anything.
+    pub fn apply(&mut self, record: &Record, digest: &str) {
         let Some(change) = &record.hold else {
             return;
         };
@@ -121,6 +121,7 @@ impl Holds {
                     record.seq,
                     Hold {
                         hold: record.seq,
+                        code: digest.chars().take(CODE_LEN).collect(),
                         pr: change.pr.clone(),
                         time: record.time,
                         why: record.reasons.first().cloned().unwrap_or_default(),
@@ -173,62 +174,51 @@ mod tests {
     #[test]
     fn holds_until_a_release_names_the_hold_on_its_pr() {
         let mut holds = Holds::default();
-        holds.apply(&record(1, "hold", "o/r#7", None, Some("h")));
-        holds.apply(&record(2, "hold", "o/r#7", None, None));
+        holds.apply(&record(1, "hold", "o/r#7", None, Some("h")), "d");
+        holds.apply(&record(2, "hold", "o/r#7", None, None), "d");
         assert_eq!(holds.on("o/r#7").len(), 2);
         assert!(holds.used("r", "h"));
         // Another PR's release, an unknown hold, a denied release, or another op: nothing.
-        holds.apply(&record(3, "release", "o/r#8", Some(1), None));
-        holds.apply(&record(4, "release", "o/r#7", Some(9), None));
+        holds.apply(&record(3, "release", "o/r#8", Some(1), None), "d");
+        holds.apply(&record(4, "release", "o/r#7", Some(9), None), "d");
         let mut denied = record(5, "release", "o/r#7", Some(1), None);
         denied.decision = Verdict::Deny;
-        holds.apply(&denied);
-        holds.apply(&record(6, "gate", "o/r#7", Some(1), None));
-        holds.apply(&record(7, "hold", "o/r#7", Some(1), None));
-        holds.apply(&record(8, "release", "o/r#7", None, None));
+        holds.apply(&denied, "d");
+        holds.apply(&record(6, "gate", "o/r#7", Some(1), None), "d");
+        holds.apply(&record(7, "hold", "o/r#7", Some(1), None), "d");
+        holds.apply(&record(8, "release", "o/r#7", None, None), "d");
         assert_eq!(
             holds.on("o/r#7").iter().map(|h| h.hold).collect::<Vec<_>>(),
             [1, 2]
         );
-        holds.apply(&record(9, "release", "o/r#7", Some(1), Some("x")));
+        holds.apply(&record(9, "release", "o/r#7", Some(1), Some("x")), "d");
         assert_eq!(holds.on("o/r#7")[0].hold, 2);
         assert_eq!(holds.on("o/r#7")[0].why, "why 2");
         assert!(holds.used("r", "x"));
-        holds.apply(&record(10, "release", "o/r#7", Some(2), None));
+        holds.apply(&record(10, "release", "o/r#7", Some(2), None), "d");
         assert!(holds.on("o/r#7").is_empty());
     }
 
     #[test]
-    fn a_release_answer_from_before_the_hold_cant_release_it() {
+    fn a_release_names_a_hold_by_its_number_and_code() {
         let mut holds = Holds::default();
-        holds.apply(&record(3, "hold", "o/r#7", None, None));
-        assert!(holds.may_release(3, "o/r#7", Some(30)).is_ok());
-        assert!(holds.may_release(3, "o/r#7", Some(29)).is_err());
-        assert!(holds.may_release(3, "o/r#7", None).is_err());
-        assert!(holds.may_release(3, "o/r#8", Some(30)).is_err());
-        assert!(holds.may_release(4, "o/r#7", Some(30)).is_err());
-    }
-
-    #[test]
-    fn reads_v3_studios_answer_times() {
-        assert_eq!(answered_at("1970-01-01T00:00:10Z"), Some(10));
-        assert_eq!(answered_at("1970-01-01T00:00:10.999Z"), Some(10));
-        for bad in [
-            "",
-            "Z",
-            ".Z",
-            "1970-01-01T00:00:10",
-            "1970-01-01T00:00:10.Z",
-            "1970-01-01T00:00:10.5",
-            "1970-01-01T00:00:10.1234567890Z",
-            "1970-01-01T00:00:10.-1Z",
-            "1970-01-01T00:00:10+00:00",
-            "1970-02-30T00:00:10Z",
-            "1970-01-01T00:00:10.5.5Z",
-            "é970-01-01T00:00:10Z",
+        holds.apply(&record(3, "hold", "o/r#7", None, None), "0123456789abcdef");
+        let hold = holds.on("o/r#7")[0];
+        assert_eq!(hold.name(), "3-0123456789ab");
+        assert!(holds.named("3-0123456789ab", "o/r#7").is_ok());
+        for name in [
+            "3",
+            "3-",
+            "3-0123456789aa",
+            "3-0123456789abc",
+            "4-0123456789ab",
+            "03-0123456789ab",
+            "-0123456789ab",
+            "3-0123456789AB",
         ] {
-            assert_eq!(answered_at(bad), None, "{bad}");
+            assert!(holds.named(name, "o/r#7").is_err(), "{name}");
         }
+        assert!(holds.named("3-0123456789ab", "o/r#8").is_err());
     }
 
     #[test]

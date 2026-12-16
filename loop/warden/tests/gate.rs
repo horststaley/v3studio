@@ -1328,7 +1328,7 @@ fn hold_question(name: &str) -> Step {
     )
 }
 
-fn release_question(name: &str, hold: u64) -> Step {
+fn release_question(name: &str, hold: &str) -> Step {
     asked(
         name,
         "release",
@@ -1362,6 +1362,13 @@ impl Setup {
         let reply = self.ask(json!({"op": "holds", "pr": "o/r#7"}), None);
         reply.holds.unwrap().iter().map(|hold| hold.hold).collect()
     }
+
+    /// How a release question names o/r#7's hold `hold`: its number and code, as `holds` says.
+    fn hold_name(&self, hold: u64) -> String {
+        let reply = self.ask(json!({"op": "holds", "pr": "o/r#7"}), None);
+        let holds = reply.holds.unwrap();
+        holds.iter().find(|h| h.hold == hold).unwrap().name()
+    }
 }
 
 #[test]
@@ -1375,11 +1382,12 @@ fn a_hold_the_owner_answered_holds_the_gate_until_they_release_it() {
     assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
     let hold = reply.seq.unwrap();
     assert!(reply.reasons[0].contains(PHONE), "{reply:?}");
+    let name = s.hold_name(hold);
 
     let refused = s.gate();
     refused_only(&refused, "checks");
     assert!(
-        refused.reasons[1].contains(&format!("the owner holds the PR: hold {hold} since 1970-01-01T00:01:40Z (held by the owner from session {PHONE}")),
+        refused.reasons[1].contains(&format!("the owner holds the PR: hold {name} since 1970-01-01T00:01:40Z (held by the owner from session {PHONE}")),
         "{refused:?}"
     );
     assert!(s.hub().posted.is_empty());
@@ -1387,7 +1395,7 @@ fn a_hold_the_owner_answered_holds_the_gate_until_they_release_it() {
     let all = s.ask(json!({"op": "holds"}), None).holds.unwrap();
     assert_eq!((all.len(), all[0].pr.as_str()), (1, "o/r#7"));
 
-    s.add_step(release_question("release/1", hold));
+    s.add_step(release_question("release/1", &name));
     let reply = s.ask(
         json!({"op": "release", "run": "run-1", "question": "release/1"}),
         None,
@@ -1428,9 +1436,10 @@ fn a_session_cant_clear_a_hold() {
         let reply = s.ask(json!({"op": "hold", "pr": "o/r#7", "reason": "mine"}), peer);
         assert_eq!(reply.decision, Verdict::Deny, "{peer:?}");
     }
-    // Nor by an answer that isn't the owner's release of that hold, given after it was set.
-    let body = format!("Release hold {hold} on o/r#7");
-    let data = json!({"pr": "o/r#7", "hold": hold, "body": body});
+    // Nor by an answer that isn't the owner's release of that hold, by its number and code.
+    let name = s.hold_name(hold);
+    let body = format!("Release hold {name} on o/r#7");
+    let data = json!({"pr": "o/r#7", "hold": name, "body": body});
     let mut cases: Vec<(&str, Step)> = vec![
         (
             "unconfirmed",
@@ -1459,7 +1468,7 @@ fn a_session_cant_clear_a_hold() {
             asked(
                 "r5",
                 "release",
-                json!({"pr": "o/r#7", "hold": hold, "body": "Release o/r#7"}),
+                json!({"pr": "o/r#7", "hold": name, "body": "Release o/r#7"}),
                 "Release",
                 Some(PHONE),
             ),
@@ -1469,7 +1478,7 @@ fn a_session_cant_clear_a_hold() {
             asked(
                 "r6",
                 "release",
-                json!({"pr": "o/r#8", "hold": hold, "body": format!("Release hold {hold} on o/r#8")}),
+                json!({"pr": "o/r#8", "hold": name, "body": format!("Release hold {name} on o/r#8")}),
                 "Release",
                 Some(PHONE),
             ),
@@ -1479,7 +1488,7 @@ fn a_session_cant_clear_a_hold() {
             asked(
                 "r7",
                 "release",
-                json!({"pr": "o/r#7", "hold": hold + 1, "body": format!("Release hold {} on o/r#7", hold + 1)}),
+                json!({"pr": "o/r#7", "hold": format!("{}-{}", hold + 1, &name[name.len() - 12..]), "body": format!("Release hold {}-{} on o/r#7", hold + 1, &name[name.len() - 12..])}),
                 "Release",
                 Some(PHONE),
             ),
@@ -1489,19 +1498,24 @@ fn a_session_cant_clear_a_hold() {
             asked(
                 "r8",
                 "release",
-                json!({"pr": "o/r#7", "hold": hold, "body": format!("**{body}**")}),
+                json!({"pr": "o/r#7", "hold": name, "body": format!("**{body}**")}),
                 "Release",
                 Some(PHONE),
             ),
         ),
     ];
-    let mut early = release_question("r9", hold);
-    early.result["answeredAt"] = json!("1970-01-01T00:01:39.999Z");
-    cases.push(("answered-before-the-hold", early));
-    let mut untimed = release_question("r10", hold);
-    untimed.result.as_object_mut().unwrap().remove("answeredAt");
-    cases.push(("no-time", untimed));
-    let mut open = release_question("r11", hold);
+    // Asked before the hold was set, a question can only guess its code, or name its number.
+    for (question, guess) in [
+        ("r9", format!("{hold}-000000000000")),
+        ("r10", hold.to_string()),
+        ("r11", format!("0{name}")),
+    ] {
+        cases.push(("guessed", release_question(question, &guess)));
+    }
+    let mut numbered = release_question("r12", &name);
+    numbered.request["data"]["hold"] = json!(hold);
+    cases.push(("by-number", numbered));
+    let mut open = release_question("r13", &name);
     open.status = "running".into();
     cases.push(("unanswered", open));
     for (name, step) in cases {
@@ -1606,7 +1620,7 @@ fn an_answer_sets_or_releases_once() {
     s.add_step(hold_question("hold/1"));
     let hold = json!({"op": "hold", "run": "run-1", "question": "hold/1"});
     let first = s.ask(hold.clone(), None).seq.unwrap();
-    s.add_step(release_question("release/1", first));
+    s.add_step(release_question("release/1", &s.hold_name(first)));
     let release = json!({"op": "release", "run": "run-1", "question": "release/1"});
     assert_eq!(s.ask(release.clone(), None).decision, Verdict::Allow);
     // The same answer again can't hold the PR the owner released.
@@ -1629,6 +1643,7 @@ fn holds_survive_a_restart() {
         )
         .seq
         .unwrap();
+    let name = s.hold_name(hold);
     let Setup {
         dir,
         warden,
@@ -1643,6 +1658,9 @@ fn holds_survive_a_restart() {
         studio,
     };
     assert_eq!(s.held(), [hold]);
+    // Its code is read back from its record's line, so a release question asked before the
+    // restart still names it.
+    assert_eq!(s.hold_name(hold), name);
     refused_only(&s.gate(), "checks");
     // The answer that set it still counts only once.
     let again = s.ask(
