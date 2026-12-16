@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::skip;
+use common::{TEST_LIMIT, skip, watch};
 
 /// A relay listening on a port of its own: the box's port may be taken outside a box.
 fn relay() -> (Command, String) {
@@ -42,6 +42,7 @@ fn finish(mut child: Child) -> i32 {
 
 #[test]
 fn passes_the_program_s_exit_code_and_output() {
+    let _watch = watch(TEST_LIMIT, None);
     let out = relay()
         .0
         .args(["sh", "-c", "echo out; echo err >&2; exit 7"])
@@ -63,6 +64,7 @@ fn passes_the_program_s_exit_code_and_output() {
 
 #[test]
 fn passes_a_signal_on_to_the_program() {
+    let _watch = watch(TEST_LIMIT, None);
     let child = relay()
         .0
         .args([
@@ -88,6 +90,7 @@ fn passes_a_signal_on_to_the_program() {
 
 #[test]
 fn answers_502_when_the_box_has_no_proxy_socket() {
+    let _watch = watch(TEST_LIMIT, None);
     let (mut command, listen) = relay();
     let child = command
         .env("LOOP_BOX_PROXY_SOCKET", "/nonexistent/proxy.sock")
@@ -108,6 +111,7 @@ fn answers_502_when_the_box_has_no_proxy_socket() {
 
 #[test]
 fn carries_a_connection_to_the_proxy_socket_and_back() {
+    let _watch = watch(TEST_LIMIT, None);
     use std::os::unix::net::UnixListener;
     let dir = std::env::temp_dir().join(format!("loop-box-relay-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

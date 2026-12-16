@@ -8,8 +8,16 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
-use common::skip;
+use common::{TEST_LIMIT, run_within, skip, watch};
+
+/// The longest one image's build may take, and one look into it.
+const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
+const RUN_LIMIT: Duration = Duration::from_secs(120);
+/// The longest the whole image test may take: both roles' builds and their looks, inside the
+/// Loop Box job's 50 minutes.
+const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(35 * 60);
 
 const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/image/git-credential-loop");
 
@@ -37,6 +45,7 @@ fn helper(arg: &str, input: &str, token: Option<&str>) -> Output {
 
 #[test]
 fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
+    let _watch = watch(TEST_LIMIT, None);
     let asked = "protocol=https\nhost=github.com\npath=o/r.git\n\n";
     let out = helper("get", asked, Some("ghs_0123456789abcdef"));
     assert!(out.status.success());
@@ -85,6 +94,7 @@ fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
 
 #[test]
 fn the_pins_name_a_version_and_a_digest_for_each_download() {
+    let _watch = watch(TEST_LIMIT, None);
     let pins = pins();
     for (version, digest, len) in [
         ("CLAUDE_CODE_VERSION", "CLAUDE_CODE_SHA512", 128),
@@ -151,6 +161,7 @@ fn the_pins_name_a_version_and_a_digest_for_each_download() {
 
 #[test]
 fn each_role_s_settings_are_claude_code_settings() {
+    let _watch = watch(TEST_LIMIT, None);
     for role in ["builder", "reviewer"] {
         let dir = image_dir().join("roles").join(role);
         let settings: serde_json::Value = serde_json::from_str(
@@ -216,10 +227,17 @@ fn podman() -> Option<PathBuf> {
         skip("LOOP_BOX_IMAGE isn't set, so the image isn't built here");
         return None;
     }
-    let works = Command::new("podman")
-        .args(["info", "--format", "{{.Host.Security.Rootless}}"])
-        .output()
-        .is_ok_and(|out| out.status.success() && out.stdout.starts_with(b"true"));
+    // Missing altogether: a skip, not a failure to start it.
+    if Command::new("podman").arg("--version").output().is_err() {
+        skip("there's no podman here");
+        return None;
+    }
+    let out = run_within(
+        Command::new("podman").args(["info", "--format", "{{.Host.Security.Rootless}}"]),
+        b"",
+        RUN_LIMIT,
+    );
+    let works = out.status.success() && out.stdout.starts_with(b"true");
     if !works {
         skip("rootless podman can't run here");
         return None;
@@ -228,7 +246,8 @@ fn podman() -> Option<PathBuf> {
 }
 
 fn sh(podman: &Path, image: &str, extra: &[&str], script: &str) -> Output {
-    Command::new(podman)
+    let mut command = Command::new(podman);
+    command
         .args([
             "run",
             "--rm",
@@ -238,9 +257,8 @@ fn sh(podman: &Path, image: &str, extra: &[&str], script: &str) -> Output {
         ])
         .args(["--cap-drop=all", "--security-opt=no-new-privileges"])
         .args(extra)
-        .args(["--entrypoint=/bin/sh", image, "-c", script])
-        .output()
-        .unwrap()
+        .args(["--entrypoint=/bin/sh", image, "-c", script]);
+    run_within(&mut command, b"", RUN_LIMIT)
 }
 
 fn text(out: &Output) -> String {
@@ -254,17 +272,24 @@ fn text(out: &Output) -> String {
 #[test]
 fn builds_each_role_s_image_with_its_pins_and_walls() {
     let Some(podman) = podman() else { return };
+    let _watch = watch(IMAGE_TEST_LIMIT, None);
     let pins = pins();
     for role in ["builder", "reviewer"] {
         let tag = format!("localhost/loop-box-test:{role}-{}", std::process::id());
-        let built = Command::new(&podman)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["build", "--pull=missing", "--build-arg"])
-            .arg(format!("ROLE={role}"))
-            .args(["-f", "image/Containerfile", "-t", &tag, "."])
-            .status()
-            .unwrap();
-        assert!(built.success(), "building the {role} image failed");
+        let built = run_within(
+            Command::new(&podman)
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args(["build", "--pull=missing", "--build-arg"])
+                .arg(format!("ROLE={role}"))
+                .args(["-f", "image/Containerfile", "-t", &tag, "."]),
+            b"",
+            BUILD_LIMIT,
+        );
+        assert!(
+            built.status.success(),
+            "building the {role} image failed: {}",
+            common::show(&built)
+        );
 
         // The pinned versions, and the role's files, root's and closed to the agent.
         let out = sh(
@@ -305,25 +330,24 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         assert!(said.contains("proxy=http://127.0.0.1:3128"), "{said}");
 
         // Even with the root writable, the agent's user can't change the role's rules or tools.
-        let out = Command::new(&podman)
-            .args([
-                "run",
-                "--rm",
-                "--network=none",
-                "--user=1000:1000",
-                "--entrypoint=/bin/sh",
-                &tag,
-                "-c",
-            ])
-            .arg(
-                "for f in /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
+        let mut out = Command::new(&podman);
+        out.args([
+            "run",
+            "--rm",
+            "--network=none",
+            "--user=1000:1000",
+            "--entrypoint=/bin/sh",
+            &tag,
+            "-c",
+        ])
+        .arg(
+            "for f in /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
                    /etc/claude-code/.claude/skills/new /usr/local/bin/claude /etc/gitconfig \
                    /usr/local/libexec/loop-box/relay; do \
                    if (echo x >> \"$f\") 2>/dev/null; then echo \"wrote $f\"; fi; done; \
                  if mkdir /etc/claude-code/managed-settings.d 2>/dev/null; then echo made; fi",
-            )
-            .output()
-            .unwrap();
+        );
+        let out = run_within(&mut out, b"", RUN_LIMIT);
         assert!(out.status.success(), "{}", text(&out));
         assert!(out.stdout.is_empty(), "{}", text(&out));
 
@@ -344,22 +368,26 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         assert_eq!(said.matches("password=").count(), 1, "{said}");
 
         // The relay is the entrypoint: the program's exit code comes through it.
-        let out = Command::new(&podman)
-            .args([
-                "run",
-                "--rm",
-                "--network=none",
-                "--read-only",
-                "--user=1000:1000",
-                &tag,
-            ])
-            .args(["sh", "-c", "exit 3"])
-            .output()
-            .unwrap();
+        let out = run_within(
+            Command::new(&podman)
+                .args([
+                    "run",
+                    "--rm",
+                    "--network=none",
+                    "--read-only",
+                    "--user=1000:1000",
+                    &tag,
+                ])
+                .args(["sh", "-c", "exit 3"]),
+            b"",
+            RUN_LIMIT,
+        );
         assert_eq!(out.status.code(), Some(3), "{}", text(&out));
 
-        let _ = Command::new(&podman)
-            .args(["rmi", "--force", &tag])
-            .output();
+        run_within(
+            Command::new(&podman).args(["rmi", "--force", &tag]),
+            b"",
+            RUN_LIMIT,
+        );
     }
 }

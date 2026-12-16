@@ -8,7 +8,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::skip;
+use common::{TEST_LIMIT, skip, watch};
 use loop_box::acl::{self, Entry};
 
 const USER: u16 = 0x02;
@@ -94,6 +94,7 @@ fn supported(tree: &Tree) -> bool {
 
 #[test]
 fn shares_the_worktree_and_nothing_a_link_leads_to() {
+    let _watch = watch(TEST_LIMIT, None);
     let t = tree("share");
     if !supported(&t) {
         return;
@@ -159,6 +160,7 @@ fn shares_the_worktree_and_nothing_a_link_leads_to() {
 /// The proof with a real other user: in CI, where `sudo -n` works, `nobody` stands for loop-agent.
 #[test]
 fn the_agent_writes_the_worktree_and_reads_nothing_else() {
+    let _watch = watch(TEST_LIMIT, None);
     let t = tree("nobody");
     if !supported(&t) {
         return;

@@ -58,36 +58,37 @@ pub const TEST_LIMIT: Duration = Duration::from_secs(300);
 /// The longest one command a test starts through [`run_with`] may run before it is killed.
 pub const RUN_LIMIT: Duration = Duration::from_secs(240);
 
-struct Watch(Arc<AtomicBool>);
+/// Ends the whole test binary, naming the test that made it, if it isn't dropped within its
+/// limit. The test harness has no timeout of its own: without this a hung test holds the run.
+pub struct Watch(Arc<AtomicBool>);
 
-impl Watch {
-    fn start(root: PathBuf, record: PathBuf) -> Watch {
-        let done = Arc::new(AtomicBool::new(false));
-        let test = std::thread::current()
-            .name()
-            .unwrap_or("a test")
-            .to_string();
-        let watching = done.clone();
-        std::thread::spawn(move || {
-            let end = Instant::now() + TEST_LIMIT;
-            while Instant::now() < end {
-                if watching.load(Ordering::SeqCst) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
+/// Starts a [`Watch`] on the calling test, which shows `record` (what its stand-ins were given)
+/// if it fires.
+pub fn watch(limit: Duration, record: Option<PathBuf>) -> Watch {
+    let done = Arc::new(AtomicBool::new(false));
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("a test")
+        .to_string();
+    let watching = done.clone();
+    std::thread::spawn(move || {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
             if watching.load(Ordering::SeqCst) {
                 return;
             }
-            eprintln!(
-                "{test} still running after {TEST_LIMIT:?}, so the tests end here; bed {}",
-                root.display()
-            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if watching.load(Ordering::SeqCst) {
+            return;
+        }
+        eprintln!("{test} still running after {limit:?}, so the tests end here");
+        if let Some(record) = record {
             show_record(&record);
-            std::process::exit(124);
-        });
-        Watch(done)
-    }
+        }
+        std::process::exit(124);
+    });
+    Watch(done)
 }
 
 impl Drop for Watch {
@@ -400,7 +401,7 @@ esac
         let config_path = libexec.join("config.json");
         fs::write(&config_path, config.to_string()).unwrap();
         fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
-        let watch = Watch::start(root.clone(), record.clone());
+        let watch = watch(TEST_LIMIT, Some(record.clone()));
         Bed {
             watch,
             root,
@@ -520,8 +521,16 @@ impl Drop for Bed {
 /// Runs `command` with `input` on its stdin, killing it, and failing with what it printed, if it
 /// runs past [`RUN_LIMIT`].
 pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
+    run_within(command, input, RUN_LIMIT)
+}
+
+/// As [`run_with`], within `limit`. The command leads a process group of its own, so killing it
+/// kills what it started too (a box's provider under sudo and the inner half, say).
+pub fn run_within(command: &mut Command, input: &[u8], limit: Duration) -> Output {
     use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -554,17 +563,18 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
         stdout: stdout.lock().unwrap().clone(),
         stderr: stderr.lock().unwrap().clone(),
     };
-    let end = Instant::now() + RUN_LIMIT;
+    let end = Instant::now() + limit;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
         if Instant::now() >= end {
-            let _ = child.kill();
+            // SAFETY: the group is the child's, which hasn't been waited for.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             let status = child.wait().unwrap();
             std::thread::sleep(Duration::from_millis(200));
             panic!(
-                "{:?} still running after {RUN_LIMIT:?}, so killed: {}",
+                "{:?} still running after {limit:?}, so killed: {}",
                 command.get_program(),
                 show(&output(status))
             );
@@ -575,6 +585,8 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
     let end = Instant::now() + Duration::from_secs(10);
     while !(out_reader.is_finished() && err_reader.is_finished()) {
         if Instant::now() >= end {
+            // SAFETY: the group the child led; its pid isn't reused while the group lives.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             panic!(
                 "{:?} ended, but something it started still holds its output: {}",
                 command.get_program(),

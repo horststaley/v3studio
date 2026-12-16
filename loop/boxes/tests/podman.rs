@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 
 use common::*;
 
+/// The longest a real box's test may take, its wait for the shared image and that image's
+/// first pull included.
+const PODMAN_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 fn podman() -> Option<PathBuf> {
     let found = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
@@ -85,6 +89,7 @@ fn started(command: &mut Command) -> Child {
 
 #[test]
 fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("pass", podman.clone(), 600);
@@ -110,6 +115,7 @@ fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
 
 #[test]
 fn a_first_run_s_stderr_is_the_program_s_alone() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = image_alone();
     // No image yet, so this run pulls it. Removing one that isn't there fails, which is fine.
@@ -137,6 +143,7 @@ fn a_first_run_s_stderr_is_the_program_s_alone() {
 
 #[test]
 fn a_real_box_sees_its_worktree_and_nothing_else() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("walls", podman, 600);
@@ -229,6 +236,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 
 #[test]
 fn a_signal_reaches_the_program_in_a_real_box() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("signal", podman, 600);
@@ -243,6 +251,7 @@ fn a_signal_reaches_the_program_in_a_real_box() {
 
 #[test]
 fn the_time_limit_stops_a_real_box() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("time-limit", podman.clone(), 3);
@@ -262,6 +271,7 @@ fn the_time_limit_stops_a_real_box() {
 
 #[test]
 fn clean_stops_and_removes_a_run_s_boxes() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("clean", podman.clone(), 600);
@@ -299,6 +309,7 @@ fn clean_stops_and_removes_a_run_s_boxes() {
 
 #[test]
 fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = Bed::with(
