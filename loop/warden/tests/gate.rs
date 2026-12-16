@@ -97,6 +97,8 @@ struct Rereads {
     change: Option<Box<dyn FnOnce() + Send>>,
     /// Why listing the run's steps fails, if it does.
     list_fails: Option<String>,
+    /// Holds the next read of one step: says it started, then waits to be let go.
+    pause: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
 }
 
 #[derive(Clone, Default)]
@@ -122,6 +124,11 @@ impl Runs for FakeStudio {
     }
 
     fn step(&self, run_id: &str, name: &str) -> Result<Option<StepRead>, String> {
+        let pause = self.1.lock().unwrap().pause.take();
+        if let Some((started, go)) = pause {
+            started.send(()).unwrap();
+            go.recv().unwrap();
+        }
         let runs = self.0.lock().unwrap();
         let Some(run) = runs.get(run_id) else {
             return Ok(None);
@@ -1025,6 +1032,31 @@ fn a_gate_sent_while_another_is_under_way_is_refused_not_queued() {
         go.send(()).unwrap();
         assert_eq!(first.join().unwrap().decision, Verdict::Allow);
     });
+}
+
+#[test]
+fn a_gate_sent_while_a_permit_is_under_way_is_refused() {
+    let s = setup("busy-permit", BASE);
+    s.edit_run(|run| {
+        run.steps
+            .push(permit_question(WIDEN, Some(PHONE), "Permit"))
+    });
+    let (started, on_start) = mpsc::channel();
+    let (go, on_go) = mpsc::channel();
+    s.studio.1.lock().unwrap().pause = Some((started, on_go));
+    std::thread::scope(|scope| {
+        let permit = br#"{"op":"permit","run":"run-1","question":"widen"}"#;
+        let first = scope.spawn(|| s.warden.handle(permit, None, 1));
+        on_start.recv().unwrap();
+        let second = s.gate();
+        // Let the permit go before asserting, so a failure can't leave it waiting.
+        go.send(()).unwrap();
+        assert_eq!(second.decision, Verdict::Deny);
+        assert!(second.reasons[0].contains("under way"), "{second:?}");
+        let first = first.join().unwrap();
+        assert_eq!(first.decision, Verdict::Allow, "{:?}", first.reasons);
+    });
+    assert_eq!(s.gate().decision, Verdict::Allow);
 }
 
 const WIDEN: &str = r#"@reason("the owner lets ticket comment") permit (principal == Loop::Agent::"ticket", action == Loop::Action::"comment", resource in Loop::Repo::"o/r");"#;

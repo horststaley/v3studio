@@ -406,16 +406,15 @@ impl Warden {
             record.reasons = vec![GATE_NOT_CONFIGURED.to_owned()];
             return self.record(record);
         };
-        let turn = match self.outside_turn() {
+        // Held until the permit is added or refused: gate and permit requests run one at a time.
+        let _turn = match self.outside_turn() {
             Ok(turn) => turn,
             Err(why) => {
                 record.reasons = vec![why.to_owned()];
                 return self.record(record);
             }
         };
-        let read = outside.studio.step(&permit.run, &permit.question);
-        drop(turn);
-        let step = match read {
+        let step = match outside.studio.step(&permit.run, &permit.question) {
             Ok(Some(read)) => read.step,
             Ok(None) => {
                 record.reasons = vec![clip(
