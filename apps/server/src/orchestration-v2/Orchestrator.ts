@@ -11484,6 +11484,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (thread.archivedAt !== null) {
       return yield* reject(`Thread ${thread.id} is archived, so a step cannot continue it.`);
     }
+    if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") {
+      return yield* reject(
+        `Thread ${thread.id} has moved to ${thread.handoff.label}, so a step cannot continue it here.`,
+      );
+    }
+    if (isProviderNativeSubagentThread(thread)) {
+      return yield* reject(
+        `Thread ${thread.id} is a provider's own subagent, so a step cannot continue it.`,
+      );
+    }
     const origin = thread.workflowRun;
     // A thread no step started is the owner's: its programs run as the owner, so no step may
     // send it work.

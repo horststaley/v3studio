@@ -687,6 +687,54 @@ it.effect("a step that takes another step's thread replaces its open session", (
     );
     yield* continueAs(CommandId.make("workflow-step-session:check-last"), "check");
     assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.workflowRun?.role);
+    // What the send that follows would refuse is refused, and the thread keeps its step: a
+    // thread moved to a linked machine, and a provider's own subagent (which has its parent's
+    // step).
+    const here = (yield* projections.getThreadProjection(threadId)).thread;
+    const patch = (change: Partial<typeof here>, id: string) =>
+      projections.apply({
+        id: EventId.make(id),
+        type: "thread.metadata-updated",
+        threadId,
+        providerInstanceId: here.providerInstanceId,
+        occurredAt: now,
+        payload: { ...here, ...change },
+      });
+    const refusedAs = (id: string, cause: string) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          orchestrator.dispatch({ ...asReviewer, commandId: CommandId.make(id) }),
+        );
+        assert.equal(refused._tag, "OrchestratorCommandRejectedError");
+        assert.include(String("cause" in refused ? refused.cause : ""), cause);
+        assert.equal(
+          (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+          "check",
+        );
+        assert.deepEqual(yield* outbox.listByCommandId(CommandId.make(id)), []);
+      });
+    yield* patch(
+      {
+        handoff: {
+          state: "departed",
+          handoffId: "handoff:workflow-step-session",
+          environmentId: EnvironmentId.make("environment:linked"),
+          label: "Linked laptop",
+          threadId: ThreadId.make("thread:workflow-step-session-moved"),
+        },
+      },
+      "workflow-step-session:departed",
+    );
+    yield* refusedAs("workflow-step-session:moved", "has moved to Linked laptop");
+    yield* patch(
+      {
+        creationSource: "provider",
+        lineage: { ...here.lineage, relationshipToParent: "subagent" },
+      },
+      "workflow-step-session:subagent",
+    );
+    yield* refusedAs("workflow-step-session:subagent", "is a provider's own subagent");
+    yield* patch({}, "workflow-step-session:restored");
     // An archived thread is refused, as the send that follows would be, and keeps its step.
     yield* orchestrator.dispatch({
       type: "thread.archive",

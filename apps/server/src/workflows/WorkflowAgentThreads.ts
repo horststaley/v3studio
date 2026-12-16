@@ -1,6 +1,7 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
 import {
   CommandId,
+  isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -203,6 +204,16 @@ const make = Effect.gen(function* () {
             if (shell.archivedAt !== null) {
               return yield* new WorkflowAgentError({
                 reason: `Thread ${input.thread} is archived, so it cannot be continued.`,
+              });
+            }
+            if (shell.handoff?.state === "departing" || shell.handoff?.state === "departed") {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} has moved to ${shell.handoff.label}, so it cannot be continued here.`,
+              });
+            }
+            if (isProviderNativeSubagentThread(shell)) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} is a provider's own subagent, so it cannot be continued.`,
               });
             }
             const outputProblem =
