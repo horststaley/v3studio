@@ -8,8 +8,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
@@ -46,6 +47,75 @@ pub struct Bed {
     pub proxy_dir: PathBuf,
     /// The stand-in proxy, where Unix sockets can be made.
     pub proxy: Option<FakeProxy>,
+    /// Ends the whole test binary, saying which test and what it ran, if this test outlives
+    /// [`TEST_LIMIT`].
+    watch: Watch,
+}
+
+/// The longest a test with a bed may run, real podman's first pull included. The test harness has
+/// no timeout of its own, and a hung test would otherwise hold CI until its job's limit.
+pub const TEST_LIMIT: Duration = Duration::from_secs(300);
+/// The longest one command a test starts through [`run_with`] may run before it is killed.
+pub const RUN_LIMIT: Duration = Duration::from_secs(240);
+
+struct Watch(Arc<AtomicBool>);
+
+impl Watch {
+    fn start(root: PathBuf, record: PathBuf) -> Watch {
+        let done = Arc::new(AtomicBool::new(false));
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("a test")
+            .to_string();
+        let watching = done.clone();
+        std::thread::spawn(move || {
+            let end = Instant::now() + TEST_LIMIT;
+            while Instant::now() < end {
+                if watching.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if watching.load(Ordering::SeqCst) {
+                return;
+            }
+            eprintln!(
+                "{test} still running after {TEST_LIMIT:?}, so the tests end here; bed {}",
+                root.display()
+            );
+            show_record(&record);
+            std::process::exit(124);
+        });
+        Watch(done)
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What the stand-ins were given (not the environments they recorded, which may hold the
+/// runner's own).
+fn show_record(record: &Path) {
+    let mut names: Vec<_> = fs::read_dir(record)
+        .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    names.sort();
+    eprintln!("  recorded {names:?}");
+    for name in names {
+        let name = name.to_string_lossy();
+        if name.ends_with(".args") {
+            let bytes = fs::read(record.join(&*name)).unwrap_or_default();
+            let args: Vec<_> = bytes
+                .split(|b| *b == 0)
+                .filter(|a| !a.is_empty())
+                .map(String::from_utf8_lossy)
+                .collect();
+            eprintln!("  {name}: {args:?}");
+        }
+    }
 }
 
 /// What the stand-in proxy answers an `open`.
@@ -330,7 +400,9 @@ esac
         let config_path = libexec.join("config.json");
         fs::write(&config_path, config.to_string()).unwrap();
         fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+        let watch = Watch::start(root.clone(), record.clone());
         Bed {
+            watch,
             root,
             libexec,
             bin,
@@ -435,29 +507,20 @@ esac
 
 impl Drop for Bed {
     fn drop(&mut self) {
-        // A failed test shows what the stand-ins were given (not the environments they recorded,
-        // which may hold the runner's own).
+        // A failed test shows what the stand-ins were given.
         if std::thread::panicking() {
-            let mut names: Vec<_> = fs::read_dir(&self.record)
-                .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
-                .unwrap_or_default();
-            names.sort();
-            eprintln!("bed {}: recorded {names:?}", self.root.display());
-            for name in names {
-                let name = name.to_string_lossy();
-                if name.ends_with(".args") {
-                    eprintln!("  {name}: {:?}", self.recorded(&name).unwrap_or_default());
-                }
-            }
+            eprintln!("bed {}:", self.root.display());
+            show_record(&self.record);
         }
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::remove_dir_all(&self.proxy_dir);
     }
 }
 
-/// Runs `command` with `input` on its stdin.
+/// Runs `command` with `input` on its stdin, killing it, and failing with what it printed, if it
+/// runs past [`RUN_LIMIT`].
 pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
-    use std::io::Write;
+    use std::io::{Read, Write};
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -466,12 +529,61 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let input = input.to_vec();
-    let writer = std::thread::spawn(move || {
+    // Not waited for: a stdin nobody reads ends with the last process holding it.
+    std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap();
-    out
+    // Read as it comes, so a command killed for running too long still shows what it printed.
+    fn collect(
+        mut from: impl Read + Send + 'static,
+    ) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let into = got.clone();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                into.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        (got, reader)
+    }
+    let (stdout, out_reader) = collect(child.stdout.take().unwrap());
+    let (stderr, err_reader) = collect(child.stderr.take().unwrap());
+    let output = |status| Output {
+        status,
+        stdout: stdout.lock().unwrap().clone(),
+        stderr: stderr.lock().unwrap().clone(),
+    };
+    let end = Instant::now() + RUN_LIMIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            panic!(
+                "{:?} still running after {RUN_LIMIT:?}, so killed: {}",
+                command.get_program(),
+                show(&output(status))
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Its output ends when the last process holding it closes it; one it left behind may not.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !(out_reader.is_finished() && err_reader.is_finished()) {
+        if Instant::now() >= end {
+            panic!(
+                "{:?} ended, but something it started still holds its output: {}",
+                command.get_program(),
+                show(&output(status))
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    output(status)
 }
 
 /// This test's own uid, which the stand-in sudo names as the caller.

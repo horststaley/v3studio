@@ -415,4 +415,6 @@ config in a test folder:
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and
 say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub's Ubuntu runner,
 as the runner's user, and sets `LOOP_BOX_CI=1`, which makes a skip fail. That shows the box works
-on a stock runner; the owner runs the tests on their own machine once after the setup.
+on a stock runner; the owner runs the tests on their own machine once after the setup. No test
+can hang a run: a command a test starts is killed after four minutes, and a test still running
+after five ends the run, each showing what was printed and what the stand-ins were given.
