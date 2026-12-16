@@ -647,8 +647,13 @@ const fakeAgents = () => {
     readonly threadId: string;
     readonly environment?: string | undefined;
     readonly turnId?: string | undefined;
+    readonly origin?: { readonly runId: string; readonly step: string } | undefined;
   }> = [];
   let threads = 0;
+  const stalled = new Map<
+    string,
+    { named: Deferred.Deferred<string>; release: Deferred.Deferred<void> }
+  >();
   let refusals = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
@@ -673,6 +678,14 @@ const fakeAgents = () => {
           }
           if (input.project === "nowhere" || unstartable.delete(input.key)) {
             return yield* new WorkflowAgentError({ reason: "No project is registered there." });
+          }
+          const stall = stalled.get(input.key.slice(input.key.indexOf("/") + 1));
+          if (stall !== undefined) {
+            // Names its thread, then its send fails once released, before any turn.
+            yield* input.onThread?.("thread-stalled") ?? Effect.void;
+            yield* Deferred.succeed(stall.named, input.origin.runId);
+            yield* Deferred.await(stall.release);
+            return yield* new WorkflowAgentError({ reason: "Could not send to the thread" });
           }
           yield* Deferred.succeed(turn(input.key).started, input);
           // As the threads do: the issue a thread is linked to is what its step touched.
@@ -725,6 +738,18 @@ const fakeAgents = () => {
     /** The turn of `runId` with this key cannot be started. */
     unstartable: (runId: string, key: string) => {
       unstartable.add(`${runId}/${key}`);
+    },
+    /**
+     * The next turn with this key names its thread, then fails when released, before any turn.
+     * `named` gives its run once the thread is named.
+     */
+    stall: (key: string) => {
+      const stall = { named: Deferred.makeUnsafe<string>(), release: Deferred.makeUnsafe<void>() };
+      stalled.set(key, stall);
+      return {
+        named: Deferred.await(stall.named),
+        release: Deferred.succeed(stall.release, undefined),
+      };
     },
     /** Turns down the next `count` stops. */
     refuseStops: (count: number) => {
@@ -2334,6 +2359,30 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
           (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
           "failed",
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cancelling a step that named its thread with no turn stops it only as that step", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const stall = agents.stall("write/0");
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1" },
+          { idempotencyKey: "stalled" },
+        );
+        assert.equal(yield* stall.named, runId);
+        assert.equal((yield* workflows.get(runId)).steps[0]?.threadId, "thread-stalled");
+        yield* workflows.cancel(runId);
+        assert.deepStrictEqual(agents.interrupted, [
+          { threadId: "thread-stalled", origin: { runId, step: "write" } },
+        ]);
+        yield* stall.release;
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

@@ -150,6 +150,12 @@ export class WorkflowAgents extends Context.Service<
         readonly environment?: string | undefined;
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
+        /**
+         * The step that named the thread. Without `turnId`, the thread is stopped only while it is
+         * still this step's: a step names its thread before its send, and if the send fails,
+         * another step may take the thread before this one ends.
+         */
+        readonly origin?: { readonly runId: string; readonly step: string } | undefined;
       },
       options?: { readonly once?: boolean },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;

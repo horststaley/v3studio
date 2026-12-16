@@ -4571,6 +4571,27 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         assert.equal(yield* stepNow, "second");
         yield* endTurns;
         yield* continueAs(stepThreadId, "run-b", "check");
+        // A step that named the thread with no turn of its own there (its send failed) is
+        // cancelled while check's turn runs: check's turn is left alone.
+        const checkRun = (yield* orchestrator.getThreadProjection(stepThreadId)).runs.at(-1)!;
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-check-running"),
+          type: "run.updated",
+          threadId: stepThreadId,
+          runId: checkRun.id,
+          occurredAt: question.createdAt,
+          payload: { ...checkRun, status: "running", startedAt: question.createdAt },
+        });
+        const stopAs = (runId: string, step: string) =>
+          agents.interrupt({ threadId: stepThreadId, origin: { runId, step } }, { once: true });
+        assert.equal(yield* stopAs("run-e", "second"), "ended");
+        const checkRunNow = Effect.map(
+          orchestrator.getThreadProjection(stepThreadId),
+          ({ runs }) => runs.find((run) => run.id === checkRun.id)?.status,
+        );
+        assert.equal(yield* checkRunNow, "running");
+        // Check itself, cancelled before its turn is recorded, still stops it.
+        assert.equal(yield* stopAs("run-b", "check"), "stopped");
         return { refused, notAStep, busy, busyLeft, tookOver };
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
