@@ -108,7 +108,7 @@ V3 Studio makes worktrees as the owner, and the box, as `loop-agent`, must write
 launcher, running as the owner, gives `loop-agent` read and write on everything the owner owns in
 the one worktree but its `.git` (search on folders, and execute where the owner's file has it), a default ACL on
 each folder so files either side makes there stay open to the other, and search alone on each
-folder above the worktree that the owner owns and others can't search (the home, `~/.t3`,
+folder above the worktree that the owner owns and `loop-agent` can't search (the home, `~/.t3`,
 `~/.t3/worktrees`, the project's folder). It does this at every launch, so files the owner made
 since are covered, and changes only what differs. Adding `loop-agent` widens an ACL's mask, so
 every other user and group in it first keeps only what the old mask let it have: no one else gains
@@ -168,7 +168,8 @@ sudo ./setup.sh OWNER
 It makes the `loop-callers` group, the `loop-agent` user (no shell, no password, a home in
 `/var/lib/loop-agent` for its containers) and the `loop-warden` user; adds the owner to
 `loop-callers` and `loop-warden`, and stops if `loop-callers` holds anyone else; sets the owner's home to mode 0750; lets `loop-agent`'s systemd
-user instance run without a login and hands it the memory and pids cgroup controllers; sets the
+user instance run without a login and hands it the memory and pids cgroup controllers (restarting
+it if it was already running without them, which stops the boxes it runs); sets the
 disk quota; installs the launcher, its links
 (`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config with the owner's uid
 (if none is there; it says so if an existing config names another) and the sudoers line (checked with `visudo` first); and installs and enables the warden's

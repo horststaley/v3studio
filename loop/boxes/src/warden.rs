@@ -4,13 +4,14 @@ use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
 use crate::names;
 
 /// The warden answers within 15 s for each of V3 Studio and GitHub, twice over for V3 Studio.
+/// The whole exchange gets this long, not each read: a reply that trickles in still ends.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_REPLY: u64 = 1024 * 1024;
 
@@ -51,7 +52,45 @@ pub fn credentials(socket: &Path, run: &str, step: &str, repo: &str) -> Result<G
     let reader = stream
         .try_clone()
         .map_err(|e| format!("can't read the warden's socket: {e}"))?;
-    ask(stream, reader, run, step, repo)
+    ask(
+        stream,
+        Deadline::new(reader, REPLY_TIMEOUT),
+        run,
+        step,
+        repo,
+    )
+}
+
+/// A socket read only until a fixed time: each read waits at most what is left of it.
+struct Deadline {
+    stream: UnixStream,
+    until: Instant,
+}
+
+impl Deadline {
+    fn new(stream: UnixStream, within: Duration) -> Deadline {
+        Deadline {
+            stream,
+            until: Instant::now() + within,
+        }
+    }
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let too_long =
+            || std::io::Error::new(std::io::ErrorKind::TimedOut, "the warden took too long");
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(too_long());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        // A read that times out says only "would block".
+        self.stream.read(buf).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => too_long(),
+            _ => e,
+        })
+    }
 }
 
 /// One `credentials` request and its one-line reply.
@@ -111,6 +150,36 @@ pub fn ask(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_that_trickles_in_still_times_out() {
+        let Ok((ours, theirs)) = UnixStream::pair() else {
+            eprintln!("skipped: no socket pairs here");
+            return;
+        };
+        // A byte every 20 ms, never a newline: each read succeeds within any per-read timeout.
+        let trickle = std::thread::spawn(move || {
+            let mut theirs = theirs;
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(5) {
+                if theirs.write_all(b" ").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let reader = Deadline::new(ours.try_clone().unwrap(), Duration::from_millis(300));
+        let result = ask(std::io::sink(), reader, "run-41", "build", "o/r");
+        let took = started.elapsed();
+        drop(ours);
+        let Err(e) = result else {
+            panic!("a reply with no end was taken")
+        };
+        assert!(e.contains("took too long"), "{e}");
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        trickle.join().unwrap();
+    }
 
     fn asked(reply: &str) -> (Result<Granted, String>, String) {
         let mut sent = Vec::new();

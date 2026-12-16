@@ -93,6 +93,35 @@ pub fn from_mode(mode: u32) -> Vec<Entry> {
     ]
 }
 
+/// Whether `agent` can search a folder with these entries and mode, as one in no group of it: an
+/// entry naming it decides, as the mask lets it, and others' bits don't count then.
+fn can_search(entries: &[Entry], mode: u32, agent: u32) -> bool {
+    match entries.iter().find(|e| e.tag == USER && e.id == agent) {
+        Some(e) => e.perm & mask_of(entries) & X != 0,
+        None => mode & 0o001 != 0,
+    }
+}
+
+/// What the mask lets group-class entries use; all of it without one.
+fn mask_of(entries: &[Entry]) -> u16 {
+    entries
+        .iter()
+        .find(|e| e.tag == MASK)
+        .map_or(R | W | X, |e| e.perm)
+}
+
+/// The mode `entries` stand for: owner, owning group and others. With a mask, the mode's group bits
+/// are the mask, not the owning group's own entry, which this takes, as the mask lets it act.
+pub fn base_mode(entries: &[Entry]) -> u32 {
+    let perm = |tag| {
+        entries
+            .iter()
+            .find(|e| e.tag == tag)
+            .map_or(0, |e| u32::from(e.perm))
+    };
+    perm(USER_OBJ) << 6 | (perm(GROUP_OBJ) & u32::from(mask_of(entries))) << 3 | perm(OTHER)
+}
+
 /// `entries` with each user given exactly its perms, and the mask widened to every
 /// group-class entry, as `setfacl -m` does. Every other group-class entry first keeps only what
 /// the old mask let it use, so widening the mask gives no one else more than they had.
@@ -136,7 +165,7 @@ pub struct Walked {
     pub skipped_not_owned: u64,
 }
 
-/// Lets `agent` search each folder above `worktree` that `owner` owns and others can't search,
+/// Lets `agent` search each folder above `worktree` that `owner` owns and it can't search,
 /// and read, write and enter everything in it that `owner` owns; new files there take the same,
 /// and keep `owner`'s.
 pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked, String> {
@@ -144,17 +173,20 @@ pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked,
     for ancestor in worktree.ancestors().skip(1) {
         let meta = std::fs::symlink_metadata(ancestor)
             .map_err(|e| format!("can't read {}: {e}", ancestor.display()))?;
-        if meta.uid() != owner || meta.mode() & 0o001 != 0 {
+        if meta.uid() != owner {
             continue;
         }
         let fd = open_dir(None, &cstring(ancestor)?)
             .map_err(|e| format!("can't open {}: {e}", ancestor.display()))?;
         let st = stat(&fd).map_err(|e| format!("can't read {}: {e}", ancestor.display()))?;
-        if st.st_uid != owner || st.st_mode & 0o001 != 0 {
+        if st.st_uid != owner {
             continue;
         }
         let now = get_at(&fd, None, ACCESS).map_err(|e| format!("{}: {e}", ancestor.display()))?;
         let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+        if can_search(&entries, st.st_mode, agent) {
+            continue;
+        }
         let kept = entries
             .iter()
             .find(|e| e.tag == USER && e.id == agent)
@@ -293,16 +325,17 @@ impl Walk {
         let executable = is_dir || st.st_mode & 0o111 != 0;
         let perm = R | if read_only { 0 } else { W } | if executable { X } else { 0 };
         let now = get_at(fd, path, ACCESS)?;
-        let entries = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
-        let wanted = grant(&entries, &[(self.agent, perm)]);
+        let access = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
+        let wanted = grant(&access, &[(self.agent, perm)]);
         let mut changed = set_at(fd, path, ACCESS, now.as_deref(), &wanted)?;
         if is_dir {
             let now = get_at(fd, None, DEFAULT)?;
             // A default ACL replaces the umask of whoever creates a file in the folder, so a new
-            // one starts from the folder's mode less the owner's umask, not the mode alone.
+            // one starts from what the folder gives its owner, group and others (from its ACL
+            // as it was, whose mode's group bits would be the mask) less the owner's umask.
             let entries = now
                 .clone()
-                .unwrap_or_else(|| from_mode(st.st_mode & !self.umask));
+                .unwrap_or_else(|| from_mode(base_mode(&access) & !self.umask));
             let all = R | W | X;
             let wanted = grant(&entries, &[(self.agent, all), (self.owner, all)]);
             changed |= set_at(fd, None, DEFAULT, now.as_deref(), &wanted)?;
@@ -581,6 +614,103 @@ mod tests {
         assert_eq!(default_of(0o077), (7, 0, 0));
         assert_eq!(default_of(0o022), (7, 5, 5));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_default_acl_takes_the_owning_group_from_the_acl_not_the_mask() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("loop-box-acl-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let meta = std::fs::metadata(&dir).unwrap();
+        let fd = open_dir(None, &cstring(&dir).unwrap()).unwrap();
+        // group::---, a named user, mask::rwx: the mode reads 0770, but the group has nothing.
+        let access = vec![
+            Entry {
+                tag: USER_OBJ,
+                id: NO_ID,
+                perm: 7,
+            },
+            Entry {
+                tag: USER,
+                id: meta.uid(),
+                perm: 7,
+            },
+            Entry {
+                tag: GROUP_OBJ,
+                id: NO_ID,
+                perm: 0,
+            },
+            Entry {
+                tag: MASK,
+                id: NO_ID,
+                perm: 7,
+            },
+            Entry {
+                tag: OTHER,
+                id: NO_ID,
+                perm: 0,
+            },
+        ];
+        set_at(&fd, None, ACCESS, None, &access).unwrap();
+        assert_eq!(base_mode(&access), 0o700);
+        let mut walk = Walk {
+            owner: meta.uid(),
+            agent: meta.uid(),
+            device: meta.dev() as libc::dev_t,
+            umask: 0o022,
+            walked: Walked::default(),
+            names: 0,
+            max_names: MAX_NAMES,
+        };
+        walk.dir(open_dir(None, &cstring(&dir).unwrap()).unwrap(), 0)
+            .unwrap();
+        let entries = get_at(&fd, None, DEFAULT).unwrap().unwrap();
+        let group = entries.iter().find(|e| e.tag == GROUP_OBJ).unwrap().perm;
+        assert_eq!(group, 0, "{entries:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_entry_naming_the_agent_decides_whether_it_can_search() {
+        let agent = 4242;
+        let with = |perm, mask| {
+            vec![
+                Entry {
+                    tag: USER_OBJ,
+                    id: NO_ID,
+                    perm: 7,
+                },
+                Entry {
+                    tag: USER,
+                    id: agent,
+                    perm,
+                },
+                Entry {
+                    tag: GROUP_OBJ,
+                    id: NO_ID,
+                    perm: 5,
+                },
+                Entry {
+                    tag: MASK,
+                    id: NO_ID,
+                    perm: mask,
+                },
+                Entry {
+                    tag: OTHER,
+                    id: NO_ID,
+                    perm: 5,
+                },
+            ]
+        };
+        // Others may search; the agent is named with nothing, or its x is masked out.
+        assert!(!can_search(&with(0, 7), 0o755, agent));
+        assert!(!can_search(&with(X, R), 0o745, agent));
+        assert!(can_search(&with(X, X), 0o715, agent));
+        // Not named: others' bits decide.
+        assert!(can_search(&from_mode(0o751), 0o751, agent));
+        assert!(!can_search(&from_mode(0o750), 0o750, agent));
     }
 
     #[test]

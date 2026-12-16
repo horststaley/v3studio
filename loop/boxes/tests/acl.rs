@@ -88,7 +88,8 @@ fn supported(tree: &Tree) -> bool {
         .arg(&probe)
         .status()
         .is_ok_and(|s| s.success());
-    ok || skip("this filesystem, or setfacl, has no ACLs here")
+    // `skip` says whether the test is skipped (or fails, in CI); supported is its opposite.
+    ok || !skip("this filesystem, or setfacl, has no ACLs here")
 }
 
 #[test]

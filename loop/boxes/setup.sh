@@ -111,6 +111,25 @@ if ((!dry)); then
     exit 1
   }
 fi
+# A user manager already running when the delegation was added keeps what it started with.
+controllers=/sys/fs/cgroup/user.slice/user-$agent_uid.slice/user@$agent_uid.service/cgroup.controllers
+delegated() { grep -qw memory "$controllers" 2>/dev/null && grep -qw pids "$controllers" 2>/dev/null; }
+if ((dry)); then
+  echo "+ check $controllers names memory and pids; if not: systemctl restart user@$agent_uid.service"
+elif ! delegated; then
+  echo "setup.sh: restarting $AGENT's systemd user manager to delegate memory and pids;" \
+    "boxes it runs now stop" >&2
+  systemctl restart "user@$agent_uid.service"
+  for _ in $(seq 50); do
+    delegated && break
+    sleep 0.2
+  done
+  delegated || {
+    echo "setup.sh: $AGENT's user manager still has no memory and pids controllers ($controllers)," \
+      "so boxes would run without their memory and process limits" >&2
+    exit 1
+  }
+fi
 
 # The disk and file quota, on the filesystem of the owner's home, where the worktrees are.
 home_fs=$(df --output=target "$(getent passwd "$owner" | cut -d: -f6 || echo /home)" 2>/dev/null |
