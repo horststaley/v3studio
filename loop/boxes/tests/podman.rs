@@ -261,7 +261,12 @@ fn clean_stops_and_removes_a_run_s_boxes() {
     let child = started(&mut bed.inner_run_as(&run, &[]));
     assert_ne!(boxes_of(&podman, &run), "");
 
-    let out = bed.admin(&["inner", "clean", &run]).output().unwrap();
+    // As sudo starts it, naming the caller, whose boxes alone it sees.
+    let out = bed
+        .admin(&["inner", "clean", &run])
+        .env("SUDO_UID", me_uid().to_string())
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
@@ -271,7 +276,11 @@ fn clean_stops_and_removes_a_run_s_boxes() {
     assert!(!out.status.success());
     assert_eq!(boxes_of(&podman, &run), "");
 
-    let out = bed.admin(&["inner", "stale"]).output().unwrap();
+    let out = bed
+        .admin(&["inner", "stale"])
+        .env("SUDO_UID", me_uid().to_string())
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let listed: serde_json::Value = serde_json::from_str(line).unwrap();
