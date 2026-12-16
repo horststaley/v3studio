@@ -357,6 +357,17 @@ it.effect("a step's thread is known before its turn, which a launcher's request 
       assert.deepStrictEqual(yield* store.runningThreads("r"), [
         { name: "write", turn: { threadId: "thread-1", turnId: "turn-1" } },
       ]);
+      // Started again, the step keeps a thread it had a turn on...
+      yield* store.stepEnded("r", "write", "failed", "stopped");
+      yield* store.stepStarted("r", "write", "agent");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), [
+        { name: "write", turn: { threadId: "thread-1", turnId: "turn-1" } },
+      ]);
+      // ...but not one it named before its send failed, which another run may hold by now.
+      yield* store.stepThread("r", "write", "thread-2", "env-b", null);
+      yield* store.stepEnded("r", "write", "failed", "the send failed");
+      yield* store.stepStarted("r", "write", "agent");
+      assert.deepStrictEqual(yield* store.runningThreads("r"), []);
     }),
   ),
 );
