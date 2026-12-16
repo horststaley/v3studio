@@ -75,14 +75,22 @@ impl Proxy {
         let Ok(mut out) = conn.clone_conn() else {
             return;
         };
-        if conn
-            .set_timeouts(Some(HEAD_TIMEOUT), Some(IDLE_TIMEOUT))
-            .is_err()
-        {
-            return;
-        }
-        let mut input = Input::new(conn);
-        let head = match input.read_head() {
+        // The whole head within HEAD_TIMEOUT, and none of it after the ticket's end: each read
+        // waits only what is left of the two.
+        let mut reading = Input::new(Timed {
+            inner: conn,
+            // A ticket that has ended already still gets its refusal, after the head.
+            expires_at: if session.expired() {
+                now() + HEAD_TIMEOUT.as_secs()
+            } else {
+                (now() + HEAD_TIMEOUT.as_secs()).min(session.expires_at)
+            },
+            limit: Half::read_limit,
+        });
+        let head = reading.read_head();
+        let (timed, early) = reading.into_parts();
+        let input = Input::with_buffered(timed.inner, early);
+        let head = match head {
             Ok(head) => head,
             Err(HeadError::Closed | HeadError::Io(_)) => return,
             Err(HeadError::TooLong) => {
@@ -235,14 +243,27 @@ impl Proxy {
             );
             return;
         }
-        let upstream = match net::dial_public(self.net.as_ref(), &host, port) {
-            Ok(upstream) => upstream,
+        // Resolved and checked, then logged, then connected: nothing is reached unlogged.
+        let addrs = match net::resolve_public(self.net.as_ref(), &host, port) {
+            Ok(addrs) => addrs,
             Err(e) => {
                 self.refuse(&mut out, s, &o, 502, dial_reason(&e));
                 return;
             }
         };
         if !self.allow(&mut out, s, &o) {
+            return;
+        }
+        let upstream = match net::connect(self.net.as_ref(), &addrs, port) {
+            Ok(upstream) => upstream,
+            Err(e) => {
+                self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                return;
+            }
+        };
+        // A connect can take seconds: the ticket may have ended meanwhile.
+        if s.expired() {
+            self.refuse(&mut out, s, &o, 403, "the box's proxy ticket has expired");
             return;
         }
         if out
@@ -318,6 +339,9 @@ impl Proxy {
                     return;
                 }
             };
+            if !self.allow(&mut out, s, &o) {
+                return;
+            }
             let upstream = match net::dial_loopback(self.net.as_ref(), ip, port) {
                 Ok(tcp) => Upstream::Plain(tcp),
                 Err(e) => {
@@ -325,9 +349,6 @@ impl Proxy {
                     return;
                 }
             };
-            if !self.allow(&mut out, s, &o) {
-                return;
-            }
             let _ = forward(
                 input,
                 &mut out,
@@ -394,11 +415,22 @@ impl Proxy {
                 return;
             }
         };
-        let tcp = match &up.host {
-            UpstreamHost::Name(name) => net::dial_public(self.net.as_ref(), name, up.port),
-            UpstreamHost::Loopback(ip) => net::dial_loopback(self.net.as_ref(), *ip, up.port),
+        // Resolved and checked, then logged, then connected: nothing is reached unlogged.
+        let addrs = match &up.host {
+            UpstreamHost::Name(name) => match net::resolve_public(self.net.as_ref(), name, up.port)
+            {
+                Ok(addrs) => addrs,
+                Err(e) => {
+                    self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                    return;
+                }
+            },
+            UpstreamHost::Loopback(ip) => vec![std::net::SocketAddr::new(*ip, up.port)],
         };
-        let tcp = match tcp {
+        if !self.allow(&mut out, s, &o) {
+            return;
+        }
+        let tcp = match net::connect(self.net.as_ref(), &addrs, up.port) {
             Ok(tcp) => tcp,
             Err(e) => {
                 self.refuse(&mut out, s, &o, 502, dial_reason(&e));
@@ -420,9 +452,6 @@ impl Proxy {
         } else {
             Upstream::Plain(tcp)
         };
-        if !self.allow(&mut out, s, &o) {
-            return;
-        }
         let host_header = host_header(up);
         let full_path = format!("{}{}", up.base_path, path);
         if let Err(Cut::Quoted) = forward(
@@ -585,6 +614,17 @@ fn forward(
         .tcp()
         .set_read_timeout(Some(read_limit(expires_at)))
         .and_then(|()| upstream.tcp().set_write_timeout(Some(IDLE_TIMEOUT)));
+    // A connect or a TLS handshake can take seconds: no credential goes out once the ticket has
+    // ended.
+    if now() >= expires_at {
+        wipe(&mut head);
+        let _ = out.write_all(&http::answer(
+            403,
+            "Forbidden",
+            "loop-proxy: the box's proxy ticket has expired\n",
+        ));
+        return Err(Cut::Failed);
+    }
     let mut up = io::BufWriter::new(upstream);
     let sent = up.write_all(&head);
     wipe(&mut head);
@@ -714,9 +754,14 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
     let _ = upstream.set_read_timeout(Some(read_limit(expires_at)));
     let _ = upstream.set_write_timeout(Some(IDLE_TIMEOUT));
     let up_w = upstream;
-    let outward = std::thread::spawn(move || {
+    // A thread that can't be made ends the tunnel, not the proxy.
+    let Ok(outward) = std::thread::Builder::new().spawn(move || {
         copy_until(boxed, up_w, expires_at);
-    });
+    }) else {
+        boxed_w.close();
+        up_r.close();
+        return;
+    };
     copy_until(up_r, boxed_w, expires_at);
     let _ = outward.join();
 }

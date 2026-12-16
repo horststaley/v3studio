@@ -24,6 +24,8 @@ struct FakeNet {
     dialled: Mutex<Vec<SocketAddr>>,
     /// This machine's own addresses, as the fake has it.
     own: Mutex<Vec<IpAddr>>,
+    /// How long each dial takes.
+    delay: Mutex<Duration>,
 }
 
 impl Net for FakeNet {
@@ -40,6 +42,7 @@ impl Net for FakeNet {
     }
     fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
         self.dialled.lock().unwrap().push(addr);
+        thread::sleep(*self.delay.lock().unwrap());
         if addr.ip().is_loopback() {
             return TcpStream::connect(addr);
         }
@@ -102,6 +105,7 @@ fn rig(route_port: u16, mcp_port: u16) -> Rig {
         target: Mutex::new(None),
         dialled: Mutex::new(Vec::new()),
         own: Mutex::new(Vec::new()),
+        delay: Mutex::new(Duration::ZERO),
     });
     let log = Arc::new(MemoryLog::default());
     let proxy = Arc::new(Proxy {
@@ -501,8 +505,9 @@ fn reaches_nothing_when_the_log_can_t_be_written() {
     c.write_all(b"GET http://anthropic.loop.internal/v1 HTTP/1.1\r\n\r\n")
         .unwrap();
     assert!(read_all(c).starts_with("HTTP/1.1 503"));
-    thread::sleep(Duration::from_millis(700));
-    assert!(seen.lock().unwrap().iter().all(|r| r.is_empty()));
+    // Nothing was even connected to: the line comes before the dial.
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
 }
 
 /// The body of an answer, after its head.
@@ -620,4 +625,58 @@ fn refuses_an_allowed_name_that_resolves_to_this_machine_s_own_public_address() 
 fn the_machine_s_own_addresses_are_read() {
     let own = loop_proxy::net::own_addresses().unwrap();
     assert!(own.iter().any(IpAddr::is_loopback), "{own:?}");
+}
+
+#[test]
+fn a_dial_that_ends_after_the_ticket_sends_nothing() {
+    // The ticket ends while the proxy is still connecting: the route's credential never goes out,
+    // and a tunnel's early bytes don't either.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig(port, 1);
+    *r.net.delay.lock().unwrap() = Duration::from_secs(2);
+    let mut c = r.connect_until(now() + 1);
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(answer.contains("expired"), "{answer}");
+    thread::sleep(Duration::from_millis(700));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
+        "the host got the credential"
+    );
+
+    let echo = echo_server();
+    *r.net.target.lock().unwrap() = Some(echo);
+    let mut c = r.connect_until(now() + 1);
+    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\nhello")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(!answer.contains("hello"), "{answer}");
+}
+
+#[test]
+fn a_head_still_coming_when_the_ticket_ends_is_dropped() {
+    // A box that sends its head a byte at a time doesn't keep the connection past its ticket.
+    let r = rig(1, 1);
+    let mut c = r.connect_until(now() + 1);
+    let started = Instant::now();
+    for b in b"CONNECT github.com:443 HTTP/1.1\r\n" {
+        if c.write_all(&[*b]).is_err() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    let answer = read_all(c);
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(
+        started.elapsed() < Duration::from_secs(9),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(r.net.dialled.lock().unwrap().is_empty());
 }

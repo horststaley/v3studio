@@ -22,6 +22,9 @@ use crate::warden::Warden;
 pub const MAX_BOXES: usize = 256;
 /// Most connections at once from one box.
 pub const MAX_PER_BOX: usize = 64;
+/// Most connections at once from all boxes. A tunnel takes two threads, so this keeps the
+/// proxy's threads well inside its unit's `TasksMax`.
+pub const MAX_CONNECTIONS: usize = 1024;
 /// Most control requests at once.
 const MAX_CONTROL: usize = 16;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -35,6 +38,7 @@ pub struct Server {
     pub warden: Box<dyn Warden>,
     pub log: Arc<dyn Log>,
     boxes: AtomicUsize,
+    connections: Arc<AtomicUsize>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +73,7 @@ impl Server {
             warden,
             log,
             boxes: AtomicUsize::new(0),
+            connections: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -85,7 +90,8 @@ impl Server {
                 continue;
             };
             let server = Arc::clone(&self);
-            std::thread::spawn(move || {
+            // A thread that can't be made drops the request, not the proxy.
+            let _ = std::thread::Builder::new().spawn(move || {
                 let _guard = guard;
                 server.control(stream);
             });
@@ -182,10 +188,14 @@ impl Server {
         let expires_at = session.expires_at;
         let server = Arc::clone(self);
         let socket = path.clone();
-        std::thread::spawn(move || {
+        let spawned = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
             server.serve_box(listener, &socket, session);
         });
+        if spawned.is_err() {
+            let _ = std::fs::remove_file(&path);
+            return Err("can't start serving the box's socket".into());
+        }
         Ok((path, expires_at))
     }
 
@@ -206,10 +216,14 @@ impl Server {
             let Some(guard) = Slot::take(&busy, MAX_PER_BOX) else {
                 continue;
             };
+            let Some(all) = Slot::take(&self.connections, MAX_CONNECTIONS) else {
+                continue;
+            };
             let server = Arc::clone(self);
             let session = Arc::clone(&session);
-            std::thread::spawn(move || {
-                let _guard = guard;
+            // A thread that can't be made drops the connection, not the proxy.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _guard = (guard, all);
                 server.proxy.serve(Box::new(stream), &session);
             });
         }

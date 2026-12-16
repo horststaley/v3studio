@@ -110,8 +110,8 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   a linked machine is unchanged, and so is asking that thread again for the result its step owes.
 - **A reviewer's token.** The warden gives every step the same one-hour token for the
   project's repo, which can push. A reviewer's box can't change its worktree, but a reviewer
-  that clones the repo into its home could push with that token. A token without contents write
-  for reviewers is the warden's to give.
+  that clones the repo into its home could push with that token. GEN-103 gives reviewer steps a
+  repo token that can't push.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
@@ -161,9 +161,10 @@ What it holds to:
   of the box's ticket, the host, port and route, and why. The line is written before anything is
   reached, and a request whose line can't be written reaches nothing.
 - **Limits:** a request's head within 64 KiB and 30 seconds; a connection idle for 10 minutes is
-  closed; 64 connections a box, 256 boxes; and everything ends when the ticket does: no read,
-  of the box or the host, in a tunnel, a request's body or an answer, waits past the ticket's
-  end, and none starts after it.
+  closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
+  drops its connection, not the proxy; and everything ends when the ticket does: no read, of
+  the box or the host, in a tunnel, a request's body or an answer, waits past the ticket's end,
+  none starts after it, and a connection that completes after it carries nothing.
 
 ### How a box reaches it
 
@@ -384,8 +385,9 @@ config in a test folder:
   credential, whole, split, or split across chunks, is cut and the box gets none of it; a
   chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; V3 Studio's MCP
-  path alone is reached; nothing after the ticket expires, or when the log can't be written; and
-  a request body still coming when the ticket ends goes no further.
+  path alone is reached; nothing after the ticket expires, or when the log can't be written (not
+  even a connection); a request body still coming when the ticket ends goes no further; and a
+  dial that completes after the ticket ends sends nothing, the credential included.
 - `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused

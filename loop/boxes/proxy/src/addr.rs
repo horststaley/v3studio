@@ -66,7 +66,7 @@ pub fn authority(text: &str, default_port: u16) -> Result<(String, u16), &'stati
 /// Whether `ip` is an address on the public internet: not loopback, a private or shared
 /// network, a link-local or cloud metadata address, multicast, or reserved, and not an IPv6 form
 /// that carries one of those (IPv4-mapped, -compatible, NAT64, 6to4) or that tunnels (Teredo).
-/// This machine's own public addresses are refused apart, by `net::dial_public`.
+/// This machine's own public addresses are refused apart, by `net::resolve_public`.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_v4(v4),

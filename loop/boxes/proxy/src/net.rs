@@ -131,11 +131,11 @@ pub enum DialError {
     Failed,
 }
 
-/// Resolves `host` and connects to it, but only if every address it resolves to is public and
-/// none is this machine's own: a name that leads anywhere else, even beside public addresses, is
-/// refused, so DNS can't point an allowed name at this machine, the local network or a metadata
-/// service.
-pub fn dial_public(net: &dyn Net, host: &str, port: u16) -> Result<TcpStream, DialError> {
+/// Resolves `host`, but only if every address it resolves to is public and none is this
+/// machine's own: a name that leads anywhere else, even beside public addresses, is refused, so
+/// DNS can't point an allowed name at this machine, the local network or a metadata service.
+/// Nothing is connected to: `connect` does that, with the addresses checked here.
+pub fn resolve_public(net: &dyn Net, host: &str, port: u16) -> Result<Vec<SocketAddr>, DialError> {
     if addr::host_name(host).is_err() {
         return Err(DialError::NotPublic);
     }
@@ -152,6 +152,11 @@ pub fn dial_public(net: &dyn Net, host: &str, port: u16) -> Result<TcpStream, Di
     if addrs.iter().any(|a| own.contains(&a.ip().to_canonical())) {
         return Err(DialError::NotPublic);
     }
+    Ok(addrs)
+}
+
+/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most.
+pub fn connect(net: &dyn Net, addrs: &[SocketAddr], port: u16) -> Result<TcpStream, DialError> {
     for a in addrs.iter().take(4) {
         if let Ok(stream) = net.dial(SocketAddr::new(a.ip(), port)) {
             return Ok(stream);

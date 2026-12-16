@@ -27,12 +27,11 @@ fn helper(arg: &str, input: &str, token: Option<&str>) -> Output {
         command.env("GH_TOKEN", token);
     }
     let mut child = command.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // `store` and `erase` exit without reading what git sends, so the pipe may close first.
+    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
+    if let Err(e) = written {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().unwrap()
 }
 
