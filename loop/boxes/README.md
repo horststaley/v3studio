@@ -77,7 +77,8 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   Mounting the shared `.git` would let a box change hooks and config the owner's own git runs.
   GEN-100 gives each boxed step a self-contained checkout. Until then, a box writes the worktree
   the owner's own tools then read: run git, and tools that take settings from the folder they
-  run in, at a boxed worktree's root only, never in a folder below it.
+  run in, at a boxed worktree's root only, never in a folder below it. M1 runs no boxes until
+  GEN-100 lands.
 - **Host paths in the provider's arguments** (an attachments folder, a settings file) don't exist
   in the box, and V3 Studio's MCP server, on the host's loopback, isn't reachable from it.
 - **Credentials past the hour.** The warden's token lasts GitHub's hour; a box that runs longer
