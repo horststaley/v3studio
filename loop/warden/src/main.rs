@@ -29,6 +29,9 @@ const USAGE: &str =
   Ask a running warden for the holds in force, or, as root or the warden's own user, hold a PR
   or release one of its holds. Prints the warden's reply. After `--`, every word is an argument.";
 
+/// Where the warden listens, and the command line sends, unless `--socket` says otherwise.
+const DEFAULT_SOCKET: &str = "/run/loop-warden/sock";
+
 /// Longest a CLI request waits for its reply: a hold waits for a gate that is posting, which
 /// can take a gate's whole read of its run.
 const CLI_WAIT: Duration = Duration::from_secs(180);
@@ -84,7 +87,7 @@ fn main() -> ExitCode {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
     let mut options = Options {
-        socket: PathBuf::from("/run/loop-warden/sock"),
+        socket: PathBuf::from(DEFAULT_SOCKET),
         policies: PathBuf::from("/var/lib/loop-warden/policies"),
         audit: PathBuf::from("/var/lib/loop-warden/audit.log"),
         config: None,
@@ -105,7 +108,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
 
 /// The socket and the holds, hold or release request the command line asks for.
 fn client_request(args: &[String]) -> Result<(PathBuf, serde_json::Value), String> {
-    let mut socket = PathBuf::from("/run/loop-warden/sock");
+    let mut socket = PathBuf::from(DEFAULT_SOCKET);
     let mut words = Vec::new();
     let mut rest = args.iter();
     // After `--`, every word is an argument, so a reason may be `--socket` too.

@@ -1,6 +1,7 @@
 //! What the warden hands a session as it starts, and what it lets the session spend.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -154,14 +155,9 @@ impl Tickets {
         if self.live.len() >= MAX_TICKETS {
             return Err(format!("{MAX_TICKETS} proxy tickets are live already"));
         }
-        let mut bytes = [0u8; 32];
-        fill_random(&mut bytes)?;
         let mut text = String::with_capacity(4 + 64);
         text.push_str("wpt_");
-        for b in bytes {
-            text.push_str(&format!("{b:02x}"));
-        }
-        bytes.fill(0);
+        push_random_hex::<32>(&mut text)?;
         let ticket = Secret::from_string(text);
         self.live.insert(sha256_hex(ticket.expose()), session);
         Ok(ticket)
@@ -232,7 +228,18 @@ pub fn scrub(reasons: &mut [String], secrets: &[&Secret]) {
     }
 }
 
-pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+/// Appends `N` random bytes to `text` as hex, and scrubs them.
+pub(crate) fn push_random_hex<const N: usize>(text: &mut String) -> Result<(), String> {
+    let mut bytes = [0u8; N];
+    fill_random(&mut bytes)?;
+    for b in bytes {
+        let _ = write!(text, "{b:02x}");
+    }
+    bytes.fill(0);
+    Ok(())
+}
+
+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     let mut filled = 0;
     while filled < buf.len() {
         // SAFETY: the pointer and length name the unfilled rest of `buf`.

@@ -14,7 +14,7 @@ use crate::answer::{
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{
-    Credentials, Granted, ProxySession, SpendState, fill_random, scrub, utc_day,
+    Credentials, Granted, ProxySession, SpendState, push_random_hex, scrub, utc_day,
 };
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
@@ -374,7 +374,7 @@ impl Warden {
             let holds = self.read_holds();
             let now_held = holds.on(&key);
             if !now_held.is_empty() {
-                return Some(format!("{} before posting", held(&now_held)));
+                return Some(format!("{} before posting", held(now_held)));
             }
             match outside.github.pull(&pr) {
                 Ok(now) => Self::pull_changed(gate, &facts, &now).or_else(|| {
@@ -576,15 +576,15 @@ impl Warden {
             return self.record(record);
         }
         // Drawn now, so no one can know it before the hold is set: a release names it.
-        let mut code = [0u8; CODE_BYTES];
-        if let Err(why) = fill_random(&mut code) {
+        let mut code = String::with_capacity(2 * CODE_BYTES);
+        if let Err(why) = push_random_hex::<CODE_BYTES>(&mut code) {
             record.reasons = vec![clip(&format!("drawing the hold's code: {why}"), MAX_REASON)];
             return self.record(record);
         }
         record.hold = Some(HoldChange {
             pr: key,
             releases: None,
-            code: Some(code.iter().map(|b| format!("{b:02x}")).collect()),
+            code: Some(code),
         });
         record.decision = Verdict::Allow;
         record.reasons = vec![clip(&why, MAX_REASON)];
@@ -1160,17 +1160,11 @@ const NOT_SHOWN: &str = "the apps may show the question's body as other text, so
 fn hold_answer(outside: &Outside, run: &str, question: &str) -> Result<(String, String), String> {
     let step = read_question(outside, run, question)?;
     let (pr, body, session) = answered(outside, &step, "hold", HOLD)?;
-    let shown = hold_body(pr);
-    if body != shown {
-        return Err(
-            "the hold question's body isn't exactly `Hold <pr>`, so the owner wasn't shown what \
-             they answered"
-                .into(),
-        );
-    }
-    if !shows_as_written(&shown) {
-        return Err(NOT_SHOWN.into());
-    }
+    shown_as(
+        body,
+        &hold_body(pr),
+        "the hold question's body isn't exactly `Hold <pr>`",
+    )?;
     Ok((
         pr.to_owned(),
         format!("held by the owner from session {session}, answering {question:?} of run {run:?}"),
@@ -1190,17 +1184,11 @@ fn release_answer(
     let Some(hold) = step.request["data"]["hold"].as_str() else {
         return Err("the release question's data names no hold".into());
     };
-    let shown = release_body(hold, pr);
-    if body != shown {
-        return Err(
-            "the release question's body isn't exactly `Release hold <number>-<code> on <pr>`, so \
-             the owner wasn't shown what they answered"
-                .into(),
-        );
-    }
-    if !shows_as_written(&shown) {
-        return Err(NOT_SHOWN.into());
-    }
+    shown_as(
+        body,
+        &release_body(hold, pr),
+        "the release question's body isn't exactly `Release hold <number>-<code> on <pr>`",
+    )?;
     Ok((
         pr.to_owned(),
         hold.to_owned(),
@@ -1208,6 +1196,20 @@ fn release_answer(
             "released by the owner from session {session}, answering {question:?} of run {run:?}"
         ),
     ))
+}
+
+/// Whether a question's `body` is exactly `shown`, and text the apps show as written; `wrong`
+/// says how it isn't, when it isn't that text.
+fn shown_as(body: &str, shown: &str, wrong: &str) -> Result<(), String> {
+    if body != shown {
+        return Err(format!(
+            "{wrong}, so the owner wasn't shown what they answered"
+        ));
+    }
+    if !shows_as_written(shown) {
+        return Err(NOT_SHOWN.into());
+    }
+    Ok(())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

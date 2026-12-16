@@ -104,9 +104,9 @@ impl Holds {
         let refused = || format!("{pr} has no hold {name:?} in force");
         let (hold, _) = name.split_once('-').ok_or_else(refused)?;
         let hold: u64 = hold.parse().map_err(|_| refused())?;
-        self.find(hold, pr)
-            .ok()
-            .filter(|live| !live.code.is_empty() && live.name() == name)
+        self.live
+            .get(&hold)
+            .filter(|live| live.pr == pr && !live.code.is_empty() && live.name() == name)
             .ok_or_else(refused)
     }
 

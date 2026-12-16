@@ -122,9 +122,9 @@ fn head_holds(gate: &Gate, facts: &Facts) -> Result<String, String> {
 }
 
 /// Says why the owner's holds keep the PR back: each one's id, when it was set, and how.
-pub fn held(holds: &[&Hold]) -> String {
+pub fn held<'a>(holds: impl IntoIterator<Item = &'a Hold>) -> String {
     let each: Vec<String> = holds
-        .iter()
+        .into_iter()
         .map(|hold| {
             format!(
                 "hold {} since {} ({})",
@@ -139,7 +139,7 @@ pub fn held(holds: &[&Hold]) -> String {
 
 fn checks_hold(facts: &Facts) -> Result<String, String> {
     if !facts.holds.is_empty() {
-        return Err(held(&facts.holds.iter().collect::<Vec<_>>()));
+        return Err(held(&facts.holds));
     }
     // Required from any source, or from another App, the gate's own status could be posted by
     // something else, with no gate at all.
