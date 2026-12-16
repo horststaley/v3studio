@@ -255,7 +255,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
-  const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
+  const start = (
+    key: string,
+    prompt: string,
+    thread: AgentThread | undefined,
+    correction = false,
+  ) =>
     agents
       .start({
         key: `${run.runId}/${name}/${key}`,
@@ -274,7 +279,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         project: options.project,
         environment: thread === undefined ? options.environment : thread.environment,
         thread: thread?.threadId,
+        correction,
         issue: options.issue,
+        // The step names its thread before the thread's program can start and ask the warden
+        // for this step's credentials, which goes by the step's thread.
+        onThread: (threadId) => run.store.stepThread(run.runId, name, threadId, null, null),
       })
       .pipe(
         Effect.provideContext(touches),
@@ -438,6 +447,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
             ? "Your turn ended without an accepted result. Do not redo the work: call `t3_submit_output` now with the result of what you did."
             : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`t3_submit_output\` again with a corrected result.`,
           threadOf(turn),
+          true,
         ),
       );
       if (corrected.failed !== undefined) {

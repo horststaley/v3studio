@@ -1,0 +1,15 @@
+[package]
+name = "loop-box"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Runs each loop agent session in a rootless podman container of its own, as the agents' user."
+
+[dependencies]
+libc = "0.2.191"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+
+[profile.release]
+panic = "abort"

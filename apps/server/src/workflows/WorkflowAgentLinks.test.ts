@@ -242,6 +242,48 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
+it.effect("refuses to continue a thread there, sending nothing, until GEN-101", () =>
+  Effect.gen(function* () {
+    const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] });
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: undefined, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    ).pipe(Effect.flip);
+    assert.include(error.reason, "until GEN-101");
+    assert.deepStrictEqual(there.calls, []);
+  }),
+);
+
+it.effect("asks the step's own thread there again for the result it owes", () =>
+  Effect.gen(function* () {
+    // A correction: the thread this step launched there, which already runs as this step.
+    const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] });
+    const turn = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: undefined, thread: "thread-1", correction: true },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(turn, { threadId: "thread-1", turnId: "turn-2", environment: "env-b" });
+    assert.deepStrictEqual(
+      there.calls.map((call) => [call.tool, call.arguments.threadId]),
+      [["t3_thread_send", "thread-1"]],
+    );
+  }),
+);
+
 it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
     const there = peer({}, "Example Corp turned linked environments off.");

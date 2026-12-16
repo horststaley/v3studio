@@ -676,6 +676,59 @@ jobs:
           systemd-analyze verify "$unit"
           systemd-analyze security --offline=yes --threshold=25 "$unit"
 
+  # The loop's box launcher, with real rootless podman as the runner's user. This shows the box
+  # works on a stock runner, not on the owner's machine. LOOP_BOX_CI makes every test that would
+  # skip (no podman, no Unix socket, no ACLs, no `sudo -n`, no cvtsudoers) fail instead.
+  loop_box:
+    name: Loop Box
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.github/
+            /loop/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      # As setup.sh does for loop-agent: a user systemd instance with the memory and pids
+      # controllers, so rootless podman can set a box's limits.
+      - name: Prepare rootless podman
+        run: |
+          sudo install -d -m 0755 /etc/systemd/system/user@.service.d
+          printf '[Service]\nDelegate=memory pids\n' |
+            sudo tee /etc/systemd/system/user@.service.d/loop-box.conf > /dev/null
+          sudo systemctl daemon-reload
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 50); do
+            test -S "/run/user/$(id -u)/bus" && break
+            sleep 0.2
+          done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          podman --version
+
+      - name: Build, lint and test the box launcher
+        working-directory: loop/boxes
+        env:
+          LOOP_BOX_CI: "1"
+        run: |
+          cargo fmt -- --check
+          cargo build --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --no-fail-fast
+          shellcheck setup.sh
+          bash setup.sh --dry-run "$USER" > /dev/null
+
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners
   # may never pick a job up when short of capacity.
   mobile_lint:
@@ -876,6 +929,7 @@ jobs:
         test_web,
         test_server,
         rust,
+        loop_box,
         mobile_lint,
         android,
         android_x86_64,

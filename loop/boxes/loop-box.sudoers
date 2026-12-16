@@ -1,0 +1,12 @@
+# loop-box: members of loop-callers (only the owner; the launcher serves no one else) may run the
+# box launcher as loop-agent, and nothing else.
+# Installed as /etc/sudoers.d/loop-box, mode 0440, by setup.sh. See README.md.
+#
+# The launcher checks its own arguments and builds podman's from its root-owned config, so no
+# argument here can name a mount, a network or an image. Only these variables pass: the session's
+# token and proxy ticket, and its thread. Neither allowed nor refused runs are logged or mailed,
+# and neither is their input or output, which is the session's own: NOMAIL overrides any
+# mail_all_cmnds, mail_always or mail_no_perms set elsewhere. (V3 Studio gives a provider its MCP
+# credentials over stdin, never in its arguments, and the warden's grant passes in env_keep.)
+Defaults!/usr/local/libexec/loop-box/loop-box env_reset, env_keep = "LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID", !use_pty, !log_allowed, !log_denied, !mail_no_user
+%loop-callers ALL = (loop-agent) NOPASSWD: NOSETENV: NOMAIL: NOLOG_INPUT: NOLOG_OUTPUT: /usr/local/libexec/loop-box/loop-box

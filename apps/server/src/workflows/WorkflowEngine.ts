@@ -1396,7 +1396,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       threads,
       ({ name, turn }) =>
         Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
+          // A thread named without a turn is stopped only while it is still this step's.
+          const target =
+            turn.turnId === undefined ? { ...turn, origin: { runId, step: name } } : turn;
+          const result = yield* stopTurn(target, { once: true }).pipe(
             Effect.result,
             Effect.timeoutOption(STOP_TIMEOUT),
           );

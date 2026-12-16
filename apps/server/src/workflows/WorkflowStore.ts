@@ -302,7 +302,11 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running and returns how many times it has now been started. A thread the
+     * step named before a turn there began is dropped: the thread may be another run's now, and
+     * stopping the step would stop that run's turn.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
@@ -411,12 +415,17 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /**
+     * The step's thread, machine and turn. With no turn yet, the thread on this server: what reads
+     * the step, such as a launcher's credentials request, finds it as soon as its program can
+     * start.
+     */
     readonly stepThread: (
       runId: string,
       name: string,
       threadId: string,
       environment: string | null,
-      turnId: string,
+      turnId: string | null,
     ) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
     readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
@@ -1141,7 +1150,9 @@ export const make = Effect.gen(function* () {
             kind = excluded.kind,
             -- A step running again has produced nothing yet: an earlier attempt's result must not
             -- read as this one's once it completes.
-            result_json = NULL, said = NULL
+            result_json = NULL, said = NULL,
+            thread_id = CASE WHEN turn_id IS NULL THEN NULL ELSE thread_id END,
+            environment_id = CASE WHEN turn_id IS NULL THEN NULL ELSE environment_id END
         RETURNING attempts
       `;
       // A question's request goes with the question. A wait or ask keeps or replaces it as its wait

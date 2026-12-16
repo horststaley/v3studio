@@ -1,0 +1,360 @@
+//! A test bed: the binary installed beside its config, with stand-ins for sudo, podman and the
+//! provider that record what they were given.
+#![allow(dead_code)]
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
+pub const RUN: &str = "run-41";
+pub const STEP: &str = "review/2/glm";
+pub const TOKEN: &str = "ghs_testtoken0123456789";
+pub const TICKET: &str = "wpt_testticket0123456789";
+/// As V3 Studio makes them: `encodeURIComponent` leaves `%`, `!`, `'`, `(` and `)`.
+pub const THREAD: &str = "node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3A(it's)!";
+
+/// In CI every test must run: a missing tool or a sandbox that refuses one fails instead.
+pub fn skip(why: &str) -> bool {
+    if std::env::var_os("LOOP_BOX_CI").is_some() {
+        panic!("LOOP_BOX_CI is set, so this can't be skipped: {why}");
+    }
+    eprintln!("skipped: {why}");
+    true
+}
+
+pub fn me() -> String {
+    let out = Command::new("id").arg("-un").output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+pub struct Bed {
+    pub root: PathBuf,
+    pub libexec: PathBuf,
+    pub bin: PathBuf,
+    pub worktree: PathBuf,
+    pub record: PathBuf,
+}
+
+pub struct Options {
+    /// The real podman's path, or none for the recording stand-in.
+    pub podman: Option<PathBuf>,
+    pub time_limit_secs: u64,
+    /// The provider's program inside the box; the stub in the worktree when none.
+    pub box_program: Option<String>,
+    pub image: String,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            podman: None,
+            time_limit_secs: 14400,
+            box_program: None,
+            image: IMAGE.into(),
+        }
+    }
+}
+
+/// Writes an executable as a child process does, never through a descriptor of this one. Tests run
+/// in threads, and a child another thread forks meanwhile holds a copy of every descriptor open
+/// here until its exec; while it does, an exec of a file open for writing fails "text file busy".
+/// `install` writes the file in its own process, whose descriptors no fork here inherits.
+fn install_exec(from: &Path, to: &Path) {
+    let out = Command::new("install")
+        .args(["-m", "0755"])
+        .arg(from)
+        .arg(to)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "install {}: {}",
+        to.display(),
+        show(&out)
+    );
+}
+
+fn write_exec(path: &Path, text: &str) {
+    // The text is never run, so a descriptor of it left in a forked child is harmless.
+    let text_path = path.with_extension("text");
+    fs::write(&text_path, text).unwrap();
+    install_exec(&text_path, path);
+    fs::remove_file(&text_path).unwrap();
+}
+
+/// What a command did, for a failed assertion: enough to tell a refusal from a race.
+pub fn show(out: &Output) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    format!(
+        "exit {:?}, signal {:?}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        out.status.code(),
+        out.status.signal(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+impl Bed {
+    pub fn new(name: &str) -> Bed {
+        Bed::with(name, Options::default())
+    }
+
+    pub fn with(name: &str, options: Options) -> Bed {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "bed-{name}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let libexec = root.join("libexec");
+        let fakes = root.join("fakes");
+        let worktrees = root.join("worktrees/proj");
+        let worktree = worktrees.join("wt-1");
+        // What the stand-ins record and the stub's orders, in the one folder a box sees.
+        let control = worktree.join(".bed");
+        let record = control.join("record");
+        for dir in [&libexec, &fakes, &record] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        for dir in [&root, &libexec] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // As `git worktree add` leaves it: a file naming the repository.
+        fs::write(
+            worktree.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                root.join("repo/.git/worktrees/wt-1").display()
+            ),
+        )
+        .unwrap();
+        let bin = libexec.join("loop-box");
+        install_exec(Path::new(env!("CARGO_BIN_EXE_loop-box")), &bin);
+        symlink(&bin, libexec.join("loop-box-claude")).unwrap();
+
+        let r = record.display();
+        // sudo: checks the launcher's form, then runs the command with only env_keep's variables,
+        // as env_reset does, and the caller's uid in SUDO_UID, as sudo sets it.
+        write_exec(
+            &fakes.join("sudo"),
+            &format!(
+                r#"#!/bin/bash
+printf '%s\0' "$@" > {r}/sudo.args
+tr '\0' '\n' < /proc/$$/environ | cut -d= -f1 | sort > {r}/sudo.env
+[[ $1 == -n && $2 == -u && $4 == -- ]] || {{ echo "fake sudo: unexpected form" >&2; exit 1; }}
+shift 4
+keep=()
+for name in LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
+  [[ -n ${{!name+x}} ]] && keep+=("$name=${{!name}}")
+done
+exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
+"#
+            ),
+        );
+        // podman: records its arguments; `run` starts the entrypoint with the variables named
+        // by --env, in --workdir; `ps` prints the bed's list; `rm` only records.
+        write_exec(
+            &fakes.join("podman"),
+            &format!(
+                r#"#!/bin/bash
+printf '%s\0' "$@" > {r}/podman-$1.args
+case $1 in
+  ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
+  rm) exit 0 ;;
+  run) ;;
+  *) exit 125 ;;
+esac
+shift
+envs=() entry= dir=
+while [[ $# -gt 0 && $1 != {image} ]]; do
+  case $1 in
+    --env=*=*) envs+=("${{1#--env=}}") ;;
+    --env=*) n=${{1#--env=}}; envs+=("$n=${{!n}}") ;;
+    --entrypoint=*) entry=${{1#--entrypoint=}} ;;
+    --workdir=*) dir=${{1#--workdir=}} ;;
+  esac
+  shift
+done
+shift
+cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$entry" "$@"
+"#,
+                control = control.display(),
+                image = options.image,
+            ),
+        );
+        // The provider: records its arguments, folder and environment, then does what the
+        // bed's `mode` file says.
+        let stub = format!(
+            r#"#!/bin/sh
+printf '%s\0' "$@" > {r}/provider.args
+pwd > {r}/provider.cwd
+env > {r}/provider.env
+mode=$(cat {control}/mode 2>/dev/null || echo cat)
+case $mode in
+  cat) cat; echo "to stderr" >&2; exit "$(cat {control}/exit-code 2>/dev/null || echo 0)" ;;
+  wait) trap 'echo got TERM >&2; exit 143' TERM; echo ready; while :; do sleep 0.1; done ;;
+  sleep) echo ready; exec sleep 300 ;;
+  run) exec sh -c "$(cat {control}/script)" ;;
+esac
+"#,
+            control = control.display()
+        );
+        // The stub lives in the worktree, the one host folder a box sees.
+        let stub_path = worktree.join("stub.sh");
+        write_exec(&stub_path, &stub);
+        write_exec(&fakes.join("host-provider"), &stub);
+
+        let podman = options
+            .podman
+            .clone()
+            .unwrap_or_else(|| fakes.join("podman"));
+        let config = serde_json::json!({
+            "agent_user": me(),
+            "owner_uid": me_uid(),
+            "warden_socket": root.join("warden.sock"),
+            "sudo": fakes.join("sudo"),
+            "podman": podman,
+            "limits": { "time_limit_secs": options.time_limit_secs },
+            "providers": {
+                "claude": {
+                    "host_program": fakes.join("host-provider"),
+                    "box_program": options.box_program.unwrap_or_else(|| stub_path.display().to_string()),
+                }
+            },
+            "projects": [{ "worktrees": worktrees, "repo": "o/r", "image": options.image }],
+        });
+        let config_path = libexec.join("config.json");
+        fs::write(&config_path, config.to_string()).unwrap();
+        fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+        Bed {
+            root,
+            libexec,
+            bin,
+            worktree,
+            record,
+        }
+    }
+
+    /// Changes the bed's config.json.
+    pub fn edit_config(&self, edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) {
+        let path = self.libexec.join("config.json");
+        let mut config: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        edit(config.as_object_mut().unwrap());
+        fs::write(&path, config.to_string()).unwrap();
+    }
+
+    pub fn set(&self, file: &str, text: &str) {
+        fs::write(self.worktree.join(".bed").join(file), text).unwrap();
+    }
+
+    /// The binary as `loop-box-claude`, the name V3 Studio would start it by.
+    pub fn provider(&self) -> Command {
+        let mut c = Command::new(self.libexec.join("loop-box-claude"));
+        c.current_dir(&self.worktree)
+            .env_remove("T3CODE_WORKFLOW_RUN_ID")
+            .env_remove("T3CODE_WORKFLOW_STEP")
+            .env_remove("T3CODE_THREAD_ID");
+        c
+    }
+
+    /// The inner half, as sudo would start it, with the warden's grant in its environment.
+    pub fn inner_run(&self, args: &[&str]) -> Command {
+        self.inner_run_as(RUN, args)
+    }
+
+    pub fn inner_run_as(&self, run: &str, args: &[&str]) -> Command {
+        let mut c = Command::new(&self.bin);
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+            .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .env("T3CODE_THREAD_ID", THREAD)
+            .env("SUDO_UID", me_uid().to_string())
+            .args(["inner", "run", "claude", run, STEP])
+            .arg(&self.worktree)
+            .arg("--")
+            .args(args);
+        c
+    }
+
+    pub fn admin(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(&self.bin);
+        c.args(args);
+        c
+    }
+
+    pub fn recorded(&self, name: &str) -> Option<Vec<String>> {
+        let bytes = fs::read(self.record.join(name)).ok()?;
+        Some(
+            bytes
+                .split(|b| *b == 0)
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect::<Vec<_>>()
+                .split_last()
+                .map(|(_, rest)| rest.to_vec())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn recorded_text(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.record.join(name)).ok()
+    }
+
+    /// The provider's environment, as `NAME=value` lines.
+    pub fn provider_env(&self, name: &str) -> Option<String> {
+        self.recorded_text("provider.env")?
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{name}=")).map(str::to_string))
+    }
+}
+
+impl Drop for Bed {
+    fn drop(&mut self) {
+        // A failed test shows what the stand-ins were given (not the environments they recorded,
+        // which may hold the runner's own).
+        if std::thread::panicking() {
+            let mut names: Vec<_> = fs::read_dir(&self.record)
+                .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            names.sort();
+            eprintln!("bed {}: recorded {names:?}", self.root.display());
+            for name in names {
+                let name = name.to_string_lossy();
+                if name.ends_with(".args") {
+                    eprintln!("  {name}: {:?}", self.recorded(&name).unwrap_or_default());
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Runs `command` with `input` on its stdin.
+pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
+    use std::io::Write;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out
+}
+
+/// This test's own uid, which the stand-in sudo names as the caller.
+pub fn me_uid() -> u32 {
+    // SAFETY: getuid can't fail.
+    unsafe { libc::getuid() }
+}

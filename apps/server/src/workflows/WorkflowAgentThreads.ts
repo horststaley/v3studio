@@ -1,6 +1,7 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
 import {
   CommandId,
+  isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -15,6 +16,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -23,11 +25,13 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -72,6 +76,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
+  const continuing = yield* KeyedLock.make<ThreadId>();
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const scope = yield* Effect.scope;
@@ -181,28 +186,103 @@ const make = Effect.gen(function* () {
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
         const threadId = ThreadId.make(input.thread);
-        const shell = yield* threads
-          .getThreadShell(threadId)
-          .pipe(Effect.mapError(failed("Could not read the thread to continue")));
-        if (shell === null || shell.deletedAt !== null) {
-          return yield* new WorkflowAgentError({
-            reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
-          });
-        }
-        const sent = yield* threads
-          .sendToThread({
-            projectId: shell.projectId,
-            commandId,
-            threadId,
-            messageId,
-            text: input.prompt,
-            attachments: [],
-            mode: "queue",
-            ...outputSchema,
-            createdBy: "system",
-            creationSource: "server",
-          })
-          .pipe(Effect.mapError(failed("Could not send to the thread")));
+        // One continuation of a thread at a time, from its read to its send, so two steps can't
+        // both take it before either's turn is queued.
+        const sent = yield* continuing.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const shell = yield* threads
+              .getThreadShell(threadId)
+              .pipe(Effect.mapError(failed("Could not read the thread to continue")));
+            if (shell === null || shell.deletedAt !== null) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
+              });
+            }
+            // What the send would refuse is refused before the thread changes hands. A send that
+            // fails later leaves the thread this step's; a retry of the step takes it again.
+            if (shell.archivedAt !== null) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} is archived, so it cannot be continued.`,
+              });
+            }
+            if (shell.handoff?.state === "departing" || shell.handoff?.state === "departed") {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} has moved to ${shell.handoff.label}, so it cannot be continued here.`,
+              });
+            }
+            if (isProviderNativeSubagentThread(shell)) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} is a provider's own subagent, so it cannot be continued.`,
+              });
+            }
+            const outputProblem =
+              input.outputSchema === undefined
+                ? null
+                : outputRequestProblem(input.outputSchema, { text: input.prompt });
+            if (outputProblem !== null) {
+              return yield* new WorkflowAgentError({ reason: outputProblem });
+            }
+            // A thread no step started is the owner's: its programs run as the owner, unboxed,
+            // so no step may send it work. The orchestrator refuses it too.
+            const held = shell.workflowRun;
+            if (held === undefined) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} wasn't started by a workflow step, so a step can continue only a thread a step started.`,
+              });
+            }
+            // The step is the thread's, not each turn's: a turn of another step still to start
+            // or running would start its program as this one. Refused here with a plain error;
+            // the orchestrator checks again under the thread's lock.
+            if (held.runId !== input.origin.runId || held.step !== input.origin.step) {
+              const { runs } = yield* threads
+                .getThreadRecords(threadId, ["runs"])
+                .pipe(Effect.mapError(failed("Could not read the thread to continue")));
+              if (runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status))) {
+                return yield* new WorkflowAgentError({
+                  reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so another step cannot continue it yet.`,
+                });
+              }
+            }
+            // A new id each time, never a receipt's replay: the thread can change hands and back
+            // with its turns unchanged (sends that fail before a turn), and a replayed change would
+            // leave it another step's. The change itself is idempotent: a thread already this
+            // step's is left alone.
+            const continueId = `workflow-continue:${yield* Effect.sync(() => SecureRandom.uuidV4Unsafe())}`;
+            // A step's thread now serves this step, so the program its next session starts asks
+            // for this step's credentials rather than those of the step that started it. It
+            // changes before the send, which may start that session.
+            yield* threads
+              .dispatch({
+                type: "thread.workflow-step.continue",
+                commandId: CommandId.make(continueId),
+                threadId,
+                environmentId: here,
+                runId: input.origin.runId,
+                workflow: input.origin.workflow,
+                step: input.origin.step,
+                ...(input.origin.role === undefined ? {} : { role: input.origin.role }),
+              })
+              .pipe(Effect.mapError(failed("Could not give the thread to this step")));
+            // Named only once the thread is this step's, so a refused continuation leaves the step
+            // naming no thread of another run's; still before the send can start its program.
+            if (input.onThread !== undefined) yield* input.onThread(threadId);
+            return yield* threads
+              .sendToThread({
+                projectId: shell.projectId,
+                commandId,
+                threadId,
+                messageId,
+                text: input.prompt,
+                attachments: [],
+                mode: "queue",
+                ...outputSchema,
+                createdBy: "system",
+                creationSource: "server",
+              })
+              .pipe(Effect.mapError(failed("Could not send to the thread")));
+          }),
+        );
         yield* showIssue(input.issue, threadId);
         return { threadId, turnId: sent.run.id };
       }
@@ -234,6 +314,7 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      if (input.onThread !== undefined) yield* input.onThread(id);
       const launched = yield* launches
         .launch({
           commandId,
@@ -361,7 +442,11 @@ const make = Effect.gen(function* () {
           ),
           reason: "Its workflow run was cancelled",
           ...(target.turnId === undefined
-            ? {}
+            ? // Without a turn, only while the thread is still the step's: another step may
+              // have taken it since this one named it.
+              target.origin === undefined
+              ? {}
+              : { workflowStep: target.origin }
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));

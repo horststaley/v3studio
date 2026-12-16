@@ -1,8 +1,10 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -47,6 +49,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -503,6 +507,312 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a step that takes another step's thread replaces its open session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:workflow-step-session");
+    const sessionId = ProviderSessionId.make("session:workflow-step-session");
+    const environmentId = EnvironmentId.make("environment:workflow-step-session");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-workflow-step-session"),
+      threadId,
+      projectId: ProjectId.make("project:workflow-step-session"),
+      title: "Step",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      workflowRun: { environmentId, runId: "run", workflow: "fix", step: "write" },
+    });
+    yield* projections.apply({
+      id: EventId.make("session:workflow-step-session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        // A step's own app-server, of a provider that shares sessions across threads.
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const continueAs = (commandId: CommandId, step: string) =>
+      orchestrator.dispatch({
+        type: "thread.workflow-step.continue",
+        commandId,
+        threadId,
+        environmentId,
+        runId: "run",
+        workflow: "fix",
+        step,
+      });
+
+    // While the write step's turn prepares, the check step is refused, and leaves no receipt:
+    // once that turn has failed, the same command goes through.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("workflow-step-session:write-turn"),
+      threadId,
+      messageId: MessageId.make("workflow-step-session:write-turn"),
+      text: "Write it.",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "system",
+      creationSource: "server",
+    });
+    const writeTurn = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    assert.equal(writeTurn.status, "preparing");
+    const taken = CommandId.make("workflow-step-session:check");
+    const busy = yield* Effect.flip(continueAs(taken, "check"));
+    assert.equal(busy._tag, "OrchestratorCommandRejectedError");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:write-turn-failed"),
+      type: "run.updated",
+      threadId,
+      runId: writeTurn.id,
+      occurredAt: now,
+      payload: { ...writeTurn, status: "failed", completedAt: now },
+    });
+    // Background agents or commands the write step left running would end with its session:
+    // refused while they run, again with no receipt.
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const working = vi.spyOn(sessions, "get").mockReturnValue(
+      Effect.succeedSome({
+        hasPendingBackgroundWork: Effect.succeed(true),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+    );
+    const backgrounded = yield* Effect.flip(continueAs(taken, "check"));
+    working.mockRestore();
+    assert.equal(backgrounded._tag, "OrchestratorCommandRejectedError");
+    assert.include(
+      String("cause" in backgrounded ? backgrounded.cause : ""),
+      "still has background agents or commands",
+    );
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
+    // A question the write step left open would, answered, start a turn as the check step:
+    // refused while it is open, again with no receipt.
+    const question = {
+      id: RuntimeRequestId.make("workflow-step-session:question"),
+      nodeId: NodeId.make("workflow-step-session:question"),
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "pending" as const,
+      responseCapability: { type: "message" as const },
+      createdAt: now,
+      resolvedAt: null,
+    };
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:question-open"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: question,
+    });
+    const asking = yield* Effect.flip(continueAs(taken, "check"));
+    assert.equal(asking._tag, "OrchestratorCommandRejectedError");
+    assert.include(String("cause" in asking ? asking.cause : ""), "question or approval");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:question-answered"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...question, status: "resolved", resolvedAt: now },
+    });
+    // The session's program and MCP credential were the write step's: the check step's next
+    // turn starts them afresh.
+    yield* continueAs(taken, "check");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "check",
+    );
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(taken)).map((effect) => effect.request),
+      [
+        {
+          type: "provider-session.detach",
+          providerSessionId: sessionId,
+          detail: "Workflow step changed.",
+          // Ended, not left to idle out: its process is still the step before's.
+          endSession: true,
+        },
+      ],
+    );
+    // The step that already has the thread leaves its session alone.
+    const again = CommandId.make("workflow-step-session:check-again");
+    yield* continueAs(again, "check");
+    assert.deepEqual(yield* outbox.listByCommandId(again), []);
+    // The thread takes the continuing step's role, and loses one the step doesn't name.
+    const asReviewer = {
+      type: "thread.workflow-step.continue" as const,
+      commandId: CommandId.make("workflow-step-session:review"),
+      threadId,
+      environmentId,
+      runId: "run",
+      workflow: "fix",
+      step: "review",
+      role: "reviewer" as const,
+    };
+    yield* orchestrator.dispatch(asReviewer);
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.role,
+      "reviewer",
+    );
+    yield* continueAs(CommandId.make("workflow-step-session:check-last"), "check");
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.workflowRun?.role);
+    // What the send that follows would refuse is refused, and the thread keeps its step: a
+    // thread moved to a linked machine, and a provider's own subagent (which has its parent's
+    // step).
+    const here = (yield* projections.getThreadProjection(threadId)).thread;
+    const patch = (change: Partial<typeof here>, id: string) =>
+      projections.apply({
+        id: EventId.make(id),
+        type: "thread.metadata-updated",
+        threadId,
+        providerInstanceId: here.providerInstanceId,
+        occurredAt: now,
+        payload: { ...here, ...change },
+      });
+    const { role: _role, ...asCheck } = { ...asReviewer, step: "check" };
+    const refusedAs = (id: string, cause: string, as: typeof asCheck = asReviewer) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          orchestrator.dispatch({ ...as, commandId: CommandId.make(id) }),
+        );
+        assert.equal(refused._tag, "OrchestratorCommandRejectedError");
+        assert.include(String("cause" in refused ? refused.cause : ""), cause);
+        assert.equal(
+          (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+          "check",
+        );
+        assert.deepEqual(yield* outbox.listByCommandId(CommandId.make(id)), []);
+      });
+    yield* patch(
+      {
+        handoff: {
+          state: "departed",
+          handoffId: "handoff:workflow-step-session",
+          environmentId: EnvironmentId.make("environment:linked"),
+          label: "Linked laptop",
+          threadId: ThreadId.make("thread:workflow-step-session-moved"),
+        },
+      },
+      "workflow-step-session:departed",
+    );
+    yield* refusedAs("workflow-step-session:moved", "has moved to Linked laptop");
+    yield* patch(
+      {
+        creationSource: "provider",
+        lineage: { ...here.lineage, relationshipToParent: "subagent" },
+      },
+      "workflow-step-session:subagent",
+    );
+    yield* refusedAs("workflow-step-session:subagent", "is a provider's own subagent");
+    // A thread whose conversation is on its instance's shared session (from before a Codex
+    // step had a session of its own) would reopen it, and that process never starts with a step.
+    const legacyProviderThreadId = ProviderThreadId.make("provider-thread:workflow-step-shared");
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:shared-provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: legacyProviderThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: IdAllocator.derive.providerSession({ providerInstanceId: instanceId }),
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: adapter.driver,
+          nativeId: "native:workflow-step-shared",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* patch(
+      { activeProviderThreadId: legacyProviderThreadId },
+      "workflow-step-session:shared",
+    );
+    yield* refusedAs("workflow-step-session:shared", "runs on its provider's shared session");
+    // The step that has the thread too: its correction turn would reopen the shared session.
+    yield* refusedAs(
+      "workflow-step-session:shared-same-step",
+      "runs on its provider's shared session",
+      asCheck,
+    );
+    // A provider whose steps always share a session (OpenCode) is on it as ever: its step's
+    // correction turn goes through.
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:shared-opencode"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...(yield* projections.getThreadRecords(threadId, [
+          "providerThreads",
+        ])).providerThreads.find((providerThread) => providerThread.id === legacyProviderThreadId)!,
+        driver: ProviderDriverKind.make("opencode"),
+      },
+    });
+    const sharing = CommandId.make("workflow-step-session:shared-opencode-same-step");
+    yield* orchestrator.dispatch({ ...asCheck, commandId: sharing });
+    assert.deepEqual(yield* outbox.listByCommandId(sharing), []);
+    yield* patch({}, "workflow-step-session:restored");
+    // An archived thread is refused, as the send that follows would be, and keeps its step.
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("workflow-step-session:archive"),
+      threadId,
+    });
+    const archived = yield* Effect.flip(
+      orchestrator.dispatch({
+        ...asReviewer,
+        commandId: CommandId.make("workflow-step-session:late"),
+      }),
+    );
+    assert.equal(archived._tag, "OrchestratorCommandRejectedError");
+    assert.include(String("cause" in archived ? archived.cause : ""), "is archived");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "check",
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

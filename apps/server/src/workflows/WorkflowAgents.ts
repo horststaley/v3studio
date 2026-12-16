@@ -118,10 +118,17 @@ export class WorkflowAgents extends Context.Service<
       readonly environment: string | undefined;
       /** Continue this thread instead of starting one. */
       readonly thread: string | undefined;
+      /** `thread` is the one this step's own turn ran in this run, asked again for its result. */
+      readonly correction?: boolean | undefined;
       /** An issue the thread is about, which it is linked to. */
       readonly issue?: IssueAddress | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
+      /**
+       * Told the id of the thread on this server that the turn runs in, before anything that can
+       * start the thread's agent program, which may ask for the step's credentials.
+       */
+      readonly onThread?: ((threadId: string) => Effect.Effect<void>) | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
     /**
      * Wait for the turn to end and return what it produced. With `quiet`, a turn that ended
@@ -143,6 +150,12 @@ export class WorkflowAgents extends Context.Service<
         readonly environment?: string | undefined;
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
+        /**
+         * The step that named the thread. Without `turnId`, the thread is stopped only while it is
+         * still this step's: a step names its thread before its send, and if the send fails,
+         * another step may take the thread before this one ends.
+         */
+        readonly origin?: { readonly runId: string; readonly step: string } | undefined;
       },
       options?: { readonly once?: boolean },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;

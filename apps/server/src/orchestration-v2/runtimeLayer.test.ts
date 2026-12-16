@@ -18,6 +18,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import { claudeQueryEnvironment } from "./Adapters/ClaudeAdapterV2.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -4356,6 +4357,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         interactionMode: "default",
         branch: null,
         worktreePath: null,
+        // A step continues only a thread a step started.
+        workflowRun: {
+          environmentId: EnvironmentId.make("runtime-layer-test"),
+          runId: "run",
+          workflow: "triage",
+          step: "fix",
+        },
       });
       const reading = yield* Deferred.make<void>();
       const gaveUp = yield* Deferred.make<void>();
@@ -4395,6 +4403,258 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           ),
         ),
       );
+    }),
+  );
+
+  it.effect("a step that continues another step's thread starts its program as this step", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const environmentId = EnvironmentId.make("runtime-layer-test");
+      const projectId = ProjectId.make("workflow-continue");
+      const stepThreadId = ThreadId.make("workflow-continue-step");
+      const userThreadId = ThreadId.make("workflow-continue-user");
+      const archivedThreadId = ThreadId.make("workflow-continue-archived");
+      const firstStep = {
+        environmentId: EnvironmentId.make("linked-machine"),
+        runId: "run-a",
+        workflow: "fix",
+        step: "write",
+        role: "builder" as const,
+      };
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow continue",
+        workspaceRoot: "/tmp/workflow-continue",
+      });
+      for (const [threadId, workflowRun] of [
+        [stepThreadId, firstStep],
+        [userThreadId, undefined],
+        [archivedThreadId, firstStep],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow continue",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(workflowRun === undefined ? {} : { workflowRun }),
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${archivedThreadId}:archive`),
+        threadId: archivedThreadId,
+      });
+      // Each thread the step was told of, with the turns it had then.
+      const told = yield* Ref.make<Array<{ threadId: string; runs: number }>>([]);
+      const { refused, notAStep, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        // Check is a reviewer: the thread takes its role from the step that has it.
+        const continueAs = (threadId: ThreadId, runId: string, step: string) =>
+          agents.start({
+            key: `${runId}/${step}/${threadId}`,
+            origin: {
+              runId,
+              workflow: "review",
+              step,
+              ...(step === "check" ? { role: "reviewer" as const } : {}),
+            },
+            title: `review: ${step}`,
+            prompt: "Check it.",
+            outputSchema: undefined,
+            model: undefined,
+            project: undefined,
+            environment: undefined,
+            thread: threadId,
+            issue: undefined,
+            onThread: (toldId) =>
+              Effect.flatMap(orchestrator.getThreadProjection(ThreadId.make(toldId)), ({ runs }) =>
+                Ref.update(told, (all) => [...all, { threadId: toldId, runs: runs.length }]),
+              ).pipe(Effect.orDie),
+          });
+        yield* continueAs(stepThreadId, "run-b", "check");
+        // The step learns its thread before the turn that may start the thread's program.
+        assert.deepEqual(yield* Ref.get(told), [{ threadId: stepThreadId, runs: 0 }]);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(stepThreadId)).runs, 1);
+        // A thread no step started is the owner's, whose programs run unboxed.
+        const notAStep = yield* Effect.flip(continueAs(userThreadId, "run-b", "check"));
+        const refused = yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check"));
+        // Check's turn is still queued: another step taking the thread would start it as itself.
+        const busy = yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify"));
+        const stepNow = Effect.map(
+          orchestrator.getThreadProjection(stepThreadId),
+          (projection) => projection.thread.workflowRun?.step,
+        );
+        const busyLeft = yield* stepNow;
+        // Once a step's turns end, another step may take the thread. A retry of check then takes
+        // it back, rather than replaying the change it made when the thread was write's.
+        const endTurns = Effect.gen(function* () {
+          const { runs } = yield* orchestrator.getThreadProjection(stepThreadId);
+          for (const run of runs) {
+            if (
+              ["completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(
+                run.status,
+              )
+            )
+              continue;
+            yield* threadManagement.interruptThread({
+              projectId,
+              commandId: CommandId.make(`${run.id}:end`),
+              threadId: stepThreadId,
+              runId: run.id,
+            });
+          }
+          yield* effectWorker.drain();
+        });
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-c", "verify");
+        const tookOver = yield* stepNow;
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-b", "check");
+        // A continuation the orchestrator alone refuses (here, for check's open question) leaves
+        // the step naming no thread: cancelling its run must not stop check's thread.
+        yield* endTurns;
+        const asked = yield* Ref.get(told);
+        const question = {
+          id: RuntimeRequestId.make("workflow-continue-question"),
+          nodeId: NodeId.make("workflow-continue-question"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input" as const,
+          status: "pending" as const,
+          responseCapability: { type: "message" as const },
+          createdAt: yield* DateTime.now,
+          resolvedAt: null,
+        };
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-question"),
+          type: "runtime-request.updated",
+          threadId: stepThreadId,
+          occurredAt: question.createdAt,
+          payload: question,
+        });
+        const asking = yield* Effect.flip(continueAs(stepThreadId, "run-d", "later"));
+        assert.include(asking.reason, "question or approval");
+        assert.deepEqual(yield* Ref.get(told), asked);
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-question-answered"),
+          type: "runtime-request.updated",
+          threadId: stepThreadId,
+          occurredAt: question.createdAt,
+          payload: { ...question, status: "resolved", resolvedAt: question.createdAt },
+        });
+        // Two steps pass the thread back and forth while every send fails before a turn, so its
+        // holder and turns repeat: a retry must take the thread, not replay an old change.
+        const failing = vi.spyOn(threadManagement, "sendToThread").mockReturnValue(
+          Effect.fail(
+            new ThreadManagementService.ThreadManagementThreadArchivedError({
+              threadId: stepThreadId,
+            }),
+          ),
+        );
+        for (const step of ["first", "second", "first"]) {
+          yield* Effect.flip(continueAs(stepThreadId, "run-e", step));
+        }
+        failing.mockRestore();
+        yield* continueAs(stepThreadId, "run-e", "second");
+        assert.equal(yield* stepNow, "second");
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-b", "check");
+        // A step that named the thread with no turn of its own there (its send failed) is
+        // cancelled while check's turn runs: check's turn is left alone.
+        const checkRun = (yield* orchestrator.getThreadProjection(stepThreadId)).runs.at(-1)!;
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-check-running"),
+          type: "run.updated",
+          threadId: stepThreadId,
+          runId: checkRun.id,
+          occurredAt: question.createdAt,
+          payload: { ...checkRun, status: "running", startedAt: question.createdAt },
+        });
+        const stopAs = (runId: string, step: string) =>
+          agents.interrupt({ threadId: stepThreadId, origin: { runId, step } }, { once: true });
+        assert.equal(yield* stopAs("run-e", "second"), "ended");
+        const checkRunNow = Effect.map(
+          orchestrator.getThreadProjection(stepThreadId),
+          ({ runs }) => runs.find((run) => run.id === checkRun.id)?.status,
+        );
+        assert.equal(yield* checkRunNow, "running");
+        // Even when the stop read the thread before check took it: the step is checked on the
+        // read that picks the run to stop.
+        const shell = yield* threadManagement.getThreadShell(stepThreadId);
+        const staleRead = vi.spyOn(threadManagement, "getThreadShell").mockReturnValue(
+          Effect.succeed(
+            shell === null
+              ? null
+              : {
+                  ...shell,
+                  workflowRun: { ...shell.workflowRun!, runId: "run-e", step: "second" },
+                },
+          ),
+        );
+        assert.equal(yield* stopAs("run-e", "second"), "ended");
+        staleRead.mockRestore();
+        assert.equal(yield* checkRunNow, "running");
+        // Check itself, cancelled before its turn is recorded, still stops it.
+        assert.equal(yield* stopAs("run-b", "check"), "stopped");
+        return { refused, notAStep, busy, busyLeft, tookOver };
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+
+      const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
+      assert.deepEqual(continued.workflowRun, {
+        environmentId,
+        runId: "run-b",
+        workflow: "review",
+        step: "check",
+        role: "reviewer",
+      });
+      const launched = claudeQueryEnvironment({ PATH: "/usr/bin" }, continued, undefined);
+      assert.equal(launched.T3CODE_WORKFLOW_RUN_ID, "run-b");
+      assert.equal(launched.T3CODE_WORKFLOW_STEP, "check");
+      // A thread no step started is refused before anything is sent: it gets no step and no
+      // turn, so no program of the owner's starts for the step.
+      assert.include(notAStep.reason, "wasn't started by a workflow step");
+      const user = yield* orchestrator.getThreadProjection(userThreadId);
+      assert.isUndefined(user.thread.workflowRun);
+      assert.lengthOf(user.runs, 0);
+      // The orchestrator refuses it too, whoever sends the command.
+      const direct = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.workflow-step.continue",
+          commandId: CommandId.make(`${userThreadId}:continue`),
+          threadId: userThreadId,
+          environmentId,
+          runId: "run-b",
+          workflow: "review",
+          step: "check",
+        }),
+      );
+      assert.equal(direct._tag, "OrchestratorCommandRejectedError");
+      assert.include(
+        String("cause" in direct ? direct.cause : ""),
+        "wasn't started by a workflow step",
+      );
+      assert.isUndefined(
+        (yield* orchestrator.getThreadProjection(userThreadId)).thread.workflowRun,
+      );
+      assert.include(busy.reason, 'still has a turn of step "check" of run run-b');
+      assert.equal(busyLeft, "check");
+      assert.equal(tookOver, "verify");
+      // A thread the send would refuse stays the step's that had it.
+      assert.include(refused.reason, "is archived");
+      const archived = (yield* orchestrator.getThreadProjection(archivedThreadId)).thread;
+      assert.deepEqual(archived.workflowRun, firstStep);
     }),
   );
 });

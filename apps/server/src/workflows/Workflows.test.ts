@@ -647,8 +647,13 @@ const fakeAgents = () => {
     readonly threadId: string;
     readonly environment?: string | undefined;
     readonly turnId?: string | undefined;
+    readonly origin?: { readonly runId: string; readonly step: string } | undefined;
   }> = [];
   let threads = 0;
+  const stalled = new Map<
+    string,
+    { named: Deferred.Deferred<string>; release: Deferred.Deferred<void> }
+  >();
   let refusals = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
@@ -673,6 +678,14 @@ const fakeAgents = () => {
           }
           if (input.project === "nowhere" || unstartable.delete(input.key)) {
             return yield* new WorkflowAgentError({ reason: "No project is registered there." });
+          }
+          const stall = stalled.get(input.key.slice(input.key.indexOf("/") + 1));
+          if (stall !== undefined) {
+            // Names its thread, then its send fails once released, before any turn.
+            yield* input.onThread?.("thread-stalled") ?? Effect.void;
+            yield* Deferred.succeed(stall.named, input.origin.runId);
+            yield* Deferred.await(stall.release);
+            return yield* new WorkflowAgentError({ reason: "Could not send to the thread" });
           }
           yield* Deferred.succeed(turn(input.key).started, input);
           // As the threads do: the issue a thread is linked to is what its step touched.
@@ -725,6 +738,18 @@ const fakeAgents = () => {
     /** The turn of `runId` with this key cannot be started. */
     unstartable: (runId: string, key: string) => {
       unstartable.add(`${runId}/${key}`);
+    },
+    /**
+     * The next turn with this key names its thread, then fails when released, before any turn.
+     * `named` gives its run once the thread is named.
+     */
+    stall: (key: string) => {
+      const stall = { named: Deferred.makeUnsafe<string>(), release: Deferred.makeUnsafe<void>() };
+      stalled.set(key, stall);
+      return {
+        named: Deferred.await(stall.named),
+        release: Deferred.succeed(stall.release, undefined),
+      };
     },
     /** Turns down the next `count` stops. */
     refuseStops: (count: number) => {
@@ -1602,6 +1627,7 @@ it.effect(
           const write = yield* agents.started(runId, "write/0");
           assert.equal(write.project, "p1");
           assert.equal(write.thread, undefined);
+          assert.equal(write.correction, false);
           assert.deepStrictEqual(write.origin, { runId, workflow: "fix", step: "write" });
           assert.deepStrictEqual(
             [write.outputSchema?.required, write.outputSchema?.additionalProperties],
@@ -1616,6 +1642,9 @@ it.effect(
           yield* agents.end(runId, "write/0", { reply: "done" });
           const correction = yield* agents.started(runId, "write/0/correct/0");
           assert.equal(correction.thread, "thread-1");
+          // Marked so, it may go to a linked machine's thread the step launched (until GEN-101,
+          // nothing else may).
+          assert.equal(correction.correction, true);
           assert.include(correction.prompt, "without an accepted result");
           // What it then submitted does not fit, and it is told so, not that nothing came.
           yield* agents.end(runId, "write/0/correct/0", { output: { branch: 1 } });
@@ -2330,6 +2359,30 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
           (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
           "failed",
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cancelling a step that named its thread with no turn stops it only as that step", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const stall = agents.stall("write/0");
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1" },
+          { idempotencyKey: "stalled" },
+        );
+        assert.equal(yield* stall.named, runId);
+        assert.equal((yield* workflows.get(runId)).steps[0]?.threadId, "thread-stalled");
+        yield* workflows.cancel(runId);
+        assert.deepStrictEqual(agents.interrupted, [
+          { threadId: "thread-stalled", origin: { runId, step: "write" } },
+        ]);
+        yield* stall.release;
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3699,7 +3752,7 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
 
 it.effect("a workflow can take an agent's failure as an answer and go on", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    const { boot, agents, database } = yield* harness();
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -3841,6 +3894,24 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
         yield* agents.end(unasked.runId, "second/0", { output: { head: "yz" } });
         const kept = yield* workflows.waitFor(unasked.runId, status("completed", "paused"));
         assert.match(kept.result as string, /could not be asked again: .* in thread-\d+$/);
+        // A start that fails records nothing: the step still names the thread and turn the work
+        // is in, never an empty one in their place.
+        const record = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly thread_id: string | null; readonly turn_id: string | null }>`
+            SELECT thread_id, turn_id FROM workflow_steps
+            WHERE run_id = ${unasked.runId} AND name = 'first'
+          `,
+        ).pipe(Effect.provide(database));
+        assert.deepStrictEqual(record, [
+          {
+            thread_id:
+              (yield* workflows.get(unasked.runId)).steps.find((step) => step.name === "first")
+                ?.threadId ?? "no thread",
+            turn_id: `${unasked.runId}/first/0`,
+          },
+        ]);
+        assert.match(record[0]?.thread_id ?? "", /^thread-\d+$/);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

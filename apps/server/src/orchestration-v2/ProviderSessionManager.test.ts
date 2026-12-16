@@ -2408,6 +2408,18 @@ it.effect.each([
         yield* TestClock.adjust("1 second");
         yield* Effect.yieldNow;
         assert.equal((yield* Ref.get(state)).closeCount, 1);
+
+        // Asked to end it, a shared session ends once its last thread goes, not after idling: a
+        // workflow step's next turn starts a new process rather than the step before's.
+        yield* manager.open({
+          threadId: secondThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.detach({ providerSessionId, threadId: secondThreadId, endSession: true });
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+        assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
       });
 
       yield* effect.pipe(
