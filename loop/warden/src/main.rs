@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use loop_warden::audit::AuditLog;
 use loop_warden::config::Config;
@@ -18,7 +20,21 @@ const USAGE: &str =
   --policies DIR   folder of *.cedar policy files (default /var/lib/loop-warden/policies)
   --audit FILE     append-only audit log (default /var/lib/loop-warden/audit.log)
   --config FILE    the config for credentials, spending and the gate; without it, credentials,
-                   spend, gate and permit requests are refused";
+                   spend, gate and permit requests are refused
+
+       loop-warden holds [OWNER/REPO#N] [--socket PATH]
+       loop-warden hold OWNER/REPO#N [--socket PATH] [--] REASON
+       loop-warden release OWNER/REPO#N HOLD [--socket PATH]
+
+  Ask a running warden for the holds in force, or, as root or the warden's own user, hold a PR
+  or release one of its holds. Prints the warden's reply. After `--`, every word is an argument.";
+
+/// Where the warden listens, and the command line sends, unless `--socket` says otherwise.
+const DEFAULT_SOCKET: &str = "/run/loop-warden/sock";
+
+/// Longest a CLI request waits for its reply: a hold waits for a gate that is posting, which
+/// can take a gate's whole read of its run.
+const CLI_WAIT: Duration = Duration::from_secs(180);
 
 struct Options {
     socket: PathBuf,
@@ -28,7 +44,28 @@ struct Options {
 }
 
 fn main() -> ExitCode {
-    let options = match parse_args(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("holds" | "hold" | "release")
+    ) {
+        let (socket, request) = match client_request(&args) {
+            Ok(asked) => asked,
+            Err(why) => {
+                eprintln!("loop-warden: {why}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        };
+        return match send(&socket, &request) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(why) => {
+                eprintln!("loop-warden: {why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let options = match parse_args(args.into_iter()) {
         Ok(Some(options)) => options,
         Ok(None) => {
             println!("{USAGE}");
@@ -50,7 +87,7 @@ fn main() -> ExitCode {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
     let mut options = Options {
-        socket: PathBuf::from("/run/loop-warden/sock"),
+        socket: PathBuf::from(DEFAULT_SOCKET),
         policies: PathBuf::from("/var/lib/loop-warden/policies"),
         audit: PathBuf::from("/var/lib/loop-warden/audit.log"),
         config: None,
@@ -67,6 +104,54 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
         *slot = PathBuf::from(args.next().ok_or_else(|| format!("{arg} needs a value"))?);
     }
     Ok(Some(options))
+}
+
+/// The socket and the holds, hold or release request the command line asks for.
+fn client_request(args: &[String]) -> Result<(PathBuf, serde_json::Value), String> {
+    let mut socket = PathBuf::from(DEFAULT_SOCKET);
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    // After `--`, every word is an argument, so a reason may be `--socket` too.
+    let mut options = true;
+    while let Some(arg) = rest.next() {
+        if options && arg == "--socket" {
+            socket = PathBuf::from(rest.next().ok_or("--socket needs a value")?);
+        } else if options && arg == "--" {
+            options = false;
+        } else {
+            words.push(arg.as_str());
+        }
+    }
+    let request = match words.as_slice() {
+        ["holds"] => serde_json::json!({"op": "holds"}),
+        ["holds", pr] => serde_json::json!({"op": "holds", "pr": pr}),
+        ["hold", pr, reason] => serde_json::json!({"op": "hold", "pr": pr, "reason": reason}),
+        ["release", pr, hold] => {
+            let hold: u64 = hold
+                .parse()
+                .map_err(|_| format!("hold {hold:?} isn't a hold's number"))?;
+            serde_json::json!({"op": "release", "pr": pr, "hold": hold})
+        }
+        _ => return Err("expected holds, hold or release with their arguments".into()),
+    };
+    Ok((socket, request))
+}
+
+/// Sends one request to a running warden and prints its reply. Whether the warden allowed it.
+fn send(socket: &Path, request: &serde_json::Value) -> Result<bool, String> {
+    let at = |e: std::io::Error| format!("{}: {e}", socket.display());
+    let mut stream = UnixStream::connect(socket).map_err(at)?;
+    stream.set_read_timeout(Some(CLI_WAIT)).map_err(at)?;
+    stream.set_write_timeout(Some(CLI_WAIT)).map_err(at)?;
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .map_err(at)?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).map_err(at)?;
+    let value: serde_json::Value = serde_json::from_str(&reply)
+        .map_err(|e| format!("the warden's reply didn't parse: {e}"))?;
+    println!("{}", serde_json::to_string_pretty(&value).unwrap_or(reply));
+    Ok(value["decision"] == "allow")
 }
 
 fn run(options: &Options) -> Result<(), String> {

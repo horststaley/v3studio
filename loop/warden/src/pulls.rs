@@ -1,7 +1,7 @@
 //! What the gate reads from GitHub, and the one thing it writes: the `loop/gate` status. The
 //! App's client in `github` does both, with a token of its own for each repo.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
@@ -15,7 +15,6 @@ pub struct PullRequest {
     pub open: bool,
     /// The branch it merges into.
     pub base: String,
-    pub labels: BTreeSet<String>,
 }
 
 /// One check run or commit status on a commit: the latest check run of its name in each check
@@ -85,18 +84,10 @@ pub fn parse_pull(value: &Value) -> Result<PullRequest, String> {
     if !is_commit_id(head) {
         return Err("GitHub's head commit isn't a commit id".into());
     }
-    let labels = match &value["labels"] {
-        Value::Array(labels) => labels
-            .iter()
-            .map(|l| text(&l["name"], "label name").map(str::to_owned))
-            .collect::<Result<_, _>>()?,
-        _ => return Err("GitHub's answer has no labels".into()),
-    };
     Ok(PullRequest {
         head: head.to_owned(),
         open: text(&value["state"], "state")? == "open" && value["merged"] != Value::Bool(true),
         base: text(&value["base"]["ref"], "base branch")?.to_owned(),
-        labels,
     })
 }
 
@@ -206,18 +197,16 @@ mod tests {
             "state": "open", "merged": false,
             "head": {"sha": "0123456789abcdef0123456789abcdef01234567"},
             "base": {"ref": "horststaley/workflows-loop"},
-            "labels": [{"name": "loop/hold"}],
         }))
         .unwrap();
-        assert!(pull.open && pull.labels.contains("loop/hold"));
+        assert!(pull.open && pull.base == "horststaley/workflows-loop");
         let closed = json!({
             "state": "closed", "merged": true,
             "head": {"sha": "0123456789abcdef0123456789abcdef01234567"},
-            "base": {"ref": "main"}, "labels": [],
+            "base": {"ref": "main"},
         });
         assert!(!parse_pull(&closed).unwrap().open);
-        let bad_head =
-            json!({"state": "open", "head": {"sha": "HEAD"}, "base": {"ref": "m"}, "labels": []});
+        let bad_head = json!({"state": "open", "head": {"sha": "HEAD"}, "base": {"ref": "m"}});
         assert!(parse_pull(&bad_head).is_err());
 
         let (runs, total) = parse_check_runs(&json!({"total_count": 3, "check_runs": [

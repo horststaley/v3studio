@@ -6,7 +6,8 @@ It also hands each agent session a GitHub token for one repo, good for an hour, 
 each project may spend in a day.
 
 It holds the loop's merge gate too: it posts the `loop/gate` commit status on a PR's head only
-when everything it reads for itself allows it, through a GitHub App whose key only it can read.
+when everything it reads for itself allows it, through a GitHub App whose key only it can read,
+and keeps the owner's holds, which stop the gate until the owner releases them.
 
 ## Requests
 
@@ -41,6 +42,7 @@ One JSON object per line, answered by one JSON object per line:
   permit back, send a forbid.
 - `gate` posts `loop/gate` on a PR's head: `{"op":"gate","run":"run-41","pr":"owner/repo#7","head":"<40 hex>"}`.
   See "The gate" below.
+- `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
@@ -177,7 +179,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
     "confirmed_sessions": ["<the phone's session id>"],
     "reviewers": ["glm", "kimi"],
     "repos": {
-      "owner/repo": { "required_checks": ["Lint", "Test"], "hold_labels": ["loop/hold"] }
+      "owner/repo": { "required_checks": ["Lint", "Test"] }
     }
   }
 }
@@ -206,9 +208,8 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
   named in another case. GitHub's names ignore case and Cedar's don't, so a policy names a gated
   repo and its PRs in lower case too. Each needs an installation in `github.installations`.
-  `required_checks` may not name `loop/gate`; `hold_labels` is `["loop/hold"]` unless given,
-  matches a PR's label in any case, as GitHub's label names do, and may not be blank, start or
-  end with a space, or hold a control character.
+  `required_checks` may not name `loop/gate`. There is no `hold_labels` any more: a label doesn't
+  hold a PR (see "Holds"), and a config that still names one is refused at start.
 
 Each address must name a host of letters, digits, `-` and `.`, or a bracketed IPv6 address, with
 any port a number from 1 to 65535, and no user part, query, fragment or space, or the warden
@@ -284,10 +285,8 @@ warden itself, never taken from the request:
    if the rules require it from any source (even beside a rule that requires it from the
    warden's App), or from an App other than the warden's own, the gate refuses: then something
    else could post it with no gate at all. With nothing
-   required, the gate refuses: nothing could say the head is green. No hold is set: the PR has
-   none of the repo's `hold_labels` (by default `loop/hold`). A hold label pauses the loop, but
-   it isn't the owner's alone: sessions' tokens have `pull_requests: write`, which can take a
-   PR's labels off too. To stop a merge for sure, add a forbid.
+   required, the gate refuses: nothing could say the head is green. No hold is set: the warden
+   has none of the owner's holds in force on the PR (see "Holds"), whatever the PR's labels say.
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
    has the run. Review steps are agent steps named `review/<round>/<reviewer>`, rounds counting
    from 1, one for each reviewer the config names. The warden lists the run's steps
@@ -319,21 +318,23 @@ warden itself, never taken from the request:
 The warden names every step it reads itself, from the config and the head; the request names
 only the run. So an answer holds within its own run: V3 Studio's one-step route can't list a
 PR's runs, so the warden can't see a later run's reviews or its `Hold`. To take back a `Merge`
-already given in one run, don't count on a newer run's answer, nor on a hold label a session
-could take off: add a forbid, or take the device's session off the list.
+already given in one run, don't count on a newer run's answer: set a hold (see "Holds"), add a
+forbid, or take the device's session off the list.
 
 A known gap, outside the warden: V3 Studio names a question an answer is for only by its run and
 step name. So an answer still on its way can land on a later asking of the same name, which the
-warden then reads as the answer to that asking. It predates the warden's gate (it came with
+warden then reads as the answer to that asking. Hold and release questions too: a release's hold
+code doesn't stop it, since any client can read the code from `holds` once the hold is set. It
+predates the warden's gate (it came with
 answers from signed-in sessions, #49). Its fix, an asking id that every answer must carry, has
 its own ticket, GEN-99, and is required before `workflows-loop` merges into `main`.
 
 The reply and the record give one reason for each, saying whether it held and why.
 
-Then, in this order: the decision is recorded; the run is read again; the PR is read again, last,
-as reading the run takes longest; and only if the run's reviews and merge question are as they
-were, and the PR is still open at `head`, on the same base, with no hold label, is the status
-posted. A head that moved, a PR that closed, was held or
+Then, in this order: the decision is recorded; the run is read again; the holds are read again;
+the PR is read again, last, as reading the run takes longest; and only if the run's reviews and
+merge question are as they were, no hold is in force, and the PR is still open at `head`, on the
+same base, is the status posted. A head that moved, a PR that closed, was held or
 got a new base, a run that changed, or a post that failed is recorded as a second, refusing record
 that names the first, and the reply refuses. The checks aren't read again: a check that fails after
 they were read is caught at merge by the base branch's rules or protection, which require it,
@@ -358,6 +359,78 @@ that App. Required from any source, a status from any other writer, a CI integra
 with `statuses: write`, would satisfy it. A rule the gate can read that requires it from any
 source, or from another App, refuses every gate; one in the older protection settings it can't
 read, so set it there with the App as its source too.
+
+## Holds
+
+A hold stops the gate on one PR until the owner releases it, whatever else allows the merge.
+Holds live in the warden, not on GitHub, so nothing a session's token can do on GitHub sets or
+clears one. Only the owner sets or releases a hold, in one of two ways:
+
+- **From the apps,** by answering a question from a confirmed session (see "The owner's
+  answers"), as for a merge or a permit. A workflow asks it, then sends the warden the run and
+  the question's name; the warden reads the question from V3 Studio itself, never from the
+  request:
+  - `{"op":"hold","run":"run-41","question":"hold/7"}` sets a hold when the question is of kind
+    `hold`, answered `Hold`, with `data` `{"pr": "owner/repo#7", "body": "Hold owner/repo#7"}`.
+  - `{"op":"release","run":"run-41","question":"release/7"}` ends one when the question is of
+    kind `release`, answered `Release`, with `data` `{"pr": "owner/repo#7", "hold":
+    "42-1f0c9a7e3b2d", "body": "Release hold 42-1f0c9a7e3b2d on owner/repo#7"}`. A release
+    names one hold, by its number and its code: 12 random hex digits the warden draws as it
+    records the hold, which `holds` lists. No one can know the code before the hold is set, so
+    a question asked before then, and an answer given to it, can't release that hold, whatever
+    the clocks say.
+
+  The body must be exactly that text, with nothing around it, and one the apps show as written
+  (see "What the owner is shown"), or the request is refused. So a PR whose repo's name has a `_`
+  next to anything but a letter or digit, which the phone could show as other text, is held and
+  released only from the command line. Each question sets or releases a
+  hold once: sent again, even after a restart, it's refused, so an old answer can't set again a
+  hold the owner has released.
+
+- **From the command line,** as root or as the warden's own user, either of which can already
+  change the warden's config and files:
+
+  ```sh
+  sudo loop-warden hold owner/repo#7 -- "waiting on the release notes"
+  sudo loop-warden holds [owner/repo#7]
+  sudo loop-warden release owner/repo#7 42
+  ```
+
+  Each sends one request over the socket and prints the reply; `--socket PATH` names another
+  socket, given before any `--`: after `--` every word is an argument, so a reason may start with `--`. They send `{"op":"hold","pr":"owner/repo#7","reason":"…"}`, with a reason of 1 to 200
+  characters, and `{"op":"release","pr":"owner/repo#7","hold":42}`. The warden takes either only
+  from a peer whose uid, as the kernel reports it, is root's or its own. Anyone else is refused,
+  the box launcher and every session among them, so keep the warden running as its own user.
+
+A hold is in force once its record is written. Hold and release requests read only V3 Studio, so
+they don't take a gate's or permit's turn, nor count on their shared rate. A PR may have several,
+and the gate refuses while any is. Holds are for the repos the gate serves; a PR named in any case is held under its name in
+lower case, as GitHub's names ignore case.
+
+`{"op":"holds"}` lists the holds in force, or one PR's with `"pr"`, for any client: each hold's
+number (`hold`, the seq of the record that set it) and `code`, which a release names, its PR,
+when it was set, and who set it and how (`why`). A gate a hold refuses says the same, so the owner sees why a
+PR is held wherever they read the gate's reply, and `explain` for the PR shows each hold and
+release.
+
+**Every hold and release is an audit record,** op `hold` or `release`, its `hold` field naming
+the PR and the hold's `code`, or, for a release, the hold it ends (`releases`), and its reason saying who: the confirmed session and
+the question and run it answered, or the uid over the socket and the reason it gave. The log is
+where holds are kept: the warden replays it as it opens it, so a restart forgets none. A hold
+whose record may be in the log after a failed write is put in force anyway, as the next start may
+find it there; a release is put in force only once its record is surely written.
+
+**Holds and a gate under way.** A gate reads the holds as it decides, and again once it has read
+the run again, and keeps them from that second read until its post is done. A hold set before
+that read refuses the gate; one sent after it waits for the post, then takes effect, and is
+recorded after it. A hold doesn't take back a `loop/gate` already posted, as a forbid doesn't:
+the status stays on that commit, so whatever merges must gate again when anything changed (see
+"The gate").
+
+**Why not a label.** The gate used to read a hold label on the PR. But sessions' tokens have
+`pull_requests: write`, which can take a label off, and the loop's own GitHub sign-in can be the
+owner's account, so GitHub's record of who removed a label can't tell the owner from an agent.
+So the gate reads no label: a label on the PR holds nothing, and taking one off releases nothing.
 
 ## The owner's answers
 
@@ -411,7 +484,8 @@ explanation in the question's title or its choices' descriptions, not the body.
 
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject` (a gate's head, a
-forbid's or permit's policy id), the SHA-256 of each
+forbid's or permit's policy id, a release's hold), a credentials or spend request's `step` (a
+hold or release question's name), a hold or release's `hold` (see "Holds"), the SHA-256 of each
 input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
 `decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
 record is written and synced (with the log's folder, when the log is new) before its reply is sent,
@@ -486,8 +560,8 @@ After editing the config, restart the warden too.
 
 ## Checks
 
-`cargo test` runs the unit and property tests, the schema validation, the gate and permit
-requests against a fake GitHub and a fake V3 Studio, the real clients against a local HTTP server,
+`cargo test` runs the unit and property tests, the schema validation, the gate, permit, hold and
+release requests against a fake GitHub and a fake V3 Studio, the real clients against a local HTTP server,
 and a test of the built binary over its socket. No test calls the real GitHub or holds a real key;
 the ones that sign need `openssl` to make a throwaway key. `cargo clippy --all-targets` and
 `cargo fmt --check` run in Fork CI too.
@@ -497,8 +571,9 @@ signature, and a fake V3 Studio.
 
 `fuzz/` holds `cargo-fuzz` targets for the request parser (`parse_request`), for credentials and
 spend requests (`credentials_request`), for GitHub's token answer (`github_answer`), for gate
-requests and the runs the gate reads (`gate`), and for permit requests and the policy text a
-permit question holds (`permit`). Running them needs nightly:
+requests and the runs the gate reads (`gate`), for permit requests and the policy text a
+permit question holds (`permit`), and for hold and release requests and the holds a run of
+records leaves in force (`holds`). Running them needs nightly:
 
 ```sh
 cargo +nightly fuzz run parse_request -- -max_len=70000
@@ -506,4 +581,5 @@ cargo +nightly fuzz run credentials_request -- -max_len=70000
 cargo +nightly fuzz run github_answer -- -max_len=4096
 cargo +nightly fuzz run gate -- -max_len=70000
 cargo +nightly fuzz run permit -- -max_len=70000
+cargo +nightly fuzz run holds -- -max_len=70000
 ```

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::digest::sha256_hex;
+use crate::holds::{HoldChange, Holds};
 use crate::request::Selector;
 
 /// The format version each record carries.
@@ -58,6 +59,9 @@ pub struct Record {
     /// For a spend allowed: the project and how much.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<Spent>,
+    /// For a hold or release: the PR, and the hold a release ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<HoldChange>,
     /// SHA-256 of the previous record's line, without its newline.
     pub prev: String,
 }
@@ -111,6 +115,7 @@ impl Record {
             reasons: Vec::new(),
             grant: None,
             spend: None,
+            hold: None,
             prev: String::new(),
         }
     }
@@ -134,6 +139,8 @@ pub struct AuditLog {
     broken: bool,
     /// The log's length up to its last synced record, which explain reads no further than.
     synced: Arc<AtomicU64>,
+    /// The holds in force, as the log's records left them when it was opened.
+    holds: Holds,
     /// Makes the next append fail after writing its record, as if it couldn't be undone.
     #[cfg(test)]
     fail_after_writing: bool,
@@ -171,7 +178,8 @@ impl AuditLog {
         if file.try_lock().is_err() {
             return Err(at(&"another warden has it open"));
         }
-        let (next_seq, prev) = verify(open_read(path).map_err(|e| at(&e))?).map_err(|e| at(&e))?;
+        let (next_seq, prev, holds) =
+            verify(open_read(path).map_err(|e| at(&e))?).map_err(|e| at(&e))?;
         let len = file.metadata().map_err(|e| at(&e))?.len();
         Ok(AuditLog {
             path: path.to_path_buf(),
@@ -180,6 +188,7 @@ impl AuditLog {
             prev,
             broken: false,
             synced: Arc::new(AtomicU64::new(len)),
+            holds,
             #[cfg(test)]
             fail_after_writing: false,
         })
@@ -197,6 +206,11 @@ impl AuditLog {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The holds the log's records left in force when it was opened; empty once taken.
+    pub fn take_holds(&mut self) -> Holds {
+        std::mem::take(&mut self.holds)
     }
 
     /// Gives `record` the version, sequence number and chain digest it will be written with, so
@@ -365,11 +379,12 @@ fn open_read(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Checks every line's sequence number and chain digest. Returns the next sequence number and
-/// the last line's digest.
-pub fn verify(file: impl std::io::Read) -> Result<(u64, String), String> {
+/// Checks every line's sequence number and chain digest. Returns the next sequence number, the
+/// last line's digest, and the holds its records leave in force.
+pub fn verify(file: impl std::io::Read) -> Result<(u64, String, Holds), String> {
     let mut reader = BufReader::new(file);
     let (mut next_seq, mut prev) = (1u64, GENESIS.to_owned());
+    let mut holds = Holds::default();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -377,7 +392,7 @@ pub fn verify(file: impl std::io::Read) -> Result<(u64, String), String> {
             .read_until(b'\n', &mut line)
             .map_err(|e| e.to_string())?;
         if n == 0 {
-            return Ok((next_seq, prev));
+            return Ok((next_seq, prev, holds));
         }
         if line.pop() != Some(b'\n') {
             return Err(format!("record {next_seq} is cut short (no newline)"));
@@ -392,6 +407,7 @@ pub fn verify(file: impl std::io::Read) -> Result<(u64, String), String> {
                 "record {next_seq} doesn't chain to the one before it"
             ));
         }
+        holds.apply(&record);
         prev = sha256_hex(&line);
         next_seq += 1;
     }

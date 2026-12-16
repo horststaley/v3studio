@@ -34,8 +34,8 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("pull_requests", "write"),
 ];
 
-/// What the gate's own token may do: read a PR and its labels, read check runs, and read and
-/// write commit statuses, for the `loop/gate` it posts. Never handed to anyone.
+/// What the gate's own token may do: read a PR, read check runs, and read and write commit
+/// statuses, for the `loop/gate` it posts. Never handed to anyone.
 pub const GATE_PERMISSIONS: &[(&str, &str)] = &[
     ("checks", "read"),
     ("pull_requests", "read"),

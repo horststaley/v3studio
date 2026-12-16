@@ -159,6 +159,7 @@ fn round_trip(
         truncated: None,
         credentials: None,
         spend: None,
+        holds: None,
     })
 }
 

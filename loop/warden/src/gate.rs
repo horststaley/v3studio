@@ -6,6 +6,8 @@ use serde_json::Value;
 
 use crate::answer::{MERGE, merge_body, owner_answer};
 use crate::config::GATE_CONTEXT;
+use crate::github::format_utc;
+use crate::holds::Hold;
 use crate::policy::{MAX_REASON, MergePolicy};
 use crate::pulls::{CheckResult, PullRequest, Pulls, Required, require};
 use crate::request::{Gate, PrRef, clip};
@@ -20,7 +22,8 @@ pub struct Facts {
     pub checks: Vec<CheckResult>,
     /// The warden's own App's id, read when the rules require `loop/gate` from an App.
     pub app: Option<u64>,
-    pub hold_labels: BTreeSet<String>,
+    /// The owner's holds in force on the PR, from the warden's own state.
+    pub holds: Vec<Hold>,
     pub run: Run,
     pub reviewers: BTreeSet<String>,
     pub confirmed: BTreeSet<String>,
@@ -118,22 +121,25 @@ fn head_holds(gate: &Gate, facts: &Facts) -> Result<String, String> {
     Ok(format!("{} is the open PR's head", gate.head))
 }
 
-/// The PR's labels that are hold labels. GitHub's label names ignore case, so a hold label
-/// matches the PR's label in any case.
-pub fn held_by<'a>(labels: &'a BTreeSet<String>, holds: &BTreeSet<String>) -> Vec<&'a String> {
-    labels
-        .iter()
-        .filter(|label| {
-            let label = label.to_lowercase();
-            holds.iter().any(|hold| hold.to_lowercase() == label)
+/// Says why the owner's holds keep the PR back: each one's id, when it was set, and how.
+pub fn held<'a>(holds: impl IntoIterator<Item = &'a Hold>) -> String {
+    let each: Vec<String> = holds
+        .into_iter()
+        .map(|hold| {
+            format!(
+                "hold {} since {} ({})",
+                hold.name(),
+                format_utc(hold.time),
+                hold.why
+            )
         })
-        .collect()
+        .collect();
+    format!("the owner holds the PR: {}", each.join("; "))
 }
 
 fn checks_hold(facts: &Facts) -> Result<String, String> {
-    let held = held_by(&facts.pull.labels, &facts.hold_labels);
-    if !held.is_empty() {
-        return Err(format!("the PR is held by {held:?}"));
+    if !facts.holds.is_empty() {
+        return Err(held(&facts.holds));
     }
     // Required from any source, or from another App, the gate's own status could be posted by
     // something else, with no gate at all.

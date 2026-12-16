@@ -61,13 +61,6 @@ pub struct RepoConfig {
     /// Checks that must pass on the head, beside those the base branch's rules require.
     #[serde(default)]
     pub required_checks: BTreeSet<String>,
-    /// Labels that hold a PR: while it has one, the gate refuses.
-    #[serde(default = "default_hold_labels")]
-    pub hold_labels: BTreeSet<String>,
-}
-
-fn default_hold_labels() -> BTreeSet<String> {
-    BTreeSet::from(["loop/hold".to_owned()])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -279,16 +272,6 @@ impl Config {
                 return Err("gate.repos: a repo's owner has no App installation in \
                             github.installations"
                     .into());
-            }
-            // A label that can't be GitHub's would never match, and the PR would never hold.
-            if settings.hold_labels.iter().any(|label| {
-                label.is_empty() || label.trim() != label || label.chars().any(char::is_control)
-            }) {
-                return Err(
-                    "gate.repos: a repo's hold label is blank, starts or ends with a space, \
-                            or holds a control character"
-                        .into(),
-                );
             }
             for check in &settings.required_checks {
                 if check.trim().is_empty() {
@@ -512,6 +495,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn refuses_hold_labels_which_hold_nothing() {
+        let mut config: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        config["gate"] = gate(serde_json::json!({"o/r": {"hold_labels": ["loop/hold"]}}));
+        let parsed = serde_json::from_value::<Config>(config);
+        assert!(parsed.unwrap_err().to_string().contains("hold_labels"));
+    }
+
     /// A gate section serving `repos`.
     fn gate(repos: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"confirmed_sessions": ["phone"], "reviewers": ["glm"], "repos": repos})
@@ -534,18 +525,6 @@ mod tests {
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": [" "]}})),
             ),
             ("/gate", gate(serde_json::json!({"o/GHS_pasted": {}}))),
-            (
-                "/gate",
-                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/hold "]}})),
-            ),
-            (
-                "/gate",
-                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": [""]}})),
-            ),
-            (
-                "/gate",
-                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/\u{7}hold"]}})),
-            ),
             (
                 "/gate",
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": ["loop/gate"]}})),

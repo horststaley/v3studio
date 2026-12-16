@@ -49,6 +49,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "holds"
+path = "fuzz_targets/holds.rs"
+test = false
+doc = false
+bench = false
+
 # Its own workspace, so cargo never takes it for part of the warden's package.
 [workspace]
 members = ["."]
