@@ -91,6 +91,24 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 expires_at: now().saturating_sub(1),
             },
         ),
+        (
+            ticket(4),
+            TicketSession {
+                run: "run-4".into(),
+                step: "review".into(),
+                repo: "owner/repo".into(),
+                expires_at: now() + 3600,
+            },
+        ),
+        (
+            ticket(5),
+            TicketSession {
+                run: "run-5".into(),
+                step: "build".into(),
+                repo: "owner/repo".into(),
+                expires_at: now() + 2,
+            },
+        ),
     ]);
     let log = Arc::new(MemoryLog::default());
     let server = Arc::new(Server::new(
@@ -204,5 +222,55 @@ fn only_the_launcher_s_user_may_open_a_socket() {
             .iter()
             .all(|e| !e.file_name().to_str().unwrap().starts_with("box-"))
     );
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
+/// Sends a refused CONNECT through a box's socket and returns the proxy's status line.
+fn refused_through(socket: &Path, host: &str) -> String {
+    let mut conn = UnixStream::connect(socket).unwrap();
+    write!(conn, "CONNECT {host}:443 HTTP/1.1\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    conn.read_to_string(&mut answer).unwrap();
+    answer.lines().next().unwrap_or_default().to_string()
+}
+
+#[test]
+fn each_box_s_socket_serves_its_own_ticket_alone_and_ends_with_it() {
+    let Some(rig) = start("own", &[me()]) else {
+        return;
+    };
+    let socket = |n: u8| {
+        let reply = open(
+            &rig,
+            &format!("{{\"op\":\"open\",\"ticket\":\"{}\"}}\n", ticket(n)),
+        );
+        assert_eq!(reply["decision"], "allow", "{reply}");
+        PathBuf::from(reply["socket"].as_str().unwrap())
+    };
+    let (one, four) = (socket(1), socket(4));
+    assert_ne!(one, four);
+    // Each socket is its own ticket's session: what goes through it is logged as that run's.
+    assert!(refused_through(&one, "one.example").starts_with("HTTP/1.1 403"));
+    assert!(refused_through(&four, "four.example").starts_with("HTTP/1.1 403"));
+    let lines = rig.log.lines.lock().unwrap().clone();
+    let of = |host: &str| -> serde_json::Value {
+        let line = lines.iter().find(|l| l.contains(host)).unwrap();
+        serde_json::from_str(line).unwrap()
+    };
+    assert_eq!(of("one.example")["run"], "run-1");
+    assert_eq!(of("four.example")["run"], "run-4");
+    assert_eq!(of("four.example")["step"], "review");
+
+    // A socket lasts as long as its ticket: when the ticket ends, so does the socket.
+    let five = socket(5);
+    assert!(five.exists());
+    let until = Instant::now() + Duration::from_secs(10);
+    while five.exists() {
+        assert!(Instant::now() < until, "the socket outlived its ticket");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(UnixStream::connect(&five).is_err());
+    // The others' tickets haven't ended, so their sockets are still there.
+    assert!(one.exists() && four.exists());
     let _ = std::fs::remove_dir_all(&rig.dir);
 }

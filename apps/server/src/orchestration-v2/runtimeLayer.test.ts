@@ -4622,6 +4622,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       const launched = claudeQueryEnvironment({ PATH: "/usr/bin" }, continued, undefined);
       assert.equal(launched.T3CODE_WORKFLOW_RUN_ID, "run-b");
       assert.equal(launched.T3CODE_WORKFLOW_STEP, "check");
+      assert.equal(launched.T3CODE_WORKFLOW_ROLE, "reviewer");
       // A thread no step started is refused before anything is sent: it gets no step and no
       // turn, so no program of the owner's starts for the step.
       assert.include(notAStep.reason, "wasn't started by a workflow step");

@@ -70,14 +70,18 @@ export const launchOnContinue = new WorkflowAgentError({
 
 /**
  * Added to the environment of the program a workflow agent step's thread starts, so a launcher
- * named as the provider's binary can tell which run and step it serves.
+ * named as the provider's binary can tell which run and step it serves, and in which role. The
+ * role comes from the thread's workflow origin, which only the server sets; a step with no role
+ * gets no `T3CODE_WORKFLOW_ROLE`.
  */
 export const workflowStepEnvironment = (origin: {
   readonly runId: string;
   readonly step: string;
+  readonly role?: WorkflowAgentRole | undefined;
 }): Readonly<Record<string, string>> => ({
   T3CODE_WORKFLOW_RUN_ID: origin.runId,
   T3CODE_WORKFLOW_STEP: origin.step,
+  ...(origin.role === undefined ? {} : { T3CODE_WORKFLOW_ROLE: origin.role }),
 });
 
 /**

@@ -96,7 +96,7 @@ fi
 run chmod 0750 "$(getent passwd "$owner" | cut -d: -f6 || echo "/home/$owner")"
 
 # Rootless podman for loop-agent: its own systemd user instance, so its runtime folder exists
-# when no one is logged in as it. A box has no network until the egress proxy's ticket.
+# when no one is logged in as it. A box's one way out is its own socket of the egress proxy's.
 # Rootless podman sets a box's memory and process limits through cgroups systemd delegates.
 if ((dry)) || [[ ! -e /etc/systemd/system/user@.service.d/loop-box.conf ]]; then
   run install -d -m 0755 /etc/systemd/system/user@.service.d
@@ -200,7 +200,8 @@ if ((dry)); then proxy_uid=PROXY_UID; else proxy_uid=$(id -u "$PROXY"); fi
 
 cat >&2 <<EOF
 setup.sh: done. Still to do by hand (README.md, "Setup"):
-  - edit $LIBEXEC/config.json: the owner's paths, each project's repo and pinned image;
+  - edit $LIBEXEC/config.json: the owner's paths, each project's repo and its pinned image for
+    each role;
   - put the warden's policies, config, App key and V3 Studio token in /var/lib/loop-warden, with
     the owner's uid in its config's "callers" and $PROXY's, $proxy_uid, in its "proxies", then:
     systemctl start loop-warden;

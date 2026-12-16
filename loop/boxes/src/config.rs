@@ -21,6 +21,9 @@ pub struct Config {
     /// caller.
     pub owner_uid: u32,
     pub warden_socket: PathBuf,
+    /// The egress proxy's control socket. A box's own socket is the one beside it that the proxy
+    /// names for the box's ticket.
+    pub proxy_socket: PathBuf,
     pub sudo: PathBuf,
     pub podman: PathBuf,
     #[serde(default)]
@@ -64,8 +67,25 @@ pub struct Project {
     pub worktrees: PathBuf,
     /// The GitHub repo the project pushes to, `owner/name`, which credentials are asked for.
     pub repo: String,
-    /// The project's image, pinned by digest.
-    pub image: String,
+    /// The image for each role a step may have, each pinned by digest. A step whose role has
+    /// no image here starts no box.
+    pub images: BTreeMap<String, String>,
+}
+
+/// The roles V3 Studio gives a workflow step, in `T3CODE_WORKFLOW_ROLE`.
+pub const ROLES: [&str; 3] = ["builder", "reviewer", "dispatch"];
+
+impl Project {
+    /// The image for `role`, or why there is none.
+    pub fn image_for(&self, role: &str) -> Result<&str, String> {
+        names::role(role)?;
+        self.images.get(role).map(String::as_str).ok_or_else(|| {
+            format!(
+                "the project {} names no image for the role {role:?}, so its steps start no box",
+                self.repo
+            )
+        })
+    }
 }
 
 impl Config {
@@ -127,6 +147,9 @@ impl Config {
         if self.owner_uid == 0 {
             return Err("owner_uid must be the owner's uid, not root's".into());
         }
+        // It goes into podman's options, as the folder of the box's socket.
+        names::box_path(&self.proxy_socket.to_string_lossy())
+            .map_err(|e| format!("proxy_socket: {e}"))?;
         for (field, path) in [
             ("warden_socket", &self.warden_socket),
             ("sudo", &self.sudo),
@@ -158,7 +181,10 @@ impl Config {
             names::box_path(&project.worktrees.to_string_lossy())
                 .map_err(|e| format!("projects[{i}].worktrees: {e}"))?;
             names::repo(&project.repo).map_err(|e| format!("projects[{i}].repo: {e}"))?;
-            names::image(&project.image).map_err(|e| format!("projects[{i}].image: {e}"))?;
+            for (role, image) in &project.images {
+                names::role(role).map_err(|e| format!("projects[{i}].images: {e}"))?;
+                names::image(image).map_err(|e| format!("projects[{i}].images.{role}: {e}"))?;
+            }
         }
         Ok(())
     }
@@ -214,6 +240,12 @@ mod tests {
             (r#""agent_user": "loop-agent""#, r#""agent_user": "root""#),
             (r#""owner_uid": 1000"#, r#""owner_uid": 0"#),
             (r#""sudo": "/usr/bin/sudo""#, r#""sudo": "sudo""#),
+            (r#""builder": "#, r#""root": "#),
+            (r#""builder": "#, r#""": "#),
+            (
+                r#""proxy_socket": "/run/loop-proxy/control.sock""#,
+                r#""proxy_socket": "/run/loop-proxy,x/control.sock""#,
+            ),
         ];
         for (from, to) in bad {
             let text = include_str!("../config.example.json");
@@ -253,6 +285,17 @@ mod tests {
                 include_str!("../config.example.json").replacen('{', &format!("{{{field},"), 1);
             assert!(serde_json::from_str::<Config>(&text).is_err(), "{field}");
         }
+    }
+
+    #[test]
+    fn a_role_with_no_image_has_none() {
+        let config = example();
+        let project = &config.projects[0];
+        assert!(project.image_for("builder").is_ok());
+        assert!(project.image_for("reviewer").is_ok());
+        assert!(project.image_for("dispatch").is_err());
+        assert!(project.image_for("root").is_err());
+        assert!(project.image_for("").is_err());
     }
 
     #[test]

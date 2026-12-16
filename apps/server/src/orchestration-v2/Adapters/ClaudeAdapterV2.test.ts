@@ -664,11 +664,18 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       return [
         environment.T3CODE_WORKFLOW_RUN_ID,
         environment.T3CODE_WORKFLOW_STEP,
+        environment.T3CODE_WORKFLOW_ROLE,
         environment.PATH,
       ];
     };
-    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", "/bin"]);
-    assert.deepEqual(launched({ lineage }), [undefined, undefined, "/bin"]);
+    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", undefined, "/bin"]);
+    assert.deepEqual(launched({ lineage, workflowRun: { ...workflowRun, role: "builder" } }), [
+      "run-1",
+      "write",
+      "builder",
+      "/bin",
+    ]);
+    assert.deepEqual(launched({ lineage }), [undefined, undefined, undefined, "/bin"]);
   });
 
   it.each([

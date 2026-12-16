@@ -36,6 +36,12 @@ impl Session {
     }
 }
 
+/// How long a read may wait: the idle limit, or less when the ticket ends sooner.
+fn read_limit(expires_at: u64) -> Duration {
+    let left = expires_at.saturating_sub(now()).max(1);
+    IDLE_TIMEOUT.min(Duration::from_secs(left))
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -315,7 +321,16 @@ impl Proxy {
             if !self.allow(&mut out, s, &o) {
                 return;
             }
-            let _ = forward(input, &mut out, req, upstream, &host, path, None);
+            let _ = forward(
+                input,
+                &mut out,
+                req,
+                upstream,
+                &host,
+                path,
+                None,
+                s.expires_at,
+            );
             return;
         }
         let host = addr::authority(authority, 80).ok();
@@ -406,6 +421,7 @@ impl Proxy {
             &host_header,
             &full_path,
             route.credential.as_ref(),
+            s.expires_at,
         ) {
             let _ = self.log.write(&Entry {
                 run: &s.run,
@@ -482,6 +498,7 @@ enum Cut {
 
 /// Sends `req` to `upstream` with the proxy's own framing and, if given, the credential, and
 /// passes the answer back. The answer is cut the moment it quotes the credential.
+#[allow(clippy::too_many_arguments)]
 fn forward(
     mut input: Input<Box<dyn Conn>>,
     out: &mut Box<dyn Conn>,
@@ -490,6 +507,7 @@ fn forward(
     host_header: &str,
     path: &str,
     credential: Option<&Credential>,
+    expires_at: u64,
 ) -> Result<(), Cut> {
     let framing = match http::framing(req) {
         Ok(f) => f,
@@ -550,7 +568,7 @@ fn forward(
 
     let _ = upstream
         .tcp()
-        .set_read_timeout(Some(IDLE_TIMEOUT))
+        .set_read_timeout(Some(read_limit(expires_at)))
         .and_then(|()| upstream.tcp().set_write_timeout(Some(IDLE_TIMEOUT)));
     let mut up = io::BufWriter::new(upstream);
     let sent = up.write_all(&head);
@@ -618,6 +636,9 @@ fn forward(
     }
     let mut quoted = false;
     let copied = answer.copy_rest(|piece| {
+        if now() >= expires_at {
+            return Err(io::Error::other("the ticket ended"));
+        }
         if scan.found(piece) {
             quoted = true;
             return Err(io::Error::other("quoted"));
@@ -635,8 +656,9 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
     let (Ok(boxed_w), Ok(up_r)) = (boxed.clone_conn(), upstream.try_clone()) else {
         return;
     };
-    let _ = boxed.set_timeouts(Some(IDLE_TIMEOUT), Some(IDLE_TIMEOUT));
-    let _ = upstream.set_read_timeout(Some(IDLE_TIMEOUT));
+    // A read waits no longer than the ticket lasts, so a quiet tunnel ends with it too.
+    let _ = boxed.set_timeouts(Some(read_limit(expires_at)), Some(IDLE_TIMEOUT));
+    let _ = upstream.set_read_timeout(Some(read_limit(expires_at)));
     let _ = upstream.set_write_timeout(Some(IDLE_TIMEOUT));
     let up_w = upstream;
     let outward = std::thread::spawn(move || {

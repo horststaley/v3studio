@@ -3,16 +3,21 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
 pub const TOKEN: &str = "ghs_testtoken0123456789";
 pub const TICKET: &str = "wpt_testticket0123456789";
+/// The role the bed's project has an image for.
+pub const ROLE: &str = "builder";
 /// As V3 Studio makes them: `encodeURIComponent` leaves `%`, `!`, `'`, `(` and `)`.
 pub const THREAD: &str = "node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3A(it's)!";
 
@@ -36,6 +41,88 @@ pub struct Bed {
     pub bin: PathBuf,
     pub worktree: PathBuf,
     pub record: PathBuf,
+    /// The egress proxy's folder: its control socket and the boxes' sockets. Short, as a socket's
+    /// path must be.
+    pub proxy_dir: PathBuf,
+    /// The stand-in proxy, where Unix sockets can be made.
+    pub proxy: Option<FakeProxy>,
+}
+
+/// What the stand-in proxy answers an `open`.
+#[derive(Clone)]
+pub enum Answer {
+    /// As the proxy does: a new socket for the bed's ticket, once.
+    Open,
+    /// Allows, naming this socket.
+    Socket(String),
+    Deny,
+}
+
+/// The egress proxy's control socket, answering as `answer` says and recording what it is sent
+/// and the sockets it makes.
+pub struct FakeProxy {
+    pub answer: Arc<Mutex<Answer>>,
+    pub tickets: Arc<Mutex<Vec<String>>>,
+    pub made: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl FakeProxy {
+    fn start(dir: &Path) -> Result<FakeProxy, String> {
+        let listener = UnixListener::bind(dir.join("control.sock")).map_err(|e| e.to_string())?;
+        let proxy = FakeProxy {
+            answer: Arc::new(Mutex::new(Answer::Open)),
+            tickets: Arc::default(),
+            made: Arc::default(),
+        };
+        let (answer, tickets, made) = (
+            proxy.answer.clone(),
+            proxy.tickets.clone(),
+            proxy.made.clone(),
+        );
+        let dir = dir.to_path_buf();
+        // The tickets it has made a socket for: each opens one, once.
+        let mut claimed: Vec<String> = Vec::new();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let asked: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                let ticket = asked["ticket"].as_str().unwrap_or_default().to_string();
+                let first = !claimed.contains(&ticket);
+                tickets.lock().unwrap().push(ticket.clone());
+                let answer = answer.lock().unwrap().clone();
+                let reply = match answer {
+                    Answer::Open if asked["op"] == "open" && ticket == TICKET && first => {
+                        let n = made.lock().unwrap().len();
+                        let path = dir.join(format!("box-{:032x}.sock", n + 1));
+                        let box_socket = UnixListener::bind(&path).unwrap();
+                        // Like the proxy, a box's socket answers; this one says so, and nothing more.
+                        std::thread::spawn(move || {
+                            for conn in box_socket.incoming().flatten() {
+                                let _ = (&conn).write_all(b"proxied\n");
+                            }
+                        });
+                        made.lock().unwrap().push(path.clone());
+                        claimed.push(ticket);
+                        serde_json::json!({"decision": "allow", "reasons": [], "socket": path})
+                    }
+                    Answer::Socket(path) => {
+                        serde_json::json!({"decision": "allow", "reasons": [], "socket": path})
+                    }
+                    _ => serde_json::json!({"decision": "deny", "reasons": ["no such ticket"]}),
+                };
+                let _ = writeln!(stream, "{reply}");
+            }
+        });
+        Ok(proxy)
+    }
+
+    pub fn answer(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
+    }
 }
 
 pub struct Options {
@@ -110,6 +197,14 @@ impl Bed {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = fs::remove_dir_all(&root);
+        let proxy_dir = std::env::temp_dir().join(format!(
+            "lbp-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&proxy_dir);
+        fs::create_dir_all(&proxy_dir).unwrap();
+        let proxy = FakeProxy::start(&proxy_dir).ok();
         let libexec = root.join("libexec");
         let fakes = root.join("fakes");
         let worktrees = root.join("worktrees/proj");
@@ -162,6 +257,7 @@ exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
             &format!(
                 r#"#!/bin/bash
 printf '%s\0' "$@" > {r}/podman-$1.args
+env > {r}/podman-$1.env
 case $1 in
   ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
   rm) exit 0 ;;
@@ -169,18 +265,19 @@ case $1 in
   *) exit 125 ;;
 esac
 shift
-envs=() entry= dir=
+envs=() dir=
 while [[ $# -gt 0 && $1 != {image} ]]; do
   case $1 in
     --env=*=*) envs+=("${{1#--env=}}") ;;
     --env=*) n=${{1#--env=}}; envs+=("$n=${{!n}}") ;;
-    --entrypoint=*) entry=${{1#--entrypoint=}} ;;
+    --entrypoint=*) echo "fake podman: the image's entrypoint is the box's" >&2; exit 125 ;;
     --workdir=*) dir=${{1#--workdir=}} ;;
   esac
   shift
 done
+# The image, then the program, which the image's entrypoint (the relay) starts.
 shift
-cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$entry" "$@"
+cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$@"
 "#,
                 control = control.display(),
                 image = options.image,
@@ -216,6 +313,7 @@ esac
             "agent_user": me(),
             "owner_uid": me_uid(),
             "warden_socket": root.join("warden.sock"),
+            "proxy_socket": proxy_dir.join("control.sock"),
             "sudo": fakes.join("sudo"),
             "podman": podman,
             "limits": { "time_limit_secs": options.time_limit_secs },
@@ -225,7 +323,7 @@ esac
                     "box_program": options.box_program.unwrap_or_else(|| stub_path.display().to_string()),
                 }
             },
-            "projects": [{ "worktrees": worktrees, "repo": "o/r", "image": options.image }],
+            "projects": [{ "worktrees": worktrees, "repo": "o/r", "images": { ROLE: options.image } }],
         });
         let config_path = libexec.join("config.json");
         fs::write(&config_path, config.to_string()).unwrap();
@@ -236,7 +334,17 @@ esac
             bin,
             worktree,
             record,
+            proxy_dir,
+            proxy,
         }
+    }
+
+    /// The stand-in proxy, for a test that starts a box; none, and a skip, where it can't run.
+    pub fn proxy(&self) -> Option<&FakeProxy> {
+        if self.proxy.is_none() {
+            skip("can't make a Unix socket here, so no box can have its proxy socket");
+        }
+        self.proxy.as_ref()
     }
 
     /// Changes the bed's config.json.
@@ -258,7 +366,17 @@ esac
         c.current_dir(&self.worktree)
             .env_remove("T3CODE_WORKFLOW_RUN_ID")
             .env_remove("T3CODE_WORKFLOW_STEP")
+            .env_remove("T3CODE_WORKFLOW_ROLE")
             .env_remove("T3CODE_THREAD_ID");
+        c
+    }
+
+    /// The binary as V3 Studio starts it for a workflow step with the bed's role.
+    pub fn step(&self) -> Command {
+        let mut c = self.provider();
+        c.env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP)
+            .env("T3CODE_WORKFLOW_ROLE", ROLE);
         c
     }
 
@@ -275,7 +393,7 @@ esac
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", run, STEP])
+            .args(["inner", "run", "claude", run, STEP, ROLE])
             .arg(&self.worktree)
             .arg("--")
             .args(args);
@@ -331,6 +449,7 @@ impl Drop for Bed {
             }
         }
         let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.proxy_dir);
     }
 }
 

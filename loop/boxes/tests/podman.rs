@@ -143,6 +143,7 @@ fn a_real_box_sees_its_worktree_and_nothing_else() {
     std::fs::write(bed.root.join("outside.txt"), "host").unwrap();
     let wt = bed.worktree.display();
     let root = bed.root.display();
+    let proxy_dir = bed.proxy_dir.display();
     bed.set("mode", "run");
     bed.set(
         "script",
@@ -167,6 +168,10 @@ say git_writable "echo 'gitdir: .' > {wt}/.git"
 say git_movable "mv {wt}/.git {wt}/moved-git"
 say git_removable "rm -f {wt}/.git"
 echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
+say proxy_socket "test -S /run/loop-box/proxy.sock"
+say proxy_folder "test -e {proxy_dir}"
+say ticket_in_env "env | grep -q -e TICKET -e {TICKET}"
+say ticket_in_init "grep -q {TICKET} /proc/1/environ"
 say ip "timeout 5 wget -q -T 3 -O /dev/null http://1.1.1.1/"
 say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 "#
@@ -199,6 +204,11 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "git_movable=no".into(),
         "git_removable=no".into(),
         "interfaces=lo ".into(),
+        // Its own proxy socket, and nothing else of the proxy's; no ticket anywhere.
+        "proxy_socket=yes".into(),
+        "proxy_folder=no".into(),
+        "ticket_in_env=no".into(),
+        "ticket_in_init=no".into(),
         "ip=no".into(),
         "dns=no".into(),
     ] {
