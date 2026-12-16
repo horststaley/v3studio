@@ -11500,8 +11500,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The step is the thread's, not each turn's: a turn still to start or still running would
     // start its program as the new step. Checked here, under the thread's lock, so no send
     // queues a turn between the check and the change.
-    const { runs, providerSessions } = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs", "providerSessions"])
+    const { runs, providerSessions, providerThreads } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs", "providerSessions", "providerThreads"])
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -11513,6 +11513,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${thread.id} still has a turn of step "${origin.step}" of run ${origin.runId} queued or running, so another step cannot continue it yet.`,
       });
+    }
+    // The open sessions are detached below, which would end background agents or commands the
+    // step before left running after its turn.
+    const liveSessions = providerSessions.filter(
+      (session) => session.status !== "stopped" && session.status !== "error",
+    );
+    for (const session of liveSessions) {
+      if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${thread.id} still has background agents or commands of step "${origin.step}" of run ${origin.runId} running, so another step cannot continue it yet.`,
+        });
+      }
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -11538,8 +11552,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A session still open started its program, and got its MCP credential, as the step before.
     // Detached, the next turn starts both afresh as this step. No turn is queued or running.
     const detail = "Workflow step changed.";
-    for (const session of providerSessions) {
-      if (session.status === "stopped" || session.status === "error") continue;
+    for (const session of liveSessions) {
       yield* emit(
         events,
         command,

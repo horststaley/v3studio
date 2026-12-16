@@ -1,6 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   EnvironmentId,
@@ -48,6 +49,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -543,7 +545,13 @@ it.effect("a step that takes another step's thread replaces its open session", (
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          sessions: {
+            ...CodexProviderCapabilitiesV2.sessions,
+            supportsMultipleProviderThreadsPerSession: false,
+          },
+        },
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -590,6 +598,25 @@ it.effect("a step that takes another step's thread replaces its open session", (
       occurredAt: now,
       payload: { ...writeTurn, status: "failed", completedAt: now },
     });
+    // Background agents or commands the write step left running would end with its session:
+    // refused while they run, again with no receipt.
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const working = vi.spyOn(sessions, "get").mockReturnValue(
+      Effect.succeedSome({
+        hasPendingBackgroundWork: Effect.succeed(true),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+    );
+    const backgrounded = yield* Effect.flip(continueAs(taken, "check"));
+    working.mockRestore();
+    assert.equal(backgrounded._tag, "OrchestratorCommandRejectedError");
+    assert.include(
+      String("cause" in backgrounded ? backgrounded.cause : ""),
+      "still has background agents or commands",
+    );
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
     // The session's program and MCP credential were the write step's: the check step's next
     // turn starts them afresh.
     yield* continueAs(taken, "check");
