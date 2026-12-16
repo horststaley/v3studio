@@ -2601,7 +2601,8 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.workflowsAnswer,
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.runId, input.name]),
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.runId, input.name, input.asking]),
       },
     }),
     resumeWorkflowRun: createEnvironmentRpcCommand(runtime, {

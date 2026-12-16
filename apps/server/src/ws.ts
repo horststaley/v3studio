@@ -3088,6 +3088,7 @@ export const layerWsRpc = (
                 {
                   choice: input.choice,
                   ...(input.reason === undefined ? {} : { reason: input.reason }),
+                  asking: input.asking,
                 },
                 answeredBy,
               ),

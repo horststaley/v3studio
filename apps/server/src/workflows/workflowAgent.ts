@@ -568,6 +568,8 @@ export type AskAnswer<Choice extends string> = {
   /** The client session that sent it, for an answer given in the app. */
   readonly answeredBySession?: string;
   readonly answeredAt?: string;
+  /** The asking of the question it answers: a question asked again is a new asking. */
+  readonly asking?: string;
 };
 
 const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout"];
@@ -578,6 +580,7 @@ const answeredFields = {
   answeredBy: Schema.optional(Schema.String),
   answeredBySession: Schema.optional(Schema.String),
   answeredAt: Schema.optional(Schema.String),
+  asking: Schema.optional(Schema.String),
 };
 const givenReason = Schema.String.check(Schema.isPattern(/\S/));
 

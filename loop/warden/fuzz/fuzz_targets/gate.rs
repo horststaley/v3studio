@@ -34,6 +34,7 @@ fuzz_target!(|data: &[u8]| {
         status: "completed".into(),
         result: json!({"verdict": "approve", "head": HEAD}),
         request: Value::Null,
+        asking: None,
     };
     let run = Run {
         run_id: "run-1".into(),
@@ -74,6 +75,9 @@ fuzz_target!(|data: &[u8]| {
             && s.request["data"]["body"] == format!("Merge o/r#7 into main at {HEAD}")
             && s.result["choice"] == "Merge"
             && s.result["answeredBySession"] == "phone"
+            && s.asking
+                .as_deref()
+                .is_some_and(|asking| s.result["asking"] == asking)
     });
     let decision = decide(&gate, &facts, |_| MergePolicy::NoPermit);
     if decision.allow {

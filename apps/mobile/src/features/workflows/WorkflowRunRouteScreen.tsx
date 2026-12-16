@@ -5,6 +5,7 @@ import {
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
+  workflowAnswerInput,
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
@@ -82,12 +83,7 @@ function QuestionCard(props: {
     setBusy(choice);
     const result = await answer({
       environmentId: props.environmentId,
-      input: {
-        runId: question.runId,
-        name: question.name,
-        choice,
-        ...(given === "" ? {} : { reason: given }),
-      },
+      input: workflowAnswerInput(question, choice, given),
     });
     setBusy(null);
     reportFailure(gt`Could not send the answer`, result);

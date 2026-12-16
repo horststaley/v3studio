@@ -95,6 +95,7 @@ fn step(kind: &Kind) -> Step {
             status: if done { "completed" } else { "running" }.into(),
             result: json!({"verdict": if approve { "approve" } else { "changes" }, "head": HEADS[head]}),
             request: Value::Null,
+            asking: None,
         },
         Kind::Merge {
             session,
@@ -104,7 +105,8 @@ fn step(kind: &Kind) -> Step {
             done,
             kind_merge,
         } => {
-            let mut result = json!({"choice": if merge { "Merge" } else { "Hold" }});
+            let mut result =
+                json!({"choice": if merge { "Merge" } else { "Hold" }, "asking": "asking-1"});
             if let Some(session) = SESSIONS[session] {
                 result["answeredBySession"] = json!(session);
             }
@@ -123,6 +125,7 @@ fn step(kind: &Kind) -> Step {
                         "body": format!("Merge {} into main at {}", PRS[pr], HEADS[head]),
                     },
                 }),
+                asking: Some("asking-1".into()),
             }
         }
     }

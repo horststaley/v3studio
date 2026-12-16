@@ -11,6 +11,7 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   listedWorkflowRuns,
+  workflowAnswerInput,
   workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
@@ -689,12 +690,7 @@ export function WorkflowInbox({
     setPending((current) => setIn(current, question.key, choice.value));
     const result = await answer({
       environmentId,
-      input: {
-        runId: question.question.runId,
-        name: question.question.name,
-        choice: choice.value,
-        ...(reason === "" ? {} : { reason }),
-      },
+      input: workflowAnswerInput(question.question, choice.value, reason),
     });
     setPending((current) => setIn(current, question.key, undefined));
     if (result._tag === "Failure") {

@@ -5143,9 +5143,12 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 
     assert.equal((yield* client[WS_METHODS.workflowsGet]({ runId: "run-1" })).run.runId, "run-1");
     const refused = yield* Effect.all([
-      client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" }).pipe(
-        Effect.flip,
-      ),
+      client[WS_METHODS.workflowsAnswer]({
+        runId: "run-1",
+        name: "approve",
+        asking: "asking-1",
+        choice: "yes",
+      }).pipe(Effect.flip),
       client[WS_METHODS.workflowsResume]({ runId: "run-1" }).pipe(Effect.flip),
       client[WS_METHODS.workflowsCancel]({ runId: "run-1" }).pipe(Effect.flip),
     ]);
@@ -5169,12 +5172,21 @@ it.effect("an app's answer to a workflow question records the session it was sig
     });
 
     for (const client of [app, issued]) {
-      yield* client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" });
+      yield* client[WS_METHODS.workflowsAnswer]({
+        runId: "run-1",
+        name: "approve",
+        asking: "asking-1",
+        choice: "yes",
+      });
     }
     assert.deepEqual(
       calls,
       [{ label: "Pixel 9", sessionId: "workflow-test" }, { label: "Pixel 9" }].map(
-        (answeredBy) => ({ answer: ["run-1", "approve"], value: { choice: "yes" }, answeredBy }),
+        (answeredBy) => ({
+          answer: ["run-1", "approve"],
+          value: { choice: "yes", asking: "asking-1" },
+          answeredBy,
+        }),
       ),
     );
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),

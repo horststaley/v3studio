@@ -37,6 +37,7 @@ const question = (runId: string, minute: number): WorkflowQuestion => ({
   name: "triage",
   request: { title: `${runId}: bug or intended?`, choices: ["Bug", "Intended"] },
   askedAt: at(minute),
+  asking: `asking-${runId}`,
   thread: null,
 });
 
@@ -249,9 +250,9 @@ describe("WorkflowInbox", () => {
     await screen.getByRole("button", { name: /Intended/ }).click();
     await expect.element(screen.getByText("Queue clear.")).toBeVisible();
     expect(state.commands).toEqual([
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "b", name: "triage", choice: "Intended" },
+      { runId: "a", name: "triage", asking: "asking-a", choice: "Bug" },
+      { runId: "a", name: "triage", asking: "asking-a", choice: "Bug" },
+      { runId: "b", name: "triage", asking: "asking-b", choice: "Intended" },
     ]);
   });
 });

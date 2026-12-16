@@ -1223,6 +1223,14 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
+/** The asking of `name` that `runId` has open now, which an answer to it names. */
+const askingOf = Effect.fnUntraced(function* (runId: string, name: string) {
+  const { questions } = yield* (yield* Workflows.Workflows).get(runId);
+  const asking = questions?.find((question) => question.name === name)?.asking;
+  assert.isString(asking, `${name} of ${runId} is not open`);
+  return asking!;
+});
+
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>
@@ -1676,22 +1684,31 @@ it.effect(
             choices: ["Merge", "Leave"],
             data: { branch: "fix/1" },
           });
+          const asking = yield* askingOf(runId, "merge");
+          assert.equal(question?.asking, asking);
           const refused = yield* workflows
-            .signal({ runId, wait: "merge" }, { choice: "Maybe" }, { id: "a0" })
+            .signal({ runId, wait: "merge" }, { choice: "Maybe", asking }, { id: "a0" })
             .pipe(Effect.flip);
           assert.include(refused.message, "merge waits for");
+          // An answer that names no asking is refused, from an app as from the command line.
+          for (const send of [
+            workflows.answer(runId, "merge", { choice: "Merge" }),
+            workflows.signal({ runId, wait: "merge" }, { choice: "Merge" }, { id: "a1" }),
+          ]) {
+            assert.include((yield* Effect.flip(send)).message, "names the asking it answers");
+          }
           // Clicked twice: one answer, and nothing kept to answer it again.
           const before = yield* DateTime.now;
           const laptop = { label: "Laptop", sessionId: "session-laptop" };
           yield* Effect.all(
             [
-              workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
-              workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
+              workflows.answer(runId, "merge", { choice: "Merge", asking }, laptop),
+              workflows.answer(runId, "merge", { choice: "Merge", asking }, laptop),
             ],
             { concurrency: "unbounded" },
           );
           const after = yield* DateTime.now;
-          yield* workflows.answer(runId, "merge", { choice: "Leave" });
+          yield* workflows.answer(runId, "merge", { choice: "Leave", asking });
           assert.isUndefined(yield* kept!.mailNext([{ runId, wait: "merge" }]));
 
           const land = yield* agents.started(runId, "land/0");
@@ -1717,6 +1734,7 @@ it.effect(
                   answeredBy: "Laptop",
                   // Another Laptop is told from this one by its session, not its name.
                   answeredBySession: "session-laptop",
+                  asking,
                 },
               ],
               ["land", "merged as abc123"],
@@ -1766,7 +1784,11 @@ it.effect(
           yield* agents.started(runId, "write/2");
           yield* agents.end(runId, "write/2", { output: { branch: "fix/2" } });
           yield* workflows.waitFor(runId, (run) => run.detail === "merge");
-          yield* workflows.signal({ runId, wait: "merge" }, { choice: "Leave" }, { id: "a2" });
+          yield* workflows.signal(
+            { runId, wait: "merge" },
+            { choice: "Leave", asking: yield* askingOf(runId, "merge") },
+            { id: "a2" },
+          );
           const stopped = yield* workflows.waitFor(runId, status("stopped"));
           assert.equal(stopped.detail, "left");
         }),
@@ -2288,10 +2310,10 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
         const write = yield* agents.started(run.runId, "write/0");
         assert.equal(write.environment, "env-b");
         yield* agents.end(run.runId, "write/0", { output: { branch: "fix/1" } });
-        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* workflows.waitFor(run.runId, (current) => current.detail === "merge");
         yield* workflows.signal(
           { runId: run.runId, wait: "merge" },
-          { choice: "Merge" },
+          { choice: "Merge", asking: yield* askingOf(run.runId, "merge") },
           { id: "m1" },
         );
 
@@ -3255,7 +3277,10 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
         assert.deepStrictEqual(yield* find("by-tag", { tag: "pr" }), ["a pr+backlog", "b pr"]);
         assert.deepStrictEqual(yield* find("by-kind", { kind: "intended" }), ["b pr"]);
         // Answered, the question is no longer open, so its run is no longer one of that kind.
-        yield* workflows.answer(intended.runId, "sort", { choice: "Yes" });
+        yield* workflows.answer(intended.runId, "sort", {
+          choice: "Yes",
+          asking: yield* askingOf(intended.runId, "sort"),
+        });
         yield* workflows.waitFor(intended.runId, status("completed"));
         assert.deepStrictEqual(yield* find("by-kind-after", { kind: "intended" }), []);
 
@@ -3270,7 +3295,10 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
           "feture",
         );
         assert.deepStrictEqual(yield* find("by-typo", { kind: "feture" }), ["d "]);
-        yield* workflows.answer(typo.runId, "sort", { choice: "No" });
+        yield* workflows.answer(typo.runId, "sort", {
+          choice: "No",
+          asking: yield* askingOf(typo.runId, "sort"),
+        });
         assert.equal(
           (yield* workflows.waitFor(typo.runId, status("completed"))).status,
           "completed",
@@ -3300,10 +3328,12 @@ it.effect(
             ],
             links: [{ label: "The request", url: "https://example.com/issues/1" }],
           });
+          const asking = yield* askingOf(runId, "wanted");
           for (const reason of [undefined, "  "]) {
             const refused = yield* workflows
               .answer(runId, "wanted", {
                 choice: "No",
+                asking,
                 ...(reason === undefined ? {} : { reason }),
               })
               .pipe(Effect.flip);
@@ -3319,6 +3349,7 @@ it.effect(
               answeredBy: "someone else",
               answeredBySession: "someone-elses-session",
               answeredAt: "never",
+              asking,
             },
             { id: "d0", answeredBy: "t3 workflow signal" },
           );
@@ -3330,6 +3361,7 @@ it.effect(
             choice: "No",
             reason: "Out of scope",
             answeredBy: "t3 workflow signal",
+            asking,
           });
           // The clock runs beside the test, so the stamp is some instant of the signal's call.
           assert.isTrue(stampedBetween(answeredAt, before, after), answeredAt);
@@ -3355,19 +3387,72 @@ it.effect(
           `;
           const schema = JSON.parse(row!.schema_json);
           for (const choice of schema.anyOf) {
-            for (const field of Object.keys(claimed)) delete choice.properties[field];
+            for (const field of [...Object.keys(claimed), "asking"])
+              delete choice.properties[field];
           }
           yield* sql`
             UPDATE workflow_waits SET schema_json = ${JSON.stringify(schema)}
             WHERE run_id = ${runId} AND name = 'wanted'
           `;
+          // It still takes an answer only to its asking, which its closed schema leaves out.
           yield* workflows.signal(
             { runId, wait: "wanted" },
-            { choice: "Yes", ...claimed },
+            { choice: "Yes", ...claimed, asking: yield* askingOf(runId, "wanted") },
             { id: "old-signal", answeredBy: "t3 workflow signal" },
           );
           const done = yield* workflows.waitFor(runId, status("completed"));
           assert.deepStrictEqual(done.result, { choice: "Yes" });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a question open from before askings were named gets one at start, and its answer names it",
+  () =>
+    Effect.gen(function* () {
+      const { boot, database } = yield* harness();
+      const runId = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("described", {}, { idempotencyKey: "open" });
+          yield* workflows.waitFor(runId, status("waiting"));
+          // As the server before askings kept it: no asking, and a schema that takes none.
+          const sql = yield* Effect.provide(SqlClient.SqlClient, database);
+          const [row] = yield* sql<{ schema_json: string }>`
+            SELECT schema_json FROM workflow_waits WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          const schema = JSON.parse(row!.schema_json);
+          for (const choice of schema.anyOf) delete choice.properties.asking;
+          yield* sql`
+            UPDATE workflow_waits SET schema_json = ${JSON.stringify(schema)}
+            WHERE run_id = ${runId} AND name = 'wanted'
+          `;
+          yield* sql`UPDATE workflow_step_requests SET asking = NULL`;
+          return runId;
+        }),
+      );
+      // The server restarts on this change.
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const asking = yield* askingOf(runId, "wanted");
+          yield* workflows.answer(
+            runId,
+            "wanted",
+            { choice: "Yes", asking },
+            { label: "Laptop", sessionId: "session-laptop" },
+          );
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          const { answeredAt: _at, ...answer } = done.result as { readonly answeredAt: string };
+          assert.deepStrictEqual(answer, {
+            choice: "Yes",
+            answeredBy: "Laptop",
+            answeredBySession: "session-laptop",
+            asking,
+          });
+          const step = (yield* workflows.get(runId)).steps.find((it) => it.name === "wanted");
+          assert.equal(step?.asking, asking);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3385,51 +3470,42 @@ const claimed = {
 };
 
 it.effect(
-  "a signal kept for a question that has not opened answers as its sender when received, not as the session it claims",
+  "a signal kept for a question that has not opened never answers it, whatever asking it names",
   () =>
     Effect.gen(function* () {
       const { boot, agents } = yield* harness();
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
-          const start = { project: "p1" };
-          const named = yield* workflows.start("fix", start, { idempotencyKey: "named" });
-          const nameless = yield* workflows.start("fix", start, { idempotencyKey: "nameless" });
-          yield* agents.started(named.runId, "write/0");
-          yield* agents.started(nameless.runId, "write/0");
-          const before = yield* DateTime.now;
-          assert.deepStrictEqual(
-            [
-              yield* workflows.signal(
-                { runId: named.runId, wait: "merge" },
-                { choice: "Merge", ...claimed },
-                { id: "early-named", answeredBy: "t3 workflow signal" },
-              ),
-              // A sender the server has no name for stays nameless, whatever it calls itself.
-              yield* workflows.signal(
-                { runId: nameless.runId, wait: "merge" },
-                { choice: "Merge", ...claimed },
-                { id: "early-nameless" },
-              ),
-            ],
-            ["buffered", "buffered"],
+          const { runId } = yield* workflows.start(
+            "fix",
+            { project: "p1" },
+            { idempotencyKey: "k" },
           );
-          const after = yield* DateTime.now;
-          // The questions open a good while after their answers were received.
-          yield* TestClock.adjust("1 hour");
-          const answers: Array<Record<string, unknown>> = [];
-          for (const { runId } of [named, nameless]) {
-            yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
-            yield* agents.started(runId, "land/0");
-            const { steps } = yield* workflows.get(runId);
-            const { answeredAt, ...answer } = mergeAnswer(steps);
-            assert.isTrue(stampedBetween(answeredAt, before, after), answeredAt);
-            answers.push(answer);
+          yield* agents.started(runId, "write/0");
+          // An asking is named as it opens, so nothing sent before then can name it.
+          for (const [id, asking] of [
+            ["early", undefined],
+            ["guessed", "0".repeat(32)],
+          ] as const) {
+            assert.equal(
+              yield* workflows.signal(
+                { runId, wait: "merge" },
+                { choice: "Merge", ...claimed, ...(asking === undefined ? {} : { asking }) },
+                { id, answeredBy: "t3 workflow signal" },
+              ),
+              "buffered",
+            );
           }
-          assert.deepStrictEqual(answers, [
-            { choice: "Merge", answeredBy: "t3 workflow signal" },
-            { choice: "Merge" },
-          ]);
+          yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
+          yield* workflows.waitFor(runId, (run) => run.detail === "merge");
+          const asking = yield* askingOf(runId, "merge");
+          assert.notEqual(asking, "0".repeat(32));
+          // Still open, and the answer that names its asking is the one it takes.
+          yield* workflows.answer(runId, "merge", { choice: "Merge", asking });
+          yield* agents.started(runId, "land/0");
+          const { answeredAt: _at, ...answer } = mergeAnswer((yield* workflows.get(runId)).steps);
+          assert.deepStrictEqual(answer, { choice: "Merge", asking });
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3460,7 +3536,7 @@ it.effect("a signal that reuses the id of another session's kept answer is not s
         assert.equal(
           yield* workflows.signal(
             { runId: open.runId, wait: "merge" },
-            { choice: "Leave" },
+            { choice: "Leave", asking: yield* askingOf(open.runId, "merge") },
             { id: "reused", answeredBy: "t3 workflow signal" },
           ),
           "delivered",
@@ -3469,7 +3545,8 @@ it.effect("a signal that reuses the id of another session's kept answer is not s
         const { answeredAt: _at, ...answer } = mergeAnswer(
           (yield* workflows.get(open.runId)).steps,
         );
-        assert.deepStrictEqual(answer, { choice: "Leave", answeredBy: "t3 workflow signal" });
+        const { asking: _asking, ...unnamed } = answer as { readonly asking?: string };
+        assert.deepStrictEqual(unnamed, { choice: "Leave", answeredBy: "t3 workflow signal" });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3478,21 +3555,22 @@ it.effect("a signal that reuses the id of another session's kept answer is not s
 it.effect("a run replayed after a restart keeps the session that answered its question", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();
-    const runId = yield* boot(
+    const { runId, asking } = yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "r" });
         yield* agents.started(runId, "write/0");
         yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
         yield* workflows.waitFor(runId, (run) => run.detail === "merge");
+        const asking = yield* askingOf(runId, "merge");
         yield* workflows.answer(
           runId,
           "merge",
-          { choice: "Merge" },
+          { choice: "Merge", asking },
           { label: "Laptop", sessionId: "session-laptop" },
         );
         yield* agents.started(runId, "land/0");
-        return runId;
+        return { runId, asking };
       }),
     );
     // The server restarts while the run lands, and replays the question's answer from its journal.
@@ -3507,6 +3585,7 @@ it.effect("a run replayed after a restart keeps the session that answered its qu
           choice: "Merge",
           answeredBy: "Laptop",
           answeredBySession: "session-laptop",
+          asking,
         });
       }),
     );
@@ -3542,7 +3621,7 @@ it.effect("a run read returns what each question asked beside its answer, after 
         steps.flatMap((step) => (step.request === undefined ? [] : [[step.name, step.request]])),
       );
     const laptop = { label: "Laptop", sessionId: "session-laptop" };
-    const runId = yield* boot(
+    const { runId, asking } = yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start(
@@ -3555,18 +3634,30 @@ it.effect("a run read returns what each question asked beside its answer, after 
         assert.deepStrictEqual(requests((yield* workflows.get(runId)).steps), {
           [`merge/${head}`]: merge,
         });
-        yield* workflows.answer(runId, `merge/${head}`, { choice: "Merge" }, laptop);
+        const asking = yield* askingOf(runId, `merge/${head}`);
+        yield* workflows.answer(runId, `merge/${head}`, { choice: "Merge", asking }, laptop);
         yield* workflows.waitFor(runId, (run) => run.detail === "permit");
-        yield* workflows.answer(runId, "permit", { choice: "Permit" }, laptop);
+        const permitAsking = yield* askingOf(runId, "permit");
+        yield* workflows.answer(
+          runId,
+          "permit",
+          { choice: "Permit", asking: permitAsking },
+          laptop,
+        );
         yield* workflows.waitFor(runId, (run) => run.detail === "after");
-        return runId;
+        return { runId, asking };
       }),
     );
     // The server restarts and replays both answers from the run's journal.
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        yield* workflows.answer(runId, "after", { choice: "Yes" }, laptop);
+        yield* workflows.answer(
+          runId,
+          "after",
+          { choice: "Yes", asking: yield* askingOf(runId, "after") },
+          laptop,
+        );
         yield* workflows.waitFor(runId, status("completed"));
         const { steps } = yield* workflows.get(runId);
         assert.deepStrictEqual(requests(steps), {
@@ -3574,18 +3665,117 @@ it.effect("a run read returns what each question asked beside its answer, after 
           permit,
           after: { title: "Done?", choices: ["Yes"] },
         });
-        const { answeredAt: _at, ...answer } = steps.find((step) => step.name === `merge/${head}`)!
-          .result as { readonly answeredAt: string };
+        const merged = steps.find((step) => step.name === `merge/${head}`)!;
+        const { answeredAt: _at, ...answer } = merged.result as { readonly answeredAt: string };
         assert.deepStrictEqual(answer, {
           choice: "Merge",
           answeredBy: "Laptop",
           answeredBySession: "session-laptop",
+          asking,
         });
+        // The step says which asking it read back, and its answer names the same one.
+        assert.equal(merged.asking, asking);
         // A step that asked nothing reads back no request.
         assert.isFalse(steps.some((step) => step.kind !== "ask" && step.request !== undefined));
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "an answer to an asking that ended and was asked again under its name is refused, and the new asking's lands",
+  () =>
+    Effect.gen(function* () {
+      const exposed = exposedStore();
+      const { boot } = yield* harness(exposed.layer);
+      const head = "b".repeat(40);
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const store = yield* exposed.store;
+          const laptop = { label: "Laptop", sessionId: "session-laptop" };
+          // As a question that timed out and was asked again under its name with other data.
+          const askedAgain = Effect.fnUntraced(function* (
+            runId: string,
+            name: string,
+            data: Schema.Json,
+          ) {
+            const wait = yield* store.waitAt({ runId, wait: name });
+            const request = JSON.parse(wait!.request_json!) as Record<string, Schema.Json>;
+            yield* store.waitClosed(runId, name);
+            yield* store.waitOpened({
+              runId,
+              name,
+              workflow: "warded",
+              key: undefined,
+              token: wait!.token,
+              schemaJson: wait!.schema_json,
+              requestJson: JSON.stringify({ ...request, data }),
+              watchJson: null,
+              deadline: null,
+            });
+          });
+          const { runId } = yield* workflows.start(
+            "warded",
+            { pr: "acme/app#7", base: "main", head },
+            { idempotencyKey: "reasked" },
+          );
+          const merge = `merge/${head}`;
+          for (const [name, choice, data] of [
+            [
+              merge,
+              "Merge",
+              {
+                pr: "acme/other#9",
+                base: "main",
+                head,
+                body: `Merge acme/other#9 into main at ${head}`,
+              },
+            ],
+            [
+              "permit",
+              "Permit",
+              {
+                policy: "permit (principal, action, resource) when { true };",
+                body: "```cedar\npermit (principal, action, resource) when { true };\n```",
+              },
+            ],
+          ] as const) {
+            yield* workflows.waitFor(runId, (run) => run.detail === name);
+            const earlier = yield* askingOf(runId, name);
+            yield* askedAgain(runId, name, data);
+            const asking = yield* askingOf(runId, name);
+            assert.notEqual(asking, earlier);
+            // The owner's answer to the earlier asking, still on its way, by every path.
+            for (const send of [
+              workflows.answer(runId, name, { choice, asking: earlier }, laptop),
+              workflows.signal(
+                { runId, wait: name },
+                { choice, asking: earlier },
+                { id: `${name}-late`, answeredBy: "t3 workflow signal" },
+              ),
+            ]) {
+              assert.include((yield* Effect.flip(send)).message, "has been asked again");
+            }
+            const open = (yield* workflows.get(runId)).steps.find((step) => step.name === name);
+            assert.deepStrictEqual([open?.status, open?.result], ["running", null]);
+            assert.deepStrictEqual((open!.request as { readonly data?: unknown }).data, data);
+            // The answer to the asking open now still lands, and names it.
+            yield* workflows.answer(runId, name, { choice, asking }, laptop);
+            yield* workflows.waitFor(runId, (run) => run.detail !== name);
+            const answered = (yield* workflows.get(runId)).steps.find((step) => step.name === name);
+            assert.equal(answered?.asking, asking);
+            const { answeredAt: _at, ...answer } = answered!.result as Record<string, unknown>;
+            assert.deepStrictEqual(answer, {
+              choice,
+              answeredBy: "Laptop",
+              answeredBySession: "session-laptop",
+              asking,
+            });
+          }
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a run says what it is about, and is found by it", () =>
@@ -4257,7 +4447,9 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           yield* Deferred.await(subscribed);
           yield* by === "signal"
             ? workflows.signal({ runId, wait: "through" }, "go on", { id: mover })
-            : Effect.asVoid(workflows.answer(runId, "sort", { choice: "No" }));
+            : Effect.flatMap(askingOf(runId, "sort"), (asking) =>
+                workflows.answer(runId, "sort", { choice: "No", asking }),
+              );
           return Option.getOrThrow(yield* Fiber.join(update));
         });
 

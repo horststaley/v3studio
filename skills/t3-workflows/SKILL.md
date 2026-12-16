@@ -379,7 +379,7 @@ v3studio workflow show <run> [--json]
 v3studio workflow resume <run>
 v3studio workflow cancel <run> [--reason '<why>']
 v3studio workflow questions [--kind <kind>]
-v3studio workflow signal '{"choice":"upgrade"}' --run <run> --wait approve-upgrade
+v3studio workflow signal '{"choice":"upgrade","asking":"<asking>"}' --run <run> --wait approve-upgrade
 v3studio workflow signal '<json>' --workflow <name> --channel <channel>
 v3studio workflow hooks
 v3studio workflow store list [prefix]

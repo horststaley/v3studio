@@ -623,8 +623,10 @@ fn the_studio_client_reads_one_step_with_its_token() {
                 "run": {"runId": "run-1", "workflow": "ticket", "status": "running"},
                 "step": {"name": format!("merge/{HEAD}"), "kind": "ask", "status": "completed",
                          "threadId": null, "environmentId": null,
-                         "result": {"choice": "Merge", "answeredBySession": "phone"},
-                         "request": {"kind": "merge", "data": {"head": HEAD}}},
+                         "result": {"choice": "Merge", "answeredBySession": "phone",
+                                    "asking": "asking-1"},
+                         "request": {"kind": "merge", "data": {"head": HEAD}},
+                         "asking": "asking-1"},
                 "project": null,
             })
             .to_string(),
@@ -656,6 +658,7 @@ fn the_studio_client_reads_one_step_with_its_token() {
     assert_eq!(read.workflow, "ticket");
     assert_eq!(read.step.result["answeredBySession"], "phone");
     assert_eq!(read.step.request["data"]["head"], HEAD);
+    assert_eq!(read.step.asking.as_deref(), Some("asking-1"));
     assert_eq!(studio.step("run-1", "nothing").unwrap(), None);
     assert!(studio.step("run-1", "review/1/glm").is_err());
     assert_eq!(

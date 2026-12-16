@@ -127,6 +127,10 @@ pub struct StepState {
     /// For a question, what was asked: its title, choices, kind and data.
     #[serde(default)]
     pub request: serde_json::Value,
+    /// For a question, which asking of it `request` is; its answer in `result` names the asking
+    /// it answered. None for a question that closed before V3 Studio named askings.
+    #[serde(default)]
+    pub asking: Option<String>,
 }
 
 /// A field that must be present, though it may be null. (`deserialize_with` takes away serde's

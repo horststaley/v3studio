@@ -170,16 +170,24 @@ fn review(round: u64, who: &str, verdict: &str, head: &str) -> Step {
         status: "completed".into(),
         result: json!({"verdict": verdict, "head": head}),
         request: Value::Null,
+        asking: None,
     }
 }
 
-fn question(name: &str, kind: &str, data: Value, answer: Value) -> Step {
+/// The asking every question here is open under, which its answer names.
+const ASKING: &str = "asking-2";
+
+fn question(name: &str, kind: &str, data: Value, mut answer: Value) -> Step {
+    if let Some(answer) = answer.as_object_mut() {
+        answer.entry("asking").or_insert(json!(ASKING));
+    }
     Step {
         name: name.into(),
         kind: "ask".into(),
         status: "completed".into(),
         result: answer,
         request: json!({"title": "?", "choices": ["Merge", "Hold"], "kind": kind, "data": data}),
+        asking: Some(ASKING.into()),
     }
 }
 
@@ -721,6 +729,50 @@ fn a_merge_answer_counts_only_from_a_confirmed_session() {
 }
 
 #[test]
+fn an_answer_to_an_earlier_asking_never_counts() {
+    // The question was asked again under its name; the answer read beside it is the earlier
+    // asking's, or names none.
+    for (name, answered) in [
+        ("earlier", Some("asking-1")),
+        ("none", None),
+        ("blank", Some("")),
+    ] {
+        let s = setup(&format!("stale-merge-{name}"), BASE);
+        s.edit_run(|run| {
+            let step = run.steps.last_mut().unwrap();
+            match answered {
+                Some(asking) => step.result["asking"] = json!(asking),
+                None => drop(step.result.as_object_mut().unwrap().remove("asking")),
+            }
+        });
+        refused_only(&s.gate(), "merge");
+        assert!(s.hub().posted.is_empty(), "{name}");
+
+        let s = setup(&format!("stale-permit-{name}"), BASE);
+        s.edit_run(|run| {
+            let mut step = permit_question(WIDEN, Some(PHONE), "Permit");
+            match answered {
+                Some(asking) => step.result["asking"] = json!(asking),
+                None => drop(step.result.as_object_mut().unwrap().remove("asking")),
+            }
+            run.steps.push(step);
+        });
+        let version = s.warden.policy_version();
+        let reply = s.warden.handle(
+            br#"{"op":"permit","run":"run-1","question":"widen"}"#,
+            None,
+            1,
+        );
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert_eq!(s.warden.policy_version(), version, "{name}");
+    }
+    // A question that closed before V3 Studio named askings has none to match.
+    let s = setup("stale-merge-unnamed-question", BASE);
+    s.edit_run(|run| run.steps.last_mut().unwrap().asking = None);
+    refused_only(&s.gate(), "merge");
+}
+
+#[test]
 fn a_moved_head_between_check_and_post_refuses() {
     let s = setup("moved", BASE);
     // The first read decides; the one right before posting finds a new head.
@@ -755,7 +807,11 @@ fn a_moved_head_between_check_and_post_refuses() {
 
 #[test]
 fn a_new_answer_between_check_and_post_refuses() {
-    for (name, choice) in [("answered-again", "Hold"), ("asked-again", "")] {
+    for (name, choice) in [
+        ("answered-again", "Hold"),
+        ("asked-again", ""),
+        ("asked-and-answered-again", "Merge"),
+    ] {
         let s = setup(name, BASE);
         let studio = s.studio.clone();
         let choice = choice.to_owned();
@@ -774,6 +830,11 @@ fn a_new_answer_between_check_and_post_refuses() {
                 step.result = Value::Null;
             } else {
                 step.result["choice"] = json!(choice);
+            }
+            // The same answer, given to a new asking of the question.
+            if choice == "Merge" {
+                step.asking = Some("asking-3".into());
+                step.result["asking"] = json!("asking-3");
             }
         });
         let reply = s.gate();
@@ -1654,6 +1715,55 @@ fn an_answer_sets_or_releases_once() {
     assert!(s.held().is_empty());
     assert_eq!(s.gate().decision, Verdict::Allow);
     assert_eq!(s.ask(release, None).decision, Verdict::Deny);
+}
+
+#[test]
+fn an_answer_to_an_earlier_asking_sets_and_releases_no_hold() {
+    let s = setup("hold-asking", BASE);
+    // The question was asked again since the answer: the answer names the earlier asking, or none.
+    let reasked = |mut step: Step, answered: Option<&str>| {
+        step.asking = Some("asking-3".into());
+        let answer = step.result.as_object_mut().unwrap();
+        answer.remove("asking");
+        if let Some(asking) = answered {
+            answer.insert("asking".into(), json!(asking));
+        }
+        step
+    };
+    let hold = json!({"op": "hold", "run": "run-1", "question": "hold/1"});
+    for answered in [Some(ASKING), None] {
+        s.edit_run(|run| run.steps.retain(|step| step.name != "hold/1"));
+        s.add_step(reasked(hold_question("hold/1"), answered));
+        let reply = s.ask(hold.clone(), None);
+        assert_eq!(reply.decision, Verdict::Deny, "{answered:?}");
+        assert!(
+            reply.reasons[0].contains("doesn't name the asking"),
+            "{reply:?}"
+        );
+        assert!(s.held().is_empty());
+    }
+    // A refused answer doesn't use the question up: the answer to the asking it reads counts.
+    s.edit_run(|run| run.steps.retain(|step| step.name != "hold/1"));
+    s.add_step(reasked(hold_question("hold/1"), Some("asking-3")));
+    let held = s.ask(hold, None);
+    assert_eq!(held.decision, Verdict::Allow, "{:?}", held.reasons);
+    let held = held.seq.unwrap();
+
+    let name = s.hold_name(held);
+    let release = json!({"op": "release", "run": "run-1", "question": "release/1"});
+    for answered in [Some(ASKING), None] {
+        s.edit_run(|run| run.steps.retain(|step| step.name != "release/1"));
+        s.add_step(reasked(release_question("release/1", &name), answered));
+        let reply = s.ask(release.clone(), None);
+        assert_eq!(reply.decision, Verdict::Deny, "{answered:?}");
+        assert!(
+            reply.reasons[0].contains("doesn't name the asking"),
+            "{reply:?}"
+        );
+        assert_eq!(s.held(), [held]);
+    }
+    assert_eq!(s.gate().decision, Verdict::Deny);
+    assert!(s.hub().posted.is_empty());
 }
 
 #[test]

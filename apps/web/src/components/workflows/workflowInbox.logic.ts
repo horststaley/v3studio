@@ -8,7 +8,6 @@ import {
   type WorkflowQuestionView,
 } from "@t3tools/client-runtime/workflows";
 import {
-  workflowQuestionKey,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunSubject,
@@ -40,7 +39,8 @@ export interface WorkflowInboxRow {
 }
 
 const workflowInboxAsk = (question: WorkflowQuestion): WorkflowInboxAsk => ({
-  key: workflowQuestionKey(question),
+  // By asking, so an answer kept for one never shows on the next asked under its name.
+  key: JSON.stringify([question.runId, question.name, question.asking ?? null]),
   question,
   view: readWorkflowQuestion(question),
   kind: question.kind ?? "",

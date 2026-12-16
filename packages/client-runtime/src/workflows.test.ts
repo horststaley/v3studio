@@ -15,6 +15,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowAnswerInput,
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -435,6 +436,27 @@ describe("readWorkflowQuestion", () => {
     } finally {
       URL.parse = parse;
     }
+  });
+});
+
+describe("workflowAnswerInput", () => {
+  it("names the asking it answers, and a reason only when one was given", () => {
+    const asked = { ...question("r"), asking: "asking-2" };
+    expect(workflowAnswerInput(asked, "yes", "")).toEqual({
+      runId: "r",
+      name: "approve",
+      asking: "asking-2",
+      choice: "yes",
+    });
+    expect(workflowAnswerInput(asked, "no", "too big")).toEqual({
+      runId: "r",
+      name: "approve",
+      asking: "asking-2",
+      choice: "no",
+      reason: "too big",
+    });
+    // An older server names no asking, and takes the answer without one.
+    expect(workflowAnswerInput(question("r"), "yes", "").asking).toBe("");
   });
 });
 

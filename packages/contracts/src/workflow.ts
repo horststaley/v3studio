@@ -94,6 +94,11 @@ export const WorkflowStep = Schema.Struct({
   result: Schema.NullOr(Schema.Json),
   /** For a question, what `ask` was given: its title, choices, kind and data. */
   request: Schema.optional(Schema.Json),
+  /**
+   * For a question, which asking of it `request` is. Its answer in `result` names the same one;
+   * absent for a question that closed before askings were named.
+   */
+  asking: Schema.optional(Schema.String),
   /** What an agent said in closing, when its result is data and not that reply. */
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
@@ -156,7 +161,7 @@ export const WorkflowRunStepNames = Schema.Struct({
 });
 export type WorkflowRunStepNames = typeof WorkflowRunStepNames.Type;
 
-/** A question a run asked. Answer it with a signal to its run and name. */
+/** A question a run asked. Answer it with a signal to its run and name that names its `asking`. */
 export const WorkflowQuestion = Schema.Struct({
   runId: Schema.String,
   name: Schema.String,
@@ -165,6 +170,11 @@ export const WorkflowQuestion = Schema.Struct({
   /** The kind of question its workflow declared for it. Absent for a question asked without one. */
   kind: Schema.optional(Schema.String),
   askedAt: Schema.String,
+  /**
+   * This asking of the question. A question asked again under its name is a new asking, and an
+   * answer is taken only by the asking it names. Absent from an older server.
+   */
+  asking: Schema.optional(Schema.String),
   /** The run's latest agent thread, for talking it through before answering. */
   thread: Schema.NullOr(
     Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
@@ -420,10 +430,14 @@ export const WorkflowRunDetail = Schema.Struct({
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 
-/** A person's answer to a `WorkflowQuestion`: one of its choices and, if they gave one, why. */
+/**
+ * A person's answer to a `WorkflowQuestion`: one of its choices and, if they gave one, why. It names
+ * the question's `asking`, and is refused unless that asking is the one open.
+ */
 export const WorkflowAnswerInput = Schema.Struct({
   runId: Schema.String,
   name: Schema.String,
+  asking: Schema.String,
   choice: Schema.String,
   reason: Schema.optional(Schema.String),
 });

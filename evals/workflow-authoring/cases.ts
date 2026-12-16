@@ -97,9 +97,11 @@ export const cases: ReadonlyArray<Case> = [
               );
               const question = yield* world.asks(workflows, runId);
               if (Option.isNone(question)) return ["It did not ask a person whether to fix them."];
+              const { questions } = yield* workflows.get(runId);
+              const asking = questions?.find((open) => open.name === question.value)?.asking;
               yield* workflows.signal(
                 { runId, wait: question.value },
-                { choice: "fix" },
+                { choice: "fix", asking: asking ?? "" },
                 { id: "answer-1" },
               );
               const ended = yield* world.reaches(

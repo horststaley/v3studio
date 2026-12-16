@@ -416,6 +416,8 @@ export const Woke = Schema.Struct({
   withdrawn: Schema.optional(
     Schema.Struct({ by: Schema.String, reason: Schema.NullOr(Schema.String) }),
   ),
+  /** For an answer to a question, the asking of it the answer named. */
+  asking: Schema.optional(Schema.String),
 });
 const closedDetail = (woke: typeof Woke.Type) => {
   if (woke.withdrawn !== undefined) {
@@ -509,13 +511,25 @@ interface WaitOptions<A, I> {
   readonly pool?: { readonly name: string; readonly size: number } | undefined;
 }
 
+/** The asking of a question an answer names, if it names one. */
+export const answerAsking = (value: Schema.Json): string | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const asking = (value as Schema.JsonObject)["asking"];
+  return typeof asking === "string" ? asking : undefined;
+};
+
 /**
  * A signal's value as a question's wait receives it: with who sent it and when, as the server saw
  * them. What the value itself says of those is the sender's word and is dropped. Undefined for a
- * wait that is not a question and a value that is no answer.
+ * wait that is not a question and a value that is no answer. The caller has checked that the
+ * value names `wait.asking`.
  */
 export const answerStamped = (
-  wait: { readonly request: boolean; readonly schemaJson: string },
+  wait: {
+    readonly request: boolean;
+    readonly schemaJson: string;
+    readonly asking: string | null;
+  },
   value: Schema.Json,
   sender: WorkflowStore.SignalSender,
 ): Schema.JsonObject | undefined => {
@@ -526,12 +540,17 @@ export const answerStamped = (
     answeredBy: _by,
     answeredBySession: _session,
     answeredAt: _at,
+    asking: _asking,
     ...given
   } = value as Schema.JsonObject;
   // A question asked before answers kept who gave them has a schema without the stamp.
   if (!wait.schemaJson.includes('"answeredAt"')) return given;
   return {
     ...given,
+    // A question asked before answers named their asking has a closed schema without it.
+    ...(wait.asking === null || !wait.schemaJson.includes('"asking"')
+      ? {}
+      : { asking: wait.asking }),
     ...(sender.answeredBy === undefined ? {} : { answeredBy: sender.answeredBy }),
     // A question asked before answers kept the session has a closed schema without it.
     ...(sender.answeredBySession === undefined || !wait.schemaJson.includes('"answeredBySession"')
@@ -572,25 +591,29 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     token: DurableDeferred.Token,
   ) {
     const passed = new Set<string>();
+    // Named as the wait opened, so a signal kept before then can name no asking of it.
+    const asking = question.request ? ((yield* run.store.waitAt(here))?.asking ?? null) : null;
     while (true) {
       const early = yield* run.store.mailNext(addresses, passed);
       if (early === undefined) return;
       const sent = WorkflowStore.jsonValue(early.valueJson);
+      const named = answerAsking(sent);
       // An answer is its sender's as the server recorded on receiving it. One kept before signals
       // kept that has no name, and its time is this one.
       const value =
         answerStamped(
-          question,
+          { ...question, asking },
           sent,
           early.sender ?? { answeredAt: DateTime.formatIso(yield* DateTime.now) },
         ) ?? sent;
-      if (Result.isFailure(yield* fits(value))) {
+      const answersAnother = question.request && (asking === null || named !== asking);
+      if (answersAnother || Result.isFailure(yield* fits(value))) {
         // Kept when it went to a channel: another run, or another version, may read it.
         if (sameAddress(early.address, here)) yield* run.store.mailDelete(early.signalId);
         passed.add(early.signalId);
         continue;
       }
-      const woke = { expired: false, value };
+      const woke = { expired: false, value, ...(named === undefined ? {} : { asking: named }) };
       const outcome = yield* run.store.mailDeliver(early.signalId, run.runId, name, woke);
       // Another wait on the same key took that one; there may be a next.
       if (outcome === "gone") continue;

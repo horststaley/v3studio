@@ -25,6 +25,8 @@ pub struct Step {
     pub status: String,
     pub result: Value,
     pub request: Value,
+    /// For a question, which asking of it `request` is.
+    pub asking: Option<String>,
 }
 
 /// One step, with the name of the workflow its run belongs to.
@@ -183,6 +185,7 @@ impl From<studio::StepRead> for StepRead {
                 status: read.step.status,
                 result: read.step.result,
                 request: read.step.request,
+                asking: read.step.asking,
             },
         }
     }
@@ -229,6 +232,7 @@ mod tests {
                         status: "completed".into(),
                         result: Value::Null,
                         request: Value::Null,
+                        asking: None,
                     },
                 }),
             )
