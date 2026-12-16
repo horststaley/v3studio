@@ -457,8 +457,9 @@ impl Warden {
         // What the owner saw is the body; anything but the policy shown exactly is no consent.
         let Some(body) = permit_body(policy) else {
             record.reasons = vec![
-                "the policy text holds a backtick, `**` or `__`, which the apps would show \
-                      as other text, so no body can show it"
+                "the policy text holds a backtick, `**`, `__` or something other than printable \
+                 ASCII, tabs and newlines, which the apps could show as other text, so no body \
+                 can show it"
                     .into(),
             ];
             return self.record(record);

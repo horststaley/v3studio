@@ -1141,7 +1141,7 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
             json!({"choice": "Permit", "answeredBySession": PHONE}),
         )
     };
-    let cases: [(&str, Step); 17] = [
+    let cases: [(&str, Step); 19] = [
         ("other-body", shown(blanket, cedar_block(WIDEN))),
         // The phone drops `**` and `__` even in the block: it would show another repo.
         (
@@ -1169,6 +1169,23 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
             "backtick",
             permit_question(
                 r#"@reason("`ticket` comments") permit (principal == Loop::Agent::"ticket", action == Loop::Action::"comment", resource in Loop::Repo::"o/r");"#,
+                Some(PHONE),
+                "Permit",
+            ),
+        ),
+        // Bidi controls in an annotation or a comment can reorder what the owner reads.
+        (
+            "bidi-annotation",
+            permit_question(
+                &WIDEN.replace("the owner", "the \u{202e}owner"),
+                Some(PHONE),
+                "Permit",
+            ),
+        ),
+        (
+            "bidi-comment",
+            permit_question(
+                &format!("{WIDEN} // \u{2066}note\u{2069}"),
                 Some(PHONE),
                 "Permit",
             ),
@@ -1236,7 +1253,9 @@ fn a_permit_question_is_refused_unless_the_owner_approved_a_valid_permit() {
         assert!(reply.seq.is_some(), "{name}");
         let expected = match name {
             "long" => "longer than 65536 bytes",
-            "backtick" | "underscores" | "asterisks" => "holds a backtick, `**` or `__`",
+            "backtick" | "underscores" | "asterisks" | "bidi-annotation" | "bidi-comment" => {
+                "holds a backtick, `**`, `__` or something other than printable ASCII"
+            }
             "other-body" | "wrapped-body" | "unfenced-body" | "no-body" => {
                 "isn't exactly its policy in a cedar block"
             }

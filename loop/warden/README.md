@@ -213,7 +213,9 @@ in for the owner's in the gate.
 permissions sessions get, the gate needs Commit statuses: read and write, installed on the repos it
 serves. For the gate the warden asks for a token of its own for one repo with only
 `checks: read`, `pull_requests: read` and `statuses: write`, checked as a session's is, kept in
-memory and minted again ten minutes before it expires. It never hands that token out, and no
+memory and minted again ten minutes before it expires; one GitHub gives with less than that
+left is revoked and the gate refused, so a gate never mints for every call. It never hands that
+token out, and no
 session's token has `statuses`, so a session can't post `loop/gate` itself. Make `loop/gate`
 required from this App alone (see "The gate"), so no other status writer can stand in for it.
 To check a rule that does, the warden reads the App's own id once, with the App's JWT
@@ -379,7 +381,8 @@ exactly this, with nothing around it:
 - A `permit` question: the policy in `data.policy`, verbatim, in a fenced `cedar` block, which
   is `"```cedar\n" + policy + "\n```"`. A policy holding a backtick is refused, since no
   fence could show it whole, and so is one holding `**` or `__`, which the phone drops even
-  inside the block.
+  inside the block, or anything but printable ASCII, tabs and newlines: bidi and other
+  invisible controls, even in a comment or annotation, can reorder or hide what the owner reads.
 - A `merge` question: `Merge <owner/repo#n> into <base> at <40-hex head>`, naming the same PR,
   base and head as `data.pr`, `data.base` and `data.head`, for example
   `Merge owner/repo#7 into main at 0123…cdef` with the head in full. The base must be the one the

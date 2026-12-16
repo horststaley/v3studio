@@ -303,6 +303,14 @@ impl HttpGitHub {
             return Ok(token.clone());
         }
         let minted = self.mint_with(repo, GATE_PERMISSIONS, now)?;
+        // One it wouldn't keep would be minted again for each call, past what a gate is charged.
+        if now + GATE_TOKEN_MARGIN >= minted.expires_at {
+            let why = "GitHub's token expires within ten minutes, too soon for a gate";
+            return Err(match self.revoke(&minted.token) {
+                Ok(()) => format!("{why}; the token was revoked"),
+                Err(e) => format!("{why}; revoking it failed too: {e}"),
+            });
+        }
         tokens.insert(key, (minted.token.clone(), minted.expires_at));
         Ok(minted.token)
     }

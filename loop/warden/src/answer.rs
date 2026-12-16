@@ -15,10 +15,17 @@ pub const PERMIT: &str = "Permit";
 /// The body a permit question must show for `policy`: the apps show a question's title, choices
 /// and `data.body`, never `data.policy`, so the owner approves only text the body is exactly.
 /// Exactly, as the body is Markdown, which can hide text it merely contains. None for a policy
-/// with a backtick, which could end the block early, or with `**` or `__`, which the phone's
-/// plain text drops even inside the block.
+/// with a backtick, which could end the block early, with `**` or `__`, which the phone's plain
+/// text drops even inside the block, or with anything but printable ASCII, tabs and newlines:
+/// bidi and other invisible controls, even in a comment or annotation, can reorder or hide what
+/// the owner reads.
 pub fn permit_body(policy: &str) -> Option<String> {
-    let shown = !policy.contains('`') && !policy.contains("**") && !policy.contains("__");
+    let shown = policy
+        .bytes()
+        .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\n'))
+        && !policy.contains('`')
+        && !policy.contains("**")
+        && !policy.contains("__");
     shown.then(|| format!("```cedar\n{policy}\n```"))
 }
 
@@ -175,7 +182,18 @@ mod tests {
             assert_eq!(merge_body("o/r#7", base, head), None, "{base}");
         }
         assert!(permit_body("permit (principal, action, resource);").is_some());
-        for policy in ["a `b`", "a **b**", "a __b__"] {
+        assert!(permit_body("permit (principal, action, resource);\n\t// ok").is_some());
+        for policy in [
+            "a `b`",
+            "a **b**",
+            "a __b__",
+            "a \u{202e}b",
+            "a \u{2066}b\u{2069}",
+            "a \u{200b}b",
+            "a\rb",
+            "a\u{7f}b",
+            "a\u{c}b",
+        ] {
             assert_eq!(permit_body(policy), None, "{policy}");
         }
     }

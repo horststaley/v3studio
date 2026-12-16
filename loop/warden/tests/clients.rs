@@ -105,9 +105,14 @@ const TOKEN: &str = "ghs_gate0123456789";
 
 /// GitHub's answer to the gate's token request, with `permissions`.
 fn token_answer(permissions: Value) -> String {
+    token_lasting(permissions, 3600)
+}
+
+/// The same, for a token that expires `seconds` from now.
+fn token_lasting(permissions: Value, seconds: u64) -> String {
     json!({
         "token": TOKEN,
-        "expires_at": format_utc(unix_now() + 3600),
+        "expires_at": format_utc(unix_now() + seconds),
         "permissions": permissions,
         "repository_selection": "selected",
         "repositories": [{"full_name": "o/r"}],
@@ -345,6 +350,33 @@ fn a_gate_token_wider_than_asked_is_revoked_and_never_used() {
     let client = app(&url, pem);
     let err = client.pull(&PrRef::parse("o/r#7").unwrap()).unwrap_err();
     assert!(err.contains("wasn't asked for"), "{err}");
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.iter()
+            .any(|s| s.method == "DELETE" && s.authorization == format!("Bearer {TOKEN}"))
+    );
+    assert!(!seen.iter().any(|s| s.path.starts_with("/repos/")));
+}
+
+#[test]
+fn a_gate_token_too_short_lived_to_keep_is_revoked_and_never_used() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    // Valid for GitHub, but within the ten minutes before expiry when the gate mints anew.
+    let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
+        "/app/installations/7/access_tokens" => {
+            (201, vec![], token_lasting(gate_permissions(), 590))
+        }
+        "/installation/token" => (204, vec![], String::new()),
+        _ => (200, vec![], "{}".into()),
+    })) else {
+        return;
+    };
+    let client = app(&url, pem);
+    let err = client.pull(&PrRef::parse("o/r#7").unwrap()).unwrap_err();
+    assert!(err.contains("too soon for a gate"), "{err}");
     let seen = seen.lock().unwrap();
     assert!(
         seen.iter()
