@@ -545,13 +545,8 @@ it.effect("a step that takes another step's thread replaces its open session", (
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities: {
-          ...CodexProviderCapabilitiesV2,
-          sessions: {
-            ...CodexProviderCapabilitiesV2.sessions,
-            supportsMultipleProviderThreadsPerSession: false,
-          },
-        },
+        // A step's own app-server, of a provider that shares sessions across threads.
+        capabilities: CodexProviderCapabilitiesV2,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -665,6 +660,8 @@ it.effect("a step that takes another step's thread replaces its open session", (
           type: "provider-session.detach",
           providerSessionId: sessionId,
           detail: "Workflow step changed.",
+          // Ended, not left to idle out: its process is still the step before's.
+          endSession: true,
         },
       ],
     );

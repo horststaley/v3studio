@@ -308,6 +308,12 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
+    /**
+     * Ends the session once no thread is attached, even one of a provider that shares a session
+     * across threads, rather than leaving it to idle out: the thread's next turn then starts a
+     * new process, with what the thread is now.
+     */
+    readonly endSession?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
@@ -4082,7 +4088,7 @@ export const layerWithOptions = (
             const detached = detachResult.value.entry;
             if (
               detached.attachedThreadIds.size === 0 &&
-              !detached.supportsMultipleProviderThreads
+              (!detached.supportsMultipleProviderThreads || input.endSession === true)
             ) {
               yield* releaseEntry({
                 providerSessionId: input.providerSessionId,

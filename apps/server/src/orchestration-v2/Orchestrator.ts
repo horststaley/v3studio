@@ -2005,6 +2005,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    /** The whole session ends, not only this thread's part of a shared one. */
+    ending = false,
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
@@ -2012,7 +2014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(session)) return false;
     const runtime = session.value;
     const probes =
-      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+      (ending || !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession) &&
       runtime.hasPendingBackgroundWork !== undefined
         ? [runtime.hasPendingBackgroundWork]
         : providerThreads.flatMap((providerThread) =>
@@ -11520,7 +11522,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (session) => session.status !== "stopped" && session.status !== "error",
     );
     for (const session of liveSessions) {
-      if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+      if (yield* sessionHasBackgroundWork(session, providerThreads, true)) {
         return yield* reject(
           `Thread ${thread.id} still has background agents or commands of ${held} running, so another step cannot continue it yet.`,
         );
@@ -11549,7 +11551,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     });
     // A session still open started its program, and got its MCP credential, as the step before.
-    // Detached, the next turn starts both afresh as this step. No turn is queued or running.
+    // Ended, even a provider's shared one (a Codex step's own app-server), the next turn starts
+    // both afresh as this step. No turn is queued or running.
     const detail = "Workflow step changed.";
     for (const session of liveSessions) {
       yield* emit(
@@ -11569,7 +11572,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
           commandId: command.commandId,
           threadId: command.threadId,
-          request: { type: "provider-session.detach", providerSessionId: session.id, detail },
+          request: {
+            type: "provider-session.detach",
+            providerSessionId: session.id,
+            detail,
+            endSession: true,
+          },
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
