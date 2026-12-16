@@ -117,8 +117,9 @@ fn step(kind: &Kind) -> Step {
                     "kind": if kind_merge { "merge" } else { "ship" },
                     "data": {
                         "pr": PRS[pr],
+                        "base": "main",
                         "head": HEADS[head],
-                        "body": format!("Merge {} at {}", PRS[pr], HEADS[head]),
+                        "body": format!("Merge {} into main at {}", PRS[pr], HEADS[head]),
                     },
                 }),
             }

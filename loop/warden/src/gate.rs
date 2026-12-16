@@ -229,16 +229,19 @@ fn merge_allowed(
     for step in facts.run.steps.iter().filter(|step| step.name == question) {
         // Whatever else is asked under the name drops the answer before it, as asking again
         // does: it holds too.
-        // The body is what the owner saw, so it must name exactly this PR and head too.
+        // The body is what the owner saw, so it must name exactly this PR, the base it merges
+        // into now, and this head. A PR retargeted since, or a question naming no base, holds.
         let data = &step.request["data"];
+        let base = &facts.pull.base;
         if step.kind != "ask"
             || step.request["kind"] != "merge"
             || data["pr"] != Value::String(gate.pr.clone())
+            || data["base"] != Value::String(base.clone())
             || data["head"] != Value::String(gate.head.clone())
-            || data["body"] != Value::String(merge_body(&gate.pr, &gate.head))
+            || data["body"] != Value::String(merge_body(&gate.pr, base, &gate.head))
         {
             ignored.push(format!(
-                "the run's step {:?} isn't the merge question for {} at this head",
+                "the run's step {:?} isn't the merge question for {} into its base at this head",
                 step.name, gate.pr
             ));
             continue;

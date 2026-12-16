@@ -288,9 +288,11 @@ warden itself, never taken from the request:
 4. **The merge.** A Cedar permit allows `Loop::Action::"merge"` on `Loop::PullRequest::"owner/repo#7"`
    (in its `Loop::Repo`), for the principal `Loop::Agent::"<the run's workflow>"`; or the owner
    answered the run's merge question for this head, the question step named `merge/<head>`, of
-   kind `merge`, whose `data` is `{"pr": "owner/repo#7", "head": "<head>", "body": "Merge
-   owner/repo#7 at <head>"}` (see "What the owner is shown" below), with `Merge`, from a
-   confirmed session. A forbid that matches, or a policy that errors, refuses
+   kind `merge`, whose `data` is `{"pr": "owner/repo#7", "base": "<base>", "head": "<head>",
+   "body": "Merge owner/repo#7 into <base> at <head>"}`, `<base>` being the branch the PR merges
+   into now, as GitHub says (see "What the owner is shown" below), with `Merge`, from a
+   confirmed session. A PR retargeted since the owner answered, or a question naming no base,
+   holds: the owner agreed to merge into the base they were shown. A forbid that matches, or a policy that errors, refuses
    either way. Where the run has a step named `merge/<head>`, anything there short of the
    owner's `Merge` to that question holds the merge even where a permit allows it: another
    answer, an answer from a session that isn't confirmed, the question still open, or another
@@ -370,11 +372,13 @@ exactly this, with nothing around it:
 - A `permit` question: the policy in `data.policy`, verbatim, in a fenced `cedar` block, which
   is `"```cedar\n" + policy + "\n```"`. A policy holding a backtick is refused, since no
   fence could show it whole.
-- A `merge` question: `Merge <owner/repo#n> at <40-hex head>`, naming the same PR and head as
-  `data.pr` and `data.head`, for example `Merge owner/repo#7 at 0123…cdef` with the head in full.
+- A `merge` question: `Merge <owner/repo#n> into <base> at <40-hex head>`, naming the same PR,
+  base and head as `data.pr`, `data.base` and `data.head`, for example
+  `Merge owner/repo#7 into main at 0123…cdef` with the head in full. The base must be the one the
+  PR merges into when the gate runs.
 
 The match is exact: a body that holds the text among other Markdown, or shows another policy,
-PR or head, is refused, never taken as consent. Workflows that ask these questions put any
+PR, base or head, is refused, never taken as consent. Workflows that ask these questions put any
 explanation in the question's title or its choices' descriptions, not the body.
 
 ## The audit log

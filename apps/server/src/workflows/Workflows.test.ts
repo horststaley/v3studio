@@ -856,7 +856,7 @@ const sorted = [
     "warded",
     {
       version: 1,
-      payload: Schema.Struct({ pr: Schema.String, head: Schema.String }),
+      payload: Schema.Struct({ pr: Schema.String, base: Schema.String, head: Schema.String }),
       asks: { merge: "Merge it?", permit: "Allow this?" },
       returns: Schema.String,
     },
@@ -867,8 +867,9 @@ const sorted = [
         kind: "merge",
         data: {
           pr: payload.pr,
+          base: payload.base,
           head: payload.head,
-          body: `Merge ${payload.pr} at ${payload.head}`,
+          body: `Merge ${payload.pr} into ${payload.base} at ${payload.head}`,
         },
       });
       yield* ask("permit", {
@@ -3467,7 +3468,12 @@ it.effect("a run read returns what each question asked beside its answer, after 
       title: "Merge acme/app#7?",
       choices: ["Merge", "Hold"],
       kind: "merge",
-      data: { pr: "acme/app#7", head, body: `Merge acme/app#7 at ${head}` },
+      data: {
+        pr: "acme/app#7",
+        base: "main",
+        head,
+        body: `Merge acme/app#7 into main at ${head}`,
+      },
     };
     const permit = {
       title: "Allow merging this repo's pull requests?",
@@ -3488,7 +3494,7 @@ it.effect("a run read returns what each question asked beside its answer, after 
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start(
           "warded",
-          { pr: "acme/app#7", head },
+          { pr: "acme/app#7", base: "main", head },
           { idempotencyKey: "w" },
         );
         yield* workflows.waitFor(runId, (run) => run.detail === `merge/${head}`);

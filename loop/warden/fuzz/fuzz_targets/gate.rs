@@ -71,7 +71,8 @@ fuzz_target!(|data: &[u8]| {
             && s.request["kind"] == "merge"
             && s.request["data"]["pr"] == "o/r#7"
             && s.request["data"]["head"] == HEAD
-            && s.request["data"]["body"] == format!("Merge o/r#7 at {HEAD}")
+            && s.request["data"]["base"] == "main"
+            && s.request["data"]["body"] == format!("Merge o/r#7 into main at {HEAD}")
             && s.result["choice"] == "Merge"
             && s.result["answeredBySession"] == "phone"
     });

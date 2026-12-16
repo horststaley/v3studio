@@ -20,9 +20,10 @@ pub fn permit_body(policy: &str) -> Option<String> {
     (!policy.contains('`')).then(|| format!("```cedar\n{policy}\n```"))
 }
 
-/// The body a merge question must show, for the same reason: the PR and head it merges.
-pub fn merge_body(pr: &str, head: &str) -> String {
-    format!("Merge {pr} at {head}")
+/// The body a merge question must show, for the same reason: the PR, the base it merges into,
+/// and the head it merges.
+pub fn merge_body(pr: &str, base: &str, head: &str) -> String {
+    format!("Merge {pr} into {base} at {head}")
 }
 
 /// An answer that passed the check, and what its question asked.

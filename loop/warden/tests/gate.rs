@@ -183,7 +183,10 @@ fn merge_answer(session: Option<&str>, choice: &str) -> Step {
     question(
         &format!("merge/{HEAD}"),
         "merge",
-        json!({"pr": "o/r#7", "head": HEAD, "body": format!("Merge o/r#7 at {HEAD}")}),
+        json!({
+            "pr": "o/r#7", "base": "base", "head": HEAD,
+            "body": format!("Merge o/r#7 into base at {HEAD}"),
+        }),
         answer,
     )
 }
@@ -356,7 +359,14 @@ fn all_four_holding_posts_the_gate_on_that_head() {
 fn every_reason_stays_within_its_cap() {
     // A base branch's name is the PR's to choose, and long names reach the allow record.
     let s = setup("long-base", BASE);
-    s.hub().pull.as_mut().unwrap().base = "b".repeat(600);
+    let base = "b".repeat(600);
+    s.hub().pull.as_mut().unwrap().base = base.clone();
+    // The owner's answer names the base it merges into.
+    s.edit_run(move |run| {
+        let data = &mut run.steps.last_mut().unwrap().request["data"];
+        data["body"] = json!(format!("Merge o/r#7 into {base} at {HEAD}"));
+        data["base"] = json!(base);
+    });
     let reply = s.gate();
     assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
     for reason in &reply.reasons {
@@ -570,8 +580,28 @@ fn only_the_configured_reviewers_are_read() {
 }
 
 #[test]
+fn a_merge_answer_holds_only_for_the_base_it_named() {
+    // The owner answered Merge into "base"; the PR has since been retargeted.
+    let s = setup("merge-retargeted", BASE);
+    s.hub().pull.as_mut().unwrap().base = "release".into();
+    refused_only(&s.gate(), "merge");
+    assert!(s.hub().posted.is_empty());
+    // Asked again for the base it merges into now, the owner's Merge carries it.
+    let s = setup("merge-new-base", BASE);
+    s.hub().pull.as_mut().unwrap().base = "release".into();
+    s.edit_run(|run| {
+        let data = &mut run.steps.last_mut().unwrap().request["data"];
+        data["base"] = json!("release");
+        data["body"] = json!(format!("Merge o/r#7 into release at {HEAD}"));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert_eq!(s.hub().posted.len(), 1);
+}
+
+#[test]
 fn the_merge_approval_failing_alone_refuses() {
-    let cases: [Case<Run>; 9] = [
+    let cases: [Case<Run>; 13] = [
         ("unanswered", |run| {
             run.steps.pop();
         }),
@@ -590,15 +620,33 @@ fn the_merge_approval_failing_alone_refuses() {
         // The body is what the owner saw: it must name exactly this PR and head, and nothing more.
         ("other-body", |run| {
             run.steps.last_mut().unwrap().request["data"]["body"] =
-                json!(format!("Merge o/r#8 at {HEAD}"));
+                json!(format!("Merge o/r#8 into base at {HEAD}"));
         }),
         ("wrapped-body", |run| {
             run.steps.last_mut().unwrap().request["data"]["body"] =
-                json!(format!("**Merge o/r#7 at {HEAD}**"));
+                json!(format!("**Merge o/r#7 into base at {HEAD}**"));
         }),
         ("no-body", |run| {
             let data = &mut run.steps.last_mut().unwrap().request["data"];
             data.as_object_mut().unwrap().remove("body");
+        }),
+        // The base it was asked for: a question naming none, or one the body doesn't show,
+        // holds, as one for a PR since retargeted does (below).
+        ("no-base", |run| {
+            let data = &mut run.steps.last_mut().unwrap().request["data"];
+            data.as_object_mut().unwrap().remove("base");
+            data["body"] = json!(format!("Merge o/r#7 at {HEAD}"));
+        }),
+        ("body-without-base", |run| {
+            run.steps.last_mut().unwrap().request["data"]["body"] =
+                json!(format!("Merge o/r#7 at {HEAD}"));
+        }),
+        ("other-base-in-data", |run| {
+            run.steps.last_mut().unwrap().request["data"]["base"] = json!("main");
+        }),
+        ("other-base-in-body", |run| {
+            run.steps.last_mut().unwrap().request["data"]["body"] =
+                json!(format!("Merge o/r#7 into main at {HEAD}"));
         }),
         // Only the step named for the head is the merge question, whatever another one asks.
         ("review-named", |run| {
