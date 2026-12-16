@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::addr;
-use crate::config::{Allowlist, Credential, ROUTE_DOMAIN, Route, UpstreamHost};
+use crate::config::{self, Allowlist, Credential, ROUTE_DOMAIN, Route, UpstreamHost};
 use crate::http::{self, Framing, HeadError, Input, Request};
 use crate::log::{Entry, Log};
 use crate::net::{self, Conn, DialError, Net, Upstream};
@@ -311,6 +311,13 @@ impl Proxy {
                 );
                 return;
             }
+            let framing = match checked_request(req) {
+                Ok(f) => f,
+                Err(why) => {
+                    self.refuse(&mut out, s, &o, 400, why);
+                    return;
+                }
+            };
             let upstream = match net::dial_loopback(self.net.as_ref(), ip, port) {
                 Ok(tcp) => Upstream::Plain(tcp),
                 Err(e) => {
@@ -325,6 +332,7 @@ impl Proxy {
                 input,
                 &mut out,
                 req,
+                framing,
                 upstream,
                 &host,
                 path,
@@ -379,6 +387,13 @@ impl Proxy {
             );
             return;
         }
+        let framing = match checked_request(req) {
+            Ok(f) => f,
+            Err(why) => {
+                self.refuse(&mut out, s, &o, 400, why);
+                return;
+            }
+        };
         let tcp = match &up.host {
             UpstreamHost::Name(name) => net::dial_public(self.net.as_ref(), name, up.port),
             UpstreamHost::Loopback(ip) => net::dial_loopback(self.net.as_ref(), *ip, up.port),
@@ -408,15 +423,13 @@ impl Proxy {
         if !self.allow(&mut out, s, &o) {
             return;
         }
-        let host_header = match (&up.host, up.tls, up.port) {
-            (UpstreamHost::Name(n), true, 443) => n.clone(),
-            _ => host_text.clone(),
-        };
+        let host_header = host_header(up);
         let full_path = format!("{}{}", up.base_path, path);
         if let Err(Cut::Quoted) = forward(
             input,
             &mut out,
             req,
+            framing,
             upstream,
             &host_header,
             &full_path,
@@ -440,9 +453,20 @@ impl Proxy {
 
 fn dial_reason(e: &DialError) -> &'static str {
     match e {
-        DialError::NotPublic => "the host resolves to an address off the public internet",
+        DialError::NotPublic => {
+            "the host resolves to this machine or an address off the public internet"
+        }
         DialError::NoAddress => "the host doesn't resolve",
         DialError::Failed => "can't connect to the host",
+    }
+}
+
+/// The Host header for a route's host: its name, with the port unless it's the scheme's own.
+fn host_header(up: &config::Upstream) -> String {
+    match (&up.host, up.tls, up.port) {
+        (UpstreamHost::Name(n), true, 443) | (UpstreamHost::Name(n), false, 80) => n.clone(),
+        (UpstreamHost::Name(n), _, port) => format!("{n}:{port}"),
+        (UpstreamHost::Loopback(ip), _, port) => ip_text(*ip, port),
     }
 }
 
@@ -496,38 +520,29 @@ enum Cut {
     Failed,
 }
 
+/// What a request must be before its host is even dialled: framed one way, and no upgrade.
+fn checked_request(req: &Request) -> Result<Framing, &'static str> {
+    let framing = http::framing(req)?;
+    if req.has("upgrade") {
+        return Err("no protocol upgrades");
+    }
+    Ok(framing)
+}
+
 /// Sends `req` to `upstream` with the proxy's own framing and, if given, the credential, and
 /// passes the answer back. The answer is cut the moment it quotes the credential.
 #[allow(clippy::too_many_arguments)]
 fn forward(
-    mut input: Input<Box<dyn Conn>>,
+    input: Input<Box<dyn Conn>>,
     out: &mut Box<dyn Conn>,
     req: &Request,
+    framing: Framing,
     upstream: Upstream,
     host_header: &str,
     path: &str,
     credential: Option<&Credential>,
     expires_at: u64,
 ) -> Result<(), Cut> {
-    let framing = match http::framing(req) {
-        Ok(f) => f,
-        Err(why) => {
-            let _ = out.write_all(&http::answer(
-                400,
-                "Bad Request",
-                &format!("loop-proxy: {why}\n"),
-            ));
-            return Err(Cut::Failed);
-        }
-    };
-    if req.has("upgrade") {
-        let _ = out.write_all(&http::answer(
-            400,
-            "Bad Request",
-            "loop-proxy: no protocol upgrades\n",
-        ));
-        return Err(Cut::Failed);
-    }
     let named = http::connection_named(req.headers.iter().map(|(n, v)| (n.as_str(), v.as_slice())));
     let mut head = Vec::with_capacity(4096);
     head.extend_from_slice(req.method.as_bytes());
@@ -581,11 +596,18 @@ fn forward(
         ));
         return Err(Cut::Failed);
     }
-    // The body can take as long as the box needs between reads, up to the idle limit.
-    let _ = input
-        .inner
-        .set_timeouts(Some(IDLE_TIMEOUT), Some(IDLE_TIMEOUT));
-    if http::copy_body(framing, &mut input, &mut up).is_err() || up.flush().is_err() {
+    // The body can take as long as the box needs between reads, up to the idle limit, but no
+    // read waits past the ticket's end, and none starts after it.
+    let (conn, early) = input.into_parts();
+    let mut body = Input::with_buffered(
+        Timed {
+            inner: conn,
+            expires_at,
+            limit: Half::read_limit,
+        },
+        early,
+    );
+    if http::copy_body(framing, &mut body, &mut up).is_err() || up.flush().is_err() {
         let _ = out.write_all(&http::answer(
             502,
             "Bad Gateway",
@@ -599,43 +621,55 @@ fn forward(
     };
     let secret = credential.map(Credential::secret).unwrap_or_default();
     let mut scan = Scanner::new(secret);
-    let mut answer = Input::new(upstream);
-    let head = match answer.read_head() {
-        Ok(head) => head,
-        Err(_) => {
-            let _ = out.write_all(&http::answer(
-                502,
-                "Bad Gateway",
-                "loop-proxy: no answer from the host\n",
-            ));
-            return Err(Cut::Failed);
-        }
-    };
-    if scan.found(&head) {
+    let mut answer = Input::new(Timed {
+        inner: upstream,
+        expires_at,
+        limit: |u: &Upstream, d| {
+            let _ = u.tcp().set_read_timeout(Some(d));
+        },
+    });
+    let failed = |out: &mut Box<dyn Conn>, why: &str| {
         let _ = out.write_all(&http::answer(
             502,
             "Bad Gateway",
-            "loop-proxy: the host's answer was withheld\n",
+            &format!("loop-proxy: {why}\n"),
         ));
-        return Err(Cut::Quoted);
-    }
-    let (code, head) = match http::response_head(&head) {
-        Ok(found) if found.0 != 101 => found,
-        _ => {
+        Err(Cut::Failed)
+    };
+    // Interim answers (`103 Early Hints`) are read and dropped; the box gets the final one.
+    let mut interim = 0;
+    let response = loop {
+        let Ok(head) = answer.read_head() else {
+            return failed(out, "no answer from the host");
+        };
+        if scan.found(&head) {
             let _ = out.write_all(&http::answer(
                 502,
                 "Bad Gateway",
-                "loop-proxy: a malformed answer\n",
+                "loop-proxy: the host's answer was withheld\n",
             ));
-            return Err(Cut::Failed);
+            return Err(Cut::Quoted);
+        }
+        match http::response(&head, req.method == "HEAD") {
+            Ok(r) if r.code == 101 => return failed(out, "no protocol upgrades"),
+            Ok(r) if r.code < 200 && interim < 8 => interim += 1,
+            Ok(r) if r.code >= 200 => break r,
+            _ => return failed(out, "a malformed answer"),
         }
     };
-    let _ = code;
-    if out.write_all(&head).is_err() {
+    // The proxy reads what the box will: a body in a coding it can't read could hide the
+    // credential, so a route's answer must come as it was asked for, uncompressed.
+    if credential.is_some() && response.encoded {
+        return failed(
+            out,
+            "the host's answer was compressed, which a route doesn't pass on",
+        );
+    }
+    if now() >= expires_at || out.write_all(&response.head).is_err() {
         return Err(Cut::Failed);
     }
     let mut quoted = false;
-    let copied = answer.copy_rest(|piece| {
+    let copied = http::copy_response_body(response.body, &mut answer, |piece| {
         if now() >= expires_at {
             return Err(io::Error::other("the ticket ended"));
         }
@@ -649,6 +683,25 @@ fn forward(
         return Err(Cut::Quoted);
     }
     copied.map_err(|_| Cut::Failed)
+}
+
+/// A stream whose every read waits no longer than the idle limit or what is left of the ticket,
+/// whichever is less, and none starts once the ticket has ended.
+struct Timed<R> {
+    inner: R,
+    expires_at: u64,
+    /// Sets the stream's read timeout.
+    limit: fn(&R, Duration),
+}
+
+impl<R: Read> Read for Timed<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if now() >= self.expires_at {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+        }
+        (self.limit)(&self.inner, read_limit(self.expires_at));
+        self.inner.read(buf)
+    }
 }
 
 /// Copies each way until either side ends, is idle too long, or the ticket expires.
@@ -670,17 +723,25 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
 
 trait Half: Read + Write {
     fn close(&self);
+    /// Sets how long a read may wait.
+    fn read_limit(&self, limit: Duration);
 }
 
 impl Half for Box<dyn Conn> {
     fn close(&self) {
         self.as_ref().shutdown(Shutdown::Both);
     }
+    fn read_limit(&self, limit: Duration) {
+        let _ = self.set_timeouts(Some(limit), Some(IDLE_TIMEOUT));
+    }
 }
 
 impl Half for TcpStream {
     fn close(&self) {
         let _ = TcpStream::shutdown(self, Shutdown::Both);
+    }
+    fn read_limit(&self, limit: Duration) {
+        let _ = self.set_read_timeout(Some(limit));
     }
 }
 
@@ -690,6 +751,8 @@ fn copy_until(mut from: impl Half, mut to: impl Half, expires_at: u64) {
         if now() >= expires_at {
             break;
         }
+        // Each read waits no longer than the ticket has left, so a quiet tunnel ends with it.
+        from.read_limit(read_limit(expires_at));
         match from.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -729,6 +792,26 @@ mod tests {
         );
         assert_eq!(ip_authority("localhost:3773"), None);
         assert_eq!(ip_authority("127.0.0.1:+1"), None);
+    }
+
+    #[test]
+    fn names_the_port_in_the_host_header_unless_it_is_the_scheme_s_own() {
+        let up = |host: UpstreamHost, port| config::Upstream {
+            tls: matches!(host, UpstreamHost::Name(_)),
+            host,
+            port,
+            base_path: String::new(),
+        };
+        let name = || UpstreamHost::Name("api.example.com".into());
+        assert_eq!(host_header(&up(name(), 443)), "api.example.com");
+        assert_eq!(host_header(&up(name(), 8443)), "api.example.com:8443");
+        assert_eq!(
+            host_header(&up(
+                UpstreamHost::Loopback("127.0.0.1".parse().unwrap()),
+                8080
+            )),
+            "127.0.0.1:8080"
+        );
     }
 
     #[test]

@@ -50,6 +50,45 @@ pub trait Net: Send + Sync {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>>;
     fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream>;
     fn tls(&self) -> Arc<rustls::ClientConfig>;
+    /// This machine's own addresses, public ones among them, which no allowed name may lead to.
+    fn own(&self) -> io::Result<Vec<IpAddr>> {
+        own_addresses()
+    }
+}
+
+/// Every address on this machine's interfaces, as they are now.
+pub fn own_addresses() -> io::Result<Vec<IpAddr>> {
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `list`, freed below.
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut found = Vec::new();
+    let mut at = list;
+    while !at.is_null() {
+        // SAFETY: `at` is a node of the list getifaddrs made, not yet freed.
+        let node = unsafe { &*at };
+        if !node.ifa_addr.is_null() {
+            // SAFETY: ifa_addr points at a sockaddr whose family says which kind it is.
+            match i32::from(unsafe { (*node.ifa_addr).sa_family }) {
+                libc::AF_INET => {
+                    // SAFETY: an AF_INET address is a sockaddr_in.
+                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in>() };
+                    found.push(IpAddr::from(u32::from_be(a.sin_addr.s_addr).to_be_bytes()));
+                }
+                libc::AF_INET6 => {
+                    // SAFETY: an AF_INET6 address is a sockaddr_in6.
+                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in6>() };
+                    found.push(IpAddr::from(a.sin6_addr.s6_addr));
+                }
+                _ => {}
+            }
+        }
+        at = node.ifa_next;
+    }
+    // SAFETY: `list` came from getifaddrs and is freed once.
+    unsafe { libc::freeifaddrs(list) };
+    Ok(found)
 }
 
 /// The machine's resolver and network, and Mozilla's roots.
@@ -92,9 +131,10 @@ pub enum DialError {
     Failed,
 }
 
-/// Resolves `host` and connects to it, but only if every address it resolves to is public: a
-/// name that leads anywhere else, even beside public addresses, is refused, so DNS can't point
-/// an allowed name at this machine, the local network or a metadata service.
+/// Resolves `host` and connects to it, but only if every address it resolves to is public and
+/// none is this machine's own: a name that leads anywhere else, even beside public addresses, is
+/// refused, so DNS can't point an allowed name at this machine, the local network or a metadata
+/// service.
 pub fn dial_public(net: &dyn Net, host: &str, port: u16) -> Result<TcpStream, DialError> {
     if addr::host_name(host).is_err() {
         return Err(DialError::NotPublic);
@@ -104,6 +144,12 @@ pub fn dial_public(net: &dyn Net, host: &str, port: u16) -> Result<TcpStream, Di
         return Err(DialError::NoAddress);
     }
     if addrs.iter().any(|a| !addr::is_public(a.ip())) {
+        return Err(DialError::NotPublic);
+    }
+    // Its loopback addresses aren't public anyway; its public ones are refused here. A machine
+    // whose own addresses can't be read reaches nothing.
+    let own = net.own().map_err(|_| DialError::Failed)?;
+    if addrs.iter().any(|a| own.contains(&a.ip().to_canonical())) {
         return Err(DialError::NotPublic);
     }
     for a in addrs.iter().take(4) {

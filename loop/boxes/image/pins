@@ -15,6 +15,7 @@ NODE_VERSION=26.14.0
 NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
 GH_VERSION=2.107.0
 GH_SHA256=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
-RUSTUP_VERSION=1.29.3
-RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-RUST_TOOLCHAIN=1.100.1
+# Rust's standalone installer, the whole toolchain in one download, so nothing is fetched later
+# that this file doesn't pin.
+RUST_VERSION=1.100.1
+RUST_SHA256=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea

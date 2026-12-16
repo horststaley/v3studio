@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use loop_proxy::config::{Config, ConfigFile};
 use loop_proxy::log::MemoryLog;
@@ -22,6 +22,8 @@ struct FakeNet {
     names: BTreeMap<String, Vec<SocketAddr>>,
     target: Mutex<Option<SocketAddr>>,
     dialled: Mutex<Vec<SocketAddr>>,
+    /// This machine's own addresses, as the fake has it.
+    own: Mutex<Vec<IpAddr>>,
 }
 
 impl Net for FakeNet {
@@ -50,6 +52,9 @@ impl Net for FakeNet {
     }
     fn tls(&self) -> Arc<rustls::ClientConfig> {
         Arc::new(tls_config(rustls::RootCertStore::empty()))
+    }
+    fn own(&self) -> io::Result<Vec<IpAddr>> {
+        Ok(self.own.lock().unwrap().clone())
     }
 }
 
@@ -96,6 +101,7 @@ fn rig(route_port: u16, mcp_port: u16) -> Rig {
         names,
         target: Mutex::new(None),
         dialled: Mutex::new(Vec::new()),
+        own: Mutex::new(Vec::new()),
     });
     let log = Arc::new(MemoryLog::default());
     let proxy = Arc::new(Proxy {
@@ -420,9 +426,9 @@ fn refuses_a_body_framed_two_ways_before_the_host_sees_it() {
     .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
-    thread::sleep(Duration::from_millis(700));
-    // The route was dialled, but the host got no request.
-    assert!(seen.lock().unwrap().iter().all(|r| r.is_empty()));
+    // Refused before the host was even dialled.
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
 
     let mut c = r.connect();
     c.write_all(b"GET http://anthropic.loop.internal/v1/../admin HTTP/1.1\r\n\r\n")
@@ -431,6 +437,7 @@ fn refuses_a_body_framed_two_ways_before_the_host_sees_it() {
     let mut c = r.connect();
     c.write_all(b"GET http://anthropic.loop.internal/ws HTTP/1.1\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n").unwrap();
     assert!(read_all(c).starts_with("HTTP/1.1 400"));
+    assert!(r.net.dialled.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -496,4 +503,121 @@ fn reaches_nothing_when_the_log_can_t_be_written() {
     assert!(read_all(c).starts_with("HTTP/1.1 503"));
     thread::sleep(Duration::from_millis(700));
     assert!(seen.lock().unwrap().iter().all(|r| r.is_empty()));
+}
+
+/// The body of an answer, after its head.
+fn body_of(answer: &str) -> &str {
+    answer.split_once("\r\n\r\n").map_or("", |(_, body)| body)
+}
+
+#[test]
+fn reads_a_chunked_answer_as_the_box_will() {
+    // A chunked answer goes on decoded, so no chunk's framing hides the credential between two
+    // pieces of it from the proxy.
+    let mut chunked = String::from("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+    for piece in KEY.as_bytes().chunks(6) {
+        chunked.push_str(&format!(
+            "{:x}\r\n{}\r\n",
+            piece.len(),
+            String::from_utf8_lossy(piece)
+        ));
+    }
+    chunked.push_str("0\r\n\r\n");
+    let (port, _) = upstream(Box::leak(chunked.into_bytes().into_boxed_slice()));
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(
+        !answer.to_ascii_lowercase().contains("transfer-encoding"),
+        "{answer}"
+    );
+    assert!(!body_of(&answer).contains(&KEY[..16]), "{answer}");
+    let lines = r.lines();
+    assert!(lines[1].contains(r#""decision":"cut""#), "{lines:?}");
+
+    // An ordinary chunked answer reaches the box whole, decoded.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\ntrailer: 1\r\n\r\n",
+    );
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!(body_of(&answer), "hello world");
+}
+
+#[test]
+fn refuses_a_compressed_answer_on_a_route() {
+    // The proxy asks for an uncompressed answer; one that comes compressed anyway could hide the
+    // credential from it, so the box gets none of it.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 4\r\n\r\n\x1f\x8b\x08\x00",
+    );
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(answer.contains("compressed"), "{answer}");
+}
+
+#[test]
+fn a_request_still_coming_when_the_ticket_ends_goes_no_further() {
+    // The host records everything it is sent until the proxy hangs up.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&seen);
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        *record.lock().unwrap() = got;
+    });
+    let r = rig(port, 1);
+    let mut c = r.connect_until(now() + 2);
+    c.write_all(
+        b"POST http://anthropic.loop.internal/v1/messages HTTP/1.1\r\ncontent-length: 10\r\n\r\na",
+    )
+    .unwrap();
+    // The rest comes after the ticket has ended.
+    thread::sleep(Duration::from_secs(4));
+    let _ = c.write_all(b"bcdefghij");
+    let answer = read_all(c);
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let until = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().is_empty() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let got = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    assert!(got.ends_with("\r\n\r\na"), "the host got {got:?}");
+}
+
+#[test]
+fn refuses_an_allowed_name_that_resolves_to_this_machine_s_own_public_address() {
+    let r = rig(1, 1);
+    *r.net.target.lock().unwrap() = Some(echo_server());
+    // github.com resolves to 140.82.112.3 here: make that this machine's own.
+    *r.net.own.lock().unwrap() = vec!["140.82.112.3".parse().unwrap()];
+    let mut c = r.connect();
+    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(answer.contains("resolves to this machine"), "{answer}");
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_machine_s_own_addresses_are_read() {
+    let own = loop_proxy::net::own_addresses().unwrap();
+    assert!(own.iter().any(IpAddr::is_loopback), "{own:?}");
 }

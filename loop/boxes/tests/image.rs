@@ -92,7 +92,7 @@ fn the_pins_name_a_version_and_a_digest_for_each_download() {
         ("CODEX_VERSION", "CODEX_SHA512", 128),
         ("NODE_VERSION", "NODE_SHA256", 64),
         ("GH_VERSION", "GH_SHA256", 64),
-        ("RUSTUP_VERSION", "RUSTUP_SHA256", 64),
+        ("RUST_VERSION", "RUST_SHA256", 64),
     ] {
         let v = &pins[version];
         assert!(
@@ -108,6 +108,33 @@ fn the_pins_name_a_version_and_a_digest_for_each_download() {
         );
     }
     let containerfile = std::fs::read_to_string(image_dir().join("Containerfile")).unwrap();
+    // Every download is checked against a pinned digest, on the next line, before it is used;
+    // and nothing that would download more on its own (rustup, an npm install) runs.
+    let lines: Vec<&str> = containerfile.lines().map(str::trim).collect();
+    let mut fetched = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("fetch ") else {
+            continue;
+        };
+        fetched += 1;
+        let file = rest.split_whitespace().next().unwrap();
+        let next = lines[i + 1];
+        assert!(
+            next.starts_with("echo \"${")
+                && next.contains(&format!("}}  {file}\""))
+                && (next.contains("| sha256sum -c -") || next.contains("| sha512sum -c -")),
+            "{file} isn't checked: {next}"
+        );
+    }
+    assert_eq!(fetched, 5);
+    for never in ["rustup", "npm install", "npm i ", "curl ", "wget ", "pip "] {
+        let uses = lines
+            .iter()
+            .filter(|l| !l.starts_with('#') && l.contains(never))
+            .count();
+        let allowed = usize::from(never == "curl ");
+        assert_eq!(uses, allowed, "{never}");
+    }
     let base = containerfile
         .lines()
         .find_map(|l| l.strip_prefix("ARG BASE="))

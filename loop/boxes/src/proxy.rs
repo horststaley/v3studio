@@ -53,10 +53,11 @@ pub fn ask(mut writer: impl Write, reader: impl Read, ticket: &str) -> Result<St
     let mut line = serde_json::to_string(&serde_json::json!({ "op": "open", "ticket": ticket }))
         .map_err(|e| format!("can't write the request: {e}"))?;
     line.push('\n');
-    writer
+    let sent = writer
         .write_all(line.as_bytes())
-        .and_then(|()| writer.flush())
-        .map_err(|e| format!("can't send the egress proxy the request: {e}"))?;
+        .and_then(|()| writer.flush());
+    wipe(line);
+    sent.map_err(|e| format!("can't send the egress proxy the request: {e}"))?;
     let mut reply = Vec::new();
     BufReader::new(reader.take(MAX_REPLY))
         .read_until(b'\n', &mut reply)
@@ -79,6 +80,15 @@ pub fn ask(mut writer: impl Write, reader: impl Read, ticket: &str) -> Result<St
     reply
         .socket
         .ok_or_else(|| "the egress proxy allowed a socket but named none".into())
+}
+
+/// Overwrites a copy of the ticket before it is dropped, as the proxy does its own.
+pub fn wipe(text: String) {
+    let mut bytes = text.into_bytes();
+    for b in bytes.iter_mut() {
+        // SAFETY: `b` is a valid, aligned byte of `bytes`.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
 }
 
 /// A box's socket is `box-<32 lowercase hex>.sock` beside the control socket.

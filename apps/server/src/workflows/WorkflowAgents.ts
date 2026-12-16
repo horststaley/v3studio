@@ -85,6 +85,21 @@ export const workflowStepEnvironment = (origin: {
 });
 
 /**
+ * `environment` without the step's variables. A program gets them from its thread's step alone,
+ * never from the environment it would inherit: an inherited role would give a step with none a
+ * box, and an inherited run would box a thread that isn't a step.
+ */
+export const withoutWorkflowStep = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const {
+    T3CODE_WORKFLOW_RUN_ID: _run,
+    T3CODE_WORKFLOW_STEP: _step,
+    T3CODE_WORKFLOW_ROLE: _role,
+    ...rest
+  } = environment;
+  return rest;
+};
+
+/**
  * Whether a thread's turns run in a provider session of its own rather than its instance's
  * shared one. A Codex workflow step gets its own app-server, so it can start with its run and step.
  */

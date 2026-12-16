@@ -671,3 +671,46 @@ fn the_ticket_never_enters_the_box() {
     // The token the box does need is there, by its own name.
     assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
 }
+
+#[test]
+fn an_image_podman_can_t_get_spends_no_ticket() {
+    let bed = Bed::new("no-image");
+    bed.set("no-image", "");
+    let out = bed.inner_run(&[]).output().unwrap();
+    refused(&out, "can't get the image");
+    assert_eq!(
+        bed.recorded("podman-pull.args").unwrap(),
+        ["pull", "--quiet", IMAGE]
+    );
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    if let Some(proxy) = &bed.proxy {
+        assert!(
+            proxy.tickets.lock().unwrap().is_empty(),
+            "the ticket was spent"
+        );
+    }
+}
+
+#[test]
+fn a_reviewer_s_box_can_t_change_the_worktree() {
+    let bed = Bed::new("reviewer");
+    bed.edit_config(|config| {
+        config["projects"][0]["images"]["reviewer"] = IMAGE.into();
+    });
+    let Some(_proxy) = bed.proxy() else { return };
+    let wt = bed.worktree.to_str().unwrap();
+    let out = Command::new(&bed.bin)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+        .env("LOOP_BOX_PROXY_TICKET", TICKET)
+        .env("SUDO_UID", me_uid().to_string())
+        .args(["inner", "run", "claude", RUN, STEP, "reviewer", wt, "--"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    let podman = bed.recorded("podman-run.args").unwrap();
+    assert!(podman.contains(&format!(
+        "--mount=type=bind,source={wt},destination={wt},ro=true"
+    )));
+}

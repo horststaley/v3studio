@@ -31,8 +31,9 @@ nothing under another name.
    the token, the proxy ticket and the thread id in sudo's environment. That inner half checks its
    arguments again (the role and its image among them), as `loop-agent`, against the root-owned
    config.
-5. Last, the inner half hands the proxy ticket to the egress proxy's control socket and gets the
-   box's own socket back (see "How a box reaches it"), then becomes `podman run` with options it
+5. It pulls the role's image unless podman has it, so a box that can't start doesn't spend its
+   ticket. Last, the inner half hands the proxy ticket to the egress proxy's control socket and
+   gets the box's own socket back (see "How a box reaches it"), then becomes `podman run` with options it
    builds itself. The image's entrypoint, the relay, starts the provider's program, which is the
    first argument after the image; the provider's arguments follow it, where podman reads none
    of them as its own.
@@ -45,7 +46,8 @@ the launcher's own exits 125, as podman's does.
 
 ## What the box enforces
 
-- **Mounts:** the worktree, read-write, at its own path, and nothing else of the host. Its `.git`
+- **Mounts:** the worktree, read-write, at its own path (read-only for a reviewer, whichever
+  provider runs it), and nothing else of the host. Its `.git`
   file, which names the owner's repository, is mounted read-only over itself, so the box can't
   change, rename or remove it, and a worktree whose `.git` isn't such a file of the worktree's
   owner starts no box. The image's root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
@@ -106,6 +108,10 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
   continue a thread there is refused before anything is sent, and fails. Starting a new thread on
   a linked machine is unchanged, and so is asking that thread again for the result its step owes.
+- **A reviewer's token.** The warden gives every step the same one-hour token for the
+  project's repo, which can push. A reviewer's box can't change its worktree, but a reviewer
+  that clones the repo into its home could push with that token. A token without contents write
+  for reviewers is the warden's to give.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
@@ -141,18 +147,23 @@ What it holds to:
   judged afresh; a tunnel's are inside TLS, between the box and the host.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
-  (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused).
-  The proxy frames the body itself, so nothing the box sends after it reaches the host.
+  (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
+  each checked before the host is dialled. The proxy frames the body itself, so nothing the box
+  sends after it reaches the host.
 - **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
-  wiped when dropped and never printed. The host is asked for an uncompressed answer, and an
-  answer that quotes any 16 characters in a row of the credential is cut there: the box gets
-  none of what follows, and the log says so. They never reach a log line or an error: the log
+  wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
+  body is decoded and passed on to the connection's close, so no chunk's framing comes between
+  two pieces of it, and a route's answer in any content coding but identity (the host is asked
+  for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
+  the credential is cut there: the box gets none of what follows, and the log says so. They never reach a log line or an error: the log
   names hosts and routes, never a path, a header or a body.
 - **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
   of the box's ticket, the host, port and route, and why. The line is written before anything is
   reached, and a request whose line can't be written reaches nothing.
 - **Limits:** a request's head within 64 KiB and 30 seconds; a connection idle for 10 minutes is
-  closed; 64 connections a box, 256 boxes; and everything ends when the ticket does.
+  closed; 64 connections a box, 256 boxes; and everything ends when the ticket does: no read,
+  of the box or the host, in a tunnel, a request's body or an answer, waits past the ticket's
+  end, and none starts after it.
 
 ### How a box reaches it
 
@@ -212,6 +223,8 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes),
   `CLAUDE.md` and `skills/`, which the image puts in `/etc/claude-code`, Claude Code's managed
   folder: root's, read-only to everyone else, under a root that is read-only in a box anyway.
+  These are Claude Code's rules, and prefix matches at that; Codex reads none of them. What holds
+  whichever provider runs is the launcher's: a reviewer's worktree is mounted read-only.
 - **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
   `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
   nothing and erases nothing.
@@ -368,9 +381,11 @@ config in a test folder:
   refused and logged; an allowed name that resolves to this machine, a metadata address, or a
   private address beside a public one refused before anything is dialled; a route's request gets
   the credential and loses the box's, with its body re-framed; an answer that quotes the
-  credential, whole or split, is cut and the box gets none of it; a body framed two ways, a `..`
-  path or an upgrade is refused before the host sees anything; V3 Studio's MCP path alone is
-  reached; nothing after the ticket expires, or when the log can't be written.
+  credential, whole, split, or split across chunks, is cut and the box gets none of it; a
+  chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
+  two ways, a `..` path or an upgrade is refused before the host is dialled; V3 Studio's MCP
+  path alone is reached; nothing after the ticket expires, or when the log can't be written; and
+  a request body still coming when the ticket ends goes no further.
 - `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused

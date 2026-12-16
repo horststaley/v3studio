@@ -261,6 +261,8 @@ env > {r}/podman-$1.env
 case $1 in
   ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
   rm) exit 0 ;;
+  image) [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
+  pull) [[ -e {control}/no-image ]] && {{ echo "fake podman: no such image" >&2; exit 125; }}; exit 0 ;;
   run) ;;
   *) exit 125 ;;
 esac

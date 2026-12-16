@@ -312,6 +312,11 @@ fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
     let run = run_id("no-image");
     let out = run_with(&mut bed.inner_run_as(&run, &[]), b"");
     assert_eq!(out.status.code(), Some(125), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't get the image"));
     assert!(bed.recorded("provider.args").is_none());
     assert_eq!(boxes_of(&podman, &run), "");
+    // The pull failed before the proxy was asked, so the ticket isn't spent.
+    if let Some(proxy) = &bed.proxy {
+        assert!(proxy.tickets.lock().unwrap().is_empty());
+    }
 }

@@ -168,6 +168,7 @@ import {
   MCP_APP_RESOURCE_SCHEME,
 } from "@t3tools/shared/mcpApp";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
+import { withoutWorkflowStep } from "../../workflows/WorkflowAgents.ts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriverCreateInput,
@@ -2432,8 +2433,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          // The step's variables come from its thread alone, never inherited.
           environment: {
-            ...(resolvedRuntime?.environment ?? adapterOptions.environment),
+            ...withoutWorkflowStep(resolvedRuntime?.environment ?? adapterOptions.environment),
             ...input.environment,
           },
         });

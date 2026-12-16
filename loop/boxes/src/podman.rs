@@ -34,6 +34,8 @@ pub struct Box<'a> {
     pub limits: &'a Limits,
     /// The image for the step's role, pinned by digest.
     pub image: &'a str,
+    /// The worktree mounted read-only: a reviewer's.
+    pub read_only: bool,
     /// The box's own socket, which the egress proxy made for its ticket.
     pub proxy_socket: &'a Path,
     pub program: &'a str,
@@ -70,7 +72,11 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--read-only".into(),
         format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
         format!("--env=HOME={BOX_HOME}"),
-        format!("--mount=type=bind,source={0},destination={0}", b.worktree),
+        format!(
+            "--mount=type=bind,source={0},destination={0}{1}",
+            b.worktree,
+            if b.read_only { ",ro=true" } else { "" }
+        ),
         // Its `.git` names the owner's repository, whose hooks and config the owner's git runs:
         // read-only, and, as a mountpoint, not to be renamed or removed.
         format!(
@@ -196,6 +202,7 @@ mod tests {
             worktree: "/w/p/gen-86",
             limits: &limits,
             image: &image,
+            read_only: false,
             proxy_socket: Path::new(&socket),
             program: "/usr/local/bin/claude",
             args: &provider_args,
@@ -270,6 +277,28 @@ mod tests {
         );
         // Nor is the ticket passed by name.
         assert!(!options.iter().any(|o| o.contains("TICKET")));
+    }
+
+    #[test]
+    fn a_reviewer_s_worktree_is_read_only() {
+        let limits = Limits::default();
+        let image = format!("mirror.gcr.io/library/alpine@sha256:{}", "a".repeat(64));
+        let args = run_args(&Box {
+            name: "loop-box-0123",
+            caller: 1000,
+            run: "run-41",
+            step: "review",
+            worktree: "/w/p/gen-86",
+            limits: &limits,
+            image: &image,
+            read_only: true,
+            proxy_socket: Path::new("/run/loop-proxy/box-0.sock"),
+            program: "/usr/local/bin/codex",
+            args: &[],
+        });
+        assert!(args.contains(&OsString::from(
+            "--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86,ro=true"
+        )));
     }
 
     #[test]

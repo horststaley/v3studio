@@ -186,13 +186,18 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(name) => name,
         Err(e) => return e,
     };
+    // The image first: a box that can't be had shouldn't spend its ticket.
+    if let Err(e) = have_image(config, image) {
+        return e;
+    }
     // Last, once nothing else can refuse the box: the proxy claims the ticket, once, and makes
     // the box's own socket. The ticket goes no further; the box gets the socket.
-    let socket = match proxy::open(&config.proxy_socket, &ticket) {
+    let socket = proxy::open(&config.proxy_socket, &ticket);
+    proxy::wipe(ticket);
+    let socket = match socket {
         Ok(socket) => socket,
         Err(e) => return e,
     };
-    drop(ticket);
     let podman_args = podman::run_args(&podman::Box {
         name: &name,
         run,
@@ -200,6 +205,8 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         worktree: &worktree,
         limits: &config.limits,
         image,
+        // A reviewer edits nothing, whichever provider runs it.
+        read_only: role == "reviewer",
         proxy_socket: &socket,
         program: &program.box_program,
         caller,
@@ -216,6 +223,31 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     }
     let e = podman.exec();
     format!("can't start {}: {e}", config.podman.display())
+}
+
+/// Pulls `image` unless podman has it. Its output is podman's, on stderr; nothing on stdout,
+/// which is the program's.
+fn have_image(config: &Config, image: &str) -> Result<(), String> {
+    let exists = podman_command(config)
+        .args(["image", "exists", image])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if exists.success() {
+        return Ok(());
+    }
+    let pulled = podman_command(config)
+        .args(["pull", "--quiet", image])
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if !pulled.success() {
+        return Err(format!(
+            "can't get the image {image}: podman pull failed: {pulled}"
+        ));
+    }
+    Ok(())
 }
 
 /// `inner clean RUN`: removes every box of the run, running or not.
