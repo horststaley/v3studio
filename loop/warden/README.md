@@ -568,8 +568,8 @@ signature, and a fake V3 Studio.
 `fuzz/` holds `cargo-fuzz` targets for the request parser (`parse_request`), for credentials and
 spend requests (`credentials_request`), for GitHub's token answer (`github_answer`), for gate
 requests and the runs the gate reads (`gate`), for permit requests and the policy text a
-permit question holds (`permit`), and for hold and release requests, answer times, and the holds
-a run of records leaves in force (`holds`). Running them needs nightly:
+permit question holds (`permit`), and for hold and release requests and the holds a run of
+records leaves in force (`holds`). Running them needs nightly:
 
 ```sh
 cargo +nightly fuzz run parse_request -- -max_len=70000
