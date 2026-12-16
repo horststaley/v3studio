@@ -271,8 +271,8 @@ fn text(out: &Output) -> String {
 
 #[test]
 fn builds_each_role_s_image_with_its_pins_and_walls() {
-    let Some(podman) = podman() else { return };
     let _watch = watch(IMAGE_TEST_LIMIT, None);
+    let Some(podman) = podman() else { return };
     let pins = pins();
     for role in ["builder", "reviewer"] {
         let tag = format!("localhost/loop-box-test:{role}-{}", std::process::id());
