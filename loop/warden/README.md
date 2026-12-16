@@ -433,7 +433,8 @@ sessions**, the `confirmed_sessions` list in the config. That list is the only t
 - An answer counts only for the asking of its question it answered. V3 Studio names each asking
   afresh, takes an answer only when it names the asking open, and stamps that asking on it, so an
   answer still on its way when a question is asked again under its name is refused. The warden
-  refuses an answer whose `asking` isn't the step's.
+  refuses an answer whose `asking` isn't the step's, for a merge, a permit, a hold or a release
+  alike.
 - V3 Studio records `answeredBySession` from the signed-in app connection that sent the answer, and
   drops any session an answer's own value names. Answers from the `v3studio workflow signal`
   command, an MCP client, a thread or a token from `v3studio auth session issue` record none, and

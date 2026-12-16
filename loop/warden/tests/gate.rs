@@ -1718,6 +1718,55 @@ fn an_answer_sets_or_releases_once() {
 }
 
 #[test]
+fn an_answer_to_an_earlier_asking_sets_and_releases_no_hold() {
+    let s = setup("hold-asking", BASE);
+    // The question was asked again since the answer: the answer names the earlier asking, or none.
+    let reasked = |mut step: Step, answered: Option<&str>| {
+        step.asking = Some("asking-3".into());
+        let answer = step.result.as_object_mut().unwrap();
+        answer.remove("asking");
+        if let Some(asking) = answered {
+            answer.insert("asking".into(), json!(asking));
+        }
+        step
+    };
+    let hold = json!({"op": "hold", "run": "run-1", "question": "hold/1"});
+    for answered in [Some(ASKING), None] {
+        s.edit_run(|run| run.steps.retain(|step| step.name != "hold/1"));
+        s.add_step(reasked(hold_question("hold/1"), answered));
+        let reply = s.ask(hold.clone(), None);
+        assert_eq!(reply.decision, Verdict::Deny, "{answered:?}");
+        assert!(
+            reply.reasons[0].contains("doesn't name the asking"),
+            "{reply:?}"
+        );
+        assert!(s.held().is_empty());
+    }
+    // A refused answer doesn't use the question up: the answer to the asking it reads counts.
+    s.edit_run(|run| run.steps.retain(|step| step.name != "hold/1"));
+    s.add_step(reasked(hold_question("hold/1"), Some("asking-3")));
+    let held = s.ask(hold, None);
+    assert_eq!(held.decision, Verdict::Allow, "{:?}", held.reasons);
+    let held = held.seq.unwrap();
+
+    let name = s.hold_name(held);
+    let release = json!({"op": "release", "run": "run-1", "question": "release/1"});
+    for answered in [Some(ASKING), None] {
+        s.edit_run(|run| run.steps.retain(|step| step.name != "release/1"));
+        s.add_step(reasked(release_question("release/1", &name), answered));
+        let reply = s.ask(release.clone(), None);
+        assert_eq!(reply.decision, Verdict::Deny, "{answered:?}");
+        assert!(
+            reply.reasons[0].contains("doesn't name the asking"),
+            "{reply:?}"
+        );
+        assert_eq!(s.held(), [held]);
+    }
+    assert_eq!(s.gate().decision, Verdict::Deny);
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
 fn holds_survive_a_restart() {
     let s = setup("hold-restart", BASE);
     s.add_step(hold_question("hold/1"));
