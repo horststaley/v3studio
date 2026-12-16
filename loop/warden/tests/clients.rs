@@ -386,6 +386,50 @@ fn a_gate_token_too_short_lived_to_keep_is_revoked_and_never_used() {
 }
 
 #[test]
+fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
+    // As it is, and with every character `\u`-escaped, which hides it from the bytes.
+    let escaped: String = TOKEN.bytes().map(|b| format!("\\u{b:04x}")).collect();
+    for status in [format!("\"{TOKEN}\""), format!("\"{escaped}\"")] {
+        let Some(pem) = key() else {
+            eprintln!("skipped: no openssl here");
+            return;
+        };
+        let runs = format!(
+            r#"{{"total_count": 1, "check_runs": [{{"name": "Lint", "status": {status}, "conclusion": "failure"}}]}}"#
+        );
+        let Some((url, seen)) = serve(Box::new(move |seen| match seen.path.as_str() {
+            "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
+            "/installation/token" => (204, vec![], String::new()),
+            path if path.contains("/check-runs") => (200, vec![], runs.clone()),
+            _ => (
+                200,
+                vec![],
+                json!({"total_count": 0, "statuses": []}).to_string(),
+            ),
+        })) else {
+            return;
+        };
+        let client = app(&url, pem);
+        let err = client.checks("o/r", HEAD).unwrap_err();
+        assert!(err.contains("quoted the gate's token"), "{err}");
+        assert!(err.contains("the token was revoked"), "{err}");
+        assert!(!err.contains(TOKEN) && !err.contains("gate0123"), "{err}");
+        // Revoked, and not kept: the next call mints another.
+        let _ = client.pull(&PrRef::parse("o/r#7").unwrap());
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.iter()
+                .any(|s| s.method == "DELETE" && s.authorization == format!("Bearer {TOKEN}"))
+        );
+        let mints = seen
+            .iter()
+            .filter(|s| s.path == "/app/installations/7/access_tokens")
+            .count();
+        assert_eq!(mints, 2, "{status}");
+    }
+}
+
+#[test]
 fn the_apps_own_id_is_read_once_with_its_jwt() {
     let Some(pem) = key() else {
         eprintln!("skipped: no openssl here");

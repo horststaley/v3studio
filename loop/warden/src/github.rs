@@ -18,6 +18,7 @@ use crate::pulls::{
 };
 use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
+use crate::studio::quotes;
 
 /// What each session's token may do, and nothing more:
 /// - `contents: write` pushes the session's branch (and reads the code);
@@ -345,11 +346,29 @@ impl HttpGitHub {
                 .send(body.to_string().as_bytes()),
         };
         let answer = http::call_within(sent, "GitHub", http::MAX_PAGE)?;
-        let value = match answer.body.expose() {
-            [] => Value::Null,
-            body => serde_json::from_slice(body)
-                .map_err(|_| format!("GitHub's answer for {}{path} isn't JSON", name.full()))?,
+        // Its words go into reasons and the audit log, so one that quotes the token it was sent,
+        // in its bytes or behind a `\u` escape, is refused and the token revoked.
+        let parsed = match answer.body.expose() {
+            [] => Ok(Value::Null),
+            body => serde_json::from_slice(body),
         };
+        let quoted = token.appears_in(answer.body.expose())
+            || parsed
+                .as_ref()
+                .is_ok_and(|value| quotes(value, &token.matcher()));
+        if quoted {
+            lock(&self.gate_tokens).remove(&name.full().to_ascii_lowercase());
+            let why = format!(
+                "GitHub's answer for {}{path} quoted the gate's token",
+                name.full()
+            );
+            return Err(match self.revoke(&token) {
+                Ok(()) => format!("{why}; the token was revoked"),
+                Err(e) => format!("{why}; revoking it failed: {e}"),
+            });
+        }
+        let value =
+            parsed.map_err(|_| format!("GitHub's answer for {}{path} isn't JSON", name.full()))?;
         Ok((answer.status, value))
     }
 

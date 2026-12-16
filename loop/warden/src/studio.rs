@@ -304,7 +304,7 @@ struct StepNames {
 
 /// Whether any string in `value`, keys included, holds any part of the secret `secret` finds.
 /// One matcher for the whole answer: an answer of many short strings costs no more than one.
-fn quotes(value: &serde_json::Value, secret: &Matcher<'_>) -> bool {
+pub(crate) fn quotes(value: &serde_json::Value, secret: &Matcher<'_>) -> bool {
     use serde_json::Value;
     match value {
         Value::String(text) => secret.found_in(text.as_bytes()),
