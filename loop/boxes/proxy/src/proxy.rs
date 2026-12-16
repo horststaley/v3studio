@@ -438,10 +438,15 @@ impl Proxy {
             }
         };
         let upstream = if up.tls {
+            // The config takes TLS only to a host name.
             let UpstreamHost::Name(name) = &up.host else {
                 self.refuse(&mut out, s, &o, 502, "TLS needs a host name");
                 return;
             };
+            // No handshake step waits past the ticket's end; `forward` checks it once done.
+            let _ = tcp
+                .set_read_timeout(Some(read_limit(s.expires_at)))
+                .and_then(|()| tcp.set_write_timeout(Some(read_limit(s.expires_at))));
             match Upstream::tls(self.net.as_ref(), name, tcp) {
                 Ok(u) => u,
                 Err(_) => {
@@ -614,8 +619,8 @@ fn forward(
         .tcp()
         .set_read_timeout(Some(read_limit(expires_at)))
         .and_then(|()| upstream.tcp().set_write_timeout(Some(IDLE_TIMEOUT)));
-    // A connect or a TLS handshake can take seconds: no credential goes out once the ticket has
-    // ended.
+    // A connect or a TLS handshake (finished in `Upstream::tls`) can take seconds: no credential
+    // goes out once the ticket has ended.
     if now() >= expires_at {
         wipe(&mut head);
         let _ = out.write_all(&http::answer(
@@ -625,8 +630,10 @@ fn forward(
         ));
         return Err(Cut::Failed);
     }
-    let mut up = io::BufWriter::new(upstream);
-    let sent = up.write_all(&head);
+    // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
+    // credential after the ticket ends.
+    let mut upstream = upstream;
+    let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
     if sent.is_err() {
         let _ = out.write_all(&http::answer(
@@ -647,7 +654,11 @@ fn forward(
         },
         early,
     );
-    if http::copy_body(framing, &mut body, &mut up).is_err() || up.flush().is_err() {
+    let mut up = io::BufWriter::new(upstream);
+    let copied = http::copy_body(framing, &mut body, &mut up);
+    if copied.is_err() || now() >= expires_at || up.flush().is_err() {
+        // What's left in the buffer is dropped, not sent.
+        drop(up.into_parts());
         let _ = out.write_all(&http::answer(
             502,
             "Bad Gateway",

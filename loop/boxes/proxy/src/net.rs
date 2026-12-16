@@ -181,11 +181,19 @@ pub enum Upstream {
 }
 
 impl Upstream {
-    pub fn tls(net: &dyn Net, host: &str, tcp: TcpStream) -> io::Result<Upstream> {
+    /// Starts TLS and finishes the handshake, under `tcp`'s own timeouts. Done here, and not in
+    /// the first write as rustls would, so the caller can check the ticket after it and before
+    /// anything of the request goes out.
+    pub fn tls(net: &dyn Net, host: &str, mut tcp: TcpStream) -> io::Result<Upstream> {
         let name = ServerName::try_from(host.to_owned())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a server name"))?;
-        let conn = rustls::ClientConnection::new(net.tls(), name)
+        let mut conn = rustls::ClientConnection::new(net.tls(), name)
             .map_err(|_| io::Error::other("TLS failed"))?;
+        while conn.is_handshaking() {
+            if conn.complete_io(&mut tcp)? == (0, 0) {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
         Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
     }
 

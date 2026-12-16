@@ -131,7 +131,7 @@ reaches it"), and for each request does one of three things, or refuses it:
   so the box's placeholder never reaches the host, and the box never holds the real key. The
   image points Claude Code at `anthropic` and Codex at `openai`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
-  path alone, passed on as it is, with the box's own MCP credential, which V3 Studio gave it.
+  path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
 
 Anything else is refused with a `403` that says why: a host or route off the list, plain http to
 anywhere else, an IP address in place of a name, any port but the entry's.
@@ -164,7 +164,8 @@ What it holds to:
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the ticket does: no read, of
   the box or the host, in a tunnel, a request's body or an answer, waits past the ticket's end,
-  none starts after it, and a connection that completes after it carries nothing.
+  none starts after it; a connection or TLS handshake that completes after it carries nothing;
+  and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
 
 ### How a box reaches it
 
@@ -387,7 +388,8 @@ config in a test folder:
   two ways, a `..` path or an upgrade is refused before the host is dialled; V3 Studio's MCP
   path alone is reached; nothing after the ticket expires, or when the log can't be written (not
   even a connection); a request body still coming when the ticket ends goes no further; and a
-  dial that completes after the ticket ends sends nothing, the credential included.
+  dial or a TLS handshake that completes after the ticket ends sends nothing, the credential
+  included. A route over real TLS, to a host with a test certificate, gets the credential.
 - `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused

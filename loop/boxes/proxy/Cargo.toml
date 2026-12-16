@@ -16,3 +16,6 @@ webpki-roots = "1.0.12"
 
 [profile.release]
 panic = "abort"
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }

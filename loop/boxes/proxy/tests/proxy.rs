@@ -26,6 +26,8 @@ struct FakeNet {
     own: Mutex<Vec<IpAddr>>,
     /// How long each dial takes.
     delay: Mutex<Duration>,
+    /// The certificates the proxy trusts.
+    roots: Mutex<Vec<rustls::pki_types::CertificateDer<'static>>>,
 }
 
 impl Net for FakeNet {
@@ -54,7 +56,11 @@ impl Net for FakeNet {
         TcpStream::connect(target)
     }
     fn tls(&self) -> Arc<rustls::ClientConfig> {
-        Arc::new(tls_config(rustls::RootCertStore::empty()))
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in self.roots.lock().unwrap().iter() {
+            roots.add(cert.clone()).unwrap();
+        }
+        Arc::new(tls_config(roots))
     }
     fn own(&self) -> io::Result<Vec<IpAddr>> {
         Ok(self.own.lock().unwrap().clone())
@@ -69,13 +75,23 @@ struct Rig {
 }
 
 fn rig(route_port: u16, mcp_port: u16) -> Rig {
-    let text = include_str!("../config.example.json")
-        .replace(
-            "\"https://api.anthropic.com\"",
-            &format!("\"http://127.0.0.1:{route_port}/base\""),
-        )
-        .replace("127.0.0.1:3773", &format!("127.0.0.1:{mcp_port}"));
-    let file: ConfigFile = serde_json::from_str(&text).unwrap();
+    rig_from(
+        &include_str!("../config.example.json")
+            .replace(
+                "\"https://api.anthropic.com\"",
+                &format!("\"http://127.0.0.1:{route_port}/base\""),
+            )
+            .replace("127.0.0.1:3773", &format!("127.0.0.1:{mcp_port}")),
+    )
+}
+
+/// The example config as it is: the `anthropic` route goes over TLS to its host's name.
+fn tls_rig() -> Rig {
+    rig_from(include_str!("../config.example.json"))
+}
+
+fn rig_from(text: &str) -> Rig {
+    let file: ConfigFile = serde_json::from_str(text).unwrap();
     let config = Config::build(file, |path: &Path| {
         Ok(if path.ends_with("anthropic") {
             format!("{KEY}\n").into_bytes()
@@ -87,6 +103,7 @@ fn rig(route_port: u16, mcp_port: u16) -> Rig {
     let public: SocketAddr = "140.82.112.3:0".parse().unwrap();
     let names = BTreeMap::from([
         ("github.com".to_owned(), vec![public]),
+        ("api.anthropic.com".to_owned(), vec![public]),
         (
             "registry.npmjs.org".to_owned(),
             vec!["127.0.0.1:0".parse().unwrap()],
@@ -106,6 +123,7 @@ fn rig(route_port: u16, mcp_port: u16) -> Rig {
         dialled: Mutex::new(Vec::new()),
         own: Mutex::new(Vec::new()),
         delay: Mutex::new(Duration::ZERO),
+        roots: Mutex::new(Vec::new()),
     });
     let log = Arc::new(MemoryLog::default());
     let proxy = Arc::new(Proxy {
@@ -602,8 +620,14 @@ fn a_request_still_coming_when_the_ticket_ends_goes_no_further() {
     while seen.lock().unwrap().is_empty() && Instant::now() < until {
         thread::sleep(Duration::from_millis(50));
     }
+    // The head went out while the ticket held; what of the body was still in the proxy's buffer
+    // when it ended is dropped, not sent.
     let got = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
-    assert!(got.ends_with("\r\n\r\na"), "the host got {got:?}");
+    assert!(
+        got.starts_with("POST /base/v1/messages "),
+        "the host got {got:?}"
+    );
+    assert!(got.ends_with("\r\n\r\n"), "the host got {got:?}");
 }
 
 #[test]
@@ -625,6 +649,17 @@ fn refuses_an_allowed_name_that_resolves_to_this_machine_s_own_public_address() 
 fn the_machine_s_own_addresses_are_read() {
     let own = loop_proxy::net::own_addresses().unwrap();
     assert!(own.iter().any(IpAddr::is_loopback), "{own:?}");
+    // getifaddrs reads them over netlink: a unit that refused the family would leave the proxy
+    // refusing every named host.
+    let unit = include_str!("../loop-proxy.service");
+    let families = unit
+        .lines()
+        .find_map(|l| l.strip_prefix("RestrictAddressFamilies="))
+        .expect("the unit restricts address families");
+    assert!(
+        families.split_whitespace().any(|f| f == "AF_NETLINK"),
+        "{families}"
+    );
 }
 
 #[test]
@@ -679,4 +714,101 @@ fn a_head_still_coming_when_the_ticket_ends_is_dropped() {
         started.elapsed()
     );
     assert!(r.net.dialled.lock().unwrap().is_empty());
+}
+
+/// A TLS server for `api.anthropic.com` whose certificate the rig's proxy trusts. It holds each
+/// handshake until `hold` says go, then records what it was sent and answers `200 ok`.
+fn tls_upstream(r: &Rig, hold: fn()) -> Arc<Mutex<Vec<Vec<u8>>>> {
+    let made = rcgen::generate_simple_self_signed(vec!["api.anthropic.com".to_owned()]).unwrap();
+    let cert = made.cert.der().clone();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
+    r.net.roots.lock().unwrap().push(cert.clone());
+    // `ring`, as the proxy's own.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&seen);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut tcp = stream.unwrap();
+            hold();
+            tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut tls = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
+            let mut got = Vec::new();
+            while tls.is_handshaking() {
+                if !matches!(tls.complete_io(&mut tcp), Ok((r, w)) if r + w > 0) {
+                    break;
+                }
+            }
+            let mut stream = rustls::StreamOwned::new(tls, tcp);
+            let mut buf = [0u8; 4096];
+            while !done(&got) {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            record.lock().unwrap().push(got);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+            stream.conn.send_close_notify();
+            let _ = stream.flush();
+        }
+    });
+    seen
+}
+
+#[test]
+fn a_route_over_tls_adds_the_credential() {
+    let r = tls_rig();
+    let seen = tls_upstream(&r, || {});
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.ends_with("ok"), "{answer}");
+    let seen = seen.lock().unwrap();
+    let got = String::from_utf8_lossy(&seen[0]);
+    assert!(got.starts_with("GET /v1/models HTTP/1.1\r\n"), "{got}");
+    assert!(got.contains("host: api.anthropic.com\r\n"), "{got}");
+    assert!(got.contains(KEY), "the host didn't get the credential");
+}
+
+#[test]
+fn a_tls_handshake_that_ends_after_the_ticket_sends_nothing() {
+    // The host holds its side of the handshake until just past the ticket's end, inside the
+    // read's time limit: the request, with the credential, still never goes out.
+    static ENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let r = tls_rig();
+    let seen = tls_upstream(&r, || {
+        while now() < ENDS.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(100));
+    });
+    let ends = now() + 2;
+    ENDS.store(ends, Ordering::SeqCst);
+    let mut c = r.connect_until(ends);
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
+        "the host got the credential"
+    );
 }

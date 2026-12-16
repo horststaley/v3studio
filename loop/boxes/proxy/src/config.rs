@@ -390,6 +390,10 @@ fn upstream(url: &str) -> Result<Upstream, String> {
     let (tls, authority, path) = split_url(url)?;
     if let Some(found) = loopback(authority) {
         let (ip, port) = found?;
+        if tls {
+            // A certificate names a host; the proxy checks it against the name it dialled.
+            return Err("https:// needs a host name; this machine's loopback takes http://".into());
+        }
         return Ok(Upstream {
             tls,
             host: UpstreamHost::Loopback(ip),
@@ -586,6 +590,10 @@ mod tests {
                 r#""http://api.anthropic.com""#,
             ),
             (r#""https://api.anthropic.com""#, r#""http://10.0.0.1:80""#),
+            (
+                r#""https://api.anthropic.com""#,
+                r#""https://127.0.0.1:8443""#,
+            ),
             (
                 r#""https://api.anthropic.com""#,
                 r#""https://api.anthropic.com/../x""#,

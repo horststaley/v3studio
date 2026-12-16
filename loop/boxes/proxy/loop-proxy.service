@@ -39,7 +39,9 @@ ProtectControlGroups=yes
 ProtectProc=invisible
 ProcSubset=pid
 # The sockets, and the allowed hosts and V3 Studio's MCP endpoint on this machine's loopback.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# AF_NETLINK is how getifaddrs reads this machine's own addresses, which the proxy refuses to
+# dial; without it every named host is refused.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
