@@ -58,9 +58,43 @@ impl Default for Options {
     }
 }
 
+/// Writes an executable as a child process does, never through a descriptor of this one. Tests run
+/// in threads, and a child another thread forks meanwhile holds a copy of every descriptor open
+/// here until its exec; while it does, an exec of a file open for writing fails "text file busy".
+/// `install` writes the file in its own process, whose descriptors no fork here inherits.
+fn install_exec(from: &Path, to: &Path) {
+    let out = Command::new("install")
+        .args(["-m", "0755"])
+        .arg(from)
+        .arg(to)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "install {}: {}",
+        to.display(),
+        show(&out)
+    );
+}
+
 fn write_exec(path: &Path, text: &str) {
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // The text is never run, so a descriptor of it left in a forked child is harmless.
+    let text_path = path.with_extension("text");
+    fs::write(&text_path, text).unwrap();
+    install_exec(&text_path, path);
+    fs::remove_file(&text_path).unwrap();
+}
+
+/// What a command did, for a failed assertion: enough to tell a refusal from a race.
+pub fn show(out: &Output) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    format!(
+        "exit {:?}, signal {:?}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        out.status.code(),
+        out.status.signal(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 impl Bed {
@@ -99,8 +133,7 @@ impl Bed {
         )
         .unwrap();
         let bin = libexec.join("loop-box");
-        fs::copy(env!("CARGO_BIN_EXE_loop-box"), &bin).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        install_exec(Path::new(env!("CARGO_BIN_EXE_loop-box")), &bin);
         symlink(&bin, libexec.join("loop-box-claude")).unwrap();
 
         let r = record.display();
@@ -282,6 +315,21 @@ esac
 
 impl Drop for Bed {
     fn drop(&mut self) {
+        // A failed test shows what the stand-ins were given (not the environments they recorded,
+        // which may hold the runner's own).
+        if std::thread::panicking() {
+            let mut names: Vec<_> = fs::read_dir(&self.record)
+                .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            names.sort();
+            eprintln!("bed {}: recorded {names:?}", self.root.display());
+            for name in names {
+                let name = name.to_string_lossy();
+                if name.ends_with(".args") {
+                    eprintln!("  {name}: {:?}", self.recorded(&name).unwrap_or_default());
+                }
+            }
+        }
         let _ = fs::remove_dir_all(&self.root);
     }
 }

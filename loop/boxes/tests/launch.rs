@@ -27,14 +27,14 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     bed.set("exit-code", "42");
     let input: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
     let out = run_with(&mut bed.inner_run(&AWKWARD), &input);
-    assert_eq!(
-        out.status.code(),
-        Some(42),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(out.status.code(), Some(42), "{}", show(&out));
     assert!(out.stdout == input, "stdout differs from stdin");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "to stderr\n");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "to stderr\n",
+        "{}",
+        show(&out)
+    );
     assert_eq!(bed.recorded("provider.args").unwrap(), AWKWARD);
     assert_eq!(
         bed.recorded_text("provider.cwd").unwrap().trim(),
@@ -91,12 +91,20 @@ fn a_signal_reaches_the_provider_and_its_exit_comes_back() {
         &mut ready,
     )
     .unwrap();
-    assert_eq!(ready, "ready\n");
+    if ready != "ready\n" {
+        let _ = child.kill();
+        let out = child.wait_with_output().unwrap();
+        panic!("the provider never said ready ({ready:?}): {}", show(&out));
+    }
     // SAFETY: the child's pid is ours to signal; it hasn't been waited for.
     assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(143));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("got TERM"));
+    assert_eq!(out.status.code(), Some(143), "{}", show(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("got TERM"),
+        "{}",
+        show(&out)
+    );
 }
 
 #[test]
@@ -104,8 +112,8 @@ fn a_session_that_isn_t_a_workflow_step_runs_unboxed_and_unchanged() {
     let bed = Bed::new("unboxed");
     bed.set("exit-code", "3");
     let out = run_with(bed.provider().args(AWKWARD), b"hello");
-    assert_eq!(out.status.code(), Some(3));
-    assert_eq!(out.stdout, b"hello");
+    assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+    assert_eq!(out.stdout, b"hello", "{}", show(&out));
     assert_eq!(bed.recorded("provider.args").unwrap(), AWKWARD);
     assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
     assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
@@ -113,7 +121,7 @@ fn a_session_that_isn_t_a_workflow_step_runs_unboxed_and_unchanged() {
 
 fn refused(out: &std::process::Output, why: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(125), "{stderr}");
+    assert_eq!(out.status.code(), Some(125), "{}", show(out));
     assert!(stderr.contains(why), "wanted {why:?} in {stderr:?}");
 }
 
@@ -330,11 +338,7 @@ fn the_inner_half_boxes_only_its_caller_s_worktree() {
     });
     // Its own worktree, it boxes, and the box says whose it is.
     let out = bed.inner_run(&[]).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", show(&out));
     assert!(
         bed.recorded("podman-run.args")
             .unwrap()
@@ -431,11 +435,7 @@ fn clean_removes_exactly_a_run_s_boxes_through_sudo() {
         ),
     );
     let out = bed.admin(&["clean", RUN]).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", show(&out));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "removed 2 boxes of run \"run-41\"\n"
@@ -471,11 +471,7 @@ fn stale_lists_boxes_over_a_day_old() {
         ),
     );
     let out = bed.admin(&["stale"]).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", show(&out));
     let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -496,16 +492,22 @@ fn the_launcher_waits_for_no_one() {
         .inner_run(&[])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        // A file, not a pipe: a pipe no one reads could block the box it waits on.
+        .stderr(fs::File::create(bed.root.join("no-stdin.stderr")).unwrap())
         .spawn()
         .unwrap();
+    let stderr = || fs::read_to_string(bed.root.join("no-stdin.stderr")).unwrap_or_default();
     let started = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "still running");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "still running; stderr: {}",
+            stderr()
+        );
         std::thread::sleep(Duration::from_millis(20));
     };
-    assert_eq!(status.code(), Some(7));
+    assert_eq!(status.code(), Some(7), "stderr: {}", stderr());
 }

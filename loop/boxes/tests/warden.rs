@@ -68,12 +68,7 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     };
     bed.set("exit-code", "9");
     let out = run_with(&mut step(&bed, &["-p", "two words"]), b"in");
-    assert_eq!(
-        out.status.code(),
-        Some(9),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(out.status.code(), Some(9), "{}", show(&out));
     assert_eq!(out.stdout, b"in");
 
     let request: serde_json::Value = serde_json::from_str(&warden.join().unwrap()).unwrap();
@@ -112,10 +107,12 @@ fn a_refused_step_starts_nothing_and_says_why() {
     };
     let out = run_with(&mut step(&bed, &[]), b"");
     warden.join().unwrap();
-    assert_eq!(out.status.code(), Some(125));
+    assert_eq!(out.status.code(), Some(125), "{}", show(&out));
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("the warden refused credentials: step review/2/glm is completed")
+            .contains("the warden refused credentials: step review/2/glm is completed"),
+        "{}",
+        show(&out)
     );
     assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
     assert!(bed.recorded("provider.args").is_none(), "the provider ran");
@@ -129,7 +126,11 @@ fn a_warden_that_hangs_up_starts_nothing() {
     };
     let out = run_with(&mut step(&bed, &[]), b"");
     warden.join().unwrap();
-    assert_eq!(out.status.code(), Some(125));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("ended early"));
+    assert_eq!(out.status.code(), Some(125), "{}", show(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ended early"),
+        "{}",
+        show(&out)
+    );
     assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
 }
