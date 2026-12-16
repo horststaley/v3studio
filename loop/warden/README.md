@@ -56,11 +56,13 @@ were. A `credentials` reply may add the warden's own lines after those: the gran
 couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
-all connections share one rate for them: 10 at once, then one every 15 seconds. A gate makes at
-most 15 calls on the installation's limit (an App token, the PR twice, up to 3 pages each of
-rules, check runs and statuses, the commit's check suite count, the post, and revoking the token
-if an answer quotes it; a commit with more, or rules that fill all 3 pages, is refused), so this
-keeps a runaway client under about 3,750 calls an hour, within GitHub's 5,000 for an
+all connections share one rate for them: 10 at once, then one every 13 seconds. A gate makes at
+most 13 calls on the installation's limit (an App token, the PR twice, one page of branch rules,
+up to 3 pages each of check runs and statuses, the commit's check suite count, the post, and
+revoking the token if an answer quotes it; a commit with more, or rules that fill their one page
+of 100, is refused: rules read over pages could shift past a page as others are deleted, and a
+missed rule is a missed requirement), so this
+keeps a runaway client under about 3,700 calls an hour, within GitHub's 5,000 for an
 installation (the App's own id, read with the App's JWT and kept once read, is on the App's
 limit), and a client that reconnects gets no fresh tokens. Sessions' tokens come from the
 same installation and share that limit, so a runaway gate client can slow them. One sent while another is under way is
@@ -215,7 +217,8 @@ permissions sessions get, the gate needs Commit statuses: read and write, instal
 serves. For the gate the warden asks for a token of its own for one repo with only
 `checks: read`, `pull_requests: read` and `statuses: write`, checked as a session's is, kept in
 memory and minted again ten minutes before it expires; one GitHub gives with less than that
-left is revoked and the gate refused, so a gate never mints for every call. An answer from
+left is revoked and the gate refused, so a gate never mints for every call. One GitHub answers
+with HTTP 401 is dropped, and the next gate mints another. An answer from
 GitHub that quotes that token, even behind JSON escapes, is refused and the token revoked, so it
 can't reach a reason or the audit log. It never hands that token out, and no
 session's token has `statuses`, so a session can't post `loop/gate` itself. Make `loop/gate`
@@ -231,8 +234,9 @@ step V3 Studio gives what was asked (`request`: title, choices, kind, data) besi
 (`result`: choice, `answeredBySession`, `answeredAt`).
 
 Neither client follows a redirect or takes a proxy from the environment, and each call gives up
-after 15 seconds. An answer over 256 KiB is refused, except to the gate's reads from GitHub with its own token
-(the PR, check runs, check suites, statuses and branch rules), which may run to 4 MiB.
+after 15 seconds. An answer over 256 KiB is refused, except to the gate's reads from GitHub with
+its own token (the PR, check runs, check suites, statuses and branch rules) and V3 Studio's list
+of a run's steps, which may run to 4 MiB.
 
 ## Policy
 

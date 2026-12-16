@@ -429,13 +429,13 @@ fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
     }
 }
 
-/// The most calls one gate makes on the installation's limit: an App token, the PR twice, 3 pages
-/// each of rules, check runs and statuses, the check suite count, the post, and revoking a token
-/// an answer quoted. The warden charges a gate request for this many. The App's own id, kept once
+/// The most calls one gate makes on the installation's limit: an App token, the PR twice, one
+/// page of rules, 3 pages each of check runs and statuses, the check suite count, the post, and
+/// revoking a token an answer quoted. The warden charges a gate request for this many. The App's own id, kept once
 /// read with its JWT (see `the_apps_own_id_is_read_once_with_its_jwt`), is on the App's
 /// limit instead.
 #[test]
-fn a_gate_makes_at_most_fifteen_installation_calls() {
+fn a_gate_makes_at_most_thirteen_installation_calls() {
     let Some(pem) = key() else {
         eprintln!("skipped: no openssl here");
         return;
@@ -453,9 +453,9 @@ fn a_gate_makes_at_most_fifteen_installation_calls() {
                 "state": "open", "merged": false, "head": {"sha": HEAD},
                 "base": {"ref": "main"}, "labels": [],
             })),
+            // Just short of a full page: all the rules there are.
             path if path.contains("/rules/branches/") => {
-                let n = if page(path) < 3 { 100 } else { 99 };
-                ok(Value::Array(vec![json!({"type": "pull_request"}); n]))
+                ok(Value::Array(vec![json!({"type": "pull_request"}); 99]))
             }
             path if path.contains("/check-runs") => {
                 let runs: Vec<Value> = (0..on(page(path)))
@@ -489,7 +489,65 @@ fn a_gate_makes_at_most_fifteen_installation_calls() {
     client.pull(&pr).unwrap();
     let err = client.post_gate("o/r", HEAD, "x").unwrap_err();
     assert!(err.contains("the token was revoked"), "{err}");
-    assert_eq!(seen.lock().unwrap().len(), 15);
+    assert_eq!(seen.lock().unwrap().len(), 13);
+}
+
+#[test]
+fn branch_rules_are_read_in_one_page_and_a_full_one_is_refused() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
+        "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
+        path if path.contains("/rules/branches/") => (
+            200,
+            vec![],
+            Value::Array(vec![json!({"type": "pull_request"}); 100]).to_string(),
+        ),
+        _ => (404, vec![], "{}".into()),
+    })) else {
+        return;
+    };
+    let err = app(&url, pem).required_checks("o/r", "main").unwrap_err();
+    assert!(err.contains("fill the one page of 100"), "{err}");
+    let seen = seen.lock().unwrap();
+    let reads: Vec<&str> = seen
+        .iter()
+        .filter(|s| s.path.contains("/rules/"))
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(reads, ["/repos/o/r/rules/branches/main?per_page=100"]);
+}
+
+#[test]
+fn a_gate_token_github_refuses_is_dropped_and_the_next_gate_mints_another() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
+        "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
+        _ => (
+            401,
+            vec![],
+            json!({"message": "Bad credentials"}).to_string(),
+        ),
+    })) else {
+        return;
+    };
+    let client = app(&url, pem);
+    let pr = PrRef::parse("o/r#7").unwrap();
+    for _ in 0..2 {
+        let err = client.pull(&pr).unwrap_err();
+        assert!(err.contains("401"), "{err}");
+    }
+    let seen = seen.lock().unwrap();
+    let mints = seen
+        .iter()
+        .filter(|s| s.path == "/app/installations/7/access_tokens")
+        .count();
+    assert_eq!(mints, 2);
 }
 
 #[test]

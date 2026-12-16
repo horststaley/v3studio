@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::config::GATE_CONTEXT;
 use crate::http::{self, Base};
 use crate::pulls::{
-    CheckResult, MAX_PAGES, MAX_SUITES, PullRequest, Pulls, Required, encode_branch,
-    parse_check_runs, parse_pull, parse_required, parse_statuses, require, suite_count,
+    CheckResult, MAX_PAGES, MAX_SUITES, PullRequest, Pulls, RULES_PAGE, Required, encode_branch,
+    parse_check_runs, parse_pull, parse_required, parse_statuses, suite_count,
 };
 use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
@@ -367,6 +367,10 @@ impl HttpGitHub {
                 Err(e) => format!("{why}; revoking it failed: {e}"),
             });
         }
+        // A token GitHub no longer takes isn't kept: the next gate mints another.
+        if answer.status == 401 {
+            lock(&self.gate_tokens).remove(&name.full().to_ascii_lowercase());
+        }
         let value =
             parsed.map_err(|_| format!("GitHub's answer for {}{path} isn't JSON", name.full()))?;
         Ok((answer.status, value))
@@ -447,25 +451,27 @@ impl Pulls for HttpGitHub {
     }
 
     fn required_checks(&self, repo: &str, branch: &str) -> Result<Required, String> {
-        let mut required = Required::new();
-        let path = format!("/rules/branches/{}", encode_branch(branch));
-        for page in 1..=MAX_PAGES {
-            let value = self.repo_get(repo, &format!("{path}?per_page=100&page={page}"))?;
-            let rules = value
-                .as_array()
-                .ok_or("GitHub's branch rules aren't a list")?;
-            for (name, app) in parse_required(rules)? {
-                require(&mut required, name, app)?;
-            }
-            if rules.len() < 100 {
-                return Ok(required);
-            }
+        // One page, read at once. Across pages, a rule deleted after one page was read would
+        // shift a rule still in force back onto it, unread; a missed rule is a missed
+        // requirement, so the rules must come in one answer.
+        let value = self.repo_get(
+            repo,
+            &format!(
+                "/rules/branches/{}?per_page={RULES_PAGE}",
+                encode_branch(branch)
+            ),
+        )?;
+        let rules = value
+            .as_array()
+            .ok_or("GitHub's branch rules aren't a list")?;
+        // A full page may be the end or not.
+        if rules.len() >= RULES_PAGE {
+            return Err(format!(
+                "the rules on {branch} fill the one page of {RULES_PAGE} the gate reads, so it \
+                 can't tell they end there"
+            ));
         }
-        // A full last page may be the end or not; reading on would pass the calls a gate costs.
-        Err(format!(
-            "the rules on {branch} fill all {MAX_PAGES} pages of 100 the gate reads, so it can't \
-             tell they end there"
-        ))
+        parse_required(rules)
     }
 
     fn post_gate(&self, repo: &str, head: &str, description: &str) -> Result<(), String> {

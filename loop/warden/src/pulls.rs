@@ -46,9 +46,12 @@ pub trait Pulls: Send + Sync {
     fn app_id(&self) -> Result<u64, String>;
 }
 
-/// Most pages of check runs, statuses or branch rules read for one gate: what bounds the GitHub
-/// calls a gate makes, and so the warden's rate for it.
+/// Most pages of check runs or statuses read for one gate: what bounds the GitHub calls a gate
+/// makes, and so the warden's rate for it.
 pub const MAX_PAGES: u32 = 3;
+
+/// The branch rules come in one page of this many, GitHub's most; a full page is refused.
+pub const RULES_PAGE: usize = 100;
 
 /// The most check suites on one commit whose check runs GitHub lists: past it, it lists only the
 /// newest suites' runs, so an older suite's failing run could go unseen.
