@@ -1120,17 +1120,21 @@ fn an_answered_permit_question_adds_its_policy() {
     assert_eq!(record["subject"], format!("{}#0", saved[0]));
     assert!(record["inputs"]["policy"].is_string());
 
-    // A forbid still wins over it.
-    let forbid = br#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"comment\", resource);","reason":"quiet"}"#;
-    assert_eq!(s.warden.handle(forbid, None, 4).decision, Verdict::Allow);
-    assert_eq!(s.warden.handle(COMMENT, None, 5).decision, Verdict::Deny);
-
-    // It lasts across a restart, as the forbid does.
+    // It lasts across a restart: the warden started again still allows what it permits.
     let dir = s.dir.clone();
     drop(s.warden);
     let warden = load(&dir, &s.github, &s.studio);
-    assert_eq!(warden.recover_forbids(6).unwrap(), 0);
+    assert_eq!(warden.recover_forbids(4).unwrap(), 0);
+    assert_eq!(warden.handle(COMMENT, None, 5).decision, Verdict::Allow);
+
+    // A forbid still wins over it, and lasts across a restart too.
+    let forbid = br#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"comment\", resource);","reason":"quiet"}"#;
+    assert_eq!(warden.handle(forbid, None, 6).decision, Verdict::Allow);
     assert_eq!(warden.handle(COMMENT, None, 7).decision, Verdict::Deny);
+    drop(warden);
+    let warden = load(&dir, &s.github, &s.studio);
+    assert_eq!(warden.recover_forbids(8).unwrap(), 0);
+    assert_eq!(warden.handle(COMMENT, None, 9).decision, Verdict::Deny);
 }
 
 #[test]
