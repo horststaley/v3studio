@@ -124,8 +124,11 @@ box. It takes a box's connections on a Unix socket made for that box alone (see 
 reaches it"), and for each request does one of three things, or refuses it:
 
 - **A tunnel** (`CONNECT host:port`) to a host on the project's allowlist, for https: GitHub, and
-  registries that need no credential. Nothing in it is read or changed; a side that ends its
-  sending is passed on as just that, so the other's answer still comes back.
+  registries that need no credential. It carries only TLS for the host it named: the box's
+  ClientHello, whose server name is sent in the clear, must name that host, or the tunnel ends
+  before anything reaches the host, with a deny line in the log. Past the hello nothing in it is
+  read or changed; a side that ends its sending is passed on as just that, so the other's answer
+  still comes back.
 - **A route** (`http://<route>.loop.internal/…`, plain http to the proxy): the proxy sends the
   request on over https to the route's host, with the route's credential in its header. The
   box's own `authorization` and `x-api-key` headers, and the route's header, are dropped first,
@@ -398,7 +401,9 @@ config in a test folder:
   none of it; a
   chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
-  a route with no credential of its own still drops the box's; a tunnel carries an answer after
+  a route with no credential of its own still drops the box's; a tunnel whose TLS hello names
+  another server, or none, or that carries no TLS, or whose hello never comes, ends before the
+  host gets anything; a tunnel carries an answer after
   the box ends its sending; a box that stops reading an answer, and a host that stops reading a
   tunnel's first bytes, keep nothing open past the ticket; a host that stops reading
   until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP

@@ -12,6 +12,7 @@ use crate::http::{self, Framing, HeadError, Input, Request};
 use crate::log::{Entry, Log};
 use crate::net::{self, Conn, DialError, Net, Upstream};
 use crate::secret::{Scanner, wipe};
+use crate::tls::{self, Hello};
 
 /// A box's whole request head must arrive within this.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -156,17 +157,7 @@ impl Proxy {
         status: u16,
         why: &str,
     ) {
-        let _ = self.log.write(&Entry {
-            run: &s.run,
-            step: &s.step,
-            repo: &s.repo,
-            kind: o.kind,
-            host: o.host,
-            port: o.port,
-            route: o.route,
-            decision: "deny",
-            reason: why,
-        });
+        self.log_deny(s, o, why);
         let reason = match status {
             400 => "Bad Request",
             403 => "Forbidden",
@@ -183,6 +174,20 @@ impl Proxy {
 
     /// Writes the line for an allowed request first: a request whose line can't be written
     /// reaches nothing.
+    fn log_deny(&self, s: &Session, o: &Outcome<'_>, why: &str) {
+        let _ = self.log.write(&Entry {
+            run: &s.run,
+            step: &s.step,
+            repo: &s.repo,
+            kind: o.kind,
+            host: o.host,
+            port: o.port,
+            route: o.route,
+            decision: "deny",
+            reason: why,
+        });
+    }
+
     fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>) -> bool {
         let written = self.log.write(&Entry {
             run: &s.run,
@@ -271,8 +276,42 @@ impl Proxy {
         {
             return;
         }
-        let early = input.buffered().to_vec();
-        pipe(input.inner, upstream, early, s.expires_at);
+        let (mut boxed, mut first) = input.into_parts();
+        // Only TLS, and only for the host the CONNECT named: the ClientHello's server name, sent
+        // in the clear, must be that host, so the tunnel can't be turned to another server at
+        // the allowed name's address. Read within the head's time, and none of it past the
+        // ticket's end.
+        let hello_by = (now() + HEAD_TIMEOUT.as_secs()).min(s.expires_at);
+        let refused = loop {
+            match tls::server_name(&first) {
+                Hello::Name(name) if name.eq_ignore_ascii_case(&host) => break None,
+                Hello::Name(_) => break Some("the TLS server name isn't the tunnel's host"),
+                Hello::NoName => break Some("the TLS hello names no server"),
+                Hello::NotTls => break Some("a tunnel carries only TLS"),
+                Hello::More => {}
+            }
+            if first.len() >= tls::MAX_HELLO {
+                break Some("the TLS hello is too long");
+            }
+            if now() >= hello_by {
+                break Some("no TLS hello in time");
+            }
+            boxed.limit(time_limit(hello_by));
+            let mut buf = [0u8; 8192];
+            match boxed.read(&mut buf) {
+                Ok(0) | Err(_) => break Some("no TLS hello in time"),
+                Ok(n) => first.extend_from_slice(&buf[..n]),
+            }
+        };
+        if let Some(why) = refused {
+            // The box has its 200: the tunnel just ends, and the log says why.
+            self.log_deny(s, &o, why);
+            boxed.close();
+            out.close();
+            upstream.close();
+            return;
+        }
+        pipe(boxed, upstream, first, s.expires_at);
     }
 
     fn plain(

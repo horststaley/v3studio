@@ -15,8 +15,17 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::tls::hello_for;
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
+
+/// A box's CONNECT to github.com, its ClientHello for github.com, and then `rest`.
+fn connect_github(rest: &[u8]) -> Vec<u8> {
+    let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
+    sent.extend_from_slice(&hello_for(Some("github.com")));
+    sent.extend_from_slice(rest);
+    sent
+}
 
 /// Resolves names from a table, and dials every address to one local server.
 struct FakeNet {
@@ -281,8 +290,11 @@ fn tunnels_to_an_allowed_host_and_logs_it() {
     let r = rig(1, 1);
     *r.net.target.lock().unwrap() = Some(echo_server());
     let mut c = r.connect();
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\nhost: github.com:443\r\n\r\nearly")
-        .unwrap();
+    let hello = hello_for(Some("github.com"));
+    let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\nhost: github.com:443\r\n\r\n".to_vec();
+    sent.extend_from_slice(&hello);
+    sent.extend_from_slice(b"early");
+    c.write_all(&sent).unwrap();
     let mut reader = BufReader::new(c.try_clone().unwrap());
     let mut status = String::new();
     reader.read_line(&mut status).unwrap();
@@ -290,9 +302,10 @@ fn tunnels_to_an_allowed_host_and_logs_it() {
     let mut blank = String::new();
     reader.read_line(&mut blank).unwrap();
     c.write_all(b" and later").unwrap();
-    let mut echoed = [0u8; 15];
+    let mut echoed = vec![0u8; hello.len() + 15];
     reader.read_exact(&mut echoed).unwrap();
-    assert_eq!(&echoed, b"early and later");
+    assert_eq!(&echoed[..hello.len()], &hello[..]);
+    assert_eq!(&echoed[hello.len()..], b"early and later");
     let lines = r.lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
@@ -1020,11 +1033,78 @@ fn a_tunnel_carries_the_answer_after_the_box_ends_its_sending() {
     let r = rig(1, 1);
     *r.net.target.lock().unwrap() = Some(target);
     let mut c = r.connect();
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\nrequest")
-        .unwrap();
+    c.write_all(&connect_github(b"request")).unwrap();
     c.shutdown(std::net::Shutdown::Write).unwrap();
     let answer = read_all(c);
-    assert!(answer.ends_with("answer-after-request"), "{answer:?}");
+    assert!(answer.contains("\r\n\r\nanswer-after-"), "{answer:?}");
+    assert!(answer.ends_with("request"), "{answer:?}");
+}
+
+#[test]
+fn a_tunnel_carries_only_tls_for_the_host_it_named() {
+    let (port, got) = upstream(b"");
+    let target: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let r = rig(1, 1);
+    *r.net.target.lock().unwrap() = Some(target);
+    let wrong = [
+        (
+            hello_for(Some("not-github.example")),
+            "the TLS server name isn't the tunnel's host",
+        ),
+        (hello_for(None), "the TLS hello names no server"),
+        (
+            b"GET / HTTP/1.1\r\nhost: not-github.example\r\n\r\n".to_vec(),
+            "a tunnel carries only TLS",
+        ),
+    ];
+    for (first, why) in &wrong {
+        let mut c = r.connect();
+        let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
+        sent.extend_from_slice(first);
+        sent.extend_from_slice(b"and the rest");
+        c.write_all(&sent).unwrap();
+        // The box had its 200; then the tunnel ends, with nothing passed on.
+        let answer = read_all(c);
+        assert_eq!(
+            answer, "HTTP/1.1 200 Connection established\r\n\r\n",
+            "{why}"
+        );
+    }
+    // A hello that never comes ends the tunnel too, within the ticket.
+    let mut c = r.connect_until(now() + 2);
+    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert_eq!(answer, "HTTP/1.1 200 Connection established\r\n\r\n");
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        got.lock().unwrap().iter().all(|request| request.is_empty()),
+        "the host was sent something"
+    );
+    let lines = r.lines();
+    let mut reasons = wrong.iter().map(|(_, why)| *why).collect::<Vec<_>>();
+    reasons.push("no TLS hello in time");
+    assert_eq!(lines.len(), 2 * reasons.len(), "{lines:?}");
+    for (pair, why) in lines.chunks(2).zip(reasons) {
+        assert!(pair[0].contains(r#""decision":"allow""#), "{pair:?}");
+        assert!(pair[1].contains(r#""decision":"deny""#), "{pair:?}");
+        assert!(pair[1].contains(why), "{why}: {pair:?}");
+    }
+    // The host's own name, in any case, opens the tunnel, though its hello comes in pieces.
+    let hello = hello_for(Some("GitHub.com"));
+    let mut c = r.connect();
+    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    c.write_all(&hello[..20]).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    c.write_all(&hello[20..]).unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    let _ = read_all(c);
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        got.lock().unwrap().iter().any(|request| request == &hello),
+        "the hello didn't reach the host"
+    );
 }
 
 /// Serves one connection from a box whose socket's send buffer is small, and says when the
@@ -1094,9 +1174,7 @@ fn a_tunnel_s_first_bytes_to_a_host_that_stops_reading_end_with_the_ticket() {
     *r.net.small.lock().unwrap() = true;
     let ends = now() + 2;
     let (mut c, finished) = serve_small(&r, ends);
-    let mut request = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
-    request.extend_from_slice(&[b'x'; 60_000]);
-    c.write_all(&request).unwrap();
+    c.write_all(&connect_github(&[b'x'; 60_000])).unwrap();
     assert!(
         finished.recv_timeout(Duration::from_secs(6)).is_ok(),
         "the tunnel's first write outlived the ticket"

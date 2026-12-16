@@ -8,4 +8,5 @@ pub mod log;
 pub mod net;
 pub mod proxy;
 pub mod secret;
+pub mod tls;
 pub mod warden;
