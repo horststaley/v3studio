@@ -84,7 +84,11 @@ pub fn ask(mut writer: impl Write, reader: impl Read, ticket: &str) -> Result<St
 
 /// Overwrites a copy of the ticket before it is dropped, as the proxy does its own.
 pub fn wipe(text: String) {
-    let mut bytes = text.into_bytes();
+    wipe_bytes(&mut text.into_bytes());
+}
+
+/// Overwrites bytes that held a secret.
+pub fn wipe_bytes(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: `b` is a valid, aligned byte of `bytes`.
         unsafe { std::ptr::write_volatile(b, 0) };

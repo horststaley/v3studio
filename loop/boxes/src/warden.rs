@@ -118,15 +118,19 @@ pub fn ask(
         .and_then(|()| writer.flush())
         .map_err(|e| format!("can't send the warden the request: {e}"))?;
 
-    let mut reply = Vec::new();
-    BufReader::new(reader.take(MAX_REPLY))
-        .read_until(b'\n', &mut reply)
-        .map_err(|e| format!("no answer from the warden: {e}"))?;
-    if reply.last() != Some(&b'\n') {
-        return Err("the warden's answer ended early or was too long".into());
-    }
-    let reply: Reply = serde_json::from_slice(&reply)
-        .map_err(|_| "the warden's answer doesn't parse".to_string())?;
+    let mut raw = Vec::new();
+    let read = BufReader::new(reader.take(MAX_REPLY)).read_until(b'\n', &mut raw);
+    // The answer's text holds the token and the ticket: it is wiped once read, whatever it held.
+    let parsed = match read {
+        Err(e) => Err(format!("no answer from the warden: {e}")),
+        Ok(_) if raw.last() != Some(&b'\n') => {
+            Err("the warden's answer ended early or was too long".into())
+        }
+        Ok(_) => serde_json::from_slice::<Reply>(&raw)
+            .map_err(|_| "the warden's answer doesn't parse".to_string()),
+    };
+    crate::proxy::wipe_bytes(&mut raw);
+    let reply = parsed?;
     let because = || {
         if reply.reasons.is_empty() {
             String::new()

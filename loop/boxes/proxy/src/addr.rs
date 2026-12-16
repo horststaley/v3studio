@@ -65,7 +65,9 @@ pub fn authority(text: &str, default_port: u16) -> Result<(String, u16), &'stati
 
 /// Whether `ip` is an address on the public internet: not loopback, a private or shared
 /// network, a link-local or cloud metadata address, multicast, or reserved, and not an IPv6 form
-/// that carries one of those (IPv4-mapped, -compatible, NAT64, 6to4) or that tunnels (Teredo).
+/// that carries one of those (IPv4-mapped, -compatible, -translated, NAT64's well-known
+/// prefixes, 6to4) or that tunnels (Teredo, ISATAP). A NAT64 prefix of the network's own, in
+/// global space, can't be told from a public address: the proxy's host must route none.
 /// This machine's own public addresses are refused apart, by `net::resolve_public`.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
@@ -101,6 +103,11 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     // (compatible, translated, NAT64's prefixes), discard, unique local (fd00:ec2::254 among
     // it), link- or site-local, multicast, or not yet assigned.
     if (s[0] & 0xe000) != 0x2000 {
+        return false;
+    }
+    // ISATAP: an interface identifier of 0:5efe (or 200:5efe) and an IPv4 address the host's
+    // tunnel reaches, wherever the prefix.
+    if s[4] & 0xfdff == 0 && s[5] == 0x5efe {
         return false;
     }
     !(s[0] == 0x2002 // 6to4: an IPv4 address inside
@@ -181,6 +188,8 @@ mod tests {
             "::ffff:0:127.0.0.1",
             "100::1",
             "fec0::1",
+            "2600::5efe:a00:5",
+            "2600::200:5efe:c0a8:101",
         ] {
             assert!(!is_public(bad.parse().unwrap()), "{bad} counted as public");
         }

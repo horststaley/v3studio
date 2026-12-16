@@ -143,8 +143,13 @@ What it holds to:
 - **DNS:** an allowed name is resolved by the proxy, and refused if any address it resolves to is
   off the public internet: this machine, private, shared (Tailscale's among it) or link-local
   networks, cloud metadata addresses, multicast, reserved ranges, IPv6 outside global unicast,
-  and IPv6 forms that carry or tunnel to an IPv4 address. A name that leads there, beside public addresses or not, reaches
-  nothing. It connects to the address it checked, so a second lookup can't change it.
+  and IPv6 forms that carry or tunnel to an IPv4 address (IPv4-mapped, -compatible and
+  -translated, NAT64's well-known prefixes, 6to4, Teredo, ISATAP). A name that leads there,
+  beside public addresses or not, reaches nothing. It connects to the address it checked, so a
+  second lookup can't change it. One form no address check can see: a NAT64 prefix of the
+  network's own, taken from ordinary global space, looks public. The proxy's host must not
+  route such a prefix (nor any IPv6 to IPv4 translation or tunnel of its own); where it does,
+  turn off the proxy's IPv6 rather than trust the check.
 - **Redirects:** never followed. A route passes a redirect back to the box, whose next request is
   judged afresh; a tunnel's are inside TLS, between the box and the host.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
