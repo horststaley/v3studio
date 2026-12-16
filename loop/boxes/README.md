@@ -84,9 +84,10 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **Credentials past the hour.** The warden's token lasts GitHub's hour; a box that runs longer
   keeps it, dead, until the proxy hands out fresh ones.
 - **A step continued on a linked machine.** On this machine, a step that continues another step's
-  thread gives it its own run and step. On a linked machine the thread keeps the first step's, so
-  a box there would ask the warden for that step's credentials. GEN-101 makes it carry its own
-  step.
+  thread gives it its own run and step, and a step can't continue a thread no step started. On a
+  linked machine the thread keeps the first step's, so a box there would ask the warden for that
+  step's credentials, and nothing there checks that a step started the thread. GEN-101 makes such
+  a continuation carry its own step.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.

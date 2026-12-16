@@ -11479,12 +11479,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const origin = thread.workflowRun;
+    // A thread no step started is the owner's: its programs run as the owner, so no step may
+    // send it work.
+    if (origin === undefined) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
+      });
+    }
     if (
-      origin === undefined ||
-      (origin.environmentId === command.environmentId &&
-        origin.runId === command.runId &&
-        origin.workflow === command.workflow &&
-        origin.step === command.step)
+      origin.environmentId === command.environmentId &&
+      origin.runId === command.runId &&
+      origin.workflow === command.workflow &&
+      origin.step === command.step
     ) {
       return;
     }

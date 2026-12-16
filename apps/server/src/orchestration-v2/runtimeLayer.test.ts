@@ -4357,6 +4357,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         interactionMode: "default",
         branch: null,
         worktreePath: null,
+        // A step continues only a thread a step started.
+        workflowRun: {
+          environmentId: EnvironmentId.make("runtime-layer-test"),
+          runId: "run",
+          workflow: "triage",
+          step: "fix",
+        },
       });
       const reading = yield* Deferred.make<void>();
       const gaveUp = yield* Deferred.make<void>();
@@ -4449,7 +4456,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         commandId: CommandId.make(`${archivedThreadId}:archive`),
         threadId: archivedThreadId,
       });
-      const { refused, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
+      const { refused, notAStep, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         const continueAs = (threadId: ThreadId, runId: string, step: string) =>
           agents.start({
@@ -4464,9 +4471,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
             thread: threadId,
             issue: undefined,
           });
-        for (const threadId of [stepThreadId, userThreadId]) {
-          yield* continueAs(threadId, "run-b", "check");
-        }
+        yield* continueAs(stepThreadId, "run-b", "check");
+        // A thread no step started is the owner's, whose programs run unboxed.
+        const notAStep = yield* Effect.flip(continueAs(userThreadId, "run-b", "check"));
         const refused = yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check"));
         // Check's turn is still queued: another step taking the thread would start it as itself.
         const busy = yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify"));
@@ -4500,7 +4507,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         const tookOver = yield* stepNow;
         yield* endTurns;
         yield* continueAs(stepThreadId, "run-b", "check");
-        return { refused, busy, busyLeft, tookOver };
+        return { refused, notAStep, busy, busyLeft, tookOver };
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
       const continued = (yield* orchestrator.getThreadProjection(stepThreadId)).thread;
@@ -4514,11 +4521,31 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       const launched = claudeQueryEnvironment({ PATH: "/usr/bin" }, continued, undefined);
       assert.equal(launched.T3CODE_WORKFLOW_RUN_ID, "run-b");
       assert.equal(launched.T3CODE_WORKFLOW_STEP, "check");
-      // A thread no step started stays so: continuing it gives its program no step.
-      const user = (yield* orchestrator.getThreadProjection(userThreadId)).thread;
-      assert.isUndefined(user.workflowRun);
+      // A thread no step started is refused before anything is sent: it gets no step and no
+      // turn, so no program of the owner's starts for the step.
+      assert.include(notAStep.reason, "wasn't started by a workflow step");
+      const user = yield* orchestrator.getThreadProjection(userThreadId);
+      assert.isUndefined(user.thread.workflowRun);
+      assert.lengthOf(user.runs, 0);
+      // The orchestrator refuses it too, whoever sends the command.
+      const direct = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.workflow-step.continue",
+          commandId: CommandId.make(`${userThreadId}:continue`),
+          threadId: userThreadId,
+          environmentId,
+          runId: "run-b",
+          workflow: "review",
+          step: "check",
+        }),
+      );
+      assert.equal(direct._tag, "OrchestratorCommandRejectedError");
+      assert.include(
+        String("cause" in direct ? direct.cause : ""),
+        "wasn't started by a workflow step",
+      );
       assert.isUndefined(
-        claudeQueryEnvironment({ PATH: "/usr/bin" }, user, undefined).T3CODE_WORKFLOW_STEP,
+        (yield* orchestrator.getThreadProjection(userThreadId)).thread.workflowRun,
       );
       assert.include(busy.reason, 'still has a turn of step "check" of run run-b');
       assert.equal(busyLeft, "check");

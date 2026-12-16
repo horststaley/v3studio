@@ -219,6 +219,14 @@ const make = Effect.gen(function* () {
             if (outputProblem !== null) {
               return yield* new WorkflowAgentError({ reason: outputProblem });
             }
+            // A thread no step started is the owner's: its programs run as the owner, unboxed,
+            // so no step may send it work. The orchestrator refuses it too.
+            const held = shell.workflowRun;
+            if (held === undefined) {
+              return yield* new WorkflowAgentError({
+                reason: `Thread ${input.thread} wasn't started by a workflow step, so a step can continue only a thread a step started.`,
+              });
+            }
             // The step is the thread's, not each turn's: a turn of another step still to start
             // or running would start its program as this one. Refused here, with no receipt, so
             // a retry once that turn ends goes through; the orchestrator checks again under the
@@ -226,9 +234,7 @@ const make = Effect.gen(function* () {
             const { runs } = yield* threads
               .getThreadRecords(threadId, ["runs"])
               .pipe(Effect.mapError(failed("Could not read the thread to continue")));
-            const held = shell.workflowRun;
             if (
-              held !== undefined &&
               (held.runId !== input.origin.runId || held.step !== input.origin.step) &&
               runs.some((run) => !RUN_ENDED.has(run.status))
             ) {
@@ -243,9 +249,9 @@ const make = Effect.gen(function* () {
               [
                 input.key,
                 "continue",
-                held?.environmentId ?? "",
-                held?.runId ?? "",
-                held?.step ?? "",
+                held.environmentId,
+                held.runId,
+                held.step,
                 String(runs.length),
               ].join("\u0000"),
             );
