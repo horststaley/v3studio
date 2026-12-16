@@ -3752,7 +3752,7 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
 
 it.effect("a workflow can take an agent's failure as an answer and go on", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    const { boot, agents, database } = yield* harness();
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -3894,6 +3894,24 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
         yield* agents.end(unasked.runId, "second/0", { output: { head: "yz" } });
         const kept = yield* workflows.waitFor(unasked.runId, status("completed", "paused"));
         assert.match(kept.result as string, /could not be asked again: .* in thread-\d+$/);
+        // A start that fails records nothing: the step still names the thread and turn the work
+        // is in, never an empty one in their place.
+        const record = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly thread_id: string | null; readonly turn_id: string | null }>`
+            SELECT thread_id, turn_id FROM workflow_steps
+            WHERE run_id = ${unasked.runId} AND name = 'first'
+          `,
+        ).pipe(Effect.provide(database));
+        assert.deepStrictEqual(record, [
+          {
+            thread_id:
+              (yield* workflows.get(unasked.runId)).steps.find((step) => step.name === "first")
+                ?.threadId ?? "no thread",
+            turn_id: `${unasked.runId}/first/0`,
+          },
+        ]);
+        assert.match(record[0]?.thread_id ?? "", /^thread-\d+$/);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
