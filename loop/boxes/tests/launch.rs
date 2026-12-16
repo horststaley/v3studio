@@ -132,6 +132,29 @@ fn a_step_with_no_warden_starts_nothing() {
 }
 
 #[test]
+fn a_config_that_names_no_owner_starts_nothing() {
+    let bed = Bed::new("no-owner");
+    bed.edit_config(|config| {
+        config.remove("owner_uid");
+    });
+    // Neither a step, nor a session that isn't one, nor the inner half.
+    let step = run_with(
+        bed.provider()
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP),
+        b"",
+    );
+    refused(&step, "config.json doesn't parse");
+    let host = run_with(&mut bed.provider(), b"");
+    refused(&host, "config.json doesn't parse");
+    let inner = bed.inner_run(&[]).output().unwrap();
+    refused(&inner, "config.json doesn't parse");
+    assert!(bed.recorded("provider.args").is_none(), "ran unboxed");
+    assert!(bed.recorded("sudo.args").is_none());
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+}
+
+#[test]
 fn a_run_that_is_set_but_unusable_starts_nothing() {
     use std::os::unix::ffi::OsStrExt;
     let bed = Bed::new("bad-run");
@@ -210,6 +233,7 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "stub", RUN, STEP, worktree, "--"])
             .output()
             .unwrap();
@@ -231,6 +255,7 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .env("SUDO_UID", me_uid().to_string())
             .args(&args)
             .output()
             .unwrap();
@@ -254,17 +279,35 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
 #[test]
 fn the_inner_half_boxes_only_its_caller_s_worktree() {
     // Asked for directly through sudo, the inner half skips the outer half's checks, so it takes
-    // its caller from sudo's SUDO_UID and boxes only a worktree that caller owns.
+    // its caller from sudo's SUDO_UID, serves only the owner the config names, and boxes only a
+    // worktree that caller owns.
     let bed = Bed::new("inner-caller");
     let out = bed.inner_run(&[]).env_remove("SUDO_UID").output().unwrap();
     refused(&out, "runs only through sudo");
-    let out = bed
-        .inner_run(&[])
-        .env("SUDO_UID", (me_uid() + 1).to_string())
-        .output()
-        .unwrap();
+    let other = (me_uid() + 1).to_string();
+    let out = bed.inner_run(&[]).env("SUDO_UID", &other).output().unwrap();
+    refused(&out, "isn't the owner");
+    for admin in [&["clean", RUN][..], &["stale"][..]] {
+        let out = Command::new(&bed.bin)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("SUDO_UID", &other)
+            .arg("inner")
+            .args(admin)
+            .output()
+            .unwrap();
+        refused(&out, "isn't the owner");
+    }
+    // The owner's caller check stays: a worktree that isn't the caller's isn't boxed.
+    bed.edit_config(|config| {
+        config.insert("owner_uid".into(), (me_uid() + 1).into());
+    });
+    let out = bed.inner_run(&[]).env("SUDO_UID", &other).output().unwrap();
     refused(&out, "not the caller's");
     assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    bed.edit_config(|config| {
+        config.insert("owner_uid".into(), me_uid().into());
+    });
     // Its own worktree, it boxes, and the box says whose it is.
     let out = bed.inner_run(&[]).output().unwrap();
     assert!(

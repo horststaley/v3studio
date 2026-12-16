@@ -1,5 +1,6 @@
 {
   "agent_user": "loop-agent",
+  "owner_uid": 1000,
   "warden_socket": "/run/loop-warden/sock",
   "sudo": "/usr/bin/sudo",
   "podman": "/usr/bin/podman",

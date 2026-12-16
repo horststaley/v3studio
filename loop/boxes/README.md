@@ -65,10 +65,11 @@ the launcher's own exits 125, as podman's does.
   sudo's kept variables and podman's environment. The line names the launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
-  `loop-agent`. A member can ask for the inner half directly, past the outer half's ACL walk and
-  warden, so the inner half takes its caller from sudo's own `SUDO_UID`: it boxes only a worktree
-  its caller owns, labels the box with the caller's uid, and `clean` and `stale` see only the
-  caller's boxes. The setup puts only the owner in the group.
+  `loop-agent`. Boxes serve one caller, the owner: `loop-callers` holds only the owner, and the
+  inner half, which a member can ask for directly, past the outer half's ACL walk and warden,
+  takes its caller from sudo's own `SUDO_UID` and refuses anyone but the owner the config names,
+  before it reads a path. It also boxes only a worktree its caller owns, labels the box with the
+  caller's uid, and `clean` and `stale` see only the caller's boxes.
 
 The warden sees none of this: it hands out credentials. The box is the wall.
 
@@ -131,6 +132,8 @@ file owned by root and writable by no one else, in a folder that is the same. Ei
 to start otherwise. `config.example.json` shows every field.
 
 - `agent_user`, `warden_socket`, `sudo`, `podman`: as installed.
+- `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
+  everything; `setup.sh` writes it into the config it installs.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
 - `providers`: for each, `host_program` (unboxed sessions) and `box_program` (its path in the
   image).
@@ -158,11 +161,11 @@ sudo ./setup.sh OWNER
 
 It makes the `loop-callers` group, the `loop-agent` user (no shell, no password, a home in
 `/var/lib/loop-agent` for its containers) and the `loop-warden` user; adds the owner to
-`loop-callers` and `loop-warden`; sets the owner's home to mode 0750; lets `loop-agent`'s systemd
+`loop-callers` and `loop-warden`, and stops if `loop-callers` holds anyone else; sets the owner's home to mode 0750; lets `loop-agent`'s systemd
 user instance run without a login and hands it the memory and pids cgroup controllers; sets the
 disk quota; installs the launcher, its links
-(`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config (if none is
-there) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
+(`/usr/local/bin/loop-box`, `loop-box-claude`, `loop-box-codex`), the example config with the owner's uid
+(if none is there; it says so if an existing config names another) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
 unit. It's safe to run again.
 
 Then by hand: edit the config's paths, projects, repos and images; put the warden's policies,
@@ -205,8 +208,9 @@ config in a test folder:
   session that isn't a step runs unboxed; a step with no warden, outside a project, or with a bad
   run starts nothing; neither half starts a worktree whose `.git` is missing, a folder or a link;
   the inner half refuses other worktrees, links, `..`, unknown providers, missing tokens, any user
-  but the agent's, a config others can write, no `SUDO_UID`, and a caller who doesn't own the
-  worktree; `clean` and `stale` leave another caller's boxes alone.
+  but the agent's, a config others can write, no `SUDO_UID`, a caller who isn't the config's
+  owner (in `run`, `clean` and `stale`), and a caller who doesn't own the worktree; `clean` and
+  `stale` leave another caller's boxes alone; a config that names no owner starts nothing.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
   starts.

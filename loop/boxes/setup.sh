@@ -75,7 +75,15 @@ fi
 have_user "$WARDEN" ||
   run useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$WARDEN"
 # The owner's V3 Studio starts the launcher, which asks the warden and runs the one sudo command.
+# Boxes serve one caller: loop-callers holds only the owner, whose uid the config names.
 run usermod --append --groups "$CALLERS,$WARDEN" "$owner"
+if ((!dry)); then
+  others=$(getent group "$CALLERS" | cut -d: -f4 | tr ',' '\n' | grep -vx "$owner" | paste -sd, - || true)
+  if [[ -n $others ]]; then
+    echo "setup.sh: $CALLERS must hold only $owner; remove the others: $others" >&2
+    exit 1
+  fi
+fi
 # The box sees only its worktree; nothing else of the owner's home is open to others.
 run chmod 0750 "$(getent passwd "$owner" | cut -d: -f6 || echo "/home/$owner")"
 
@@ -117,8 +125,12 @@ fi
 # The launcher, its config and the sudoers line.
 run install -d -m 0755 -o root -g root "$LIBEXEC"
 run install -m 0755 -o root -g root "$box_bin" "$LIBEXEC/loop-box"
+if ((dry)); then owner_uid=OWNER_UID; else owner_uid=$(id -u "$owner"); fi
 if ((dry)) || [[ ! -e $LIBEXEC/config.json ]]; then
   run install -m 0644 -o root -g root "$here/config.example.json" "$LIBEXEC/config.json"
+  run sed -i "s/\"owner_uid\": [0-9]*/\"owner_uid\": $owner_uid/" "$LIBEXEC/config.json"
+elif ! grep -Eq "\"owner_uid\": *$owner_uid([^0-9]|\$)" "$LIBEXEC/config.json"; then
+  echo "setup.sh: $LIBEXEC/config.json must name $owner's uid: \"owner_uid\": $owner_uid" >&2
 fi
 for provider in claude codex; do
   run ln -sfn "$LIBEXEC/loop-box" "/usr/local/bin/loop-box-$provider"

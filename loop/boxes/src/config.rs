@@ -17,6 +17,9 @@ const MAX_CONFIG: u64 = 256 * 1024;
 pub struct Config {
     /// The agents' user, whose rootless podman runs every box.
     pub agent_user: String,
+    /// The one user boxes serve: the owner, who runs V3 Studio. The inner half refuses any other
+    /// caller.
+    pub owner_uid: u32,
     pub warden_socket: PathBuf,
     pub sudo: PathBuf,
     pub podman: PathBuf,
@@ -121,6 +124,9 @@ impl Config {
 
     pub fn validate(&self) -> Result<(), String> {
         names::user_name(&self.agent_user).map_err(|e| format!("agent_user: {e}"))?;
+        if self.owner_uid == 0 {
+            return Err("owner_uid must be the owner's uid, not root's".into());
+        }
         for (field, path) in [
             ("warden_socket", &self.warden_socket),
             ("sudo", &self.sudo),
@@ -206,6 +212,7 @@ mod tests {
             ),
             (r#""repo": "horststaley/v3studio""#, r#""repo": "a/b/c""#),
             (r#""agent_user": "loop-agent""#, r#""agent_user": "root""#),
+            (r#""owner_uid": 1000"#, r#""owner_uid": 0"#),
             (r#""sudo": "/usr/bin/sudo""#, r#""sudo": "sudo""#),
         ];
         for (from, to) in bad {
@@ -216,6 +223,12 @@ mod tests {
                 assert!(config.validate().is_err(), "{to} was taken");
             }
         }
+    }
+
+    #[test]
+    fn a_config_that_names_no_owner_is_refused() {
+        let text = include_str!("../config.example.json").replacen(r#""owner_uid": 1000,"#, "", 1);
+        assert!(serde_json::from_str::<Config>(&text).is_err());
     }
 
     #[test]

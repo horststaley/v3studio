@@ -1,4 +1,5 @@
-# loop-box: members of loop-callers may run the box launcher as loop-agent, and nothing else.
+# loop-box: members of loop-callers (only the owner; the launcher serves no one else) may run the
+# box launcher as loop-agent, and nothing else.
 # Installed as /etc/sudoers.d/loop-box, mode 0440, by setup.sh. See README.md.
 #
 # The launcher checks its own arguments and builds podman's from its root-owned config, so no

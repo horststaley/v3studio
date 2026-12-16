@@ -118,6 +118,11 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     if let Err(e) = as_agent(config) {
         return e;
     }
+    // Boxes serve one caller, the owner; anyone else is refused before any path is read.
+    let caller = match caller(config) {
+        Ok(uid) => uid,
+        Err(e) => return e,
+    };
     let text = |i: usize| args.get(i).and_then(|a| a.to_str());
     let (Some(provider), Some(run), Some(step), Some(worktree), Some("--")) =
         (text(0), text(1), text(2), text(3), text(4))
@@ -142,10 +147,6 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     }
     // The outer half's checks (the owner's ACL walk, the warden) are the caller's; the inner half
     // can be asked for directly, so it boxes only a worktree its caller owns.
-    let caller = match caller() {
-        Ok(uid) => uid,
-        Err(e) => return e,
-    };
     match std::fs::metadata(&worktree) {
         Ok(meta) if std::os::unix::fs::MetadataExt::uid(&meta) == caller => {}
         Ok(meta) => {
@@ -206,7 +207,7 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
 pub fn inner_clean(config: &Config, run: &str) -> Result<String, String> {
     as_agent(config)?;
     names::run_or_step("run", run)?;
-    let listed = list(config, caller()?)?;
+    let listed = list(config, caller(config)?)?;
     let ids: Vec<String> = podman::of_run(&listed, run)
         .into_iter()
         .map(|b| b.id.clone())
@@ -228,7 +229,7 @@ pub fn inner_clean(config: &Config, run: &str) -> Result<String, String> {
 /// `inner stale`: one JSON line for each box made over a day ago.
 pub fn inner_stale(config: &Config) -> Result<Vec<String>, String> {
     as_agent(config)?;
-    let listed = list(config, caller()?)?;
+    let listed = list(config, caller(config)?)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "the clock is before 1970")?
@@ -263,11 +264,19 @@ fn list(config: &Config, caller: u32) -> Result<Vec<podman::Listed>, String> {
 
 /// Who ran the inner half through sudo, which sets `SUDO_UID` itself whatever the caller's
 /// environment held.
-fn caller() -> Result<u32, String> {
-    std::env::var("SUDO_UID")
+/// The caller sudo names, who must be the owner the config names: boxes serve one caller.
+fn caller(config: &Config) -> Result<u32, String> {
+    let uid: u32 = std::env::var("SUDO_UID")
         .ok()
         .and_then(|uid| uid.parse().ok())
-        .ok_or_else(|| "the inner half runs only through sudo, which names its caller".into())
+        .ok_or("the inner half runs only through sudo, which names its caller")?;
+    if uid != config.owner_uid {
+        return Err(format!(
+            "uid {uid} isn't the owner (uid {}) the config names, the one caller boxes serve",
+            config.owner_uid
+        ));
+    }
+    Ok(uid)
 }
 
 /// Podman with only what rootless podman needs of the environment.

@@ -182,6 +182,7 @@ esac
             .unwrap_or_else(|| fakes.join("podman"));
         let config = serde_json::json!({
             "agent_user": me(),
+            "owner_uid": me_uid(),
             "warden_socket": root.join("warden.sock"),
             "sudo": fakes.join("sudo"),
             "podman": podman,
@@ -204,6 +205,15 @@ esac
             worktree,
             record,
         }
+    }
+
+    /// Changes the bed's config.json.
+    pub fn edit_config(&self, edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) {
+        let path = self.libexec.join("config.json");
+        let mut config: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        edit(config.as_object_mut().unwrap());
+        fs::write(&path, config.to_string()).unwrap();
     }
 
     pub fn set(&self, file: &str, text: &str) {
