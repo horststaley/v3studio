@@ -242,6 +242,25 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
+it.effect("refuses to continue a thread there, sending nothing, until GEN-101", () =>
+  Effect.gen(function* () {
+    const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] });
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: undefined, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    ).pipe(Effect.flip);
+    assert.include(error.reason, "until GEN-101");
+    assert.deepStrictEqual(there.calls, []);
+  }),
+);
+
 it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
     const there = peer({}, "Example Corp turned linked environments off.");

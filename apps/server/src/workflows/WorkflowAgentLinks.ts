@@ -4,7 +4,6 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadResult,
-  OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts";
 import {
@@ -200,14 +199,12 @@ export const make = Effect.gen(function* () {
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-      const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
-        threadId: input.thread,
-        message: input.prompt,
-        mode: "queue",
-        ...outputSchema,
-        clientRequestId: requestId,
+      // The machine there can't be told which step continues its thread, nor whether a step
+      // started it, so its next program would run as the step before, or as its owner. Refused
+      // before anything is sent until GEN-101 lets it carry the step.
+      return yield* new WorkflowAgentError({
+        reason: `Thread ${input.thread} is in linked environment ${environment}, and a step can't continue a thread on a linked machine until GEN-101.`,
       });
-      return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {
       return yield* new WorkflowAgentError({
