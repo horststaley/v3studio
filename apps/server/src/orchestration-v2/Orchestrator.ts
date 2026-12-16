@@ -11502,19 +11502,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
       );
     }
-    if (
-      origin.environmentId === command.environmentId &&
-      origin.runId === command.runId &&
-      origin.workflow === command.workflow &&
-      origin.step === command.step &&
-      origin.role === command.role
-    ) {
-      return;
-    }
-    const held = `step "${origin.step}" of run ${origin.runId}`;
     // A thread whose provider conversation is on its instance's shared session (a Codex step's
     // thread from before steps had sessions of their own) reopens that session on its next turn,
-    // whose process never starts with a step, so its program would run unboxed.
+    // whose process never starts with a step, so its program would run unboxed. Refused even
+    // for the step that already has it, whose next turn would reopen it the same way.
     const activeProviderThread = providerThreads.find(
       (providerThread) => providerThread.id === thread.activeProviderThreadId,
     );
@@ -11526,9 +11517,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
     ) {
       return yield* reject(
-        `Thread ${thread.id} runs on its provider's shared session, which starts no step's program, so another step cannot continue it.`,
+        `Thread ${thread.id} runs on its provider's shared session, which starts no step's program, so a step cannot continue it.`,
       );
     }
+    if (
+      origin.environmentId === command.environmentId &&
+      origin.runId === command.runId &&
+      origin.workflow === command.workflow &&
+      origin.step === command.step &&
+      origin.role === command.role
+    ) {
+      return;
+    }
+    const held = `step "${origin.step}" of run ${origin.runId}`;
     // The step is the thread's, not each turn's: a turn still to start or still running would
     // start its program as the new step.
     if (threadHasUnfinishedWork({ runs, runtimeRequests: [] })) {

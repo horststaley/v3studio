@@ -102,6 +102,16 @@ fn can_search(entries: &[Entry], mode: u32, agent: u32) -> bool {
     }
 }
 
+/// `entries` with search added for `agent`, and nothing else: an entry naming it keeps only what
+/// the old mask let it use, so the wider mask gives it no read or write it didn't have.
+fn search_grant(entries: &[Entry], agent: u32) -> Vec<Entry> {
+    let kept = entries
+        .iter()
+        .find(|e| e.tag == USER && e.id == agent)
+        .map_or(0, |e| e.perm & mask_of(entries));
+    grant(entries, &[(agent, kept | X)])
+}
+
 /// What the mask lets group-class entries use; all of it without one.
 fn mask_of(entries: &[Entry]) -> u16 {
     entries
@@ -187,11 +197,7 @@ pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked,
         if can_search(&entries, st.st_mode, agent) {
             continue;
         }
-        let kept = entries
-            .iter()
-            .find(|e| e.tag == USER && e.id == agent)
-            .map_or(0, |e| e.perm);
-        let wanted = grant(&entries, &[(agent, kept | X)]);
+        let wanted = search_grant(&entries, agent);
         if set_at(&fd, None, ACCESS, now.as_deref(), &wanted)
             .map_err(|e| format!("can't let {agent} through {}: {e}", ancestor.display()))?
         {
@@ -711,6 +717,58 @@ mod tests {
         // Not named: others' bits decide.
         assert!(can_search(&from_mode(0o751), 0o751, agent));
         assert!(!can_search(&from_mode(0o750), 0o750, agent));
+    }
+
+    #[test]
+    fn search_on_a_folder_above_adds_search_alone() {
+        let agent = 4242;
+        // The agent is named rw, masked to r: search must not unmask its w.
+        let entries = vec![
+            Entry {
+                tag: USER_OBJ,
+                id: NO_ID,
+                perm: 7,
+            },
+            Entry {
+                tag: USER,
+                id: agent,
+                perm: R | W,
+            },
+            Entry {
+                tag: GROUP_OBJ,
+                id: NO_ID,
+                perm: 0,
+            },
+            Entry {
+                tag: MASK,
+                id: NO_ID,
+                perm: R,
+            },
+            Entry {
+                tag: OTHER,
+                id: NO_ID,
+                perm: 0,
+            },
+        ];
+        let wanted = search_grant(&entries, agent);
+        let effective = |tag, id| {
+            let perm = wanted
+                .iter()
+                .find(|e| e.tag == tag && e.id == id)
+                .map_or(0, |e| e.perm);
+            perm & mask_of(&wanted)
+        };
+        assert_eq!(effective(USER, agent), R | X);
+        assert_eq!(effective(GROUP_OBJ, NO_ID), 0);
+        // Not named: search only.
+        let wanted = search_grant(&from_mode(0o700), agent);
+        assert_eq!(
+            wanted
+                .iter()
+                .find(|e| e.tag == USER && e.id == agent)
+                .map(|e| e.perm),
+            Some(X)
+        );
     }
 
     #[test]

@@ -701,10 +701,11 @@ it.effect("a step that takes another step's thread replaces its open session", (
         occurredAt: now,
         payload: { ...here, ...change },
       });
-    const refusedAs = (id: string, cause: string) =>
+    const { role: _role, ...asCheck } = { ...asReviewer, step: "check" };
+    const refusedAs = (id: string, cause: string, as: typeof asCheck = asReviewer) =>
       Effect.gen(function* () {
         const refused = yield* Effect.flip(
-          orchestrator.dispatch({ ...asReviewer, commandId: CommandId.make(id) }),
+          orchestrator.dispatch({ ...as, commandId: CommandId.make(id) }),
         );
         assert.equal(refused._tag, "OrchestratorCommandRejectedError");
         assert.include(String("cause" in refused ? refused.cause : ""), cause);
@@ -770,6 +771,12 @@ it.effect("a step that takes another step's thread replaces its open session", (
       "workflow-step-session:shared",
     );
     yield* refusedAs("workflow-step-session:shared", "runs on its provider's shared session");
+    // The step that has the thread too: its correction turn would reopen the shared session.
+    yield* refusedAs(
+      "workflow-step-session:shared-same-step",
+      "runs on its provider's shared session",
+      asCheck,
+    );
     yield* patch({}, "workflow-step-session:restored");
     // An archived thread is refused, as the send that follows would be, and keeps its step.
     yield* orchestrator.dispatch({
