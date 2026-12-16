@@ -97,7 +97,7 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   thread gives it its own run and step, and a step can't continue a thread no step started. A
   linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
   continue a thread there is refused before anything is sent, and fails. Starting a new thread on
-  a linked machine is unchanged.
+  a linked machine is unchanged, and so is asking that thread again for the result its step owes.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.

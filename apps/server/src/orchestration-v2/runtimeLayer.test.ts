@@ -4460,10 +4460,16 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       const told = yield* Ref.make<Array<{ threadId: string; runs: number }>>([]);
       const { refused, notAStep, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
+        // Check is a reviewer: the thread takes its role from the step that has it.
         const continueAs = (threadId: ThreadId, runId: string, step: string) =>
           agents.start({
             key: `${runId}/${step}/${threadId}`,
-            origin: { runId, workflow: "review", step },
+            origin: {
+              runId,
+              workflow: "review",
+              step,
+              ...(step === "check" ? { role: "reviewer" as const } : {}),
+            },
             title: `review: ${step}`,
             prompt: "Check it.",
             outputSchema: undefined,
@@ -4516,6 +4522,55 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         const tookOver = yield* stepNow;
         yield* endTurns;
         yield* continueAs(stepThreadId, "run-b", "check");
+        // A continuation the orchestrator alone refuses (here, for check's open question) leaves
+        // the step naming no thread: cancelling its run must not stop check's thread.
+        yield* endTurns;
+        const asked = yield* Ref.get(told);
+        const question = {
+          id: RuntimeRequestId.make("workflow-continue-question"),
+          nodeId: NodeId.make("workflow-continue-question"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input" as const,
+          status: "pending" as const,
+          responseCapability: { type: "message" as const },
+          createdAt: yield* DateTime.now,
+          resolvedAt: null,
+        };
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-question"),
+          type: "runtime-request.updated",
+          threadId: stepThreadId,
+          occurredAt: question.createdAt,
+          payload: question,
+        });
+        const asking = yield* Effect.flip(continueAs(stepThreadId, "run-d", "later"));
+        assert.include(asking.reason, "question or approval");
+        assert.deepEqual(yield* Ref.get(told), asked);
+        yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+          id: EventId.make("workflow-continue-question-answered"),
+          type: "runtime-request.updated",
+          threadId: stepThreadId,
+          occurredAt: question.createdAt,
+          payload: { ...question, status: "resolved", resolvedAt: question.createdAt },
+        });
+        // Two steps pass the thread back and forth while every send fails before a turn, so its
+        // holder and turns repeat: a retry must take the thread, not replay an old change.
+        const failing = vi.spyOn(threadManagement, "sendToThread").mockReturnValue(
+          Effect.fail(
+            new ThreadManagementService.ThreadManagementThreadArchivedError({
+              threadId: stepThreadId,
+            }),
+          ),
+        );
+        for (const step of ["first", "second", "first"]) {
+          yield* Effect.flip(continueAs(stepThreadId, "run-e", step));
+        }
+        failing.mockRestore();
+        yield* continueAs(stepThreadId, "run-e", "second");
+        assert.equal(yield* stepNow, "second");
+        yield* endTurns;
+        yield* continueAs(stepThreadId, "run-b", "check");
         return { refused, notAStep, busy, busyLeft, tookOver };
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
 
@@ -4525,7 +4580,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         runId: "run-b",
         workflow: "review",
         step: "check",
-        role: "builder",
+        role: "reviewer",
       });
       const launched = claudeQueryEnvironment({ PATH: "/usr/bin" }, continued, undefined);
       assert.equal(launched.T3CODE_WORKFLOW_RUN_ID, "run-b");

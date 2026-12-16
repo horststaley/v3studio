@@ -672,6 +672,42 @@ it.effect("a step that takes another step's thread replaces its open session", (
     const again = CommandId.make("workflow-step-session:check-again");
     yield* continueAs(again, "check");
     assert.deepEqual(yield* outbox.listByCommandId(again), []);
+    // The thread takes the continuing step's role, and loses one the step doesn't name.
+    const asReviewer = {
+      type: "thread.workflow-step.continue" as const,
+      commandId: CommandId.make("workflow-step-session:review"),
+      threadId,
+      environmentId,
+      runId: "run",
+      workflow: "fix",
+      step: "review",
+      role: "reviewer" as const,
+    };
+    yield* orchestrator.dispatch(asReviewer);
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.role,
+      "reviewer",
+    );
+    yield* continueAs(CommandId.make("workflow-step-session:check-last"), "check");
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.workflowRun?.role);
+    // An archived thread is refused, as the send that follows would be, and keeps its step.
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("workflow-step-session:archive"),
+      threadId,
+    });
+    const archived = yield* Effect.flip(
+      orchestrator.dispatch({
+        ...asReviewer,
+        commandId: CommandId.make("workflow-step-session:late"),
+      }),
+    );
+    assert.equal(archived._tag, "OrchestratorCommandRejectedError");
+    assert.include(String("cause" in archived ? archived.cause : ""), "is archived");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "check",
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

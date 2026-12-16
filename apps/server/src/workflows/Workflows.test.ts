@@ -1602,6 +1602,7 @@ it.effect(
           const write = yield* agents.started(runId, "write/0");
           assert.equal(write.project, "p1");
           assert.equal(write.thread, undefined);
+          assert.equal(write.correction, false);
           assert.deepStrictEqual(write.origin, { runId, workflow: "fix", step: "write" });
           assert.deepStrictEqual(
             [write.outputSchema?.required, write.outputSchema?.additionalProperties],
@@ -1616,6 +1617,9 @@ it.effect(
           yield* agents.end(runId, "write/0", { reply: "done" });
           const correction = yield* agents.started(runId, "write/0/correct/0");
           assert.equal(correction.thread, "thread-1");
+          // Marked so, it may go to a linked machine's thread the step launched (until GEN-101,
+          // nothing else may).
+          assert.equal(correction.correction, true);
           assert.include(correction.prompt, "without an accepted result");
           // What it then submitted does not fit, and it is told so, not that nothing came.
           yield* agents.end(runId, "write/0/correct/0", { output: { branch: 1 } });

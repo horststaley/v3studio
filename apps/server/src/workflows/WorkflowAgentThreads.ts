@@ -15,6 +15,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -242,20 +243,11 @@ const make = Effect.gen(function* () {
                 reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so another step cannot continue it yet.`,
               });
             }
-            // Named by the step, by whose the thread was and by its turns so far, so a retry after
-            // another step took the thread, or after a turn the orchestrator refused for, makes
-            // the change afresh rather than replaying one that no longer holds.
-            const continueId = yield* idOf(
-              [
-                input.key,
-                "continue",
-                held.environmentId,
-                held.runId,
-                held.step,
-                String(runs.length),
-              ].join("\u0000"),
-            );
-            if (input.onThread !== undefined) yield* input.onThread(threadId);
+            // A new id each time, never a receipt's replay: the thread can change hands and back
+            // with its turns unchanged (sends that fail before a turn), and a replayed change would
+            // leave it another step's. The change itself is idempotent: a thread already this
+            // step's is left alone.
+            const continueId = `workflow-continue:${yield* Effect.sync(() => SecureRandom.uuidV4Unsafe())}`;
             // A step's thread now serves this step, so the program its next session starts asks
             // for this step's credentials rather than those of the step that started it. It
             // changes before the send, which may start that session.
@@ -268,8 +260,12 @@ const make = Effect.gen(function* () {
                 runId: input.origin.runId,
                 workflow: input.origin.workflow,
                 step: input.origin.step,
+                ...(input.origin.role === undefined ? {} : { role: input.origin.role }),
               })
               .pipe(Effect.mapError(failed("Could not give the thread to this step")));
+            // Named only once the thread is this step's, so a refused continuation leaves the step
+            // naming no thread of another run's; still before the send can start its program.
+            if (input.onThread !== undefined) yield* input.onThread(threadId);
             return yield* threads
               .sendToThread({
                 projectId: shell.projectId,

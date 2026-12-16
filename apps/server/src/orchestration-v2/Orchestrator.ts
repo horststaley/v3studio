@@ -11479,6 +11479,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${thread.id} is deleted.`,
       });
     }
+    // The send that follows would refuse it, leaving the thread changed for nothing.
+    if (thread.archivedAt !== null) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} is archived, so a step cannot continue it.`,
+      });
+    }
     const origin = thread.workflowRun;
     // A thread no step started is the owner's: its programs run as the owner, so no step may
     // send it work.
@@ -11493,7 +11501,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       origin.environmentId === command.environmentId &&
       origin.runId === command.runId &&
       origin.workflow === command.workflow &&
-      origin.step === command.step
+      origin.step === command.step &&
+      origin.role === command.role
     ) {
       return;
     }
@@ -11553,12 +11562,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: {
         ...thread,
+        // The step's role, not the thread's: its turns get the tools the step was declared with.
         workflowRun: {
-          ...origin,
           environmentId: command.environmentId,
           runId: command.runId,
           workflow: command.workflow,
           step: command.step,
+          ...(command.role === undefined ? {} : { role: command.role }),
         },
         updatedAt: now,
       },
