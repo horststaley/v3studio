@@ -393,7 +393,7 @@ clears one. Only the owner sets or releases a hold, in one of two ways:
   ```
 
   Each sends one request over the socket and prints the reply; `--socket PATH` names another
-  socket, and after `--` every word is an argument, so a reason may start with `--`. They send `{"op":"hold","pr":"owner/repo#7","reason":"…"}`, with a reason of 1 to 200
+  socket, given before any `--`: after `--` every word is an argument, so a reason may start with `--`. They send `{"op":"hold","pr":"owner/repo#7","reason":"…"}`, with a reason of 1 to 200
   characters, and `{"op":"release","pr":"owner/repo#7","hold":42}`. The warden takes either only
   from a peer whose uid, as the kernel reports it, is root's or its own. Anyone else is refused,
   the box launcher and every session among them, so keep the warden running as its own user.

@@ -23,7 +23,7 @@ const USAGE: &str =
                    spend, gate and permit requests are refused
 
        loop-warden holds [OWNER/REPO#N] [--socket PATH]
-       loop-warden hold OWNER/REPO#N [--] REASON [--socket PATH]
+       loop-warden hold OWNER/REPO#N [--socket PATH] [--] REASON
        loop-warden release OWNER/REPO#N HOLD [--socket PATH]
 
   Ask a running warden for the holds in force, or, as root or the warden's own user, hold a PR
@@ -46,11 +46,19 @@ fn main() -> ExitCode {
         args.first().map(String::as_str),
         Some("holds" | "hold" | "release")
     ) {
-        return match client(&args) {
-            Ok(allowed) => ExitCode::from(if allowed { 0 } else { 1 }),
+        let (socket, request) = match client_request(&args) {
+            Ok(asked) => asked,
             Err(why) => {
                 eprintln!("loop-warden: {why}\n{USAGE}");
-                ExitCode::from(2)
+                return ExitCode::from(2);
+            }
+        };
+        return match send(&socket, &request) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(why) => {
+                eprintln!("loop-warden: {why}");
+                ExitCode::FAILURE
             }
         };
     }
@@ -95,9 +103,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>,
     Ok(Some(options))
 }
 
-/// Sends one holds, hold or release request to a running warden and prints its reply. Whether
-/// the warden allowed it.
-fn client(args: &[String]) -> Result<bool, String> {
+/// The socket and the holds, hold or release request the command line asks for.
+fn client_request(args: &[String]) -> Result<(PathBuf, serde_json::Value), String> {
     let mut socket = PathBuf::from("/run/loop-warden/sock");
     let mut words = Vec::new();
     let mut rest = args.iter();
@@ -124,8 +131,13 @@ fn client(args: &[String]) -> Result<bool, String> {
         }
         _ => return Err("expected holds, hold or release with their arguments".into()),
     };
+    Ok((socket, request))
+}
+
+/// Sends one request to a running warden and prints its reply. Whether the warden allowed it.
+fn send(socket: &Path, request: &serde_json::Value) -> Result<bool, String> {
     let at = |e: std::io::Error| format!("{}: {e}", socket.display());
-    let mut stream = UnixStream::connect(&socket).map_err(at)?;
+    let mut stream = UnixStream::connect(socket).map_err(at)?;
     stream.set_read_timeout(Some(CLI_WAIT)).map_err(at)?;
     stream.set_write_timeout(Some(CLI_WAIT)).map_err(at)?;
     stream

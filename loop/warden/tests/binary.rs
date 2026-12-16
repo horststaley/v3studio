@@ -375,10 +375,12 @@ fn holds_and_releases_from_the_command_line_across_a_restart() {
         .unwrap()
     };
     let cli = |args: &[&str]| -> (bool, Value) {
+        // The socket goes before any `--` in `args`, after which it would be an argument.
         let out = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
-            .args(args)
+            .arg(args[0])
             .arg("--socket")
             .arg(dir.join("run/sock"))
+            .args(&args[1..])
             .output()
             .unwrap();
         (
