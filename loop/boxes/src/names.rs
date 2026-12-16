@@ -48,14 +48,16 @@ pub fn user_name(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The providers whose workflow-step sessions V3 Studio starts as processes of their own, with
+/// the step in their environment. Another provider's step could share an ordinary thread's
+/// process, which runs unboxed, so the launcher serves none.
+pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
+
 pub fn provider(value: &str) -> Result<(), String> {
-    let ok = !value.is_empty()
-        && value.len() <= 32
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !ok {
-        return Err(format!("{value:?} isn't a provider's name"));
+    if !PROVIDERS.contains(&value) {
+        return Err(format!(
+            "{value:?} isn't a provider the launcher can box (only claude and codex)"
+        ));
     }
     Ok(())
 }

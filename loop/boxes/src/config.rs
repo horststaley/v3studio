@@ -226,6 +226,20 @@ mod tests {
     }
 
     #[test]
+    fn names_only_providers_the_launcher_can_box() {
+        let text = include_str!("../config.example.json");
+        for name in ["opencode", "claude-2", "cursor"] {
+            let config: Config = serde_json::from_str(&text.replacen(
+                r#""codex": {"#,
+                &format!(r#""{name}": {{"#),
+                1,
+            ))
+            .unwrap();
+            assert!(config.validate().is_err(), "{name} was taken");
+        }
+    }
+
+    #[test]
     fn a_config_that_names_no_owner_is_refused() {
         let text = include_str!("../config.example.json").replacen(r#""owner_uid": 1000,"#, "", 1);
         assert!(serde_json::from_str::<Config>(&text).is_err());

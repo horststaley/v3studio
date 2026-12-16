@@ -84,7 +84,7 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     let sudo = bed.recorded("sudo.args").unwrap();
     let mut wanted = vec!["-n".to_string(), "-u".into(), me(), "--".into()];
     wanted.push(bed.bin.canonicalize().unwrap().display().to_string());
-    wanted.extend(["inner", "run", "stub", RUN, STEP].map(String::from));
+    wanted.extend(["inner", "run", "claude", RUN, STEP].map(String::from));
     wanted.push(bed.worktree.canonicalize().unwrap().display().to_string());
     wanted.extend(["--", "-p", "two words"].map(String::from));
     assert_eq!(sudo, wanted);

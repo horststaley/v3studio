@@ -132,6 +132,26 @@ fn a_step_with_no_warden_starts_nothing() {
 }
 
 #[test]
+fn a_provider_the_launcher_can_t_box_starts_nothing() {
+    // V3 Studio gives only Claude's and Codex's steps processes of their own with the step in
+    // their environment; another provider's step could share an unboxed process.
+    let bed = Bed::new("other-provider");
+    let other = bed.libexec.join("loop-box-opencode");
+    symlink(&bed.bin, &other).unwrap();
+    let host = run_with(&mut Command::new(&other), b"");
+    refused(&host, "no provider \"opencode\"");
+    let step = run_with(
+        Command::new(&other)
+            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP),
+        b"",
+    );
+    refused(&step, "no provider \"opencode\"");
+    assert!(bed.recorded("provider.args").is_none(), "ran unboxed");
+    assert!(bed.recorded("sudo.args").is_none());
+}
+
+#[test]
 fn a_config_that_names_no_owner_starts_nothing() {
     let bed = Bed::new("no-owner");
     bed.edit_config(|config| {
@@ -234,7 +254,7 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "stub", RUN, STEP, worktree, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, worktree, "--"])
             .output()
             .unwrap();
         refused(&out, why);
@@ -246,11 +266,11 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             "no provider",
         ),
         (
-            vec!["inner", "run", "stub", "", STEP, wt, "--"],
+            vec!["inner", "run", "claude", "", STEP, wt, "--"],
             "run must be",
         ),
-        (vec!["inner", "run", "stub", RUN, STEP, wt, "x"], "usage"),
-        (vec!["inner", "run", "stub", RUN, STEP, wt], "usage"),
+        (vec!["inner", "run", "claude", RUN, STEP, wt, "x"], "usage"),
+        (vec!["inner", "run", "claude", RUN, STEP, wt], "usage"),
     ] {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)

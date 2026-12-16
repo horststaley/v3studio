@@ -9,7 +9,11 @@ through unchanged.
 
 The owner adds a provider instance (say "Claude (boxed)") whose binary path is
 `/usr/local/bin/loop-box-claude`, and names it in the workflow steps that should run boxed. The
-part of the name after `loop-box-` is the provider, looked up in the config.
+part of the name after `loop-box-` is the provider, looked up in the config. Only `claude` and
+`codex` can be boxed: V3 Studio starts their steps' sessions as processes of their own, with the
+step in their environment. Another provider's step could share the process of an ordinary
+thread, which runs unboxed, so the config can name no other provider and the launcher starts
+nothing under another name.
 
 1. V3 Studio starts `loop-box-claude` in the session's worktree. A session that isn't a workflow
    step (no `T3CODE_WORKFLOW_RUN_ID`: a version probe, Claude's compaction, an ordinary thread)
@@ -135,8 +139,8 @@ to start otherwise. `config.example.json` shows every field.
 - `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
   everything; `setup.sh` writes it into the config it installs.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
-- `providers`: for each, `host_program` (unboxed sessions) and `box_program` (its path in the
-  image).
+- `providers`: `claude`, `codex` or both, each with `host_program` (unboxed sessions) and
+  `box_program` (its path in the image).
 - `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `repo`
   (`owner/name`, as the warden's policies name it) and `image`, pinned by digest
   (`name@sha256:…`). Podman pulls a missing image as `loop-agent`.
@@ -210,7 +214,8 @@ config in a test folder:
   the inner half refuses other worktrees, links, `..`, unknown providers, missing tokens, any user
   but the agent's, a config others can write, no `SUDO_UID`, a caller who isn't the config's
   owner (in `run`, `clean` and `stale`), and a caller who doesn't own the worktree; `clean` and
-  `stale` leave another caller's boxes alone; a config that names no owner starts nothing.
+  `stale` leave another caller's boxes alone; a config that names no owner starts nothing; a
+  provider other than Claude or Codex starts nothing, step or not.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
   starts.

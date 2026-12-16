@@ -102,7 +102,7 @@ impl Bed {
         let bin = libexec.join("loop-box");
         fs::copy(env!("CARGO_BIN_EXE_loop-box"), &bin).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-        symlink(&bin, libexec.join("loop-box-stub")).unwrap();
+        symlink(&bin, libexec.join("loop-box-claude")).unwrap();
 
         let r = record.display();
         // sudo: checks the launcher's form, then runs the command with only env_keep's variables,
@@ -188,7 +188,7 @@ esac
             "podman": podman,
             "limits": { "time_limit_secs": options.time_limit_secs },
             "providers": {
-                "stub": {
+                "claude": {
                     "host_program": fakes.join("host-provider"),
                     "box_program": options.box_program.unwrap_or_else(|| stub_path.display().to_string()),
                 }
@@ -220,9 +220,9 @@ esac
         fs::write(self.worktree.join(".bed").join(file), text).unwrap();
     }
 
-    /// The binary as `loop-box-stub`, the name V3 Studio would start it by.
+    /// The binary as `loop-box-claude`, the name V3 Studio would start it by.
     pub fn provider(&self) -> Command {
-        let mut c = Command::new(self.libexec.join("loop-box-stub"));
+        let mut c = Command::new(self.libexec.join("loop-box-claude"));
         c.current_dir(&self.worktree)
             .env_remove("T3CODE_WORKFLOW_RUN_ID")
             .env_remove("T3CODE_WORKFLOW_STEP")
@@ -243,7 +243,7 @@ esac
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "stub", run, STEP])
+            .args(["inner", "run", "claude", run, STEP])
             .arg(&self.worktree)
             .arg("--")
             .args(args);
