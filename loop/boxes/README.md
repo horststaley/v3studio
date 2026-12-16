@@ -125,7 +125,8 @@ reaches it"), and for each request does one of three things, or refuses it:
 
 - **A tunnel** (`CONNECT host:port`) to a host on the project's allowlist, for https: GitHub, and
   registries that need no credential. It carries only TLS for the host it named: the box's
-  ClientHello, whose server name is sent in the clear, must name that host, or the tunnel ends
+  ClientHello, whose server name is sent in the clear, must name that host and hide no other
+  (an Encrypted Client Hello is refused), or the tunnel ends
   before anything reaches the host, with a deny line in the log. Past the hello nothing in it is
   read or changed; a side that ends its sending is passed on as just that, so the other's answer
   still comes back.
@@ -402,7 +403,7 @@ config in a test folder:
   chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
   a route with no credential of its own still drops the box's; a tunnel whose TLS hello names
-  another server, or none, or that carries no TLS, or whose hello never comes, ends before the
+  another server, or none, or hides the one it is for, or that carries no TLS, or whose hello never comes, ends before the
   host gets anything; a tunnel carries an answer after
   the box ends its sending; a box that stops reading an answer, and a host that stops reading a
   tunnel's first bytes, keep nothing open past the ticket; a host that stops reading

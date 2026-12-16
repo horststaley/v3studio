@@ -15,7 +15,7 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
-use loop_proxy::tls::hello_for;
+use loop_proxy::tls::{hello_for, hello_with};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
 
@@ -459,7 +459,9 @@ fn cuts_an_answer_that_quotes_the_credential() {
     assert!(lines[1].contains(r#""decision":"cut""#));
     assert!(lines.iter().all(|l| !l.contains(KEY)));
 
-    // Split across the head and the body, too.
+    // Split across the head and the body, too. The head ends with a blank line, which no
+    // credential holds, so no run of it can span the two: the body's part, a run of its own, is
+    // cut, and the head's, shorter than a run, is no more than any answer may hold anywhere.
     let split: &'static [u8] = Box::leak(
         format!(
             "HTTP/1.1 200 OK\r\nx-echo: {}\r\n\r\n{}",
@@ -476,6 +478,7 @@ fn cuts_an_answer_that_quotes_the_credential() {
         .unwrap();
     let answer = read_all(c);
     assert!(!answer.contains(&KEY[10..]), "{answer}");
+    const { assert!(10 < loop_proxy::secret::RUN) };
 }
 
 #[test]
@@ -1052,6 +1055,10 @@ fn a_tunnel_carries_only_tls_for_the_host_it_named() {
             "the TLS server name isn't the tunnel's host",
         ),
         (hello_for(None), "the TLS hello names no server"),
+        (
+            hello_with(Some("github.com"), &[(0xfe0d, &[0, 1, 2, 3])]),
+            "the TLS hello hides the server it is for",
+        ),
         (
             b"GET / HTTP/1.1\r\nhost: not-github.example\r\n\r\n".to_vec(),
             "a tunnel carries only TLS",

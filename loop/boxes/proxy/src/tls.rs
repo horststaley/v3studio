@@ -13,6 +13,9 @@ pub enum Hello {
     Name(String),
     /// A ClientHello naming no server.
     NoName,
+    /// A ClientHello that hides the server it is for (Encrypted Client Hello, or the ESNI before
+    /// it): its outer name says nothing about the server it reaches.
+    Hidden,
     /// Not a TLS ClientHello, or a malformed one.
     NotTls,
 }
@@ -96,9 +99,13 @@ fn client_hello(body: &[u8]) -> Option<Hello> {
         return None;
     }
     let mut name = None;
+    let mut hidden = false;
     while !extensions.0.is_empty() {
         let kind = extensions.u16()?;
         let data = extensions.vec16()?;
+        if kind == ECH || kind == ESNI {
+            hidden = true;
+        }
         if kind != 0 {
             continue;
         }
@@ -127,11 +134,23 @@ fn client_hello(body: &[u8]) -> Option<Hello> {
         }
         name = Some(String::from_utf8(host.to_vec()).ok()?);
     }
+    if hidden {
+        return Some(Hello::Hidden);
+    }
     Some(name.map_or(Hello::NoName, Hello::Name))
 }
 
+/// The extensions that carry an inner ClientHello or an encrypted server name.
+const ECH: usize = 0xfe0d;
+const ESNI: usize = 0xffce;
+
 /// A minimal ClientHello in one record, naming `name` if given: for tests.
 pub fn hello_for(name: Option<&str>) -> Vec<u8> {
+    hello_with(name, &[])
+}
+
+/// As [`hello_for`], with these extensions (type, data) after the server name: for tests.
+pub fn hello_with(name: Option<&str>, more: &[(u16, &[u8])]) -> Vec<u8> {
     let mut extensions = Vec::new();
     if let Some(name) = name {
         let entry_len = 3 + name.len();
@@ -141,6 +160,11 @@ pub fn hello_for(name: Option<&str>) -> Vec<u8> {
         extensions.push(0);
         extensions.extend_from_slice(&(name.len() as u16).to_be_bytes());
         extensions.extend_from_slice(name.as_bytes());
+    }
+    for (kind, data) in more {
+        extensions.extend_from_slice(&kind.to_be_bytes());
+        extensions.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        extensions.extend_from_slice(data);
     }
     // supported_versions, so the server_name isn't the only extension.
     extensions.extend_from_slice(&[0, 43, 0, 3, 2, 3, 4]);
@@ -221,6 +245,17 @@ mod tests {
         let at = long.len() - 7 - 10 - 1;
         long[at] += 1;
         assert_eq!(server_name(&long), Hello::NotTls);
+    }
+
+    #[test]
+    fn refuses_a_hello_that_hides_its_server() {
+        // The outer name is the allowed host's; the server it reaches is in the encrypted part.
+        for kind in [0xfe0d, 0xffce] {
+            let hello = hello_with(Some("github.com"), &[(kind, &[0, 1, 2, 3])]);
+            assert_eq!(server_name(&hello), Hello::Hidden, "{kind:#x}");
+        }
+        let other = hello_with(Some("github.com"), &[(0x0010, &[0, 3, 2, b'h', b'2'])]);
+        assert_eq!(server_name(&other), Hello::Name("github.com".into()));
     }
 
     #[test]

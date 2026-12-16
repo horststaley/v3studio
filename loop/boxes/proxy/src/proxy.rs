@@ -287,6 +287,7 @@ impl Proxy {
                 Hello::Name(name) if name.eq_ignore_ascii_case(&host) => break None,
                 Hello::Name(_) => break Some("the TLS server name isn't the tunnel's host"),
                 Hello::NoName => break Some("the TLS hello names no server"),
+                Hello::Hidden => break Some("the TLS hello hides the server it is for"),
                 Hello::NotTls => break Some("a tunnel carries only TLS"),
                 Hello::More => {}
             }
@@ -299,7 +300,8 @@ impl Proxy {
             boxed.limit(time_limit(hello_by));
             let mut buf = [0u8; 8192];
             match boxed.read(&mut buf) {
-                Ok(0) | Err(_) => break Some("no TLS hello in time"),
+                Ok(0) => break Some("the box ended the tunnel before its TLS hello"),
+                Err(_) => break Some("no TLS hello in time"),
                 Ok(n) => first.extend_from_slice(&buf[..n]),
             }
         };
