@@ -118,8 +118,20 @@ fn head_holds(gate: &Gate, facts: &Facts) -> Result<String, String> {
     Ok(format!("{} is the open PR's head", gate.head))
 }
 
+/// The PR's labels that are hold labels. GitHub's label names ignore case, so a hold label
+/// matches the PR's label in any case.
+pub fn held_by<'a>(labels: &'a BTreeSet<String>, holds: &BTreeSet<String>) -> Vec<&'a String> {
+    labels
+        .iter()
+        .filter(|label| {
+            let label = label.to_lowercase();
+            holds.iter().any(|hold| hold.to_lowercase() == label)
+        })
+        .collect()
+}
+
 fn checks_hold(facts: &Facts) -> Result<String, String> {
-    let held: Vec<&String> = facts.pull.labels.intersection(&facts.hold_labels).collect();
+    let held = held_by(&facts.pull.labels, &facts.hold_labels);
     if !held.is_empty() {
         return Err(format!("the PR is held by {held:?}"));
     }

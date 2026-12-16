@@ -205,7 +205,9 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
   named in another case. GitHub's names ignore case and Cedar's don't, so a policy names a gated
   repo and its PRs in lower case too. Each needs an installation in `github.installations`.
-  `required_checks` may not name `loop/gate`; `hold_labels` is `["loop/hold"]` unless given.
+  `required_checks` may not name `loop/gate`; `hold_labels` is `["loop/hold"]` unless given,
+  matches a PR's label in any case, as GitHub's label names do, and may not be blank, start or
+  end with a space, or hold a control character.
 
 Each address must name a host of letters, digits, `-` and `.`, or a bracketed IPv6 address, with
 any port a number from 1 to 65535, and no user part, query, fragment or space, or the warden

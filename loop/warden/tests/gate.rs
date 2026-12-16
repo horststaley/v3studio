@@ -401,7 +401,7 @@ fn the_head_failing_alone_refuses() {
 
 #[test]
 fn the_checks_failing_alone_refuse() {
-    let cases: [Case<Hub>; 8] = [
+    let cases: [Case<Hub>; 9] = [
         ("failing", |hub| {
             hub.checks[0].passed = false;
             hub.checks[0].state = "completed/failure".into();
@@ -409,6 +409,10 @@ fn the_checks_failing_alone_refuse() {
         ("missing", |hub| hub.checks.retain(|c| c.name != "Test")),
         ("held", |hub| {
             hub.pull.as_mut().unwrap().labels.insert("loop/hold".into());
+        }),
+        // GitHub's label names ignore case.
+        ("held-in-another-case", |hub| {
+            hub.pull.as_mut().unwrap().labels.insert("Loop/HOLD".into());
         }),
         // A failing run beside a passing one of the same name still fails.
         ("twice", |hub| {
@@ -757,18 +761,20 @@ fn a_moved_head_between_check_and_post_refuses() {
 
 #[test]
 fn a_hold_or_a_new_answer_between_check_and_post_refuses() {
-    let s = setup("held-before-post", BASE);
-    let mut held = pull(HEAD);
-    held.labels.insert("loop/hold".to_owned());
-    s.hub().moves_to = Some((1, held));
-    let reply = s.gate();
-    assert_eq!(reply.decision, Verdict::Deny);
-    assert!(
-        reply.reasons[0].contains("held with loop/hold"),
-        "{reply:?}"
-    );
-    assert!(s.hub().posted.is_empty());
-    assert_eq!(s.records().len(), 2);
+    for label in ["loop/hold", "Loop/HOLD"] {
+        let s = setup(&format!("held-before-post-{label}").replace('/', "-"), BASE);
+        let mut held = pull(HEAD);
+        held.labels.insert(label.to_owned());
+        s.hub().moves_to = Some((1, held));
+        let reply = s.gate();
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(
+            reply.reasons[0].contains(&format!("held with {label}")),
+            "{reply:?}"
+        );
+        assert!(s.hub().posted.is_empty());
+        assert_eq!(s.records().len(), 2);
+    }
 
     for (name, choice) in [("answered-again", "Hold"), ("asked-again", "")] {
         let s = setup(name, BASE);

@@ -280,6 +280,16 @@ impl Config {
                             github.installations"
                     .into());
             }
+            // A label that can't be GitHub's would never match, and the PR would never hold.
+            if settings.hold_labels.iter().any(|label| {
+                label.is_empty() || label.trim() != label || label.chars().any(char::is_control)
+            }) {
+                return Err(
+                    "gate.repos: a repo's hold label is blank, starts or ends with a space, \
+                            or holds a control character"
+                        .into(),
+                );
+            }
             for check in &settings.required_checks {
                 if check.trim().is_empty() {
                     return Err("gate.repos: a repo's required check is blank".into());
@@ -524,6 +534,18 @@ mod tests {
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": [" "]}})),
             ),
             ("/gate", gate(serde_json::json!({"o/GHS_pasted": {}}))),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/hold "]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": [""]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/\u{7}hold"]}})),
+            ),
             (
                 "/gate",
                 gate(serde_json::json!({"o/ghs_pasted": {"required_checks": ["loop/gate"]}})),

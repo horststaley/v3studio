@@ -13,7 +13,7 @@ use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
 use crate::digest::sha256_hex;
-use crate::gate::{Facts, Gathered, decide, gather};
+use crate::gate::{Facts, Gathered, decide, gather, held_by};
 use crate::github::{RepoName, format_utc};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{MAX_PAGES, PullRequest, Pulls};
@@ -394,7 +394,7 @@ impl Warden {
                 facts.pull.base, now.base
             ));
         }
-        if let Some(label) = now.labels.intersection(&facts.hold_labels).next() {
+        if let Some(label) = held_by(&now.labels, &facts.hold_labels).first() {
             return Some(format!("the PR was held with {label} before posting"));
         }
         None
