@@ -56,12 +56,12 @@ were. A `credentials` reply may add the warden's own lines after those: the gran
 couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
-all connections share one rate for them: 10 at once, then one every 13 seconds. A gate makes at
-most 13 calls on the installation's limit (an App token, the PR twice, one page of branch rules,
-up to 3 pages each of check runs and statuses, the commit's check suite count, the post, and
-revoking the token if an answer quotes it; a commit with more, or rules that fill their one page
-of 100, is refused: rules read over pages could shift past a page as others are deleted, and a
-missed rule is a missed requirement), so this
+all connections share one rate for them: 10 at once, then one every 9 seconds. A gate makes at
+most 9 calls on the installation's limit (an App token, the PR twice, one page each of branch
+rules, check runs and statuses, the commit's check suite count, the post, and revoking the token
+if an answer quotes it). Each list comes in one page of 100: read over pages, a list can shift as
+it changes, and an entry still in force, a rule or a failing run, could go unread. So rules that
+fill the page, and check runs or statuses GitHub counts past it, are refused. The rate
 keeps a runaway client under about 3,700 calls an hour, within GitHub's 5,000 for an
 installation (the App's own id, read with the App's JWT and kept once read, is on the App's
 limit), and a client that reconnects gets no fresh tokens. Sessions' tokens come from the

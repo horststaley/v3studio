@@ -264,47 +264,41 @@ fn a_commit_past_githubs_check_suite_limit_is_refused() {
 }
 
 #[test]
-fn pages_that_end_before_githubs_count_are_refused() {
-    for short in ["/check-runs", "/status"] {
+fn check_runs_or_statuses_past_one_page_are_refused() {
+    for long in ["/check-runs", "/status?"] {
         let Some(pem) = key() else {
             eprintln!("skipped: no openssl here");
             return;
         };
-        let Some((url, _)) = serve(Box::new(move |seen| {
+        let Some((url, seen)) = serve(Box::new(move |seen| {
             let ok = |body: Value| (200, vec![], body.to_string());
-            let first = seen.path.ends_with("page=1");
+            // A page of one that GitHub counts as 101: more than the one page the gate reads, or
+            // a list that changed under it.
+            let count = |part: &str| if long == part { 101 } else { 1 };
             match seen.path.as_str() {
                 "/app/installations/7/access_tokens" => {
                     (201, vec![], token_answer(gate_permissions()))
                 }
-                // A first page of one, a count of 101, then an empty page.
-                path if path.contains("/check-runs") => {
-                    let count = if short == "/check-runs" { 101 } else { 1 };
-                    let runs = if first {
-                        json!([{"name": "Lint", "status": "completed", "conclusion": "success"}])
-                    } else {
-                        json!([])
-                    };
-                    ok(json!({"total_count": count, "check_runs": runs}))
-                }
+                path if path.contains("/check-runs") => ok(json!({
+                    "total_count": count("/check-runs"),
+                    "check_runs": [{"name": "Lint", "status": "completed", "conclusion": "success"}],
+                })),
                 path if path.contains("/check-suites") => {
                     ok(json!({"total_count": 1, "check_suites": []}))
                 }
-                _ => {
-                    let count = if short == "/status" { 101 } else { 1 };
-                    let statuses = if first {
-                        json!([{"context": "ci/x", "state": "success"}])
-                    } else {
-                        json!([])
-                    };
-                    ok(json!({"total_count": count, "statuses": statuses}))
-                }
+                _ => ok(json!({
+                    "total_count": count("/status?"),
+                    "statuses": [{"context": "ci/x", "state": "success"}],
+                })),
             }
         })) else {
             return;
         };
         let err = app(&url, pem).checks("o/r", HEAD).unwrap_err();
-        assert!(err.contains("ended before its count"), "{short}: {err}");
+        assert!(err.contains("GitHub counts 101"), "{long}: {err}");
+        // Each list is one request, never a second page.
+        let seen = seen.lock().unwrap();
+        assert!(!seen.iter().any(|s| s.path.contains("page=2")), "{long}");
     }
 }
 
@@ -429,24 +423,20 @@ fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
     }
 }
 
-/// The most calls one gate makes on the installation's limit: an App token, the PR twice, one
-/// page of rules, 3 pages each of check runs and statuses, the check suite count, the post, and
-/// revoking a token an answer quoted. The warden charges a gate request for this many. The App's own id, kept once
-/// read with its JWT (see `the_apps_own_id_is_read_once_with_its_jwt`), is on the App's
-/// limit instead.
+/// The most calls one gate makes on the installation's limit: an App token, the PR twice, one page
+/// each of rules, check runs and statuses, the check suite count, the post, and revoking a token
+/// an answer quoted. The warden charges a gate request for this many. The App's own id, kept once
+/// read with its JWT (see `the_apps_own_id_is_read_once_with_its_jwt`), is on the App's limit
+/// instead.
 #[test]
-fn a_gate_makes_at_most_thirteen_installation_calls() {
+fn a_gate_makes_at_most_nine_installation_calls() {
     let Some(pem) = key() else {
         eprintln!("skipped: no openssl here");
         return;
     };
-    let page = |path: &str| -> usize { path.rsplit("page=").next().unwrap().parse().unwrap() };
     let Some((url, seen)) = serve(Box::new(move |seen| {
         let ok = |body: Value| (200, vec![], body.to_string());
-        let path = seen.path.as_str();
-        // Full pages but the last, which ends just short: as many pages as the gate reads.
-        let on = |p: usize| if p < 3 { 100 } else { 50 };
-        match path {
+        match seen.path.as_str() {
             "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
             "/installation/token" => (204, vec![], String::new()),
             "/repos/o/r/pulls/7" => ok(json!({
@@ -457,20 +447,21 @@ fn a_gate_makes_at_most_thirteen_installation_calls() {
             path if path.contains("/rules/branches/") => {
                 ok(Value::Array(vec![json!({"type": "pull_request"}); 99]))
             }
+            // Full pages GitHub counts as all there are.
             path if path.contains("/check-runs") => {
-                let runs: Vec<Value> = (0..on(page(path)))
-                    .map(|i| json!({"name": format!("c{}-{i}", page(path)), "status": "completed", "conclusion": "success"}))
+                let runs: Vec<Value> = (0..100)
+                    .map(|i| json!({"name": format!("c{i}"), "status": "completed", "conclusion": "success"}))
                     .collect();
-                ok(json!({"total_count": 250, "check_runs": runs}))
+                ok(json!({"total_count": 100, "check_runs": runs}))
             }
             path if path.contains("/check-suites") => {
                 ok(json!({"total_count": 1, "check_suites": []}))
             }
             path if path.contains("/status?") => {
-                let statuses: Vec<Value> = (0..on(page(path)))
-                    .map(|i| json!({"context": format!("s{}-{i}", page(path)), "state": "success"}))
+                let statuses: Vec<Value> = (0..100)
+                    .map(|i| json!({"context": format!("s{i}"), "state": "success"}))
                     .collect();
-                ok(json!({"total_count": 250, "statuses": statuses}))
+                ok(json!({"total_count": 100, "statuses": statuses}))
             }
             // The post's answer quotes the token, so it's revoked.
             path if path.starts_with("/repos/o/r/statuses/") => {
@@ -485,11 +476,11 @@ fn a_gate_makes_at_most_thirteen_installation_calls() {
     let pr = PrRef::parse("o/r#7").unwrap();
     let pull = client.pull(&pr).unwrap();
     client.required_checks("o/r", &pull.base).unwrap();
-    assert_eq!(client.checks("o/r", HEAD).unwrap().len(), 500);
+    assert_eq!(client.checks("o/r", HEAD).unwrap().len(), 200);
     client.pull(&pr).unwrap();
     let err = client.post_gate("o/r", HEAD, "x").unwrap_err();
     assert!(err.contains("the token was revoked"), "{err}");
-    assert_eq!(seen.lock().unwrap().len(), 13);
+    assert_eq!(seen.lock().unwrap().len(), 9);
 }
 
 #[test]

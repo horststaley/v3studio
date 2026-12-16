@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::config::GATE_CONTEXT;
 use crate::http::{self, Base};
 use crate::pulls::{
-    CheckResult, MAX_PAGES, MAX_SUITES, PullRequest, Pulls, RULES_PAGE, Required, encode_branch,
-    parse_check_runs, parse_pull, parse_required, parse_statuses, suite_count,
+    CheckResult, MAX_SUITES, PAGE, PullRequest, Pulls, Required, encode_branch, parse_check_runs,
+    parse_pull, parse_required, parse_statuses, suite_count,
 };
 use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
@@ -393,26 +393,19 @@ impl Pulls for HttpGitHub {
         if !is_commit_id(head) {
             return Err("not a commit id".into());
         }
-        let mut found = Vec::new();
-        for page in 1..=MAX_PAGES {
-            let value = self.repo_get(
-                repo,
-                &format!("/commits/{head}/check-runs?filter=latest&per_page=100&page={page}"),
-            )?;
-            let (runs, total) = parse_check_runs(&value)?;
-            let done = runs.is_empty();
-            found.extend(runs);
-            if found.len() >= total {
-                break;
-            }
-            if done {
-                return Err(format!(
-                    "GitHub's check runs on {head} ended before its count"
-                ));
-            }
-            if page == MAX_PAGES {
-                return Err(format!("{head} has more than {} check runs", found.len()));
-            }
+        // Each list in one page, read at once. Across pages, a run re-run or gone after one page
+        // was read shifts the rest, and one still in force, such as a failing run beside another
+        // suite's passing run of its name, could go unread; one answer can't shift.
+        let (mut found, total) = parse_check_runs(&self.repo_get(
+            repo,
+            &format!("/commits/{head}/check-runs?filter=latest&per_page={PAGE}"),
+        )?)?;
+        if found.len() < total {
+            return Err(format!(
+                "GitHub counts {total} check runs on {head}, and the one page of {PAGE} the gate \
+                 reads holds {}",
+                found.len()
+            ));
         }
         // Counted after the runs are read: suites are only ever added, so a count within the
         // limit now was within it when the runs were listed.
@@ -425,26 +418,15 @@ impl Pulls for HttpGitHub {
                  the newest {MAX_SUITES} alone"
             ));
         }
-        let mut statuses = Vec::new();
-        for page in 1..=MAX_PAGES {
-            let value = self.repo_get(
-                repo,
-                &format!("/commits/{head}/status?per_page=100&page={page}"),
-            )?;
-            let (page_statuses, total) = parse_statuses(&value)?;
-            let done = page_statuses.is_empty();
-            statuses.extend(page_statuses);
-            if statuses.len() >= total {
-                break;
-            }
-            if done {
-                return Err(format!(
-                    "GitHub's statuses on {head} ended before its count"
-                ));
-            }
-            if page == MAX_PAGES {
-                return Err(format!("{head} has more than {} statuses", statuses.len()));
-            }
+        let (statuses, total) = parse_statuses(
+            &self.repo_get(repo, &format!("/commits/{head}/status?per_page={PAGE}"))?,
+        )?;
+        if statuses.len() < total {
+            return Err(format!(
+                "GitHub counts {total} statuses on {head}, and the one page of {PAGE} the gate \
+                 reads holds {}",
+                statuses.len()
+            ));
         }
         found.extend(statuses);
         Ok(found)
@@ -456,18 +438,15 @@ impl Pulls for HttpGitHub {
         // requirement, so the rules must come in one answer.
         let value = self.repo_get(
             repo,
-            &format!(
-                "/rules/branches/{}?per_page={RULES_PAGE}",
-                encode_branch(branch)
-            ),
+            &format!("/rules/branches/{}?per_page={PAGE}", encode_branch(branch)),
         )?;
         let rules = value
             .as_array()
             .ok_or("GitHub's branch rules aren't a list")?;
         // A full page may be the end or not.
-        if rules.len() >= RULES_PAGE {
+        if rules.len() >= PAGE {
             return Err(format!(
-                "the rules on {branch} fill the one page of {RULES_PAGE} the gate reads, so it \
+                "the rules on {branch} fill the one page of {PAGE} the gate reads, so it \
                  can't tell they end there"
             ));
         }
