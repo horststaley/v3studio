@@ -21,6 +21,9 @@ pub enum Request {
     Explain(Explain),
     Credentials(CredentialsRequest),
     Spend(SpendRequest),
+    Hold(HoldRequest),
+    Release(ReleaseRequest),
+    Holds(HoldsRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -109,6 +112,47 @@ pub struct Gate {
     pub pr: String,
     pub head: String,
 }
+
+/// Sets a hold on a PR: the one the owner's answer to the question `question` of run `run` names,
+/// or, from root or the warden's own user over the socket, `pr`, saying `reason`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoldRequest {
+    #[serde(default)]
+    pub run: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub pr: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Ends a hold: the one the owner's answer to the question `question` of run `run` names, or,
+/// from root or the warden's own user over the socket, hold `hold` on `pr`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseRequest {
+    #[serde(default)]
+    pub run: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub pr: Option<String>,
+    #[serde(default)]
+    pub hold: Option<u64>,
+}
+
+/// The holds in force, on one PR or on all.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoldsRequest {
+    #[serde(default)]
+    pub pr: Option<String>,
+}
+
+/// Longest reason a hold set over the socket may give, in characters.
+pub const MAX_HOLD_REASON: usize = 200;
 
 /// A pull request named `owner/repo#n`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +336,41 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                 .map(|_| ())
                 .map_err(|why| ParseError::Invalid(clip(&why, MAX_ERROR)))
         }
+        Request::Hold(h) => match (&h.run, &h.question, &h.pr, &h.reason) {
+            (Some(run), Some(question), None, None) => {
+                run_or_step("run", run)?;
+                run_or_step("question", question)
+            }
+            (None, None, Some(pr), Some(reason)) => {
+                PrRef::parse(pr)?;
+                if reason.trim().is_empty()
+                    || reason.chars().count() > MAX_HOLD_REASON
+                    || reason.chars().any(char::is_control)
+                {
+                    return Err(ParseError::Invalid(format!(
+                        "reason must be 1 to {MAX_HOLD_REASON} characters, with no control character"
+                    )));
+                }
+                Ok(())
+            }
+            _ => Err(ParseError::Invalid(
+                "hold takes run and question, or pr and reason".into(),
+            )),
+        },
+        Request::Release(r) => match (&r.run, &r.question, &r.pr, r.hold) {
+            (Some(run), Some(question), None, None) => {
+                run_or_step("run", run)?;
+                run_or_step("question", question)
+            }
+            (None, None, Some(pr), Some(_)) => PrRef::parse(pr).map(|_| ()),
+            _ => Err(ParseError::Invalid(
+                "release takes run and question, or pr and hold".into(),
+            )),
+        },
+        Request::Holds(h) => match &h.pr {
+            Some(pr) => PrRef::parse(pr).map(|_| ()),
+            None => Ok(()),
+        },
         Request::Spend(s) => {
             run_or_step("run", &s.run)?;
             run_or_step("step", &s.step)?;
@@ -392,6 +471,21 @@ mod tests {
         let spend =
             parse_request(br#"{"op":"spend","run":"r","step":"build","usd_micros":1500}"#).unwrap();
         assert!(matches!(spend, Request::Spend(_)));
+        for line in [
+            &br#"{"op":"hold","run":"r","question":"q"}"#[..],
+            br#"{"op":"hold","pr":"o/r#7","reason":"not yet"}"#,
+        ] {
+            assert!(matches!(parse_request(line), Ok(Request::Hold(_))));
+        }
+        for line in [
+            &br#"{"op":"release","run":"r","question":"q"}"#[..],
+            br#"{"op":"release","pr":"o/r#7","hold":4}"#,
+        ] {
+            assert!(matches!(parse_request(line), Ok(Request::Release(_))));
+        }
+        for line in [&br#"{"op":"holds"}"#[..], br#"{"op":"holds","pr":"o/r#7"}"#] {
+            assert!(matches!(parse_request(line), Ok(Request::Holds(_))));
+        }
     }
 
     #[test]
@@ -433,6 +527,23 @@ mod tests {
             br#"{"op":"gate","run":"r","pr":"o/r#7","head":"0123456789abcdef"}"#,
             br#"{"op":"gate","run":"r","pr":"o/r","head":"0123456789abcdef0123456789abcdef01234567"}"#,
             br#"{"op":"gate","run":"","pr":"o/r#7","head":"0123456789abcdef0123456789abcdef01234567"}"#,
+            br#"{"op":"hold"}"#,
+            br#"{"op":"hold","run":"r"}"#,
+            br#"{"op":"hold","pr":"o/r#7"}"#,
+            br#"{"op":"hold","pr":"o/r#7","reason":" "}"#,
+            br#"{"op":"hold","pr":"o/r#7","reason":"a\nb"}"#,
+            br#"{"op":"hold","pr":"o/r","reason":"x"}"#,
+            br#"{"op":"hold","run":"r","question":"q","pr":"o/r#7","reason":"x"}"#,
+            br#"{"op":"hold","run":"r","question":"q","pr":"o/r#7"}"#,
+            br#"{"op":"hold","run":"r","question":""}"#,
+            br#"{"op":"hold","run":"r","question":"q","by":"phone"}"#,
+            br#"{"op":"release","pr":"o/r#7"}"#,
+            br#"{"op":"release","pr":"o/r#7","hold":-1}"#,
+            br#"{"op":"release","pr":"o/r#7","hold":"4"}"#,
+            br#"{"op":"release","run":"r","question":"q","hold":4}"#,
+            br#"{"op":"release","run":"r"}"#,
+            br#"{"op":"holds","pr":"o/r"}"#,
+            br#"{"op":"holds","run":"r"}"#,
         ];
         for line in refused {
             assert!(
@@ -445,6 +556,11 @@ mod tests {
         let long = format!(
             r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r"}}"#,
             "r".repeat(MAX_NAME + 1)
+        );
+        assert!(parse_request(long.as_bytes()).is_err());
+        let long = format!(
+            r#"{{"op":"hold","pr":"o/r#7","reason":"{}"}}"#,
+            "r".repeat(MAX_HOLD_REASON + 1)
         );
         assert!(parse_request(long.as_bytes()).is_err());
     }

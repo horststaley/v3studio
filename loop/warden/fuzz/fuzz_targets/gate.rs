@@ -50,7 +50,6 @@ fuzz_target!(|data: &[u8]| {
             head: HEAD.into(),
             open: true,
             base: "main".into(),
-            labels: BTreeSet::new(),
         },
         required: BTreeMap::from([("A".to_owned(), None)]),
         checks: vec![CheckResult {
@@ -60,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
             app: None,
         }],
         app: None,
-        hold_labels: BTreeSet::from(["loop/hold".to_owned()]),
+        holds: Vec::new(),
         run,
         reviewers: BTreeSet::from(["glm".to_owned()]),
         confirmed: BTreeSet::from(["phone".to_owned()]),

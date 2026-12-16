@@ -11,6 +11,10 @@ use crate::runs::Step;
 pub const MERGE: &str = "Merge";
 /// The choice that approves a `permit` question.
 pub const PERMIT: &str = "Permit";
+/// The choice that sets a hold, answering a `hold` question.
+pub const HOLD: &str = "Hold";
+/// The choice that ends one, answering a `release` question.
+pub const RELEASE: &str = "Release";
 
 /// The longest permit policy the warden takes. Its question carries it twice, as `data.policy`
 /// and in `data.body`, and JSON escaping at most doubles each copy, so the question's step stays

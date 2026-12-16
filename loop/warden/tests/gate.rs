@@ -1,11 +1,12 @@
 //! The gate and permit requests against a fake GitHub and a fake V3 Studio.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use loop_warden::answer::MAX_PERMIT;
-use loop_warden::audit::{AuditLog, Verdict};
+use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::GateConfig;
 use loop_warden::policy::Policies;
 use loop_warden::pulls::{CheckResult, PullRequest, Pulls, Required};
@@ -150,7 +151,6 @@ fn pull(head: &str) -> PullRequest {
         head: head.to_owned(),
         open: true,
         base: "base".to_owned(),
-        labels: BTreeSet::new(),
     }
 }
 
@@ -218,7 +218,7 @@ fn good_run() -> Run {
 
 struct Setup {
     dir: PathBuf,
-    warden: Warden,
+    warden: Arc<Warden>,
     github: FakeGitHub,
     studio: FakeStudio,
 }
@@ -286,7 +286,7 @@ fn setup(name: &str, policy: &str) -> Setup {
         hub.required = Required::from([("Test".to_owned(), None)]);
     }
     let studio = FakeStudio::default();
-    let warden = load(&dir, &github, &studio);
+    let warden = Arc::new(load(&dir, &github, &studio));
     let setup = Setup {
         dir,
         warden,
@@ -402,19 +402,12 @@ fn the_head_failing_alone_refuses() {
 
 #[test]
 fn the_checks_failing_alone_refuse() {
-    let cases: [Case<Hub>; 9] = [
+    let cases: [Case<Hub>; 7] = [
         ("failing", |hub| {
             hub.checks[0].passed = false;
             hub.checks[0].state = "completed/failure".into();
         }),
         ("missing", |hub| hub.checks.retain(|c| c.name != "Test")),
-        ("held", |hub| {
-            hub.pull.as_mut().unwrap().labels.insert("loop/hold".into());
-        }),
-        // GitHub's label names ignore case.
-        ("held-in-another-case", |hub| {
-            hub.pull.as_mut().unwrap().labels.insert("Loop/HOLD".into());
-        }),
         // A failing run beside a passing one of the same name still fails.
         ("twice", |hub| {
             let mut again = passed("Lint");
@@ -761,22 +754,7 @@ fn a_moved_head_between_check_and_post_refuses() {
 }
 
 #[test]
-fn a_hold_or_a_new_answer_between_check_and_post_refuses() {
-    for label in ["loop/hold", "Loop/HOLD"] {
-        let s = setup(&format!("held-before-post-{label}").replace('/', "-"), BASE);
-        let mut held = pull(HEAD);
-        held.labels.insert(label.to_owned());
-        s.hub().moves_to = Some((1, held));
-        let reply = s.gate();
-        assert_eq!(reply.decision, Verdict::Deny);
-        assert!(
-            reply.reasons[0].contains(&format!("held with {label}")),
-            "{reply:?}"
-        );
-        assert!(s.hub().posted.is_empty());
-        assert_eq!(s.records().len(), 2);
-    }
-
+fn a_new_answer_between_check_and_post_refuses() {
     for (name, choice) in [("answered-again", "Hold"), ("asked-again", "")] {
         let s = setup(name, BASE);
         let studio = s.studio.clone();
@@ -844,10 +822,7 @@ fn a_new_base_or_review_between_check_and_post_refuses() {
 fn a_pr_change_during_the_runs_reread_is_seen_before_posting() {
     // The run is read again before the PR's last read, so what changes on the PR meanwhile
     // still stops the post.
-    let changes: [Case<PullRequest>; 4] = [
-        ("held-during-reread", |pr| {
-            pr.labels.insert("loop/hold".to_owned());
-        }),
+    let changes: [Case<PullRequest>; 3] = [
         ("rebased-during-reread", |pr| pr.base = "release".into()),
         ("moved-during-reread", |pr| pr.head = OTHER.into()),
         ("closed-during-reread", |pr| pr.open = false),
@@ -1311,4 +1286,450 @@ fn a_permit_saved_without_its_record_is_taken_back_out_at_start() {
     let recover = records.iter().find(|r| r["op"] == "recover").unwrap();
     assert_eq!(recover["decision"], "deny");
     assert_eq!(warden.recover_forbids(4).unwrap(), 0);
+}
+
+/// The test's own user, which the warden runs as here: like root, it may hold over the socket.
+fn own(dir: &Path) -> Option<Peer> {
+    Some(Peer {
+        uid: std::fs::metadata(dir).unwrap().uid(),
+        gid: 0,
+        pid: 1,
+    })
+}
+
+/// A user that is neither root nor the warden's own, as a session's would be.
+fn stranger(dir: &Path) -> Option<Peer> {
+    let uid = own(dir).unwrap().uid;
+    Some(Peer {
+        uid: if uid == 4242 { 4243 } else { 4242 },
+        gid: 0,
+        pid: 1,
+    })
+}
+
+/// An answered question of `kind` named `name`, whose data is `data`.
+fn asked(name: &str, kind: &str, data: Value, choice: &str, session: Option<&str>) -> Step {
+    let mut answer = json!({"choice": choice, "answeredAt": "1970-01-01T00:02:00.000Z"});
+    if let Some(session) = session {
+        answer["answeredBySession"] = json!(session);
+    }
+    let mut step = question(name, kind, data, answer);
+    step.request["choices"] = json!(["Hold", "Release", "Cancel"]);
+    step
+}
+
+fn hold_question(name: &str) -> Step {
+    asked(
+        name,
+        "hold",
+        json!({"pr": "o/r#7", "body": "Hold o/r#7"}),
+        "Hold",
+        Some(PHONE),
+    )
+}
+
+fn release_question(name: &str, hold: u64) -> Step {
+    asked(
+        name,
+        "release",
+        json!({"pr": "o/r#7", "hold": hold, "body": format!("Release hold {hold} on o/r#7")}),
+        "Release",
+        Some(PHONE),
+    )
+}
+
+impl Setup {
+    fn ask(&self, request: Value, peer: Option<Peer>) -> Reply {
+        self.warden
+            .handle(request.to_string().as_bytes(), peer, 100)
+    }
+
+    fn add_step(&self, step: Step) {
+        self.edit_run(|run| run.steps.push(step));
+    }
+
+    /// Holds o/r#7 over the socket as the warden's own user, and returns the hold's number.
+    fn hold(&self) -> u64 {
+        let reply = self.ask(
+            json!({"op": "hold", "pr": "o/r#7", "reason": "not yet"}),
+            own(&self.dir),
+        );
+        assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+        reply.seq.unwrap()
+    }
+
+    fn held(&self) -> Vec<u64> {
+        let reply = self.ask(json!({"op": "holds", "pr": "o/r#7"}), None);
+        reply.holds.unwrap().iter().map(|hold| hold.hold).collect()
+    }
+}
+
+#[test]
+fn a_hold_the_owner_answered_holds_the_gate_until_they_release_it() {
+    let s = setup("hold-answered", BASE);
+    s.add_step(hold_question("hold/1"));
+    let reply = s.ask(
+        json!({"op": "hold", "run": "run-1", "question": "hold/1"}),
+        None,
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let hold = reply.seq.unwrap();
+    assert!(reply.reasons[0].contains(PHONE), "{reply:?}");
+
+    let refused = s.gate();
+    refused_only(&refused, "checks");
+    assert!(
+        refused.reasons[1].contains(&format!("the owner holds the PR: hold {hold} since 1970-01-01T00:01:40Z (held by the owner from session {PHONE}")),
+        "{refused:?}"
+    );
+    assert!(s.hub().posted.is_empty());
+    assert_eq!(s.held(), [hold]);
+    let all = s.ask(json!({"op": "holds"}), None).holds.unwrap();
+    assert_eq!((all.len(), all[0].pr.as_str()), (1, "o/r#7"));
+
+    s.add_step(release_question("release/1", hold));
+    let reply = s.ask(
+        json!({"op": "release", "run": "run-1", "question": "release/1"}),
+        None,
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(s.held().is_empty());
+    assert_eq!(s.gate().decision, Verdict::Allow);
+    assert_eq!(s.hub().posted.len(), 1);
+
+    // Every hold and release is in the log, with who set it.
+    let records = s.records();
+    let changes: Vec<_> = records
+        .iter()
+        .filter(|r| r["hold"].is_object())
+        .map(|r| (r["op"].clone(), r["hold"].clone(), r["step"].clone()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (json!("hold"), json!({"pr": "o/r#7"}), json!("hold/1")),
+            (
+                json!("release"),
+                json!({"pr": "o/r#7", "releases": hold}),
+                json!("release/1")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_session_cant_clear_a_hold() {
+    let s = setup("hold-session", BASE);
+    let hold = s.hold();
+    // Not over the socket, as anyone but root or the warden's own user.
+    for peer in [None, stranger(&s.dir)] {
+        let reply = s.ask(json!({"op": "release", "pr": "o/r#7", "hold": hold}), peer);
+        assert_eq!(reply.decision, Verdict::Deny, "{peer:?}");
+        let reply = s.ask(json!({"op": "hold", "pr": "o/r#7", "reason": "mine"}), peer);
+        assert_eq!(reply.decision, Verdict::Deny, "{peer:?}");
+    }
+    // Nor by an answer that isn't the owner's release of that hold, given after it was set.
+    let body = format!("Release hold {hold} on o/r#7");
+    let data = json!({"pr": "o/r#7", "hold": hold, "body": body});
+    let mut cases: Vec<(&str, Step)> = vec![
+        (
+            "unconfirmed",
+            asked(
+                "r1",
+                "release",
+                data.clone(),
+                "Release",
+                Some("session-laptop"),
+            ),
+        ),
+        (
+            "no-session",
+            asked("r2", "release", data.clone(), "Release", None),
+        ),
+        (
+            "held",
+            asked("r3", "release", data.clone(), "Hold", Some(PHONE)),
+        ),
+        (
+            "kind",
+            asked("r4", "merge", data.clone(), "Release", Some(PHONE)),
+        ),
+        (
+            "body",
+            asked(
+                "r5",
+                "release",
+                json!({"pr": "o/r#7", "hold": hold, "body": "Release o/r#7"}),
+                "Release",
+                Some(PHONE),
+            ),
+        ),
+        (
+            "other-pr",
+            asked(
+                "r6",
+                "release",
+                json!({"pr": "o/r#8", "hold": hold, "body": format!("Release hold {hold} on o/r#8")}),
+                "Release",
+                Some(PHONE),
+            ),
+        ),
+        (
+            "other-hold",
+            asked(
+                "r7",
+                "release",
+                json!({"pr": "o/r#7", "hold": hold + 1, "body": format!("Release hold {} on o/r#7", hold + 1)}),
+                "Release",
+                Some(PHONE),
+            ),
+        ),
+        (
+            "markdown",
+            asked(
+                "r8",
+                "release",
+                json!({"pr": "o/r#7", "hold": hold, "body": format!("**{body}**")}),
+                "Release",
+                Some(PHONE),
+            ),
+        ),
+    ];
+    let mut early = release_question("r9", hold);
+    early.result["answeredAt"] = json!("1970-01-01T00:01:39.999Z");
+    cases.push(("answered-before-the-hold", early));
+    let mut untimed = release_question("r10", hold);
+    untimed.result.as_object_mut().unwrap().remove("answeredAt");
+    cases.push(("no-time", untimed));
+    let mut open = release_question("r11", hold);
+    open.status = "running".into();
+    cases.push(("unanswered", open));
+    for (name, step) in cases {
+        let question = step.name.clone();
+        s.add_step(step);
+        let reply = s.ask(
+            json!({"op": "release", "run": "run-1", "question": question}),
+            None,
+        );
+        assert_eq!(reply.decision, Verdict::Deny, "{name}: {:?}", reply.reasons);
+        assert_eq!(s.held(), [hold], "{name}");
+    }
+    let reply = s.ask(
+        json!({"op": "release", "run": "run-1", "question": "missing"}),
+        None,
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+    refused_only(&s.gate(), "checks");
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn a_hold_question_must_show_what_it_holds() {
+    let s = setup("hold-shown", BASE);
+    let cases = [
+        asked(
+            "h1",
+            "hold",
+            json!({"pr": "o/r#7", "body": "Hold o/r#8"}),
+            "Hold",
+            Some(PHONE),
+        ),
+        asked(
+            "h2",
+            "hold",
+            json!({"pr": "o/r#7", "body": "**Hold** o/r#7"}),
+            "Hold",
+            Some(PHONE),
+        ),
+        asked(
+            "h3",
+            "hold",
+            json!({"pr": "o/r#7", "body": "Hold o/r#7"}),
+            "Hold",
+            Some("session-laptop"),
+        ),
+        asked(
+            "h4",
+            "hold",
+            json!({"pr": "o/r#7", "body": "Hold o/r#7"}),
+            "Release",
+            Some(PHONE),
+        ),
+        asked(
+            "h5",
+            "hold",
+            json!({"pr": "x/y#7", "body": "Hold x/y#7"}),
+            "Hold",
+            Some(PHONE),
+        ),
+        asked(
+            "h6",
+            "hold",
+            json!({"body": "Hold o/r#7"}),
+            "Hold",
+            Some(PHONE),
+        ),
+    ];
+    for step in cases {
+        let question = step.name.clone();
+        s.add_step(step);
+        let reply = s.ask(
+            json!({"op": "hold", "run": "run-1", "question": question}),
+            None,
+        );
+        assert_eq!(
+            reply.decision,
+            Verdict::Deny,
+            "{question}: {:?}",
+            reply.reasons
+        );
+    }
+    assert!(s.held().is_empty());
+    // Over the socket too, only a repo the gate serves; in any case, as GitHub's names are.
+    let reply = s.ask(
+        json!({"op": "hold", "pr": "x/y#7", "reason": "r"}),
+        own(&s.dir),
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+    let reply = s.ask(
+        json!({"op": "hold", "pr": "O/R#7", "reason": "r"}),
+        own(&s.dir),
+    );
+    assert_eq!(reply.decision, Verdict::Allow);
+    assert_eq!(s.held(), [reply.seq.unwrap()]);
+    refused_only(&s.gate(), "checks");
+}
+
+#[test]
+fn an_answer_sets_or_releases_once() {
+    let s = setup("hold-once", BASE);
+    s.add_step(hold_question("hold/1"));
+    let hold = json!({"op": "hold", "run": "run-1", "question": "hold/1"});
+    let first = s.ask(hold.clone(), None).seq.unwrap();
+    s.add_step(release_question("release/1", first));
+    let release = json!({"op": "release", "run": "run-1", "question": "release/1"});
+    assert_eq!(s.ask(release.clone(), None).decision, Verdict::Allow);
+    // The same answer again can't hold the PR the owner released.
+    let again = s.ask(hold, None);
+    assert_eq!(again.decision, Verdict::Deny);
+    assert!(again.reasons[0].contains("counts only once"), "{again:?}");
+    assert!(s.held().is_empty());
+    assert_eq!(s.gate().decision, Verdict::Allow);
+    assert_eq!(s.ask(release, None).decision, Verdict::Deny);
+}
+
+#[test]
+fn holds_survive_a_restart() {
+    let s = setup("hold-restart", BASE);
+    s.add_step(hold_question("hold/1"));
+    let hold = s
+        .ask(
+            json!({"op": "hold", "run": "run-1", "question": "hold/1"}),
+            None,
+        )
+        .seq
+        .unwrap();
+    let Setup {
+        dir,
+        warden,
+        github,
+        studio,
+    } = s;
+    drop(warden);
+    let s = Setup {
+        warden: Arc::new(load(&dir, &github, &studio)),
+        dir,
+        github,
+        studio,
+    };
+    assert_eq!(s.held(), [hold]);
+    refused_only(&s.gate(), "checks");
+    // The answer that set it still counts only once.
+    let again = s.ask(
+        json!({"op": "hold", "run": "run-1", "question": "hold/1"}),
+        None,
+    );
+    assert_eq!(again.decision, Verdict::Deny);
+    let reply = s.ask(
+        json!({"op": "release", "pr": "o/r#7", "hold": hold}),
+        own(&s.dir),
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let Setup {
+        dir,
+        warden,
+        github,
+        studio,
+    } = s;
+    drop(warden);
+    let s = Setup {
+        warden: Arc::new(load(&dir, &github, &studio)),
+        dir,
+        github,
+        studio,
+    };
+    assert!(s.held().is_empty());
+    assert_eq!(s.gate().decision, Verdict::Allow);
+}
+
+#[test]
+fn a_hold_set_while_the_run_is_read_again_stops_the_post() {
+    let s = setup("hold-during-reread", BASE);
+    let warden = Arc::clone(&s.warden);
+    let peer = own(&s.dir);
+    s.on_run_reread(move || {
+        let line = br#"{"op":"hold","pr":"o/r#7","reason":"wait"}"#;
+        assert_eq!(warden.handle(line, peer, 100).decision, Verdict::Allow);
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("the owner holds the PR")
+            && reply.reasons[0].contains("before posting"),
+        "{reply:?}"
+    );
+    assert!(s.hub().posted.is_empty());
+    // The decision, the hold, and the refusal of that decision.
+    let ops: Vec<_> = s.records().iter().map(|r| r["op"].clone()).collect();
+    assert_eq!(ops, [json!("gate"), json!("hold"), json!("gate")]);
+}
+
+#[test]
+fn a_hold_sent_while_the_gate_posts_waits_for_the_post() {
+    let s = setup("hold-during-post", BASE);
+    let (started, on_started) = mpsc::channel();
+    let (go, on_go) = mpsc::channel();
+    let github = s.github.clone();
+    let pause = Mutex::new(Some((started, on_go)));
+    // The PR's last read, under the holds, waits to be let go.
+    s.on_run_reread(move || github.0.lock().unwrap().pause = pause.lock().unwrap().take());
+    let s = &s;
+    std::thread::scope(|scope| {
+        let gate = scope.spawn(|| s.gate());
+        on_started.recv().unwrap();
+        let (done, on_done) = mpsc::channel();
+        let hold = scope.spawn(move || {
+            let reply = s.ask(
+                json!({"op": "hold", "pr": "o/r#7", "reason": "late"}),
+                own(&s.dir),
+            );
+            done.send(()).unwrap();
+            reply
+        });
+        // The hold waits while the gate posts.
+        assert!(
+            on_done
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err()
+        );
+        go.send(()).unwrap();
+        let gated = gate.join().unwrap();
+        let held = hold.join().unwrap();
+        assert_eq!(gated.decision, Verdict::Allow, "{:?}", gated.reasons);
+        assert_eq!(held.decision, Verdict::Allow, "{:?}", held.reasons);
+        assert!(held.seq > gated.seq);
+    });
+    assert_eq!(s.hub().posted.len(), 1);
+    // It takes effect after: the next gate is held.
+    refused_only(&s.gate(), "checks");
 }

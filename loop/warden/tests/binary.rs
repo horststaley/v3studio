@@ -353,6 +353,65 @@ fn starts_with_a_config_it_never_changes() {
     assert_eq!(fs::metadata(&config).unwrap().modified().unwrap(), modified);
 }
 
+/// The owner holds and releases a PR with the binary's own commands, as the warden's user, and
+/// the hold lasts across a restart.
+#[test]
+fn holds_and_releases_from_the_command_line_across_a_restart() {
+    let Some(dir) = setup("holds", true) else {
+        return;
+    };
+    let config = write_config(&dir);
+    if rsa_key(&dir).is_none() {
+        eprintln!("skipped: no openssl here");
+        return;
+    }
+    let start = || {
+        start_args(
+            &dir,
+            "policies",
+            "audit.log",
+            &[Path::new("--config"), &config],
+        )
+        .unwrap()
+    };
+    let cli = |args: &[&str]| -> (bool, Value) {
+        let out = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
+            .args(args)
+            .arg("--socket")
+            .arg(dir.join("run/sock"))
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            serde_json::from_slice(&out.stdout).unwrap(),
+        )
+    };
+    let warden = start();
+    let (allowed, held) = cli(&["hold", "o/r#7", "not yet"]);
+    assert!(allowed, "{held}");
+    let hold = held["seq"].as_u64().unwrap();
+    drop(warden);
+
+    let warden = start();
+    let (allowed, listed) = cli(&["holds", "o/r#7"]);
+    assert!(allowed, "{listed}");
+    assert_eq!(listed["holds"][0]["hold"], hold, "{listed}");
+    assert!(
+        listed["holds"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("not yet"),
+        "{listed}"
+    );
+    let (allowed, released) = cli(&["release", "o/r#7", &hold.to_string()]);
+    assert!(allowed, "{released}");
+    let (_, listed) = cli(&["holds"]);
+    assert_eq!(listed["holds"], json!([]), "{listed}");
+    let (allowed, again) = cli(&["release", "o/r#7", &hold.to_string()]);
+    assert!(!allowed, "{again}");
+    drop(warden);
+}
+
 fn my_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }

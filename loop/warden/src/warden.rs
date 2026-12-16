@@ -8,21 +8,24 @@ use std::time::Instant;
 use cedar_policy::Effect;
 use serde::Serialize;
 
-use crate::answer::{MAX_PERMIT, PERMIT, owner_answer, permit_body};
+use crate::answer::{
+    HOLD, MAX_PERMIT, PERMIT, RELEASE, owner_answer, permit_body, shows_as_written,
+};
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
 use crate::digest::sha256_hex;
-use crate::gate::{Facts, Gathered, decide, gather, held_by};
+use crate::gate::{Facts, Gathered, decide, gather, held};
 use crate::github::{RepoName, format_utc};
+use crate::holds::{Hold, HoldChange, Holds, answered_at, hold_body, hold_key, release_body};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
-    Check, CredentialsRequest, Gate, Permit, PolicyRequest, PrRef, Request, Resource, ResourceKind,
-    SpendRequest, clip, parse_request,
+    Check, CredentialsRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef, ReleaseRequest,
+    Request, Resource, ResourceKind, SpendRequest, clip, parse_request,
 };
-use crate::runs::{Runs, read_run};
+use crate::runs::{Runs, Step, read_run};
 
 const OVER_RATE: &str = "over the connection's request rate";
 const NOT_CONFIGURED: &str = "credentials and spending aren't configured on this warden";
@@ -66,6 +69,9 @@ pub struct Reply {
     pub credentials: Option<Granted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spend: Option<SpendState>,
+    /// The holds in force, for a `holds` request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holds: Option<Vec<Hold>>,
 }
 
 impl Reply {
@@ -79,14 +85,19 @@ impl Reply {
             truncated: None,
             credentials: None,
             spend: None,
+            holds: None,
         }
     }
 }
 
 /// Checks share the policies; a forbid takes them alone. The audit log has its own lock, and
-/// explain reads the file without either, so a long scan holds up no one.
+/// explain reads the file without either, so a long scan holds up no one. A gate shares the
+/// holds from its last read of them to its post; a hold or release takes them alone.
 pub struct Warden {
     policies: RwLock<Policies>,
+    holds: RwLock<Holds>,
+    /// The warden's own user, which, beside root, may hold and release over the socket.
+    own_uid: u32,
     audit: Mutex<AuditLog>,
     audit_path: PathBuf,
     synced: Arc<AtomicU64>,
@@ -97,9 +108,12 @@ pub struct Warden {
 }
 
 impl Warden {
-    pub fn new(policies: Policies, audit: AuditLog) -> Self {
+    pub fn new(policies: Policies, mut audit: AuditLog) -> Self {
         Warden {
             policies: RwLock::new(policies),
+            holds: RwLock::new(audit.take_holds()),
+            // SAFETY: geteuid has no preconditions.
+            own_uid: unsafe { libc::geteuid() },
             audit_path: audit.path().to_path_buf(),
             synced: audit.synced(),
             audit: Mutex::new(audit),
@@ -193,6 +207,28 @@ impl Warden {
             Request::Spend(asked) => return self.spend(record, asked, peer, now),
             Request::Permit(permit) => return self.permit(record, permit),
             Request::Gate(gate) => return self.gate(record, gate),
+            Request::Hold(asked) => return self.hold(record, asked, peer),
+            Request::Release(asked) => return self.release(record, asked, peer),
+            Request::Holds(asked) => {
+                record.policy_version = self.policy_version();
+                let holds = self.read_holds();
+                let shown: Vec<Hold> = match asked.pr.as_deref().map(PrRef::parse) {
+                    None => holds.all().into_iter().cloned().collect(),
+                    Some(Ok(pr)) => holds.on(&hold_key(&pr)).into_iter().cloned().collect(),
+                    Some(Err(why)) => {
+                        record.reasons = vec![why.to_string()];
+                        return self.record(record);
+                    }
+                };
+                drop(holds);
+                record.decision = Verdict::Allow;
+                record.reasons = vec![format!("{} holds in force", shown.len())];
+                let mut reply = self.record(record);
+                if reply.decision == Verdict::Allow {
+                    reply.holds = Some(shown);
+                }
+                return reply;
+            }
             Request::Explain(explain) => {
                 match explain.selector() {
                     Ok(selector) => match audit::explain(
@@ -285,12 +321,14 @@ impl Warden {
                 return self.record(record);
             }
         };
+        let key = hold_key(&pr);
+        let holds = self.read_holds().on(&key).into_iter().cloned().collect();
         let facts = Facts {
             pull,
             required,
             checks,
             app,
-            hold_labels: repo.hold_labels.clone(),
+            holds,
             run,
             reviewers: outside.config.reviewers.clone(),
             confirmed: outside.config.confirmed_sessions.clone(),
@@ -326,25 +364,32 @@ impl Warden {
         };
         // Whether the post was tried: a post that fails may still have landed, its answer lost.
         let mut tried = false;
-        // The run is read again first, as it takes longest; the PR is read last, right before
-        // posting, so a hold or new head that comes during the run's read is still seen.
-        let failed =
-            self.run_changed(outside, gate, &facts)
-                .or_else(|| match outside.github.pull(&pr) {
-                    Ok(now) => Self::pull_changed(gate, &facts, &now).or_else(|| {
-                        tried = true;
-                        let description = format!(
-                            "warden record {seq}: {} into {}, run {}",
-                            gate.pr, now.base, gate.run
-                        );
-                        outside
-                            .github
-                            .post_gate(&pr.repo, &gate.head, &description)
-                            .err()
-                            .map(|why| format!("posting failed: {why}"))
-                    }),
-                    Err(why) => Some(format!("re-reading the PR before posting: {why}")),
-                });
+        // The run is read again first, as it takes longest; then the holds; the PR is read last,
+        // right before posting, so a hold or new head that comes during the run's read is still
+        // seen. The holds are shared until the post is done: a hold set before this read stops
+        // the post, and one sent after it waits for the post, then takes effect.
+        let failed = self.run_changed(outside, gate, &facts).or_else(|| {
+            let holds = self.read_holds();
+            let now_held = holds.on(&key);
+            if !now_held.is_empty() {
+                return Some(format!("{} before posting", held(&now_held)));
+            }
+            match outside.github.pull(&pr) {
+                Ok(now) => Self::pull_changed(gate, &facts, &now).or_else(|| {
+                    tried = true;
+                    let description = format!(
+                        "warden record {seq}: {} into {}, run {}",
+                        gate.pr, now.base, gate.run
+                    );
+                    outside
+                        .github
+                        .post_gate(&pr.repo, &gate.head, &description)
+                        .err()
+                        .map(|why| format!("posting failed: {why}"))
+                }),
+                Err(why) => Some(format!("re-reading the PR before posting: {why}")),
+            }
+        });
         let Some(why) = failed else {
             return reply;
         };
@@ -362,10 +407,10 @@ impl Warden {
         refused
     }
 
-    /// What changed since the decision that it rested on: the PR's base, a hold label set on it,
-    /// or anything in the run the gate read (a review round, the merge question). None when
-    /// nothing did. The checks aren't read again: the branch's rules or protection, which the
-    /// config's `required_checks` are to mirror, guard them at merge.
+    /// What changed in the run since the decision that rested on it: anything the gate read (a
+    /// review round, the merge question). None when nothing did. The checks aren't read again:
+    /// the branch's rules or protection, which the config's `required_checks` are to mirror,
+    /// guard them at merge.
     fn run_changed(&self, outside: &Outside, gate: &Gate, facts: &Facts) -> Option<String> {
         match read_run(
             outside.studio.as_ref(),
@@ -393,9 +438,6 @@ impl Warden {
                 "the PR's base changed from {} to {} before posting",
                 facts.pull.base, now.base
             ));
-        }
-        if let Some(label) = held_by(&now.labels, &facts.hold_labels).first() {
-            return Some(format!("the PR was held with {label} before posting"));
         }
         None
     }
@@ -485,6 +527,168 @@ impl Warden {
             MAX_REASON,
         );
         self.add_policy(record, policy, Effect::Permit, &why)
+    }
+
+    /// Sets a hold on a PR: the one the owner's answer to a hold question names, or one root or
+    /// the warden's own user asks for over the socket. It's in force once its record is written.
+    fn hold(&self, mut record: Record, asked: &HoldRequest, peer: Option<Peer>) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(outside) = &self.outside else {
+            record.reasons = vec![GATE_NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        let (pr, why) = match (&asked.run, &asked.question, &asked.pr, &asked.reason) {
+            (Some(run), Some(question), _, _) => match hold_answer(outside, run, question) {
+                Ok(answered) => answered,
+                Err(why) => {
+                    record.reasons = vec![clip(&why, MAX_REASON)];
+                    return self.record(record);
+                }
+            },
+            (_, _, Some(pr), Some(reason)) => match self.owner_on_socket(peer) {
+                Ok(uid) => (
+                    pr.clone(),
+                    format!("held by uid {uid} over the warden's socket: {reason}"),
+                ),
+                Err(why) => {
+                    record.reasons = vec![why];
+                    return self.record(record);
+                }
+            },
+            _ => {
+                record.reasons = vec!["hold takes run and question, or pr and reason".into()];
+                return self.record(record);
+            }
+        };
+        let key = match served(outside, &pr) {
+            Ok(key) => key,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        record.pr = Some(key.clone());
+        let mut holds = self.write_holds();
+        if let Some(why) = used(&holds, &record) {
+            record.reasons = vec![why];
+            return self.record(record);
+        }
+        record.hold = Some(HoldChange {
+            pr: key,
+            releases: None,
+        });
+        record.decision = Verdict::Allow;
+        record.reasons = vec![clip(&why, MAX_REASON)];
+        self.append_hold(&mut holds, record)
+    }
+
+    /// Ends a hold: the one the owner's answer to a release question names, if the answer came
+    /// after the hold was set, or one root or the warden's own user names over the socket.
+    fn release(&self, mut record: Record, asked: &ReleaseRequest, peer: Option<Peer>) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(outside) = &self.outside else {
+            record.reasons = vec![GATE_NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        // The answer's time, when it's an answer: it must come after the hold.
+        let (pr, hold, answered, why) = match (&asked.run, &asked.question, &asked.pr, asked.hold) {
+            (Some(run), Some(question), _, _) => match release_answer(outside, run, question) {
+                Ok((pr, hold, answered, why)) => (pr, hold, Some(answered), why),
+                Err(why) => {
+                    record.reasons = vec![clip(&why, MAX_REASON)];
+                    return self.record(record);
+                }
+            },
+            (_, _, Some(pr), Some(hold)) => match self.owner_on_socket(peer) {
+                Ok(uid) => (
+                    pr.clone(),
+                    hold,
+                    None,
+                    format!("released by uid {uid} over the warden's socket"),
+                ),
+                Err(why) => {
+                    record.reasons = vec![why];
+                    return self.record(record);
+                }
+            },
+            _ => {
+                record.reasons = vec!["release takes run and question, or pr and hold".into()];
+                return self.record(record);
+            }
+        };
+        record.subject = Some(format!("hold {hold}"));
+        let key = match served(outside, &pr) {
+            Ok(key) => key,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        record.pr = Some(key.clone());
+        let mut holds = self.write_holds();
+        if let Some(why) = used(&holds, &record) {
+            record.reasons = vec![why];
+            return self.record(record);
+        }
+        let found = match answered {
+            Some(at) => holds.may_release(hold, &key, at),
+            None => holds.find(hold, &key).map(|_| ()),
+        };
+        if let Err(why) = found {
+            record.reasons = vec![clip(&why, MAX_REASON)];
+            return self.record(record);
+        }
+        record.hold = Some(HoldChange {
+            pr: key,
+            releases: Some(hold),
+        });
+        record.decision = Verdict::Allow;
+        record.reasons = vec![clip(&why, MAX_REASON)];
+        self.append_hold(&mut holds, record)
+    }
+
+    /// Root, or the warden's own user: the only peers that may hold or release over the socket.
+    /// Either could already write the warden's config and state, so each stands for the owner.
+    fn owner_on_socket(&self, peer: Option<Peer>) -> Result<u32, String> {
+        match peer {
+            Some(peer) if peer.uid == 0 || peer.uid == self.own_uid => Ok(peer.uid),
+            Some(peer) => Err(format!(
+                "uid {} may not hold or release over the socket: only root or the warden's own \
+                 user may, or the owner by answering a question",
+                peer.uid
+            )),
+            None => {
+                Err("a caller the socket can't name may not hold or release over the socket".into())
+            }
+        }
+    }
+
+    /// Writes a hold or release record and puts it in force once written. A hold whose record
+    /// may be in the log all the same is put in force too, as the next start may find it there; a
+    /// release is put in force only once surely written.
+    fn append_hold(&self, holds: &mut Holds, mut record: Record) -> Reply {
+        let mut audit = lock(&self.audit);
+        audit.stamp(&mut record);
+        let written = record.clone();
+        let (mut reply, may_remain) = append_to(&mut audit, record);
+        drop(audit);
+        let setting = written.hold.as_ref().is_some_and(|h| h.releases.is_none());
+        if reply.decision == Verdict::Allow {
+            holds.apply(&written);
+        } else if may_remain && setting {
+            holds.apply(&written);
+            reply.reasons.push(format!(
+                "the record may be in the log, so hold {} is in force",
+                written.seq
+            ));
+        } else if may_remain {
+            reply.reasons.push(
+                "the record may be in the log, so the hold stays in force until the next start, \
+                 which releases it if the record is there"
+                    .into(),
+            );
+        }
+        reply
     }
 
     /// Saves one policy, records it, and only then puts it in force. If the record can't be
@@ -833,6 +1037,14 @@ impl Warden {
         append_to(&mut lock(&self.audit), record)
     }
 
+    fn read_holds(&self) -> RwLockReadGuard<'_, Holds> {
+        self.holds.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_holds(&self) -> RwLockWriteGuard<'_, Holds> {
+        self.holds.write().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn read_policies(&self) -> RwLockReadGuard<'_, Policies> {
         self.policies.read().unwrap_or_else(|e| e.into_inner())
     }
@@ -864,6 +1076,111 @@ fn append_to(audit: &mut AuditLog, record: Record) -> (Reply, bool) {
             )
         }
     }
+}
+
+/// The PR's hold key, if it's in a repo the gate serves: a hold elsewhere would hold nothing.
+fn served(outside: &Outside, pr: &str) -> Result<String, String> {
+    let parsed = PrRef::parse(pr).map_err(|why| why.to_string())?;
+    let key = hold_key(&parsed);
+    let repo = parsed.repo.to_ascii_lowercase();
+    if !outside.config.repos.contains_key(&repo) {
+        return Err(format!("{repo} isn't a repo the gate serves"));
+    }
+    Ok(key)
+}
+
+/// Why the record's question can't count, if its answer already set or released a hold.
+fn used(holds: &Holds, record: &Record) -> Option<String> {
+    let (run, question) = (record.run.as_ref()?, record.step.as_ref()?);
+    holds.used(run, question).then(|| {
+        clip(
+            &format!(
+                "the answer to {question:?} of run {run:?} already counted once, and counts only once"
+            ),
+            MAX_REASON,
+        )
+    })
+}
+
+/// A question step of `kind` that the owner answered `choice` from a confirmed session, with its
+/// `data`'s `pr` and `body`.
+fn answered<'a>(
+    outside: &Outside,
+    step: &'a Step,
+    kind: &str,
+    choice: &str,
+) -> Result<(&'a str, &'a str, String), String> {
+    let answer = owner_answer(step, kind, &outside.config.confirmed_sessions)?;
+    if answer.choice != choice {
+        return Err(format!(
+            "the owner answered {:?}, not {choice:?}",
+            answer.choice
+        ));
+    }
+    let (Some(pr), Some(body)) = (answer.data["pr"].as_str(), answer.data["body"].as_str()) else {
+        return Err(format!("the {kind} question's data names no pr or body"));
+    };
+    Ok((pr, body, answer.session.to_owned()))
+}
+
+/// Reads the question `question` of run `run` from V3 Studio.
+fn read_question(outside: &Outside, run: &str, question: &str) -> Result<Step, String> {
+    match outside.studio.step(run, question) {
+        Ok(Some(read)) => Ok(read.step),
+        Ok(None) => Err(format!("run {run:?} has no question {question:?}")),
+        Err(why) => Err(format!("reading run {run:?} from V3 Studio: {why}")),
+    }
+}
+
+/// The PR a hold question names, and who held it, when the owner answered `Hold` from a confirmed
+/// session to a question whose body is exactly `Hold <pr>`.
+fn hold_answer(outside: &Outside, run: &str, question: &str) -> Result<(String, String), String> {
+    let step = read_question(outside, run, question)?;
+    let (pr, body, session) = answered(outside, &step, "hold", HOLD)?;
+    let shown = hold_body(pr);
+    if !shows_as_written(&shown) || body != shown {
+        return Err(
+            "the hold question's body isn't exactly `Hold <pr>` as the apps show it, so the owner \
+             wasn't shown what they answered"
+                .into(),
+        );
+    }
+    Ok((
+        pr.to_owned(),
+        format!("held by the owner from session {session}, answering {question:?} of run {run:?}"),
+    ))
+}
+
+/// The PR and hold a release question names, when the owner answered `Release` from a confirmed
+/// session to a question whose body is exactly `Release hold <n> on <pr>`, with when they
+/// answered and who released it.
+fn release_answer(
+    outside: &Outside,
+    run: &str,
+    question: &str,
+) -> Result<(String, u64, Option<u64>, String), String> {
+    let step = read_question(outside, run, question)?;
+    let (pr, body, session) = answered(outside, &step, "release", RELEASE)?;
+    let Some(hold) = step.request["data"]["hold"].as_u64() else {
+        return Err("the release question's data names no hold".into());
+    };
+    let shown = release_body(hold, pr);
+    if !shows_as_written(&shown) || body != shown {
+        return Err(
+            "the release question's body isn't exactly `Release hold <n> on <pr>` as the apps \
+             show it, so the owner wasn't shown what they answered"
+                .into(),
+        );
+    }
+    let at = step.result["answeredAt"].as_str().and_then(answered_at);
+    Ok((
+        pr.to_owned(),
+        hold,
+        at,
+        format!(
+            "released by the owner from session {session}, answering {question:?} of run {run:?}"
+        ),
+    ))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -922,6 +1239,33 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
         }
+        Request::Hold(HoldRequest {
+            run,
+            question,
+            pr,
+            reason,
+        }) => {
+            record.run = run.clone();
+            record.step = question.clone();
+            record.pr = pr.clone();
+            if let Some(reason) = reason {
+                record
+                    .inputs
+                    .insert("reason".into(), sha256_hex(reason.as_bytes()));
+            }
+        }
+        Request::Release(ReleaseRequest {
+            run,
+            question,
+            pr,
+            hold,
+        }) => {
+            record.run = run.clone();
+            record.step = question.clone();
+            record.pr = pr.clone();
+            record.subject = hold.map(|hold| format!("hold {hold}"));
+        }
+        Request::Holds(asked) => record.pr = asked.pr.clone(),
     }
 }
 
@@ -997,6 +1341,9 @@ fn op_name(request: &Request) -> &'static str {
         Request::Explain(_) => "explain",
         Request::Credentials(_) => "credentials",
         Request::Spend(_) => "spend",
+        Request::Hold(_) => "hold",
+        Request::Release(_) => "release",
+        Request::Holds(_) => "holds",
     }
 }
 
@@ -1185,6 +1532,83 @@ mod tests {
         assert_eq!(spend(10), Verdict::Deny);
         assert_eq!(spend(5), Verdict::Allow);
         assert_eq!(spend(1), Verdict::Deny);
+    }
+
+    struct Nowhere;
+
+    impl Pulls for Nowhere {
+        fn pull(&self, _: &PrRef) -> Result<PullRequest, String> {
+            Err("unreachable".into())
+        }
+        fn checks(&self, _: &str, _: &str) -> Result<Vec<crate::pulls::CheckResult>, String> {
+            Err("unreachable".into())
+        }
+        fn required_checks(&self, _: &str, _: &str) -> Result<crate::pulls::Required, String> {
+            Err("unreachable".into())
+        }
+        fn post_gate(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Err("unreachable".into())
+        }
+        fn app_id(&self) -> Result<u64, String> {
+            Err("unreachable".into())
+        }
+    }
+
+    impl Runs for Nowhere {
+        fn step(&self, _: &str, _: &str) -> Result<Option<crate::runs::StepRead>, String> {
+            Err("unreachable".into())
+        }
+        fn step_names(&self, _: &str) -> Result<Option<Vec<String>>, String> {
+            Err("unreachable".into())
+        }
+    }
+
+    fn gated(dir: &std::path::Path) -> Warden {
+        Warden::new(
+            Policies::load(&dir.join("policies")).unwrap(),
+            AuditLog::open(&dir.join("audit.log")).unwrap(),
+        )
+        .with_outside(Outside {
+            config: serde_json::from_value(serde_json::json!({
+                "confirmed_sessions": ["phone"],
+                "reviewers": ["glm"],
+                "repos": {"o/r": {}},
+            }))
+            .unwrap(),
+            github: Box::new(Nowhere),
+            studio: Box::new(Nowhere),
+        })
+    }
+
+    #[test]
+    fn a_hold_whose_record_may_be_in_the_log_is_in_force() {
+        let (dir, warden) = warden("hold-may-remain");
+        drop(warden);
+        let warden = gated(&dir);
+        let own = Some(Peer {
+            uid: warden.own_uid,
+            gid: 0,
+            pid: 1,
+        });
+        lock(&warden.audit).fail_next_after_writing();
+        let reply = warden.handle(br#"{"op":"hold","pr":"o/r#7","reason":"r"}"#, own, 1);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(
+            reply
+                .reasons
+                .iter()
+                .any(|r| r.contains("hold 1 is in force")),
+            "{:?}",
+            reply.reasons
+        );
+        assert_eq!(warden.read_holds().on("o/r#7").len(), 1);
+        // With the log broken, a release isn't written, so the hold stays.
+        let reply = warden.handle(br#"{"op":"release","pr":"o/r#7","hold":1}"#, own, 2);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert_eq!(warden.read_holds().on("o/r#7").len(), 1);
+        drop(warden);
+        // The record was written whole, so the next start finds the hold.
+        assert_eq!(gated(&dir).read_holds().on("o/r#7").len(), 1);
     }
 
     #[test]

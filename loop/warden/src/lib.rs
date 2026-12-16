@@ -1,5 +1,6 @@
 //! The loop's warden: decides what the loop may do, by Cedar policy, records why, hands each
-//! agent session a one-repo GitHub token, and posts `loop/gate` on a head the owner allows.
+//! agent session a one-repo GitHub token, and posts `loop/gate` on a head the owner allows and
+//! hasn't held.
 
 pub mod answer;
 pub mod audit;
@@ -8,6 +9,7 @@ pub mod credentials;
 pub mod digest;
 pub mod gate;
 pub mod github;
+pub mod holds;
 pub mod http;
 pub mod policy;
 pub mod pulls;

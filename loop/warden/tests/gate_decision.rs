@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use loop_warden::gate::{Facts, decide};
+use loop_warden::holds::Hold;
 use loop_warden::policy::MergePolicy;
 use loop_warden::pulls::{CheckResult, PullRequest};
 use loop_warden::request::Gate;
@@ -269,16 +270,20 @@ fn random_case() -> impl Strategy<Value = Case> {
 }
 
 fn facts(case: &Case) -> Facts {
-    let mut labels = BTreeSet::from(["other".to_owned()]);
-    if case.held {
-        labels.insert("loop/hold".to_owned());
-    }
+    let holds = match case.held {
+        true => vec![Hold {
+            hold: 3,
+            pr: PRS[0].into(),
+            time: 0,
+            why: "held by the owner".into(),
+        }],
+        false => Vec::new(),
+    };
     Facts {
         pull: PullRequest {
             head: HEADS[case.head].to_owned(),
             open: case.open,
             base: "main".into(),
-            labels,
         },
         required: case
             .required
@@ -297,7 +302,7 @@ fn facts(case: &Case) -> Facts {
             })
             .collect(),
         app: Some(GATE_APP),
-        hold_labels: BTreeSet::from(["loop/hold".to_owned()]),
+        holds,
         run: Run {
             run_id: "run-1".into(),
             workflow: "ticket".into(),
