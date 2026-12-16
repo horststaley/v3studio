@@ -37,7 +37,8 @@ fn allows_loop_callers_the_launcher_as_loop_agent_and_nothing_else() {
     let Some(parsed) = parsed() else {
         return;
     };
-    // One rule: one group, one target user, no target group, one command, no password.
+    // One rule: one group, one target user, no target group, one command, no password, and
+    // neither mail nor input or output logs, whatever the rest of sudoers sets.
     assert_eq!(
         parsed["User_Specs"],
         json!([{
@@ -45,7 +46,13 @@ fn allows_loop_callers_the_launcher_as_loop_agent_and_nothing_else() {
             "Host_List": [{ "hostname": "ALL" }],
             "Cmnd_Specs": [{
                 "runasusers": [{ "username": "loop-agent" }],
-                "Options": [{ "authenticate": false }, { "setenv": false }],
+                "Options": [
+                    { "authenticate": false },
+                    { "send_mail": false },
+                    { "setenv": false },
+                    { "log_input": false },
+                    { "log_output": false }
+                ],
                 "Commands": [{ "command": COMMAND }]
             }]
         }])

@@ -94,12 +94,20 @@ pub fn from_mode(mode: u32) -> Vec<Entry> {
 }
 
 /// `entries` with each user given exactly its perms, and the mask widened to every
-/// group-class entry, as `setfacl -m` does.
+/// group-class entry, as `setfacl -m` does. Every other group-class entry first keeps only what
+/// the old mask let it use, so widening the mask gives no one else more than they had.
 pub fn grant(entries: &[Entry], users: &[(u32, u16)]) -> Vec<Entry> {
+    let old_mask = entries.iter().find(|e| e.tag == MASK).map(|e| e.perm);
     let mut out: Vec<Entry> = entries
         .iter()
         .filter(|e| e.tag != MASK && !(e.tag == USER && users.iter().any(|(id, _)| *id == e.id)))
-        .copied()
+        .map(|e| match (e.tag, old_mask) {
+            (USER | GROUP_OBJ | GROUP, Some(mask)) => Entry {
+                perm: e.perm & mask,
+                ..*e
+            },
+            _ => *e,
+        })
         .collect();
     for &(id, perm) in users {
         out.push(Entry {
@@ -613,6 +621,28 @@ mod tests {
         assert!(acl.contains(&Entry {
             tag: USER,
             id: 8,
+            perm: R | W
+        }));
+    }
+
+    #[test]
+    fn grant_gives_no_one_else_what_the_old_mask_withheld() {
+        // User 7 and the file's group are stored with rw, but the mask lets them only read.
+        let mut acl = grant(&from_mode(0o660), &[(7, R | W)]);
+        for e in &mut acl {
+            if e.tag == MASK {
+                e.perm = R;
+            }
+        }
+        let acl = grant(&acl, &[(1002, R | W)]);
+        for (tag, id) in [(USER, 7), (GROUP_OBJ, NO_ID)] {
+            let e = acl.iter().find(|e| e.tag == tag && e.id == id).unwrap();
+            let mask = acl.iter().find(|e| e.tag == MASK).unwrap().perm;
+            assert_eq!(e.perm & mask, R, "{tag} {id} may now do more than read");
+        }
+        assert!(acl.contains(&Entry {
+            tag: USER,
+            id: 1002,
             perm: R | W
         }));
     }

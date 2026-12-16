@@ -4,6 +4,8 @@
 # The launcher checks its own arguments and builds podman's from its root-owned config, so no
 # argument here can name a mount, a network or an image. Only these variables pass: the session's
 # token and proxy ticket, and its thread. Neither allowed nor refused runs are logged or mailed,
-# as the provider's arguments can carry the session's own MCP credentials.
+# as the provider's arguments can carry the session's own MCP credentials: NOMAIL overrides any
+# mail_all_cmnds, mail_always or mail_no_perms set elsewhere, and its input and output aren't
+# logged either.
 Defaults!/usr/local/libexec/loop-box/loop-box env_reset, env_keep = "LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID", !use_pty, !log_allowed, !log_denied, !mail_no_user
-%loop-callers ALL = (loop-agent) NOPASSWD: NOSETENV: /usr/local/libexec/loop-box/loop-box
+%loop-callers ALL = (loop-agent) NOPASSWD: NOSETENV: NOMAIL: NOLOG_INPUT: NOLOG_OUTPUT: /usr/local/libexec/loop-box/loop-box

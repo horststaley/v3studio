@@ -59,7 +59,8 @@ the launcher's own exits 125, as podman's does.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
   `/usr/local/libexec/loop-box/loop-box` as `loop-agent` with no password, and nothing else. sudo
   keeps three variables, starts no terminal, and neither logs nor mails a run, allowed or
-  refused, as the provider's arguments carry the thread's MCP credentials. The line names the
+  refused, nor its input or output, whatever the rest of sudoers sets, as the provider's arguments
+  carry the thread's MCP credentials. The line names the
   launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
@@ -100,7 +101,9 @@ the one worktree but its `.git` (search on folders, and execute where the owner'
 each folder so files either side makes there stay open to the other, and search alone on each
 folder above the worktree that the owner owns and others can't search (the home, `~/.t3`,
 `~/.t3/worktrees`, the project's folder). It does this at every launch, so files the owner made
-since are covered, and changes only what differs.
+since are covered, and changes only what differs. Adding `loop-agent` widens an ACL's mask, so
+every other user and group in it first keeps only what the old mask let it have: no one else gains
+access.
 
 An idmapped mount would map the owner's files to the box without touching them, but making one
 takes `CAP_SYS_ADMIN` in the filesystem's user namespace, which for a host filesystem is root's:
