@@ -157,6 +157,51 @@ it.effect("a step started again holds no result from its last attempt", () =>
   ),
 );
 
+it.effect("a name asked before and run again as another kind no longer reads as a question", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const name = "merge/abc";
+      const step = (runId: string) =>
+        Effect.map(store.steps(runId), (rows) => rows.find((row) => row.name === name));
+      for (const kind of ["agent", "step"] as const) {
+        const runId = `reused-${kind}`;
+        yield* store.runStarted({
+          runId,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: runId,
+          input: {},
+        });
+        yield* store.stepStarted(runId, name, "ask");
+        yield* store.waitOpened({
+          runId,
+          name,
+          workflow: "intake",
+          key: undefined,
+          token: `token-${runId}`,
+          schemaJson: "{}",
+          requestJson: JSON.stringify({ title: "Merge?", kind: "merge", data: { pr: "o/r#7" } }),
+          watchJson: null,
+          deadline: null,
+        });
+        yield* store.waitClosed(runId, name);
+        yield* store.stepResult(runId, name, { choice: "Hold", answeredBySession: "phone" });
+        yield* store.stepEnded(runId, name, "completed", null);
+        assert.equal((yield* step(runId))?.kind, "ask");
+        // Run again under the name as another kind, whatever it returns is that step's output,
+        // never an answer to the question asked there before.
+        yield* store.stepStarted(runId, name, kind);
+        yield* store.stepResult(runId, name, { choice: "Merge", answeredBySession: "phone" });
+        yield* store.stepEnded(runId, name, "completed", null);
+        const reused = yield* step(runId);
+        assert.deepStrictEqual([reused?.kind, reused?.request_json], [kind, null]);
+      }
+    }),
+  ),
+);
+
 it.effect("keeps each thing a run touched once, with what the latest touch knew", () =>
   withStore(
     Effect.gen(function* () {

@@ -1130,17 +1130,35 @@ export const make = Effect.gen(function* () {
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
     stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
       const at = yield* now;
-      const rows = yield* sql<{ attempts: number | bigint }>`
+      const started = sql<{ attempts: number | bigint }>`
         INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
             started_at = excluded.started_at,
+            -- What runs under the name now: a name asked before and run again as another kind
+            -- must not keep reading as a question.
+            kind = excluded.kind,
             -- A step running again has produced nothing yet: an earlier attempt's result must not
             -- read as this one's once it completes.
             result_json = NULL, said = NULL
         RETURNING attempts
-      `.pipe(
+      `;
+      // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
+      // opens; anything else run under the name drops it, so its output never reads as an answer
+      // to what was asked there before.
+      const rows = yield* (
+        kind === "ask" || kind === "wait"
+          ? started
+          : sql.withTransaction(
+              Effect.tap(
+                started,
+                () => sql`
+                  DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
+                `,
+              ),
+            )
+      ).pipe(
         Effect.orDie,
         Effect.tap(() => PubSub.publish(changes, runId)),
         Effect.uninterruptible,
