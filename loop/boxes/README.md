@@ -59,8 +59,10 @@ the launcher's own exits 125, as podman's does.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
   `/usr/local/libexec/loop-box/loop-box` as `loop-agent` with no password, and nothing else. sudo
   keeps three variables, starts no terminal, and neither logs nor mails a run, allowed or
-  refused, nor its input or output, whatever the rest of sudoers sets, as the provider's arguments
-  carry the thread's MCP credentials. The line names the
+  refused, nor its input or output, whatever the rest of sudoers sets: a session's arguments and
+  stdio are its own. No credential is in any argument of the launcher, sudo or podman: V3 Studio
+  gives Claude and Codex their MCP credentials over stdin, and the warden's grant travels in
+  sudo's kept variables and podman's environment. The line names the
   launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
