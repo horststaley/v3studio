@@ -95,6 +95,8 @@ export interface StepRow {
   readonly environment_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
+  /** What a question step asked; null for any other step. */
+  readonly request_json: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
@@ -578,6 +580,41 @@ export interface PlaceRow {
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes
+  // with them: what each question asked, kept after its wait closes so a run read can show it.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_step_requests (
+      run_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      request_json TEXT NOT NULL,
+      PRIMARY KEY (run_id, name)
+    )
+  `.pipe(Effect.orDie);
+  // Questions still open from before the table: their waits still hold what they asked. Before
+  // it, asking again under a name kept the earlier answer on the step, and a question's answer is
+  // written only after its wait closes, so a result beside an open one is an earlier asking's:
+  // it goes, so a read never pairs it with this request.
+  yield* sql
+    .withTransaction(
+      Effect.andThen(
+        sql`
+          UPDATE workflow_steps SET result_json = NULL, said = NULL
+          WHERE (run_id, name) IN (
+            SELECT w.run_id, w.name FROM workflow_waits w
+            WHERE w.request_json IS NOT NULL AND NOT EXISTS (
+              SELECT 1 FROM workflow_step_requests r
+              WHERE r.run_id = w.run_id AND r.name = w.name
+            )
+          )
+        `,
+        sql`
+          INSERT INTO workflow_step_requests (run_id, name, request_json)
+          SELECT run_id, name, request_json FROM workflow_waits WHERE request_json IS NOT NULL
+          ON CONFLICT (run_id, name) DO NOTHING
+        `,
+      ),
+    )
+    .pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
@@ -1093,14 +1130,35 @@ export const make = Effect.gen(function* () {
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
     stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
       const at = yield* now;
-      const rows = yield* sql<{ attempts: number | bigint }>`
+      const started = sql<{ attempts: number | bigint }>`
         INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
+            started_at = excluded.started_at,
+            -- What runs under the name now: a name asked before and run again as another kind
+            -- must not keep reading as a question.
+            kind = excluded.kind,
+            -- A step running again has produced nothing yet: an earlier attempt's result must not
+            -- read as this one's once it completes.
+            result_json = NULL, said = NULL
         RETURNING attempts
-      `.pipe(
+      `;
+      // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
+      // opens; anything else run under the name drops it, so its output never reads as an answer
+      // to what was asked there before.
+      const rows = yield* (
+        kind === "ask" || kind === "wait"
+          ? started
+          : sql.withTransaction(
+              Effect.tap(
+                started,
+                () => sql`
+                  DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
+                `,
+              ),
+            )
+      ).pipe(
         Effect.orDie,
         Effect.tap(() => PubSub.publish(changes, runId)),
         Effect.uninterruptible,
@@ -1132,17 +1190,44 @@ export const make = Effect.gen(function* () {
     }),
     waitOpened: Effect.fn("WorkflowStore.waitOpened")(function* (wait) {
       const at = yield* now;
-      const opened = yield* sql`
-        INSERT INTO workflow_waits (
-          run_id, name, workflow, token, key, schema_json, request_json, watch_json, deadline,
-          opened_at
-        ) SELECT
-          ${wait.runId}, ${wait.name}, ${wait.workflow}, ${wait.token}, ${wait.key ?? null},
-          ${wait.schemaJson}, ${wait.requestJson}, ${wait.watchJson}, ${wait.deadline}, ${at}
-        FROM workflow_runs WHERE run_id = ${wait.runId} AND ended_at IS NULL
-        ON CONFLICT (run_id, name) DO NOTHING
-        RETURNING name
-      `.pipe(Effect.orDie);
+      const opened = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql`
+              INSERT INTO workflow_waits (
+                run_id, name, workflow, token, key, schema_json, request_json, watch_json,
+                deadline, opened_at
+              ) SELECT
+                ${wait.runId}, ${wait.name}, ${wait.workflow}, ${wait.token}, ${wait.key ?? null},
+                ${wait.schemaJson}, ${wait.requestJson}, ${wait.watchJson}, ${wait.deadline}, ${at}
+              FROM workflow_runs WHERE run_id = ${wait.runId} AND ended_at IS NULL
+              ON CONFLICT (run_id, name) DO NOTHING
+              RETURNING name
+            `;
+            if (rows.length === 0) return rows;
+            // Kept with the step, as its wait is not: a reader sees what was asked beside the answer.
+            // A question asked again under its name drops the earlier answer, so a read never pairs
+            // one question's answer with another's request.
+            if (wait.requestJson === null) {
+              yield* sql`
+                DELETE FROM workflow_step_requests
+                WHERE run_id = ${wait.runId} AND name = ${wait.name}
+              `;
+            } else {
+              yield* sql`
+                INSERT INTO workflow_step_requests (run_id, name, request_json)
+                VALUES (${wait.runId}, ${wait.name}, ${wait.requestJson})
+                ON CONFLICT (run_id, name) DO UPDATE SET request_json = excluded.request_json
+              `;
+              yield* sql`
+                UPDATE workflow_steps SET result_json = NULL, said = NULL
+                WHERE run_id = ${wait.runId} AND name = ${wait.name}
+              `;
+            }
+            return rows;
+          }),
+        )
+        .pipe(Effect.orDie);
       if (opened.length === 0) return;
       yield* PubSub.publish(changes, wait.runId);
       if (wait.requestJson === null) return;
@@ -1328,6 +1413,7 @@ export const make = Effect.gen(function* () {
                 ON CONFLICT DO NOTHING
               `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
+              yield* sql`DELETE FROM workflow_step_requests WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_marks WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_run_references WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_runs WHERE ${sql.in("run_id", ids)}`;
@@ -1895,6 +1981,8 @@ export const make = Effect.gen(function* () {
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
+               (SELECT q.request_json FROM workflow_step_requests q
+                WHERE q.run_id = s.run_id AND q.name = s.name) AS request_json,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

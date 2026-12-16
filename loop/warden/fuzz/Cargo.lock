@@ -817,8 +817,10 @@ dependencies = [
 name = "loop-warden-fuzz"
 version = "0.0.0"
 dependencies = [
+ "cedar-policy",
  "libfuzzer-sys",
  "loop-warden",
+ "serde_json",
 ]
 
 [[package]]

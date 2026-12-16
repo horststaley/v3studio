@@ -134,6 +134,10 @@ Most conflicts are upstream changing what the fork removed, renamed or switched 
   of a conflict repeats keys the fork's catalog already has elsewhere, leave those out. `vp run i18n:check` says what
   doesn't match, though not a key that's there twice. **`pnpm-lock.yaml`:** take upstream's and rerun `vp install`, which writes the fork's changes back
   from the `package.json` files.
+- **The fork's own table stays outside upstream's migrations:** the workflow store creates
+  `workflow_step_requests` itself when it starts (GEN-84), since Effect's migrator only runs migrations numbered above
+  the newest it applied. A sync never renumbers it, folds it into a numbered migration or moves upstream's numbering
+  around it.
 - **Upstream's new code** can use what the fork removed without conflicting: typecheck and the privacy check find
   it. A new app or package that only upstream's hosted services use (its sites, its docs) needs the same answer as
   any new dependency, and the owner decides whether it joins `KEPT_OUT`.

@@ -4,6 +4,7 @@ import {
   ProjectId,
   type RepositoryIdentity,
   ThreadId,
+  type WorkflowRunStepNames,
   type WorkflowRunStepRead,
   type WorkflowStepRepository,
 } from "@t3tools/contracts";
@@ -115,6 +116,22 @@ export const makeStepReader =
       } satisfies WorkflowRunStepRead;
     });
 
+/** Lists the names of every step of one run, as its detail has them. */
+export const makeStepLister =
+  <E>(run: WorkflowStepSources<E>["run"]) =>
+  (runId: string): Effect.Effect<WorkflowRunStepNames, WorkflowStepReadError> =>
+    run(runId).pipe(
+      Effect.mapError((cause) =>
+        isRunNotFound(cause)
+          ? new WorkflowStepReadError({ reason: "workflow_run_not_found" })
+          : new WorkflowStepReadError({ reason: "failed", cause }),
+      ),
+      Effect.map((detail) => ({
+        runId: detail.run.runId,
+        steps: detail.steps.map((step) => step.name),
+      })),
+    );
+
 export class WorkflowStepReader extends Context.Service<
   WorkflowStepReader,
   {
@@ -122,6 +139,7 @@ export class WorkflowStepReader extends Context.Service<
       runId: string,
       step: string,
     ) => Effect.Effect<WorkflowRunStepRead, WorkflowStepReadError>;
+    readonly list: (runId: string) => Effect.Effect<WorkflowRunStepNames, WorkflowStepReadError>;
   }
 >()("t3/workflows/http/WorkflowStepReader") {}
 
@@ -133,6 +151,7 @@ export const layerStepReader = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
     return WorkflowStepReader.of({
+      list: makeStepLister(workflows.get),
       read: makeStepReader<
         | Workflows.WorkflowRunNotFoundError
         | Workflows.WorkflowInputError
@@ -160,22 +179,33 @@ export const layer = HttpApiBuilder.group(
   "workflows",
   Effect.fnUntraced(function* (handlers) {
     const reader = yield* WorkflowStepReader;
-    return handlers.handle(
-      "step",
-      Effect.fn("environment.workflows.step")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.identifier);
-        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-        return yield* reader.read(args.params.runId, args.params.step).pipe(
-          Effect.catch(
-            Effect.fnUntraced(function* (error) {
-              if (error.reason === "failed") {
-                return yield* failEnvironmentInternal("workflow_step_read_failed", error.cause);
-              }
-              return yield* failEnvironmentNotFound(error.reason);
-            }),
-          ),
-        );
-      }),
-    );
+    const answered = <A>(read: Effect.Effect<A, WorkflowStepReadError>) =>
+      read.pipe(
+        Effect.catch(
+          Effect.fnUntraced(function* (error) {
+            if (error.reason === "failed") {
+              return yield* failEnvironmentInternal("workflow_step_read_failed", error.cause);
+            }
+            return yield* failEnvironmentNotFound(error.reason);
+          }),
+        ),
+      );
+    return handlers
+      .handle(
+        "step",
+        Effect.fn("environment.workflows.step")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* answered(reader.read(args.params.runId, args.params.step));
+        }),
+      )
+      .handle(
+        "steps",
+        Effect.fn("environment.workflows.steps")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* answered(reader.list(args.params.runId));
+        }),
+      );
   }),
 );

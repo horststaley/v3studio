@@ -9,8 +9,10 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+cedar-policy = { version = "4.15.0", default-features = false }
 libfuzzer-sys = "0.4.12"
 loop-warden = { path = ".." }
+serde_json = "1.0.157"
 
 [[bin]]
 name = "parse_request"
@@ -27,8 +29,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "gate"
+path = "fuzz_targets/gate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "github_answer"
 path = "fuzz_targets/github_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "permit"
+path = "fuzz_targets/permit.rs"
 test = false
 doc = false
 bench = false

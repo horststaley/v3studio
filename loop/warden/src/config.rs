@@ -1,8 +1,13 @@
-//! The credentials config: who may ask, the GitHub App, V3 Studio, and each project's daily floor.
+//! The warden's config: who may ask for credentials, the GitHub App, V3 Studio, each project's
+//! daily floor, and the gate's confirmed sessions, reviewers and repos. Only the owner writes it;
+//! the warden never does.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::OpenOptions;
+use std::ffi::CString;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +18,11 @@ use crate::github::{HttpGitHub, RepoName};
 use crate::http::Base;
 use crate::secret::Secret;
 use crate::studio::HttpStudio;
+use crate::warden::Outside;
+
+/// The commit status the gate posts. A repo's required checks never include it, or the gate
+/// would wait on itself.
+pub const GATE_CONTEXT: &str = "loop/gate";
 
 /// Largest config, key or token file the warden reads.
 const MAX_FILE: u64 = 64 * 1024;
@@ -28,6 +38,36 @@ pub struct Config {
     /// by project id. A project not named here may spend nothing.
     #[serde(default)]
     pub daily_floors: BTreeMap<String, u64>,
+    /// The gate's settings. Without them, gate and permit requests are refused.
+    #[serde(default)]
+    pub gate: Option<GateConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateConfig {
+    /// The V3 Studio sessions of the owner's own apps. The only answers the warden acts on are
+    /// those V3 Studio recorded from one of these. The warden never adds to it.
+    pub confirmed_sessions: BTreeSet<String>,
+    /// The names of a round's review steps: `review/<round>/<name>` for each.
+    pub reviewers: BTreeSet<String>,
+    /// The repos the gate serves, by `owner/repo`.
+    pub repos: BTreeMap<String, RepoConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepoConfig {
+    /// Checks that must pass on the head, beside those the base branch's rules require.
+    #[serde(default)]
+    pub required_checks: BTreeSet<String>,
+    /// Labels that hold a PR: while it has one, the gate refuses.
+    #[serde(default = "default_hold_labels")]
+    pub hold_labels: BTreeSet<String>,
+}
+
+fn default_hold_labels() -> BTreeSet<String> {
+    BTreeSet::from(["loop/hold".to_owned()])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -122,27 +162,45 @@ impl Config {
 
     /// The credentials service this config describes: it reads the App's key and the V3 Studio
     /// token, each from a file only the warden's user can read.
-    pub fn credentials(self) -> Result<Credentials, String> {
+    pub fn credentials(&self) -> Result<Credentials, String> {
         let github_host = self.github.host()?;
+        let studio = self.studio()?.for_github_host(&github_host);
+        Ok(Credentials::new(
+            Box::new(self.app()?),
+            Box::new(studio),
+            self.callers.clone(),
+            self.daily_floors.clone(),
+        ))
+    }
+
+    /// What the gate reads and writes, through the same App and V3 Studio token, if the config
+    /// sets the gate up.
+    pub fn outside(&self) -> Result<Option<Outside>, String> {
+        let Some(gate) = &self.gate else {
+            return Ok(None);
+        };
+        Ok(Some(Outside {
+            config: gate.clone(),
+            github: Box::new(self.app()?),
+            studio: Box::new(self.studio()?),
+        }))
+    }
+
+    fn app(&self) -> Result<HttpGitHub, String> {
         let key = read_private(&self.github.private_key)?;
-        let github = HttpGitHub::new(
+        HttpGitHub::new(
             Base::parse(&self.github.api).map_err(|why| format!("github.api: {why}"))?,
-            self.github.client_id,
-            self.github.installations,
+            self.github.client_id.clone(),
+            self.github.installations.clone(),
             &key,
         )
-        .map_err(|why| format!("{}: {why}", self.github.private_key.display()))?;
-        drop(key);
-        let studio = HttpStudio::new(
+        .map_err(|why| format!("{}: {why}", self.github.private_key.display()))
+    }
+
+    fn studio(&self) -> Result<HttpStudio, String> {
+        Ok(HttpStudio::new(
             Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?,
             read_token(&self.studio.token)?,
-        )
-        .for_github_host(&github_host);
-        Ok(Credentials::new(
-            Box::new(github),
-            Box::new(studio),
-            self.callers,
-            self.daily_floors,
         ))
     }
 
@@ -177,33 +235,115 @@ impl Config {
                 "daily_floors: a project's floor is 0; leave it out to let it spend nothing".into(),
             );
         }
+        if let Some(gate) = &self.gate {
+            self.check_gate(gate)?;
+        }
+        Ok(())
+    }
+
+    /// No value is quoted, as above: a secret pasted where a name belongs would go to the journal.
+    fn check_gate(&self, gate: &GateConfig) -> Result<(), String> {
+        if gate
+            .confirmed_sessions
+            .iter()
+            .any(|session| session.is_empty() || session.chars().any(char::is_whitespace))
+        {
+            return Err("gate.confirmed_sessions: a session is blank or has spaces".into());
+        }
+        if gate.reviewers.is_empty() {
+            return Err("gate.reviewers names no review step".into());
+        }
+        let step_part = |name: &String| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        if !gate.reviewers.iter().all(step_part) {
+            return Err("gate.reviewers: a name isn't a step name's last part".into());
+        }
+        for (repo, settings) in &gate.repos {
+            let name = RepoName::parse(repo)
+                .map_err(|_| "gate.repos: a key isn't owner/repo".to_owned())?;
+            // GitHub's names ignore case and Cedar's ids don't: one spelling, so a request in
+            // another case is a repo the gate doesn't serve, and a policy has one name to match.
+            if *repo != repo.to_ascii_lowercase() {
+                return Err("gate.repos: a key isn't in lower case".into());
+            }
+            let installed = self
+                .github
+                .installations
+                .keys()
+                .any(|owner| owner.eq_ignore_ascii_case(&name.owner));
+            if !installed {
+                return Err("gate.repos: a repo's owner has no App installation in \
+                            github.installations"
+                    .into());
+            }
+            // A label that can't be GitHub's would never match, and the PR would never hold.
+            if settings.hold_labels.iter().any(|label| {
+                label.is_empty() || label.trim() != label || label.chars().any(char::is_control)
+            }) {
+                return Err(
+                    "gate.repos: a repo's hold label is blank, starts or ends with a space, \
+                            or holds a control character"
+                        .into(),
+                );
+            }
+            for check in &settings.required_checks {
+                if check.trim().is_empty() {
+                    return Err("gate.repos: a repo's required check is blank".into());
+                }
+                if check == GATE_CONTEXT {
+                    return Err(format!(
+                        "gate.repos: a repo requires {GATE_CONTEXT}, which can't require itself"
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 }
 
 /// Reads a file only this user may read: a regular file, not a link, owned by this user, with
-/// no group or other bits, and at most 64 KiB. Errors name the file, never its contents.
+/// no group or other bits, and at most 64 KiB, in a folder that isn't a link, owned by this user,
+/// that no one else may write. The folder is opened and checked, and the file opened within it,
+/// so neither can be swapped for another between check and read. Errors name the file, never
+/// its contents.
 pub fn read_private(path: &Path) -> Result<Secret, String> {
     let at = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-    let mut file = OpenOptions::new()
+    let name = path.file_name().ok_or_else(|| at(&"names no file"))?;
+    let dir_path = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let in_dir = |why: &dyn std::fmt::Display| format!("{}: {why}", dir_path.display());
+    let dir = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| at(&e))?;
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir_path)
+        .map_err(|e| in_dir(&e))?;
+    let meta = dir.metadata().map_err(|e| in_dir(&e))?;
+    owned_and_private(&meta, 0o022).map_err(|why| in_dir(&why))?;
+    let name = CString::new(name.as_bytes()).map_err(|e| at(&e))?;
+    // SAFETY: `dir` is an open folder and `name` a NUL-terminated name; the result is checked.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(at(&std::io::Error::last_os_error()));
+    }
+    // SAFETY: `fd` was just opened here and nothing else owns it.
+    let mut file = unsafe { File::from_raw_fd(fd) };
     let meta = file.metadata().map_err(|e| at(&e))?;
     if !meta.is_file() {
         return Err(at(&"not a regular file"));
     }
-    // SAFETY: geteuid has no preconditions.
-    if meta.uid() != unsafe { libc::geteuid() } {
-        return Err(at(&"not owned by the warden's user"));
-    }
-    if meta.mode() & 0o077 != 0 {
-        return Err(at(&format!(
-            "mode {:o} lets others in; it must be 600 or narrower",
-            meta.mode() & 0o7777
-        )));
-    }
+    owned_and_private(&meta, 0o077).map_err(|why| at(&why))?;
     if meta.len() > MAX_FILE {
         return Err(at(&format!("longer than {MAX_FILE} bytes")));
     }
@@ -218,6 +358,22 @@ pub fn read_private(path: &Path) -> Result<Secret, String> {
         return Err(at(&format!("longer than {MAX_FILE} bytes")));
     }
     Ok(bytes)
+}
+
+/// Owned by this user, with none of the `forbidden` mode bits.
+fn owned_and_private(meta: &std::fs::Metadata, forbidden: u32) -> Result<(), String> {
+    // SAFETY: geteuid has no preconditions.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err("not owned by the warden's user".into());
+    }
+    if meta.mode() & forbidden != 0 {
+        return Err(format!(
+            "mode {:o} lets others in; it must be {:o} or narrower",
+            meta.mode() & 0o7777,
+            0o777 & !forbidden
+        ));
+    }
+    Ok(())
 }
 
 /// A token file's contents, without a trailing newline: printable ASCII and nothing else.
@@ -250,6 +406,8 @@ mod tests {
             std::env::temp_dir().join(format!("loop-warden-config-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // The files' folder must be the warden's alone to write, as `read_private` checks.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         dir
     }
 
@@ -354,6 +512,11 @@ mod tests {
         }
     }
 
+    /// A gate section serving `repos`.
+    fn gate(repos: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"confirmed_sessions": ["phone"], "reviewers": ["glm"], "repos": repos})
+    }
+
     #[test]
     fn says_what_is_wrong_without_quoting_it() {
         let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
@@ -363,8 +526,35 @@ mod tests {
                 serde_json::json!({"ghs_pasted/secret": 7}),
             ),
             ("/daily_floors", serde_json::json!({"ghs_pasted/secret": 0})),
+            // A gate repo with no installation, or a bad required check, names no repo.
+            ("/gate", gate(serde_json::json!({"ghs_pasted/secret": {}}))),
+            ("/gate", gate(serde_json::json!({"x/ghs_pasted": {}}))),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"required_checks": [" "]}})),
+            ),
+            ("/gate", gate(serde_json::json!({"o/GHS_pasted": {}}))),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/hold "]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": [""]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"hold_labels": ["loop/\u{7}hold"]}})),
+            ),
+            (
+                "/gate",
+                gate(serde_json::json!({"o/ghs_pasted": {"required_checks": ["loop/gate"]}})),
+            ),
         ] {
             let mut config = good.clone();
+            if pointer == "/gate" {
+                config["gate"] = serde_json::Value::Null;
+            }
             *config.pointer_mut(pointer).unwrap() = value;
             let parsed: Config = serde_json::from_value(config).unwrap();
             let why = parsed.check().unwrap_err();
@@ -389,5 +579,29 @@ mod tests {
         assert!(read_private(&path).unwrap_err().contains("lets others in"));
         std::os::unix::fs::symlink(&path, dir.join("link")).unwrap();
         assert!(read_private(&dir.join("link")).is_err());
+    }
+
+    #[test]
+    fn reads_a_private_file_only_in_a_folder_of_the_wardens() {
+        let dir = temp("folder");
+        let inner = dir.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_private(&inner.join("token"), "abc.def.0123456789\n");
+        assert!(read_private(&inner.join("token")).is_ok());
+        // Not through a linked folder, which could be pointed elsewhere between check and read.
+        std::os::unix::fs::symlink(&inner, dir.join("linked")).unwrap();
+        assert!(read_private(&dir.join("linked").join("token")).is_err());
+        // Not in a folder others may write, where the file could be swapped.
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let why = read_private(&inner.join("token")).unwrap_err();
+        assert!(why.contains("lets others in"), "{why}");
+        // Nor anything owned by another user: the root folder isn't this user's.
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            let root = std::fs::metadata("/").unwrap();
+            let why = owned_and_private(&root, 0o022).unwrap_err();
+            assert!(why.contains("not owned"), "{why}");
+        }
     }
 }

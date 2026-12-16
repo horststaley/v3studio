@@ -53,6 +53,10 @@ fn start(dir: &Path) -> Result<Running, String> {
 }
 
 fn start_with(dir: &Path, policies: &str, audit: &str) -> Result<Running, String> {
+    start_args(dir, policies, audit, &[])
+}
+
+fn start_args(dir: &Path, policies: &str, audit: &str, extra: &[&Path]) -> Result<Running, String> {
     let child = Command::new(env!("CARGO_BIN_EXE_loop-warden"))
         .arg("--socket")
         .arg(dir.join("run/sock"))
@@ -60,6 +64,7 @@ fn start_with(dir: &Path, policies: &str, audit: &str) -> Result<Running, String
         .arg(dir.join(policies))
         .arg("--audit")
         .arg(dir.join(audit))
+        .args(extra)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -215,6 +220,137 @@ fn refuses_to_start_with_files_others_can_reach() {
     fs::set_permissions(dir.join("audit.log"), fs::Permissions::from_mode(0o640)).unwrap();
     let err = start(&dir).err().unwrap();
     assert!(err.contains("lets others in"), "{err}");
+}
+
+/// A config in `dir/conf`, naming a key and a token in `dir/secrets`, each written private.
+fn write_config(dir: &Path) -> PathBuf {
+    private_dir(&dir.join("conf"));
+    private_dir(&dir.join("secrets"));
+    let config = dir.join("conf/config.json");
+    let body = json!({
+        "callers": [my_uid()],
+        // Out of reach on purpose: no test calls the real GitHub.
+        "github": {"api": "http://127.0.0.1:9/api/v3", "client_id": "Iv1.test",
+                   "installations": {"o": 7}, "private_key": dir.join("secrets/app.pem")},
+        "studio": {"url": "http://127.0.0.1:9", "token": dir.join("secrets/token")},
+        "gate": {
+            "confirmed_sessions": ["session-phone"],
+            "reviewers": ["glm", "kimi"],
+            "repos": {"o/r": {"required_checks": ["Lint"]}},
+        },
+    });
+    for (path, text) in [
+        (config.clone(), body.to_string()),
+        (dir.join("secrets/app.pem"), "not a key".to_owned()),
+        (
+            dir.join("secrets/token"),
+            "token-value-0123456789\n".to_owned(),
+        ),
+    ] {
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    config
+}
+
+/// An RSA key from openssl, as GitHub gives an App's; none where openssl isn't installed.
+fn rsa_key(dir: &Path) -> Option<()> {
+    let made = Command::new("openssl")
+        .args(["genrsa", "-traditional", "-out"])
+        .arg(dir.join("secrets/app.pem"))
+        .arg("2048")
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    assert!(made.success());
+    fs::set_permissions(
+        dir.join("secrets/app.pem"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    Some(())
+}
+
+#[test]
+fn refuses_a_config_or_secret_others_can_reach() {
+    let Some(dir) = setup("config", false) else {
+        return;
+    };
+    let config = write_config(&dir);
+    let start = || {
+        start_args(
+            &dir,
+            "policies",
+            "audit.log",
+            &[Path::new("--config"), &config],
+        )
+        .err()
+        .unwrap()
+    };
+    let opened = |path: &Path, mode: u32, then: u32| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        let err = start();
+        fs::set_permissions(path, fs::Permissions::from_mode(then)).unwrap();
+        err
+    };
+    for (path, mode, then) in [
+        (config.clone(), 0o640, 0o600),
+        (config.clone(), 0o604, 0o600),
+        (dir.join("conf"), 0o770, 0o700),
+        (dir.join("secrets/app.pem"), 0o640, 0o600),
+        (dir.join("secrets"), 0o720, 0o700),
+    ] {
+        let err = opened(&path, mode, then);
+        assert!(err.contains("lets others in"), "{}: {err}", path.display());
+    }
+    // A key that isn't one is refused without saying what the file holds.
+    let err = start();
+    assert!(
+        err.contains("private key") && !err.contains("not a key"),
+        "{err}"
+    );
+    if rsa_key(&dir).is_none() {
+        eprintln!("skipped the token's checks: no openssl here");
+        return;
+    }
+    let err = opened(&dir.join("secrets/token"), 0o644, 0o600);
+    assert!(err.contains("lets others in"), "{err}");
+    fs::write(dir.join("secrets/token"), " \n").unwrap();
+    let err = start();
+    assert!(err.contains("not one token"), "{err}");
+}
+
+#[test]
+fn starts_with_a_config_it_never_changes() {
+    let Some(dir) = setup("configured", true) else {
+        return;
+    };
+    let config = write_config(&dir);
+    if rsa_key(&dir).is_none() {
+        eprintln!("skipped: no openssl here");
+        return;
+    }
+    let before = fs::read(&config).unwrap();
+    let modified = fs::metadata(&config).unwrap().modified().unwrap();
+    let warden = start_args(
+        &dir,
+        "policies",
+        "audit.log",
+        &[Path::new("--config"), &config],
+    )
+    .unwrap();
+    let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
+    // V3 Studio and GitHub are out of reach here, so both refuse, and are recorded.
+    let head = "1".repeat(40);
+    let gate = json!({"op":"gate","run":"run-1","pr":"o/r#7","head":head});
+    let refused = ask(&mut reader, &gate);
+    assert_eq!(refused["decision"], "deny");
+    assert!(refused["seq"].is_u64());
+    let permit = json!({"op":"permit","run":"run-1","question":"widen"});
+    assert_eq!(ask(&mut reader, &permit)["decision"], "deny");
+    drop(warden);
+    assert_eq!(fs::read(&config).unwrap(), before);
+    assert_eq!(fs::metadata(&config).unwrap().modified().unwrap(), modified);
 }
 
 fn my_uid() -> u32 {

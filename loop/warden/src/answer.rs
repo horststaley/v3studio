@@ -1,0 +1,205 @@
+//! The owner-answer check: an answer counts only when V3 Studio recorded it from one of the
+//! owner's confirmed sessions, a list the owner keeps in the warden's config.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use crate::runs::Step;
+
+/// The choice that approves a `merge` question.
+pub const MERGE: &str = "Merge";
+/// The choice that approves a `permit` question.
+pub const PERMIT: &str = "Permit";
+
+/// The longest permit policy the warden takes. Its question carries it twice, as `data.policy`
+/// and in `data.body`, and JSON escaping at most doubles each copy, so the question's step stays
+/// within one step read with a fifth of the read left for the rest of it.
+pub const MAX_PERMIT: usize = crate::http::MAX_BODY as usize / 5;
+
+/// The body a permit question must show for `policy`: the apps show a question's title, choices
+/// and `data.body`, never `data.policy`, so the owner approves only text the body is exactly.
+/// Exactly, as the body is Markdown, which can hide text it merely contains. None for a policy
+/// with a backtick, which could end the block early, with `**` or `__`, which the phone's plain
+/// text drops even inside the block, or with anything but printable ASCII, tabs and newlines:
+/// bidi and other invisible controls, even in a comment or annotation, can reorder or hide what
+/// the owner reads.
+pub fn permit_body(policy: &str) -> Option<String> {
+    let shown = policy
+        .bytes()
+        .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\n'))
+        && !policy.contains('`')
+        && !policy.contains("**")
+        && !policy.contains("__");
+    shown.then(|| format!("```cedar\n{policy}\n```"))
+}
+
+/// The body a merge question must show, for the same reason: the PR, the base it merges into,
+/// and the head it merges. None when the apps could show it as other text (see `shows_as_written`).
+pub fn merge_body(pr: &str, base: &str, head: &str) -> Option<String> {
+    let body = format!("Merge {pr} into {base} at {head}");
+    shows_as_written(&body).then_some(body)
+}
+
+/// Text that both apps show as written: the web app renders a body as Markdown, and the phone
+/// drops `**`, `__` and backticks. Letters, digits, spaces, `.`, `/`, `#` and `-` are shown as
+/// they are, and so is `_` between two letters or digits; next to anything else it can open or
+/// close emphasis. Anything else may be shown as other text, so it's refused.
+pub fn shows_as_written(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let word = |i: Option<usize>| {
+        i.and_then(|i| bytes.get(i))
+            .is_some_and(u8::is_ascii_alphanumeric)
+    };
+    bytes.iter().enumerate().all(|(i, b)| match b {
+        b'_' => word(i.checked_sub(1)) && word(Some(i + 1)),
+        b => b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'/' | b'#' | b'-'),
+    })
+}
+
+/// An answer that passed the check, and what its question asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnerAnswer<'a> {
+    pub choice: &'a str,
+    pub session: &'a str,
+    /// The question's `data`; null when it had none.
+    pub data: &'a Value,
+}
+
+/// The answer to `step`, a question of `kind`, if the owner gave it from a confirmed session.
+/// Says why not otherwise. What the step's own value says of who answered is never read: V3
+/// Studio stamps `answeredBySession` from the answering connection's session, and drops any the
+/// sender names.
+pub fn owner_answer<'a>(
+    step: &'a Step,
+    kind: &str,
+    confirmed: &BTreeSet<String>,
+) -> Result<OwnerAnswer<'a>, String> {
+    let name = &step.name;
+    if step.kind != "ask" {
+        return Err(format!("step {name:?} isn't a question"));
+    }
+    if step.request["kind"].as_str() != Some(kind) {
+        return Err(format!("question {name:?} isn't a {kind} question"));
+    }
+    if step.status != "completed" {
+        return Err(format!("question {name:?} isn't answered"));
+    }
+    let Some(choice) = step.result["choice"].as_str() else {
+        return Err(format!("question {name:?} ended with no answer"));
+    };
+    let session = match step.result.get("answeredBySession") {
+        Some(Value::String(session)) if !session.is_empty() => session,
+        _ => {
+            return Err(format!(
+                "question {name:?} was answered outside the owner's apps (no session)"
+            ));
+        }
+    };
+    if !confirmed.contains(session) {
+        return Err(format!(
+            "question {name:?} was answered from session {session:?}, which isn't one of the owner's confirmed sessions"
+        ));
+    }
+    Ok(OwnerAnswer {
+        choice,
+        session,
+        data: &step.request["data"],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn step(kind: &str, result: Value) -> Step {
+        Step {
+            name: "q".into(),
+            kind: "ask".into(),
+            status: "completed".into(),
+            result,
+            request: json!({"kind": kind, "data": {"x": 1}}),
+        }
+    }
+
+    #[test]
+    fn accepts_only_a_confirmed_sessions_answer() {
+        let confirmed = BTreeSet::from(["phone".to_owned()]);
+        let answered = step(
+            "merge",
+            json!({"choice": "Merge", "answeredBySession": "phone"}),
+        );
+        let answer = owner_answer(&answered, "merge", &confirmed).unwrap();
+        assert_eq!((answer.choice, answer.session), ("Merge", "phone"));
+        assert_eq!(answer.data, &json!({"x": 1}));
+
+        for result in [
+            json!({"choice": "Merge"}),
+            json!({"choice": "Merge", "answeredBySession": null}),
+            json!({"choice": "Merge", "answeredBySession": ""}),
+            json!({"choice": "Merge", "answeredBySession": "laptop"}),
+            json!({"choice": "Merge", "answeredBySession": "PHONE"}),
+            json!({"choice": "Merge", "answeredBySession": ["phone"]}),
+            json!({"withdrawn": {"by": "x"}}),
+            Value::Null,
+        ] {
+            assert!(
+                owner_answer(&step("merge", result.clone()), "merge", &confirmed).is_err(),
+                "{result}"
+            );
+        }
+        assert!(owner_answer(&answered, "permit", &confirmed).is_err());
+        assert!(owner_answer(&answered, "merge", &BTreeSet::new()).is_err());
+        let mut running = answered.clone();
+        running.status = "running".into();
+        assert!(owner_answer(&running, "merge", &confirmed).is_err());
+        let mut agent = answered;
+        agent.kind = "agent".into();
+        assert!(owner_answer(&agent, "merge", &confirmed).is_err());
+    }
+
+    #[test]
+    fn takes_only_bodies_the_apps_show_as_written() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        for base in ["main", "release/1.2", "team-a/main", "release_1", "a_b_c"] {
+            assert_eq!(
+                merge_body("o/r#7", base, head),
+                Some(format!("Merge o/r#7 into {base} at {head}")),
+                "{base}"
+            );
+        }
+        for base in [
+            "_main",
+            "main_",
+            "a__b",
+            "a/_b",
+            "`main`",
+            "**main**",
+            "*main*",
+            "~~main~~",
+            "[main](x)",
+            "<b>main",
+            "ma\\in",
+            "ma\nin",
+            "mäin",
+        ] {
+            assert_eq!(merge_body("o/r#7", base, head), None, "{base}");
+        }
+        assert!(permit_body("permit (principal, action, resource);").is_some());
+        assert!(permit_body("permit (principal, action, resource);\n\t// ok").is_some());
+        for policy in [
+            "a `b`",
+            "a **b**",
+            "a __b__",
+            "a \u{202e}b",
+            "a \u{2066}b\u{2069}",
+            "a \u{200b}b",
+            "a\rb",
+            "a\u{7f}b",
+            "a\u{c}b",
+        ] {
+            assert_eq!(permit_body(policy), None, "{policy}");
+        }
+    }
+}

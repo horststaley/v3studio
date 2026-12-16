@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 11e6ea05faa0a029bb145d1f32a520b3234b9a8068ead7d90035c12810fcd1de # shrinks to case = Case { head: 0, open: true, held: false, required: [0], checks: [(0, true), (1, false)], steps: [Review { round: 1, who: 0, agent: true, done: true, approve: true, head: 0 }, Review { round: 1, who: 1, agent: true, done: true, approve: true, head: 0 }, Merge { session: 1, merge: true, pr: 0, head: 0, done: true, kind_merge: true }], confirmed: [1], policy: (Permitted, Errored) }

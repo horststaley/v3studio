@@ -102,7 +102,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { WorkflowRunStepRead } from "./workflow.ts";
+import { WorkflowRunStepNames, WorkflowRunStepRead } from "./workflow.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -877,14 +877,28 @@ export const EnvironmentWorkflowStepParams = Schema.Struct({
   step: Schema.String,
 });
 
-class EnvironmentWorkflowsHttpApi extends HttpApiGroup.make("workflows").add(
-  HttpApiEndpoint.get("step", "/api/workflows/runs/:runId/steps/:step", {
-    headers: OptionalBearerHeaders,
-    params: EnvironmentWorkflowStepParams,
-    success: WorkflowRunStepRead,
-    error: EnvironmentOrchestrationThreadSnapshotErrors,
-  }).middleware(EnvironmentAuthenticatedAuth),
-) {}
+/** A run, by its id. */
+export const EnvironmentWorkflowRunParams = Schema.Struct({
+  runId: Schema.String,
+});
+
+class EnvironmentWorkflowsHttpApi extends HttpApiGroup.make("workflows")
+  .add(
+    HttpApiEndpoint.get("step", "/api/workflows/runs/:runId/steps/:step", {
+      headers: OptionalBearerHeaders,
+      params: EnvironmentWorkflowStepParams,
+      success: WorkflowRunStepRead,
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("steps", "/api/workflows/runs/:runId/steps", {
+      headers: OptionalBearerHeaders,
+      params: EnvironmentWorkflowRunParams,
+      success: WorkflowRunStepNames,
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
 
 class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
   .add(

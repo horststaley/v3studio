@@ -374,8 +374,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       Schema.Void,
       Effect.all(
         [
-          run.store.stepEnded(run.runId, name, "completed", null),
+          // The result first, so the step never reads as completed with another attempt's.
           run.store.stepResult(run.runId, name, produced, said),
+          run.store.stepEnded(run.runId, name, "completed", null),
           run.store.runResumed(run.runId),
         ],
         { discard: true },

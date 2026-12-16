@@ -299,6 +299,9 @@ fn the_folder_holds_only_so_much_policy() {
         .add_forbid("forbid (principal, action, resource);")
         .unwrap_err();
     assert!(err.contains("would pass"), "{err}");
+    // Measured before it's parsed: text too big for the folder is refused as that, not as Cedar.
+    let err = set.add_forbid("forbid (principal").unwrap_err();
+    assert!(err.contains("would pass"), "{err}");
     let over = [
         ("big.cedar".to_owned(), big),
         ("more.cedar".to_owned(), comment),

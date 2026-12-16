@@ -9,11 +9,15 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Most bytes of a response body the warden reads.
 pub const MAX_BODY: u64 = 256 * 1024;
+/// Most bytes of a page of check runs, statuses or branch rules the gate reads from GitHub: a
+/// hundred check runs, each with its App, can pass `MAX_BODY`.
+pub const MAX_PAGE: u64 = 4 * 1024 * 1024;
 /// How long one whole call may take, connecting and reading included.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A server's base URL, checked: `https://`, or `http://` to this machine alone, with no user,
-/// query or fragment. Kept without its trailing slash.
+/// query, fragment or space, a host of letters, digits, `-` and `.` or a bracketed IPv6 address,
+/// and any port a number from 1 to 65535. Kept without its trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base(String);
 
@@ -28,12 +32,19 @@ impl Base {
         } else {
             return bad("not an http or https URL");
         };
-        if rest.contains(['@', '?', '#', '\\']) || rest.chars().any(|c| c.is_ascii_control()) {
-            return bad("a base URL takes no user, query or fragment");
+        if rest.contains(['@', '?', '#', '\\'])
+            || rest
+                .chars()
+                .any(|c| c.is_ascii_control() || c.is_whitespace())
+        {
+            return bad("a base URL takes no user, query, fragment or space");
         }
         let host = rest.split('/').next().unwrap_or("");
         if host.is_empty() {
             return bad("no host");
+        }
+        if !valid_authority(host) {
+            return bad("its host or port isn't one");
         }
         if !https && !is_loopback(host) {
             return bad("plain http is only for a server on this machine");
@@ -100,8 +111,31 @@ fn is_loopback(host: &str) -> bool {
 fn valid_port(port: &str) -> bool {
     match port.strip_prefix(':') {
         None => port.is_empty(),
-        Some(digits) => digits.parse::<u16>().is_ok_and(|p| p > 0),
+        Some(digits) => {
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && digits.parse::<u16>().is_ok_and(|p| p > 0)
+        }
     }
+}
+
+/// A host of letters, digits, `-` and `.`, or a bracketed IPv6 address, with any port valid.
+fn valid_authority(authority: &str) -> bool {
+    if let Some(v6) = authority.strip_prefix('[') {
+        return match v6.split_once(']') {
+            Some((addr, port)) => addr.parse::<std::net::Ipv6Addr>().is_ok() && valid_port(port),
+            None => false,
+        };
+    }
+    let (name, port) = match authority.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (authority, None),
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+        && port.is_none_or(|port| valid_port(&format!(":{port}")))
 }
 
 /// An agent for `base`: it never follows a redirect (which could carry a token elsewhere),
@@ -141,12 +175,21 @@ pub fn call(
     sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     server: &str,
 ) -> Result<Answer, String> {
+    call_within(sent, server, MAX_BODY)
+}
+
+/// `call`, reading up to `limit` bytes of the body.
+pub fn call_within(
+    sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    server: &str,
+    limit: u64,
+) -> Result<Answer, String> {
     let mut response = sent.map_err(|e| format!("{server} didn't answer: {}", describe(&e)))?;
     let status = response.status().as_u16();
     let body = response
         .body_mut()
         .with_config()
-        .limit(MAX_BODY)
+        .limit(limit)
         .read_to_vec()
         .map_err(|e| format!("reading {server}'s answer: {}", describe(&e)))?;
     Ok(Answer {
@@ -209,6 +252,10 @@ mod tests {
             "http://localhost:8080",
             "http://[::1]:9",
             "http://127.0.0.1",
+            "http://[::1]",
+            "https://studio.example:8443/v3",
+            "https://[2001:db8::1]:8443",
+            "https://studio-1.example.org",
         ] {
             assert!(Base::parse(good).is_ok(), "{good}");
         }
@@ -226,6 +273,19 @@ mod tests {
             "https://",
             "https:///path",
             "https://a\nb",
+            "https://a b",
+            "https://studio.example/v3 x",
+            "https://studio.example:x",
+            "https://studio.example:+1",
+            "https://studio.example:",
+            "https://studio.example:70000",
+            "https://[]:443",
+            "https://[::1]x",
+            "http://[::1",
+            "https://[:::]",
+            "https://[deadbeef]",
+            "https://[1:2:3:4:5:6:7:8:9]:443",
+            "https://under_score.example",
         ] {
             assert!(Base::parse(bad).is_err(), "{bad}");
         }

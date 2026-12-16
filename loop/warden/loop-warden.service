@@ -14,8 +14,8 @@ UMask=0077
 # /run/loop-warden: the socket, which members of the loop-warden group may connect to.
 RuntimeDirectory=loop-warden
 RuntimeDirectoryMode=0750
-# /var/lib/loop-warden: policies, the audit log, the credentials config, the GitHub App's key and
-# the V3 Studio token, for this user alone.
+# /var/lib/loop-warden: policies, the audit log, the config, the GitHub App's key and the
+# V3 Studio token, for this user alone.
 StateDirectory=loop-warden
 StateDirectoryMode=0700
 
@@ -35,7 +35,7 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectProc=invisible
 ProcSubset=pid
-# The socket, and HTTPS to GitHub and V3 Studio for credentials.
+# The socket, and HTTPS to GitHub and V3 Studio for credentials and the gate.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes

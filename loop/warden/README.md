@@ -5,8 +5,8 @@ service on a Unix socket, run as its own user, `loop-warden`, whose files only t
 It also hands each agent session a GitHub token for one repo, good for an hour, and decides what
 each project may spend in a day.
 
-The gate that asks it before the loop acts, and the owner-answer check that lets `permit`
-requests through, come later.
+It holds the loop's merge gate too: it posts the `loop/gate` commit status on a PR's head only
+when everything it reads for itself allows it, through a GitHub App whose key only it can read.
 
 ## Requests
 
@@ -27,7 +27,20 @@ One JSON object per line, answered by one JSON object per line:
   about is refused, and so is any forbid once the folder holds 1,000 files or would pass 1 MiB of
   policy in all. The validator doesn't evaluate conditions, so a forbid that can never hold, such
   as `unless { 2 > 1 }`, is accepted and matches nothing: read a forbid before trusting it.
-- `permit` asks to add a permit policy. Every one is refused until the owner-answer check exists.
+- `permit` adds the permit the owner approved by answering a `permit` question in a workflow run:
+  `{"op":"permit","run":"run-41","question":"widen-comments"}`. The policy is the question's,
+  never the request's: the warden reads the question step named `question` from V3 Studio and
+  checks the answer (see "The owner's answers" below). The answer's choice must be
+  `Permit`, and the question's `data` holds the policy as `{"policy": "permit (…);", "body": …}`,
+  with the body exactly the policy in a `cedar` block (see "What the owner is shown" below). It must be
+  exactly one static permit that the validator passes in strict mode without a warning, within the
+  same limits as a forbid, its text no longer than 51 KiB (52,428 bytes, so the question, which
+  carries it twice, fits one 256 KiB step read however its text escapes). It's saved, recorded and put in force as a forbid is, and a forbid still
+  wins over it. It's added as the answer read: an answer changed or the question asked again
+  after that read is no different from one changed after the permit is in force. To take a
+  permit back, send a forbid.
+- `gate` posts `loop/gate` on a PR's head: `{"op":"gate","run":"run-41","pr":"owner/repo#7","head":"<40 hex>"}`.
+  See "The gate" below.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
@@ -42,6 +55,20 @@ or a record that couldn't be written). `allow` on `forbid` and `explain` means i
 decision gives at most 20 policy reasons, each cut to 500 characters, then how many more there
 were. A `credentials` reply may add the warden's own lines after those: the grant, or a token it
 couldn't revoke.
+
+Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
+all connections share one rate for them: 10 at once, then one every 9 seconds. A gate makes at
+most 9 calls on the installation's limit (an App token, the PR twice, one page each of branch
+rules, check runs and statuses, the commit's check suite count, the post, and revoking the token
+if an answer quotes it). Each list comes in one page of 100: read over pages, a list can shift as
+it changes, and an entry still in force, a rule or a failing run, could go unread. So rules that
+fill the page, and check runs or statuses GitHub counts past it, are refused. The rate
+keeps a runaway client under about 3,700 calls an hour, within GitHub's 5,000 for an
+installation (the App's own id, read with the App's JWT and kept once read, is on the App's
+limit), and a client that reconnects gets no fresh tokens. Sessions' tokens come from the
+same installation and share that limit, so a runaway gate client can slow them. One sent while another is under way is
+refused at once rather than queued, so waiting gates hold no connection a `forbid` needs, and
+other requests keep their own per-connection rate.
 
 Each request is bounded: 64 KiB a line, JSON nested 8 deep, 20 requests at once then 10 a second
 on one connection, 16 connections at once, 60 seconds to send each whole line and 10 seconds to
@@ -125,10 +152,12 @@ again, so each allowed spend is recorded on the day it's counted against.
 
 ## The config
 
-Credentials and spending need `--config FILE`, a JSON file only the warden's user can read (mode
-0600, owned by `loop-warden`); without it, both are refused. The key and token it names must be
-the same: regular files, not links, owned by the warden's user, mode 0600 or narrower. The warden
-won't start if any of them isn't, and its errors name the file, never what's in it.
+Credentials, spending and the gate need `--config FILE`, a JSON file only the warden's user can
+read (mode 0600, owned by `loop-warden`); without it, all three are refused, and the gate and
+`permit` are refused too when the config has no `gate`. The key and token it names must be the
+same: regular files, not links, owned by the warden's user, mode 0600 or narrower, each in a
+folder owned by the warden's user that no one else may write. The warden never writes any of
+them, and won't start if any of them isn't so; its errors name the file, never what's in it.
 
 ```json
 {
@@ -143,7 +172,14 @@ won't start if any of them isn't, and its errors name the file, never what's in 
     "url": "http://127.0.0.1:3773",
     "token": "/var/lib/loop-warden/studio-token"
   },
-  "daily_floors": { "<V3 Studio project id>": 20000000 }
+  "daily_floors": { "<V3 Studio project id>": 20000000 },
+  "gate": {
+    "confirmed_sessions": ["<the phone's session id>"],
+    "reviewers": ["glm", "kimi"],
+    "repos": {
+      "owner/repo": { "required_checks": ["Lint", "Test"], "hold_labels": ["loop/hold"] }
+    }
+  }
 }
 ```
 
@@ -165,9 +201,45 @@ won't start if any of them isn't, and its errors name the file, never what's in 
   `v3studio auth session issue --scope orchestration:read --label loop-warden --token-only`
   prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
 - `daily_floors`: the most each project may spend in a UTC day.
+- `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
+- `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
+- `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
+  named in another case. GitHub's names ignore case and Cedar's don't, so a policy names a gated
+  repo and its PRs in lower case too. Each needs an installation in `github.installations`.
+  `required_checks` may not name `loop/gate`; `hold_labels` is `["loop/hold"]` unless given,
+  matches a PR's label in any case, as GitHub's label names do, and may not be blank, start or
+  end with a space, or hold a control character.
 
-Neither client follows a redirect or takes a proxy from the environment, each call gives up after
-15 seconds, and an answer over 256 KiB is refused.
+Each address must name a host of letters, digits, `-` and `.`, or a bracketed IPv6 address, with
+any port a number from 1 to 65535, and no user part, query, fragment or space, or the warden
+doesn't start. `studio.url` is `https://` unless it's on this machine: V3 Studio's answers stand
+in for the owner's in the gate.
+
+**The GitHub App** is the owner's to create, and serves both credentials and the gate. Beside the
+permissions sessions get, the gate needs Commit statuses: read and write, installed on the repos it
+serves. For the gate the warden asks for a token of its own for one repo with only
+`checks: read`, `pull_requests: read` and `statuses: write`, checked as a session's is, kept in
+memory and minted again ten minutes before it expires; one GitHub gives with less than that
+left is revoked and the gate refused, so a gate never mints for every call. One GitHub answers
+with HTTP 401 is dropped, and the next gate mints another. An answer from
+GitHub that quotes that token, even behind JSON escapes, is refused and the token revoked, so it
+can't reach a reason or the audit log. It never hands that token out, and no
+session's token has `statuses`, so a session can't post `loop/gate` itself. Make `loop/gate`
+required from this App alone (see "The gate"), so no other status writer can stand in for it.
+To check a rule that does, the warden reads the App's own id once, with the App's JWT
+(`GET /app`).
+
+**V3 Studio's token** is the one credentials use, with only `orchestration:read`. The gate
+reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs
+with `GET /api/workflows/runs/:runId/steps/:step`, the name escaped as one path segment; a list
+over 4 MiB is refused, never read in part. For a question
+step V3 Studio gives what was asked (`request`: title, choices, kind, data) beside the answer
+(`result`: choice, `answeredBySession`, `answeredAt`).
+
+Neither client follows a redirect or takes a proxy from the environment, and each call gives up
+after 15 seconds. An answer over 256 KiB is refused, except to the gate's reads from GitHub with
+its own token (the PR, check runs, check suites, statuses and branch rules) and V3 Studio's list
+of a run's steps, which may run to 4 MiB.
 
 ## Policy
 
@@ -182,25 +254,181 @@ under the unit's `MemoryMax`. `policies.example/` shows the form.
 - A policy that errors while being evaluated denies the request. Cedar itself would skip it, which
   would let a permit through a forbid that errored.
 
+`merge` takes one more context attribute, `owner_answered`: whether the owner answered a merge
+question for the head, from a confirmed session. Only the gate sets it; a `check` always sends
+`false`. So a forbid can say `unless { context.owner_answered }`, as the example's does.
+
 A policy's id in reasons is its file and its place in the file (`base.cedar#2`), followed by its
 `@reason("…")` annotation if it has one. The policy version is a SHA-256 over every file's name and
 contents; it changes when a forbid is added, or when the warden restarts after a file was changed.
 
+## The gate
+
+`gate` posts a `loop/gate` success status on `head` only when all four hold, each read by the
+warden itself, never taken from the request:
+
+1. **The head.** `head` is the PR's current head, and the PR is open, as GitHub says.
+2. **The checks.** Every required check passed on `head`, as GitHub reports it: the checks the base
+   branch's rules name as required status checks, plus the repo's `required_checks` in the config.
+   Name there the checks a branch requires in the older protection settings, which the App can't
+   read without admin rights, and those of a ruleset's required workflow or code scanning rule,
+   which name a workflow or a tool rather than checks, so the gate reads no checks from them.
+   Name only checks the branch's own rules or protection also require: GitHub enforces those at
+   merge, which covers a check failing after the gate read it (see below); a check only the
+   config names has no such backstop.
+   A check passes only as `success`; neutral, skipped, pending or missing ones don't. Every
+   check run and status of a required name must pass: GitHub's latest check run from each check
+   suite and the latest status of that context. That can refuse a head where an older suite's run
+   of a name failed; re-run it or leave the name out of what's required. A check a rule requires
+   from one GitHub App counts only when that App ran it. `loop/gate` itself never counts, and
+   if the rules require it from any source (even beside a rule that requires it from the
+   warden's App), or from an App other than the warden's own, the gate refuses: then something
+   else could post it with no gate at all. With nothing
+   required, the gate refuses: nothing could say the head is green. No hold is set: the PR has
+   none of the repo's `hold_labels` (by default `loop/hold`). A hold label pauses the loop, but
+   it isn't the owner's alone: sessions' tokens have `pull_requests: write`, which can take a
+   PR's labels off too. To stop a merge for sure, add a forbid.
+3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
+   has the run. Review steps are agent steps named `review/<round>/<reviewer>`, rounds counting
+   from 1, one for each reviewer the config names. The warden lists the run's steps
+   (`GET /api/workflows/runs/<run>/steps`) and reads every review step there of a configured
+   reviewer, in any round, so the latest round is the run's own: neither a request nor a gap in
+   the numbering can point it at an older one. A review under a reviewer the config doesn't name
+   is never read and doesn't count; the config's reviewers are the ones the gate requires, so to
+   make another reviewer count, add it there. If the list can't be read, a configured
+   reviewer's review step has a round that isn't a number from 1 up (such as `01`), a listed
+   review can't then be read, or reading the run takes V3 Studio longer than 60 seconds (a read
+   under way then runs on to its own 15-second timeout, so the gate waits at most about 75
+   seconds), the gate refuses. Each reviewer must have a step in that round, completed with
+   `{"verdict": "approve", "head": "<head>"}` as its result.
+4. **The merge.** A Cedar permit allows `Loop::Action::"merge"` on `Loop::PullRequest::"owner/repo#7"`
+   (in its `Loop::Repo`), for the principal `Loop::Agent::"<the run's workflow>"`; or the owner
+   answered the run's merge question for this head, the question step named `merge/<head>`, of
+   kind `merge`, whose `data` is `{"pr": "owner/repo#7", "base": "<base>", "head": "<head>",
+   "body": "Merge owner/repo#7 into <base> at <head>"}`, `<base>` being the branch the PR merges
+   into now, as GitHub says (see "What the owner is shown" below), with `Merge`, from a
+   confirmed session. A PR retargeted since the owner answered, or a question naming no base,
+   holds: the owner agreed to merge into the base they were shown. A forbid that matches, or a policy that errors, refuses
+   either way. Where the run has a step named `merge/<head>`, anything there short of the
+   owner's `Merge` to that question holds the merge even where a permit allows it: another
+   answer, an answer from a session that isn't confirmed, the question still open, or another
+   question or step under the name, or a body other than the one above. A `merge/<head>` the
+   run lists but that can't then be read refuses too. Asking anything again under the name
+   drops the earlier answer, so a `Hold` taken away that way still holds.
+
+The warden names every step it reads itself, from the config and the head; the request names
+only the run. So an answer holds within its own run: V3 Studio's one-step route can't list a
+PR's runs, so the warden can't see a later run's reviews or its `Hold`. To take back a `Merge`
+already given in one run, don't count on a newer run's answer, nor on a hold label a session
+could take off: add a forbid, or take the device's session off the list.
+
+A known gap, outside the warden: V3 Studio names a question an answer is for only by its run and
+step name. So an answer still on its way can land on a later asking of the same name, which the
+warden then reads as the answer to that asking. It predates the warden's gate (it came with
+answers from signed-in sessions, #49). Its fix, an asking id that every answer must carry, has
+its own ticket, GEN-99, and is required before `workflows-loop` merges into `main`.
+
+The reply and the record give one reason for each, saying whether it held and why.
+
+Then, in this order: the decision is recorded; the run is read again; the PR is read again, last,
+as reading the run takes longest; and only if the run's reviews and merge question are as they
+were, and the PR is still open at `head`, on the same base, with no hold label, is the status
+posted. A head that moved, a PR that closed, was held or
+got a new base, a run that changed, or a post that failed is recorded as a second, refusing record
+that names the first, and the reply refuses. The checks aren't read again: a check that fails after
+they were read is caught at merge by the base branch's rules or protection, which require it,
+as long as `required_checks` names only checks they require too. Reading them again would
+narrow that window, never close it. A step added to the run after
+its last read, such as a new review round, is a change after the decision, as one added after the
+post would be: the status names the run and the record, and what merges must gate again when
+anything changed. Policies can't change from the decision to the post: a forbid sent meanwhile waits, then
+takes effect.
+
+The status belongs to the commit, not the PR: GitHub shows it on any PR whose head is that commit,
+and it stays when a PR's base changes or the owner holds it later. Its description starts with the
+warden's record, which names the PR, the base and the head, and goes on to name the PR, the base
+and the run. So whatever merges must merge only that PR, into the base it was
+gated on, and gate again first when anything changed.
+
+A head can still move after the post. The status names a commit, never a branch, so it stays on
+the old commit, and the new head has no `loop/gate`. That's why the loop merges with the exact
+head it gated (GitHub's expected head SHA), and why the base branch should require `loop/gate`
+from the warden's GitHub App alone: in the ruleset's required status checks, set its source to
+that App. Required from any source, a status from any other writer, a CI integration or a token
+with `statuses: write`, would satisfy it. A rule the gate can read that requires it from any
+source, or from another App, refuses every gate; one in the older protection settings it can't
+read, so set it there with the App as its source too.
+
+## The owner's answers
+
+The warden acts on an answer only when V3 Studio recorded it from one of the owner's **confirmed
+sessions**, the `confirmed_sessions` list in the config. That list is the only trust root:
+
+- V3 Studio records `answeredBySession` from the signed-in app connection that sent the answer, and
+  drops any session an answer's own value names. Answers from the `v3studio workflow signal`
+  command, an MCP client, a thread or a token from `v3studio auth session issue` record none, and
+  the warden refuses an answer with none.
+- But anything running as the owner on V3 Studio's machine, an agent with a shell among them, can
+  mint a pairing link and sign in a new client, whose answers record a session like any app's.
+  The server can't tell that client from the owner's own. So the warden **never adds a session
+  to the list itself**, and never writes the config: only the owner does, by hand, as root or as
+  `loop-warden`.
+- To find a device's session, answer a test question from it, then read the run
+  (`v3studio workflow show <run>`) and copy that step's `answeredBySession`. Add it only for a
+  device you just used yourself. Take a session off the list when you sign that device out or
+  lose it, and restart the warden.
+- V3 Studio keeps a step's result only up to 8,000 characters and stores a longer one cut short,
+  so an answer whose reason runs past that can't be read as an answer, and holds. Answer
+  `Merge` or `Permit` with a short reason, or none.
+- The config, the App's key and V3 Studio's token must each be owned by `loop-warden` with no
+  group or other bits (mode 0600), in a folder no one else may write; the warden won't start
+  otherwise.
+
+### What the owner is shown
+
+The apps show a question's title, its choices and `data.body`, never the rest of `data`. So the
+warden takes an answer as consent only to what its body showed, and requires the body to be
+exactly this, with nothing around it:
+
+- A `permit` question: the policy in `data.policy`, verbatim, in a fenced `cedar` block, which
+  is `"```cedar\n" + policy + "\n```"`. A policy holding a backtick is refused, since no
+  fence could show it whole, and so is one holding `**` or `__`, which the phone drops even
+  inside the block, or anything but printable ASCII, tabs and newlines: bidi and other
+  invisible controls, even in a comment or annotation, can reorder or hide what the owner reads.
+- A `merge` question: `Merge <owner/repo#n> into <base> at <40-hex head>`, naming the same PR,
+  base and head as `data.pr`, `data.base` and `data.head`, for example
+  `Merge owner/repo#7 into main at 0123…cdef` with the head in full. The base must be the one the
+  PR merges into when the gate runs. The web app renders a body as Markdown and the phone drops
+  `**`, `__` and backticks, so the body may hold only letters, digits, spaces, `.`, `/`, `#`, `-`,
+  and `_` between two letters or digits: a base with anything else, such as `` `main` `` or
+  `_main_`, which would show as `main`, holds the merge.
+
+The match is exact: a body that holds the text among other Markdown, or shows another policy,
+PR, base or head, is refused, never taken as consent. Workflows that ask these questions put any
+explanation in the question's title or its choices' descriptions, not the body.
+
 ## The audit log
 
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
-`op`, `run`, `pr`, a `check`'s principal, action and resource as `subject`, the SHA-256 of each
+`op`, `run`, `pr`, a `check`'s principal, action and resource as `subject` (a gate's head, a
+forbid's or permit's policy id), the SHA-256 of each
 input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
 `decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
 record is written and synced (with the log's folder, when the log is new) before its reply is sent,
 and nothing is allowed if its record can't be written. A write that fails partway is cut back
 off the file, so the log stays whole; if that fails too, every request is denied until a restart.
-`explain` reads the file without holding up other requests. A forbid is saved before its record
-is written, so a crash between the two leaves it saved but unrecorded; on start the warden finds
-any such forbid, keeps it in force, and records it under the op `recover`. A forbid whose record
-can't be written is taken back out of the folder, unless the failed write couldn't be cut back
-off: then the record may be in the log, so the forbid stays saved and takes effect at the next
-start, and the log and the folder agree either way.
+`explain` reads the file without holding up other requests. A forbid or permit is saved before
+its record is written, so a crash between the two leaves it saved but unrecorded; on start the
+warden finds any such policy and records it under the op `recover`. A forbid stays in force, as
+it can only narrow; a permit is taken back out, as nothing widens without a record. The `recover`
+record for a permit is written before the file is removed, and the warden doesn't start if it
+can't be, so a crash between the two leaves the file to be found again. If the file can't be
+removed, a second record says so, and the warden doesn't start. A forbid or permit whose
+record can't be written is taken back out of the folder, unless the failed write couldn't be cut
+back off: then the record may be in the log, so the policy stays saved. At the next start a
+forbid takes effect either way, and a permit takes effect only if its record is in the log, and
+is taken back out if not, so the log and the folder agree either way. If taking it back out fails, the next
+start settles it as it would after a crash: a forbid stays, and a permit goes.
 
 What makes it append-only:
 
@@ -212,7 +440,8 @@ What makes it append-only:
   the same way, so no second warden keeps deciding by a set the first one has narrowed.
 - The file is mode 0600, in a folder of mode 0700, both owned by `loop-warden`: no other user but
   root can read or change it.
-- The unit's sandbox lets the warden write only its own state folder.
+- The unit's sandbox lets the warden write only its own state folder. It has the network, for
+  GitHub and V3 Studio, but no other way out.
 - On start the warden checks every record's `seq` and `prev`, and won't start if a record is
   missing, changed, reordered or cut short.
 
@@ -235,7 +464,7 @@ sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin lo
 sudo install -m 0644 loop-warden.service /etc/systemd/system/loop-warden.service
 sudo install -d -m 0700 -o loop-warden -g loop-warden /var/lib/loop-warden /var/lib/loop-warden/policies
 sudo install -m 0600 -o loop-warden -g loop-warden policies.example/base.cedar /var/lib/loop-warden/policies/
-# The credentials config, the GitHub App's private key and the V3 Studio token (see "The config").
+# The config, the GitHub App's private key and the V3 Studio token (see "The config").
 sudo install -m 0600 -o loop-warden -g loop-warden config.json github-app.pem studio-token /var/lib/loop-warden/
 sudo systemctl daemon-reload
 sudo systemctl enable --now loop-warden
@@ -250,25 +479,31 @@ be in the `loop-warden` group: `sudo usermod -aG loop-warden <user>`. That reach
 alone; the group can't read the policies or the log.
 
 After editing a policy by hand, `sudo systemctl restart loop-warden`; `journalctl -u loop-warden`
-says why if it won't start. Files named `forbid-` and 32 hex digits are the ones `forbid` requests
-saved, so give your own files other names. The warden never overwrites one: once you edit a saved
-forbid, the same `forbid` request is refused until you rename or remove the file.
+says why if it won't start. Files named `forbid-` or `permit-` and 32 hex digits are the ones `forbid` and
+`permit` requests saved, so give your own files other names. The warden never overwrites one:
+once you edit a saved policy, the same request is refused until you rename or remove the file.
+After editing the config, restart the warden too.
 
 ## Checks
 
-`cargo test` runs the unit and property tests, the schema validation, and a test of the built
-binary over its socket. `cargo clippy --all-targets` and `cargo fmt --check` run in Fork CI too.
+`cargo test` runs the unit and property tests, the schema validation, the gate and permit
+requests against a fake GitHub and a fake V3 Studio, the real clients against a local HTTP server,
+and a test of the built binary over its socket. No test calls the real GitHub or holds a real key;
+the ones that sign need `openssl` to make a throwaway key. `cargo clippy --all-targets` and
+`cargo fmt --check` run in Fork CI too.
 
 The credentials tests run against a fake GitHub on a loopback port, which checks each JWT's
-signature, and a fake V3 Studio. They make a throwaway RSA key with `openssl`; nothing calls the
-real GitHub or holds a real key.
+signature, and a fake V3 Studio.
 
 `fuzz/` holds `cargo-fuzz` targets for the request parser (`parse_request`), for credentials and
-spend requests (`credentials_request`), and for GitHub's token answer (`github_answer`). Running
-them needs nightly:
+spend requests (`credentials_request`), for GitHub's token answer (`github_answer`), for gate
+requests and the runs the gate reads (`gate`), and for permit requests and the policy text a
+permit question holds (`permit`). Running them needs nightly:
 
 ```sh
 cargo +nightly fuzz run parse_request -- -max_len=70000
 cargo +nightly fuzz run credentials_request -- -max_len=70000
 cargo +nightly fuzz run github_answer -- -max_len=4096
+cargo +nightly fuzz run gate -- -max_len=70000
+cargo +nightly fuzz run permit -- -max_len=70000
 ```

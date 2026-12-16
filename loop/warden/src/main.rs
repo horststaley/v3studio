@@ -17,7 +17,8 @@ const USAGE: &str =
   --socket PATH    Unix socket to listen on (default /run/loop-warden/sock)
   --policies DIR   folder of *.cedar policy files (default /var/lib/loop-warden/policies)
   --audit FILE     append-only audit log (default /var/lib/loop-warden/audit.log)
-  --config FILE    credentials and spending config; without it, both are refused";
+  --config FILE    the config for credentials, spending and the gate; without it, credentials,
+                   spend, gate and permit requests are refused";
 
 struct Options {
     socket: PathBuf,
@@ -82,13 +83,17 @@ fn run(options: &Options) -> Result<(), String> {
     let audit = AuditLog::open(&options.audit)?;
     let mut warden = Warden::new(policies, audit);
     if let Some(config) = &options.config {
-        let credentials = Config::load(config)?.credentials()?;
-        warden = warden.with_credentials(credentials, unix_now())?;
+        let config = Config::load(config)?;
+        warden = warden.with_credentials(config.credentials()?, unix_now())?;
         eprintln!("loop-warden: credentials and spending configured");
+        if let Some(outside) = config.outside()? {
+            warden = warden.with_outside(outside);
+            eprintln!("loop-warden: the gate is configured");
+        }
     }
     let recovered = warden.recover_forbids(unix_now())?;
     if recovered > 0 {
-        eprintln!("loop-warden: recorded {recovered} forbid(s) saved without a record");
+        eprintln!("loop-warden: recorded {recovered} policies saved without a record");
     }
     let (listener, _socket_lock) = listen(&options.socket)?;
     eprintln!(

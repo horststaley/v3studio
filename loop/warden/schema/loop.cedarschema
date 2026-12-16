@@ -8,11 +8,14 @@ namespace Loop {
   entity PullRequest in [Repo];
 
   type Run = { run_id: String };
+  // owner_answered: the owner answered a merge question for this PR's head, from a confirmed
+  // session, as the warden read it from V3 Studio. Only the gate sets it; a check never does.
+  type Merge = { run_id: String, owner_answered: Bool };
 
   action "push" appliesTo { principal: [Agent], resource: [Branch], context: Run };
   action "open_pr" appliesTo { principal: [Agent], resource: [Repo], context: Run };
   action "comment" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
-  action "merge" appliesTo { principal: [Agent], resource: [PullRequest], context: Run };
+  action "merge" appliesTo { principal: [Agent], resource: [PullRequest], context: Merge };
   action "run_workflow" appliesTo { principal: [Agent], resource: [Repo], context: Run };
   // A workflow's agent step (the principal, by step name) asks for a token for one repo, named
   // in lowercase.
