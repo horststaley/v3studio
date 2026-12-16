@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use loop_proxy::config::{Config, ConfigFile};
+use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
@@ -35,7 +36,8 @@ struct FakeNet {
 
 /// Shrinks a socket's send or receive buffer.
 fn shrink(fd: std::os::fd::RawFd, option: libc::c_int) {
-    let size: libc::c_int = 4096;
+    // The kernel raises it to its least.
+    let size: libc::c_int = 512;
     // SAFETY: `fd` is an open socket, and the option's value is a c_int that outlives the call.
     let set = unsafe {
         libc::setsockopt(
@@ -956,5 +958,147 @@ fn a_tls_handshake_that_ends_after_the_ticket_sends_nothing() {
             .iter()
             .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
         "the host got the credential"
+    );
+}
+
+#[test]
+fn a_route_with_no_credential_still_drops_the_box_s() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let text = include_str!("../config.example.json").replace(
+        "\"https://api.anthropic.com\"",
+        &format!("\"http://127.0.0.1:{port}/base\""),
+    );
+    let mut config: serde_json::Value = serde_json::from_str(&text).unwrap();
+    config["routes"]["anthropic"]
+        .as_object_mut()
+        .unwrap()
+        .remove("credential");
+    let r = rig_from(&config.to_string());
+    let mut c = r.connect();
+    c.write_all(
+        b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nauthorization: Bearer box-secret\r\nx-api-key: box-key\r\n\r\n",
+    )
+    .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
+    assert!(!sent.contains("box-secret"), "{sent}");
+    assert!(!sent.contains("box-key"), "{sent}");
+}
+
+#[test]
+fn logs_a_malformed_or_oversized_head() {
+    let r = rig(1, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    let mut c = r.connect();
+    let mut request = b"GET / HTTP/1.1\r\nx: ".to_vec();
+    request.extend(std::iter::repeat_n(b'a', MAX_HEAD + 1));
+    request.extend_from_slice(b"\r\n\r\n");
+    let _ = c.write_all(&request);
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 431"), "{answer}");
+    let lines = r.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|l| l.contains(r#""decision":"deny""#)));
+}
+
+#[test]
+fn a_tunnel_carries_the_answer_after_the_box_ends_its_sending() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let target = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        let _ = stream.write_all(b"answer-after-");
+        let _ = stream.write_all(&got);
+    });
+    let r = rig(1, 1);
+    *r.net.target.lock().unwrap() = Some(target);
+    let mut c = r.connect();
+    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\nrequest")
+        .unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    let answer = read_all(c);
+    assert!(answer.ends_with("answer-after-request"), "{answer:?}");
+}
+
+/// Serves one connection from a box whose socket's send buffer is small, and says when the
+/// proxy is done with it.
+fn serve_small(r: &Rig, ends: u64) -> (TcpStream, std::sync::mpsc::Receiver<()>) {
+    use std::os::fd::AsRawFd;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let proxy = Arc::clone(&r.proxy);
+    let session = r.session(ends);
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        shrink(stream.as_raw_fd(), libc::SO_SNDBUF);
+        proxy.serve(Box::new(stream), &session);
+        let _ = done.send(());
+    });
+    let c = TcpStream::connect(addr).unwrap();
+    shrink(c.as_raw_fd(), libc::SO_RCVBUF);
+    (c, finished)
+}
+
+#[test]
+fn an_answer_to_a_box_that_stops_reading_ends_with_the_ticket() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !done(&got) {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+        }
+        // The answer comes late, when a limit set as the head was read would outlast the ticket.
+        thread::sleep(Duration::from_secs(3));
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n");
+        let _ = stream.write_all(&vec![b'x'; 1_000_000]);
+    });
+    let r = rig(port, 1);
+    let ends = now() + 4;
+    let (mut c, finished) = serve_small(&r, ends);
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    // The box reads nothing more: the proxy gives up its write when the ticket ends.
+    assert!(
+        finished.recv_timeout(Duration::from_secs(6)).is_ok(),
+        "the write to the box outlived the ticket"
+    );
+    drop(c);
+}
+
+#[test]
+fn a_tunnel_s_first_bytes_to_a_host_that_stops_reading_end_with_the_ticket() {
+    use std::os::fd::AsRawFd;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    shrink(listener.as_raw_fd(), libc::SO_RCVBUF);
+    let target = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        thread::sleep(Duration::from_secs(10));
+    });
+    let r = rig(1, 1);
+    *r.net.target.lock().unwrap() = Some(target);
+    *r.net.small.lock().unwrap() = true;
+    let ends = now() + 2;
+    let (mut c, finished) = serve_small(&r, ends);
+    let mut request = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
+    request.extend_from_slice(&[b'x'; 60_000]);
+    c.write_all(&request).unwrap();
+    assert!(
+        finished.recv_timeout(Duration::from_secs(6)).is_ok(),
+        "the tunnel's first write outlived the ticket"
     );
 }

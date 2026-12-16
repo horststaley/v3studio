@@ -94,19 +94,11 @@ impl Proxy {
             Ok(head) => head,
             Err(HeadError::Closed | HeadError::Io(_)) => return,
             Err(HeadError::TooLong) => {
-                let _ = out.write_all(&http::answer(
-                    431,
-                    "Too Large",
-                    "loop-proxy: the head is too long\n",
-                ));
+                self.refuse(&mut out, session, &NONE, 431, "the head is too long");
                 return;
             }
             Err(HeadError::Malformed) => {
-                let _ = out.write_all(&http::answer(
-                    400,
-                    "Bad Request",
-                    "loop-proxy: a malformed request\n",
-                ));
+                self.refuse(&mut out, session, &NONE, 400, "a malformed request");
                 return;
             }
         };
@@ -173,6 +165,7 @@ impl Proxy {
         let reason = match status {
             400 => "Bad Request",
             403 => "Forbidden",
+            431 => "Request Header Fields Too Large",
             502 => "Bad Gateway",
             _ => "Service Unavailable",
         };
@@ -266,6 +259,7 @@ impl Proxy {
             self.refuse(&mut out, s, &o, 403, "the box's proxy ticket has expired");
             return;
         }
+        out.limit(time_limit(s.expires_at));
         if out
             .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
             .is_err()
@@ -273,11 +267,7 @@ impl Proxy {
             return;
         }
         let early = input.buffered().to_vec();
-        let mut up = upstream;
-        if !early.is_empty() && up.write_all(&early).is_err() {
-            return;
-        }
-        pipe(input.inner, up, s.expires_at);
+        pipe(input.inner, upstream, early, s.expires_at);
     }
 
     fn plain(
@@ -357,7 +347,7 @@ impl Proxy {
                 upstream,
                 &host,
                 path,
-                None,
+                Auth::Box,
                 s.expires_at,
             );
             return;
@@ -472,7 +462,7 @@ impl Proxy {
             upstream,
             &host_header,
             &full_path,
-            route.credential.as_ref(),
+            Auth::Route(route.credential.as_ref()),
             s.expires_at,
         ) {
             let _ = self.log.write(&Entry {
@@ -568,8 +558,18 @@ fn checked_request(req: &Request) -> Result<Framing, &'static str> {
     Ok(framing)
 }
 
-/// Sends `req` to `upstream` with the proxy's own framing and, if given, the credential, and
-/// passes the answer back. The answer is cut the moment it quotes the credential.
+/// Whose credentials a request carries on to its host.
+#[derive(Clone, Copy)]
+enum Auth<'a> {
+    /// V3 Studio's MCP endpoint: the box's own, which V3 Studio gave it.
+    Box,
+    /// A route: never the box's, and the route's own if it has one.
+    Route(Option<&'a Credential>),
+}
+
+/// Sends `req` to `upstream` with the proxy's own framing and, on a route, the route's
+/// credential in place of any of the box's, and passes the answer back. The answer is cut the
+/// moment it quotes the credential.
 #[allow(clippy::too_many_arguments)]
 fn forward(
     input: Input<Box<dyn Conn>>,
@@ -579,9 +579,13 @@ fn forward(
     upstream: Upstream,
     host_header: &str,
     path: &str,
-    credential: Option<&Credential>,
+    auth: Auth<'_>,
     expires_at: u64,
 ) -> Result<(), Cut> {
+    let credential = match auth {
+        Auth::Box => None,
+        Auth::Route(credential) => credential,
+    };
     let named = http::connection_named(req.headers.iter().map(|(n, v)| (n.as_str(), v.as_slice())));
     let mut head = Vec::with_capacity(4096);
     head.extend_from_slice(req.method.as_bytes());
@@ -595,8 +599,10 @@ fn forward(
             name.as_str(),
             "host" | "content-length" | "transfer-encoding" | "accept-encoding" | "expect"
         );
-        let replaced = credential
-            .is_some_and(|c| *name == c.header || name == "authorization" || name == "x-api-key");
+        let replaced = matches!(auth, Auth::Route(_))
+            && (name == "authorization"
+                || name == "x-api-key"
+                || credential.is_some_and(|c| *name == c.header));
         if own || replaced || http::HOP_BY_HOP.contains(&name.as_str()) || named.contains(name) {
             continue;
         }
@@ -634,9 +640,10 @@ fn forward(
     // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
     // credential after the ticket ends. No write to the host waits past the ticket's end, and
     // none starts after it.
-    let mut upstream = Bounded {
+    let mut upstream = Timed {
         inner: upstream,
         expires_at,
+        limit: limit_upstream,
     };
     let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
@@ -690,9 +697,7 @@ fn forward(
     let mut answer = Input::new(Timed {
         inner: upstream,
         expires_at,
-        limit: |u: &Upstream, d| {
-            let _ = u.tcp().set_read_timeout(Some(d));
-        },
+        limit: limit_upstream,
     });
     let failed = |out: &mut Box<dyn Conn>, why: &str| {
         let _ = out.write_all(&http::answer(
@@ -731,7 +736,13 @@ fn forward(
             "the host's answer was compressed, which a route doesn't pass on",
         );
     }
-    if now() >= expires_at || out.write_all(&response.head).is_err() {
+    // Nor does a write to the box: one it stops reading ends with the ticket.
+    let mut to_box = Timed {
+        inner: &mut *out,
+        expires_at,
+        limit: |out: &&mut Box<dyn Conn>, d| out.limit(d),
+    };
+    if to_box.write_all(&response.head).is_err() {
         return Err(Cut::Failed);
     }
     // The last bytes of each piece wait for the next: a quote of the credential that starts in
@@ -748,7 +759,7 @@ fn forward(
         }
         held.extend_from_slice(piece);
         let ready = held.len().saturating_sub(scan.holds_back());
-        out.write_all(&held[..ready])?;
+        to_box.write_all(&held[..ready])?;
         held.drain(..ready);
         Ok(())
     });
@@ -757,61 +768,56 @@ fn forward(
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
-    let sent = copied.and_then(|()| out.write_all(&held));
+    let sent = copied.and_then(|()| to_box.write_all(&held));
     wipe(&mut held);
     sent.map_err(|_| Cut::Failed)
 }
 
-/// The host's side of a route, written to: no write waits past the ticket's end, and none
-/// starts after it.
-struct Bounded {
-    inner: Upstream,
-    expires_at: u64,
-}
-
-impl Write for Bounded {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.limit()?;
-        self.inner.write(buf)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.limit()?;
-        self.inner.flush()
-    }
-}
-
-impl Bounded {
-    fn limit(&self) -> io::Result<()> {
-        if now() >= self.expires_at {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
-        }
-        self.inner
-            .tcp()
-            .set_write_timeout(Some(time_limit(self.expires_at)))
-    }
-}
-
-/// A stream whose every read waits no longer than the idle limit or what is left of the ticket,
-/// whichever is less, and none starts once the ticket has ended.
+/// A stream whose every read or write waits no longer than the idle limit or what is left of the
+/// ticket, whichever is less, and none starts once the ticket has ended.
 struct Timed<R> {
     inner: R,
     expires_at: u64,
-    /// Sets the stream's read timeout.
+    /// Sets the stream's timeouts.
     limit: fn(&R, Duration),
 }
 
-impl<R: Read> Read for Timed<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl<R> Timed<R> {
+    fn ready(&self) -> io::Result<()> {
         if now() >= self.expires_at {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
         }
         (self.limit)(&self.inner, time_limit(self.expires_at));
+        Ok(())
+    }
+}
+
+impl<W: Write> Write for Timed<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.ready()?;
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.ready()?;
+        self.inner.flush()
+    }
+}
+
+/// Sets both timeouts of a route's connection to its host.
+fn limit_upstream(upstream: &Upstream, limit: Duration) {
+    upstream.tcp().limit(limit);
+}
+
+impl<R: Read> Read for Timed<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.ready()?;
         self.inner.read(buf)
     }
 }
 
-/// Copies each way until either side ends, is idle too long, or the ticket expires.
-fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
+/// Copies each way, `early` (what the box sent after its CONNECT) first, until both sides end,
+/// either fails or is idle too long, or the ticket expires.
+fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, early: Vec<u8>, expires_at: u64) {
     let (Ok(boxed_w), Ok(up_r)) = (boxed.clone_conn(), upstream.try_clone()) else {
         return;
     };
@@ -821,18 +827,20 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
     let up_w = upstream;
     // A thread that can't be made ends the tunnel, not the proxy.
     let Ok(outward) = std::thread::Builder::new().spawn(move || {
-        copy_until(boxed, up_w, expires_at);
+        copy_until(boxed, up_w, &early, expires_at);
     }) else {
         boxed_w.close();
         up_r.close();
         return;
     };
-    copy_until(up_r, boxed_w, expires_at);
+    copy_until(up_r, boxed_w, &[], expires_at);
     let _ = outward.join();
 }
 
 trait Half: Read + Write {
     fn close(&self);
+    /// Ends this side's sending; its reading goes on.
+    fn finish(&self);
     /// Sets how long a read or a write may wait.
     fn limit(&self, limit: Duration);
 }
@@ -840,6 +848,9 @@ trait Half: Read + Write {
 impl Half for Box<dyn Conn> {
     fn close(&self) {
         self.as_ref().shutdown(Shutdown::Both);
+    }
+    fn finish(&self) {
+        self.as_ref().shutdown(Shutdown::Write);
     }
     fn limit(&self, limit: Duration) {
         let _ = self.set_timeouts(Some(limit), Some(limit));
@@ -850,34 +861,42 @@ impl Half for TcpStream {
     fn close(&self) {
         let _ = TcpStream::shutdown(self, Shutdown::Both);
     }
+    fn finish(&self) {
+        let _ = TcpStream::shutdown(self, Shutdown::Write);
+    }
     fn limit(&self, limit: Duration) {
         let _ = self.set_read_timeout(Some(limit));
         let _ = self.set_write_timeout(Some(limit));
     }
 }
 
-fn copy_until(mut from: impl Half, mut to: impl Half, expires_at: u64) {
+/// Copies one way: `first`, then what `from` sends. A side that ends its sending is passed on as
+/// just that, so the other way still carries the answer; a failure, the idle limit or the
+/// ticket's end ends both ways.
+fn copy_until(mut from: impl Half, mut to: impl Half, first: &[u8], expires_at: u64) {
+    // Each read or write waits no longer than the ticket has left, and none starts after it, so
+    // a quiet or stalled tunnel ends with it.
     let mut buf = vec![0u8; 16 * 1024];
-    loop {
-        if now() >= expires_at {
-            break;
-        }
-        // Each read or write waits no longer than the ticket has left, so a quiet or stalled
-        // tunnel ends with it.
+    let mut ok = first.is_empty() || {
+        to.limit(time_limit(expires_at));
+        now() < expires_at && to.write_all(first).is_ok()
+    };
+    while ok && now() < expires_at {
         from.limit(time_limit(expires_at));
         match from.read(&mut buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                to.finish();
+                return;
+            }
             Ok(n) => {
                 to.limit(time_limit(expires_at));
-                if now() >= expires_at || to.write_all(&buf[..n]).is_err() {
-                    break;
-                }
+                ok = now() < expires_at && to.write_all(&buf[..n]).is_ok();
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Err(_) => ok = false,
         }
     }
-    // Either side ending ends both: the other thread's read returns at once.
+    // Either side failing ends both: the other thread's read returns at once.
     from.close();
     to.close();
 }

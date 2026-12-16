@@ -97,24 +97,16 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_public_v4(v4);
     }
-    // IPv4-compatible (deprecated) and the unspecified and loopback addresses.
-    if s[..6] == [0; 6] {
+    // Global unicast (2000::/3) alone. Everything else is unspecified, loopback, an IPv4 form
+    // (compatible, translated, NAT64's prefixes), discard, unique local (fd00:ec2::254 among
+    // it), link- or site-local, multicast, or not yet assigned.
+    if (s[0] & 0xe000) != 0x2000 {
         return false;
     }
-    // NAT64's well-known prefix and its local-use one carry an IPv4 address the gateway reaches.
-    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1) {
-        return false;
-    }
-    !((s[0] & 0xfe00) == 0xfc00 // unique local, fd00:ec2::254 among it
-        || (s[0] & 0xffc0) == 0xfe80 // link-local
-        || (s[0] & 0xffc0) == 0xfec0 // site-local
-        || (s[0] & 0xff00) == 0xff00 // multicast
-        || s[0] == 0x2002 // 6to4: an IPv4 address inside
-        || (s[0] == 0x2001 && s[1] == 0) // Teredo
+    !(s[0] == 0x2002 // 6to4: an IPv4 address inside
+        || (s[0] == 0x2001 && s[1] < 0x200) // IETF protocol assignments, Teredo among them
         || (s[0] == 0x2001 && s[1] == 0xdb8) // documentation
-        || (s[0] == 0x3fff && s[1] < 0x1000) // documentation
-        || (s[0] == 0x100 && s[1..4] == [0, 0, 0]) // discard
-        || (s[0] == 0x2001 && s[1] < 0x200)) // IETF protocol assignments
+        || (s[0] == 0x3fff && s[1] < 0x1000)) // documentation
 }
 
 #[cfg(test)]
@@ -185,6 +177,10 @@ mod tests {
             "2002:7f00:1::",
             "2001:0:4136:e378::1",
             "2001:db8::1",
+            "4000::1",
+            "::ffff:0:127.0.0.1",
+            "100::1",
+            "fec0::1",
         ] {
             assert!(!is_public(bad.parse().unwrap()), "{bad} counted as public");
         }

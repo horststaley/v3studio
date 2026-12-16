@@ -124,10 +124,12 @@ box. It takes a box's connections on a Unix socket made for that box alone (see 
 reaches it"), and for each request does one of three things, or refuses it:
 
 - **A tunnel** (`CONNECT host:port`) to a host on the project's allowlist, for https: GitHub, and
-  registries that need no credential. Nothing in it is read or changed.
+  registries that need no credential. Nothing in it is read or changed; a side that ends its
+  sending is passed on as just that, so the other's answer still comes back.
 - **A route** (`http://<route>.loop.internal/…`, plain http to the proxy): the proxy sends the
   request on over https to the route's host, with the route's credential in its header. The
   box's own `authorization` and `x-api-key` headers, and the route's header, are dropped first,
+  on every route, one with no credential of its own included,
   so the box's placeholder never reaches the host, and the box never holds the real key. The
   image points Claude Code at `anthropic` and Codex at `openai`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
@@ -140,8 +142,8 @@ What it holds to:
 
 - **DNS:** an allowed name is resolved by the proxy, and refused if any address it resolves to is
   off the public internet: this machine, private, shared (Tailscale's among it) or link-local
-  networks, cloud metadata addresses, multicast, reserved ranges, and IPv6 forms that carry or
-  tunnel to an IPv4 address. A name that leads there, beside public addresses or not, reaches
+  networks, cloud metadata addresses, multicast, reserved ranges, IPv6 outside global unicast,
+  and IPv6 forms that carry or tunnel to an IPv4 address. A name that leads there, beside public addresses or not, reaches
   nothing. It connects to the address it checked, so a second lookup can't change it.
 - **Redirects:** never followed. A route passes a redirect back to the box, whose next request is
   judged afresh; a tunnel's are inside TLS, between the box and the host.
@@ -162,7 +164,7 @@ What it holds to:
 - **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
   of the box's ticket, the host, port and route, and why. The line is written before anything is
   reached, and a request whose line can't be written reaches nothing.
-- **Limits:** a request's head within 64 KiB and 30 seconds; a connection idle for 10 minutes is
+- **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the ticket does: no read or
   write, of the box or the host, in a tunnel, a request or an answer, waits past the ticket's
@@ -224,10 +226,12 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
 ```
 
 - **Roles:** `image/roles/<role>/` holds `managed-settings.json` (deny rules: a reviewer edits,
-  commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes),
+  commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes, by
+  `--force`, `--force-with-lease`, `-f` or a `+` refspec, wherever on the line),
   `CLAUDE.md` and `skills/`, which the image puts in `/etc/claude-code`, Claude Code's managed
   folder: root's, read-only to everyone else, under a root that is read-only in a box anyway.
-  These are Claude Code's rules, and prefix matches at that; Codex reads none of them. What holds
+  These are Claude Code's rules, matched on the command's text, a guard for the agent rather
+  than a wall; Codex reads none of them. What holds
   whichever provider runs is the launcher's: a reviewer's worktree is mounted read-only.
 - **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
   `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
@@ -388,7 +392,10 @@ config in a test folder:
   credential, whole, split, split across chunks or across two reads, is cut and the box gets
   none of it; a
   chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
-  two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a host that stops reading
+  two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
+  a route with no credential of its own still drops the box's; a tunnel carries an answer after
+  the box ends its sending; a box that stops reading an answer, and a host that stops reading a
+  tunnel's first bytes, keep nothing open past the ticket; a host that stops reading
   until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
   path alone is reached; nothing after the ticket expires, or when the log can't be written (not
   even a connection); a request body still coming when the ticket ends goes no further; and a

@@ -64,11 +64,15 @@ impl<R: Read> Input<R> {
     pub fn read_head(&mut self) -> Result<Vec<u8>, HeadError> {
         loop {
             if let Some(end) = find(self.buffered(), b"\r\n\r\n") {
+                if end + 4 > MAX_HEAD {
+                    return Err(HeadError::TooLong);
+                }
                 let head = self.buffered()[..end + 4].to_vec();
                 self.pos += end + 4;
                 return Ok(head);
             }
-            if self.buffered().len() > MAX_HEAD {
+            // No end within the limit: one found later would lie past it.
+            if self.buffered().len() >= MAX_HEAD {
                 return Err(HeadError::TooLong);
             }
             match self.fill() {
@@ -89,11 +93,15 @@ impl<R: Read> Input<R> {
     fn read_line(&mut self, max: usize) -> io::Result<Vec<u8>> {
         loop {
             if let Some(end) = find(self.buffered(), b"\r\n") {
+                if end > max {
+                    return Err(invalid("a chunk line is too long"));
+                }
                 let line = self.buffered()[..end].to_vec();
                 self.pos += end + 2;
                 return Ok(line);
             }
-            if self.buffered().len() > max {
+            // A line of `max` bytes may still have its CR here and its LF to come.
+            if self.buffered().len() > max + 1 {
                 return Err(invalid("a chunk line is too long"));
             }
             if self.fill()? == 0 {
@@ -449,6 +457,21 @@ mod tests {
         ]
         .concat();
         assert!(matches!(input(&long).read_head(), Err(HeadError::TooLong)));
+        // The limit holds where the head's end is found, whichever read brings it.
+        let sized = |n: usize| {
+            let start = b"GET / HTTP/1.1\r\nx: ";
+            let mut head = start.to_vec();
+            head.resize(n - 4, b'a');
+            head.extend_from_slice(b"\r\n\r\n");
+            head
+        };
+        assert_eq!(input(&sized(MAX_HEAD)).read_head().unwrap().len(), MAX_HEAD);
+        for n in [MAX_HEAD + 1, MAX_HEAD + 3, MAX_HEAD + 4, MAX_HEAD + 100] {
+            assert!(
+                matches!(input(&sized(n)).read_head(), Err(HeadError::TooLong)),
+                "{n}"
+            );
+        }
     }
 
     #[test]

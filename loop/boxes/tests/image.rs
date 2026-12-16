@@ -173,6 +173,21 @@ fn each_role_s_settings_are_claude_code_settings() {
             );
         }
     }
+    // A builder pushes its own branch, never with force in any of git's forms, wherever on the
+    // line they come.
+    let builder =
+        std::fs::read_to_string(image_dir().join("roles/builder/managed-settings.json")).unwrap();
+    for denied in [
+        "Bash(git push --force:*)",
+        "Bash(git push --force-with-lease:*)",
+        "Bash(git push --force-if-includes:*)",
+        "Bash(git push -f:*)",
+        "Bash(git push * --force*)",
+        "Bash(git push * -f*)",
+        "Bash(git push * +*)",
+    ] {
+        assert!(builder.contains(denied), "the builder may {denied}");
+    }
     let reviewer =
         std::fs::read_to_string(image_dir().join("roles/reviewer/managed-settings.json")).unwrap();
     for denied in ["\"Edit\"", "\"Write\"", "\"Bash(git push:*)\""] {

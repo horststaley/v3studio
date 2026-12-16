@@ -145,26 +145,31 @@ fn relay(tcp: TcpStream, socket: &std::ffi::OsStr) {
 }
 
 trait Close {
-    fn close(&self);
+    fn shut(&self, how: Shutdown);
 }
 
 impl Close for TcpStream {
-    fn close(&self) {
-        let _ = self.shutdown(Shutdown::Both);
+    fn shut(&self, how: Shutdown) {
+        let _ = self.shutdown(how);
     }
 }
 
 impl Close for UnixStream {
-    fn close(&self) {
-        let _ = self.shutdown(Shutdown::Both);
+    fn shut(&self, how: Shutdown) {
+        let _ = self.shutdown(how);
     }
 }
 
+/// Copies one way. A side that ends its sending is passed on as just that, so the other way
+/// still carries the answer; a failure ends both ways.
 fn copy(mut from: impl Read + Close, mut to: impl Write + Close) {
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         match from.read(&mut buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                to.shut(Shutdown::Write);
+                return;
+            }
             Ok(n) => {
                 if to.write_all(&buf[..n]).is_err() {
                     break;
@@ -174,6 +179,6 @@ fn copy(mut from: impl Read + Close, mut to: impl Write + Close) {
             Err(_) => break,
         }
     }
-    from.close();
-    to.close();
+    from.shut(Shutdown::Both);
+    to.shut(Shutdown::Both);
 }

@@ -208,6 +208,9 @@ impl Server {
                 continue;
             }
             let Ok((stream, _)) = listener.accept() else {
+                // Out of descriptors, say: the connection stays pending, so wait a little
+                // rather than spin on it.
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 continue;
             };
             if !peer_uid(&stream).is_some_and(|uid| self.config.callers.contains(&uid)) {

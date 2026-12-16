@@ -121,9 +121,11 @@ fn carries_a_connection_to_the_proxy_socket_and_back() {
         }
     };
     let proxy = std::thread::spawn(move || {
+        // The proxy answers only once the box has ended its sending: a half-close is passed on
+        // as just that, and the answer still comes back.
         let (mut conn, _) = listener.accept().unwrap();
-        let mut got = [0u8; 5];
-        conn.read_exact(&mut got).unwrap();
+        let mut got = Vec::new();
+        conn.read_to_end(&mut got).unwrap();
         conn.write_all(b"echo:").unwrap();
         conn.write_all(&got).unwrap();
     });
@@ -135,6 +137,7 @@ fn carries_a_connection_to_the_proxy_socket_and_back() {
         .unwrap();
     let mut stream = wait_for_port(&listen);
     stream.write_all(b"hello").unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).unwrap();
     assert_eq!(answer, b"echo:hello");
