@@ -74,6 +74,12 @@ impl Scanner {
         }
     }
 
+    /// How many of a stream's last bytes could still begin a run of the secret that the next
+    /// piece completes.
+    pub fn holds_back(&self) -> usize {
+        self.width.saturating_sub(1)
+    }
+
     /// Whether the stream so far, ending with `piece`, holds a run of the secret.
     pub fn found(&mut self, piece: &[u8]) -> bool {
         let w = self.width;

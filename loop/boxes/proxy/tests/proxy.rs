@@ -28,6 +28,25 @@ struct FakeNet {
     delay: Mutex<Duration>,
     /// The certificates the proxy trusts.
     roots: Mutex<Vec<rustls::pki_types::CertificateDer<'static>>>,
+    /// Whether the proxy's connections get small send buffers, so a host that doesn't read
+    /// holds its writes up.
+    small: Mutex<bool>,
+}
+
+/// Shrinks a socket's send or receive buffer.
+fn shrink(fd: std::os::fd::RawFd, option: libc::c_int) {
+    let size: libc::c_int = 4096;
+    // SAFETY: `fd` is an open socket, and the option's value is a c_int that outlives the call.
+    let set = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            option,
+            (&raw const size).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0);
 }
 
 impl Net for FakeNet {
@@ -45,15 +64,21 @@ impl Net for FakeNet {
     fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
         self.dialled.lock().unwrap().push(addr);
         thread::sleep(*self.delay.lock().unwrap());
-        if addr.ip().is_loopback() {
-            return TcpStream::connect(addr);
+        let stream = if addr.ip().is_loopback() {
+            TcpStream::connect(addr)?
+        } else {
+            let target = self
+                .target
+                .lock()
+                .unwrap()
+                .ok_or(io::ErrorKind::ConnectionRefused)?;
+            TcpStream::connect(target)?
+        };
+        if *self.small.lock().unwrap() {
+            use std::os::fd::AsRawFd;
+            shrink(stream.as_raw_fd(), libc::SO_SNDBUF);
         }
-        let target = self
-            .target
-            .lock()
-            .unwrap()
-            .ok_or(io::ErrorKind::ConnectionRefused)?;
-        TcpStream::connect(target)
+        Ok(stream)
     }
     fn tls(&self) -> Arc<rustls::ClientConfig> {
         let mut roots = rustls::RootCertStore::empty();
@@ -124,6 +149,7 @@ fn rig_from(text: &str) -> Rig {
         own: Mutex::new(Vec::new()),
         delay: Mutex::new(Duration::ZERO),
         roots: Mutex::new(Vec::new()),
+        small: Mutex::new(false),
     });
     let log = Arc::new(MemoryLog::default());
     let proxy = Arc::new(Proxy {
@@ -435,6 +461,126 @@ fn cuts_an_answer_that_quotes_the_credential() {
         .unwrap();
     let answer = read_all(c);
     assert!(!answer.contains(&KEY[10..]), "{answer}");
+}
+
+#[test]
+fn withholds_a_quote_split_across_two_reads_whole() {
+    // The host sends the credential's first 15 characters, then the rest a moment later, so the
+    // proxy reads them apart: the box gets none of the quote, its start included.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !done(&got) {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+        }
+        let first = format!("HTTP/1.1 200 OK\r\n\r\npadding {}", &KEY[..15]);
+        let _ = stream.write_all(first.as_bytes());
+        thread::sleep(Duration::from_millis(300));
+        let _ = stream.write_all(format!("{} tail", &KEY[15..]).as_bytes());
+    });
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.contains("padding"), "{answer}");
+    assert!(!answer.contains(&KEY[..4]), "{answer}");
+    assert!(!answer.contains("tail"), "{answer}");
+    assert!(r.lines()[1].contains(r#""decision":"cut""#));
+}
+
+#[test]
+fn an_answer_s_last_bytes_still_reach_the_box() {
+    // Holding back the end of each piece loses nothing of an answer that quotes nothing.
+    let (port, _) = upstream(b"HTTP/1.1 200 OK\r\n\r\nshort");
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.ends_with("\r\n\r\nshort"), "{answer}");
+}
+
+#[test]
+fn meets_a_box_s_expect_100_continue_itself() {
+    // A client that waits for `100 Continue` before its body gets it from the proxy; the host
+    // isn't asked for it.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(
+        b"POST http://anthropic.loop.internal/v1/messages HTTP/1.1\r\ncontent-length: 5\r\nexpect: 100-continue\r\n\r\n",
+    )
+    .unwrap();
+    let mut interim = [0u8; 25];
+    c.read_exact(&mut interim).unwrap();
+    assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+    c.write_all(b"hello").unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let seen = seen.lock().unwrap();
+    let got = String::from_utf8_lossy(&seen[0]);
+    assert!(got.ends_with("\r\n\r\nhello"), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("expect"), "{got}");
+}
+
+#[test]
+fn a_host_that_stops_reading_gets_nothing_after_the_ticket_ends() {
+    // The host takes the connection, then reads nothing until well after the ticket ends; the
+    // box's head is larger than the sockets' buffers, with the credential after its padding. The
+    // proxy's write gives up when the ticket ends, so the credential never reaches the host.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    {
+        use std::os::fd::AsRawFd;
+        shrink(listener.as_raw_fd(), libc::SO_RCVBUF);
+    }
+    let port = listener.local_addr().unwrap().port();
+    let ends = now() + 2;
+    let seen = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&seen);
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        while now() < ends + 2 {
+            thread::sleep(Duration::from_millis(50));
+        }
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        *record.lock().unwrap() = Some(got);
+    });
+    let r = rig(port, 1);
+    *r.net.small.lock().unwrap() = true;
+    let mut c = r.connect_until(ends);
+    let head = format!(
+        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-pad: {}\r\n\r\n",
+        "a".repeat(60_000)
+    );
+    c.write_all(head.as_bytes()).unwrap();
+    let answer = read_all(c);
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let until = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().is_none() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let got = seen.lock().unwrap().take().expect("the host read");
+    assert!(
+        got.starts_with(b"GET /base/v1/models "),
+        "the host got {} bytes",
+        got.len()
+    );
+    assert!(
+        !String::from_utf8_lossy(&got).contains(KEY),
+        "the host got the credential after the ticket ended"
+    );
 }
 
 #[test]

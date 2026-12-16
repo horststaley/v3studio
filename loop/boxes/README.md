@@ -149,22 +149,24 @@ What it holds to:
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
   (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
   each checked before the host is dialled. The proxy frames the body itself, so nothing the box
-  sends after it reaches the host.
+  sends after it reaches the host, and answers the box's `Expect: 100-continue` itself.
 - **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
   wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
   body is decoded and passed on to the connection's close, so no chunk's framing comes between
   two pieces of it, and a route's answer in any content coding but identity (the host is asked
   for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
-  the credential is cut there: the box gets none of what follows, and the log says so. They never reach a log line or an error: the log
+  the credential is cut: the box gets none of the quote or what follows, and the log says so.
+  (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
+  is withheld whole.) They never reach a log line or an error: the log
   names hosts and routes, never a path, a header or a body.
 - **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
   of the box's ticket, the host, port and route, and why. The line is written before anything is
   reached, and a request whose line can't be written reaches nothing.
 - **Limits:** a request's head within 64 KiB and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
-  drops its connection, not the proxy; and everything ends when the ticket does: no read, of
-  the box or the host, in a tunnel, a request's body or an answer, waits past the ticket's end,
-  none starts after it; a connection or TLS handshake that completes after it carries nothing;
+  drops its connection, not the proxy; and everything ends when the ticket does: no read or
+  write, of the box or the host, in a tunnel, a request or an answer, waits past the ticket's
+  end, none starts after it; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
 
 ### How a box reaches it
@@ -383,9 +385,11 @@ config in a test folder:
   refused and logged; an allowed name that resolves to this machine, a metadata address, or a
   private address beside a public one refused before anything is dialled; a route's request gets
   the credential and loses the box's, with its body re-framed; an answer that quotes the
-  credential, whole, split, or split across chunks, is cut and the box gets none of it; a
+  credential, whole, split, split across chunks or across two reads, is cut and the box gets
+  none of it; a
   chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
-  two ways, a `..` path or an upgrade is refused before the host is dialled; V3 Studio's MCP
+  two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a host that stops reading
+  until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
   path alone is reached; nothing after the ticket expires, or when the log can't be written (not
   even a connection); a request body still coming when the ticket ends goes no further; and a
   dial or a TLS handshake that completes after the ticket ends sends nothing, the credential

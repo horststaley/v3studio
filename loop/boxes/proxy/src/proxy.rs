@@ -36,8 +36,8 @@ impl Session {
     }
 }
 
-/// How long a read may wait: the idle limit, or less when the ticket ends sooner.
-fn read_limit(expires_at: u64) -> Duration {
+/// How long a read or a write may wait: the idle limit, or less when the ticket ends sooner.
+fn time_limit(expires_at: u64) -> Duration {
     let left = expires_at.saturating_sub(now()).max(1);
     IDLE_TIMEOUT.min(Duration::from_secs(left))
 }
@@ -85,7 +85,7 @@ impl Proxy {
             } else {
                 (now() + HEAD_TIMEOUT.as_secs()).min(session.expires_at)
             },
-            limit: Half::read_limit,
+            limit: Half::limit,
         });
         let head = reading.read_head();
         let (timed, early) = reading.into_parts();
@@ -443,11 +443,16 @@ impl Proxy {
                 self.refuse(&mut out, s, &o, 502, "TLS needs a host name");
                 return;
             };
-            // No handshake step waits past the ticket's end; `forward` checks it once done.
-            let _ = tcp
-                .set_read_timeout(Some(read_limit(s.expires_at)))
-                .and_then(|()| tcp.set_write_timeout(Some(read_limit(s.expires_at))));
-            match Upstream::tls(self.net.as_ref(), name, tcp) {
+            // No handshake step waits past the ticket's end, or starts after it; `forward`
+            // checks it again once the handshake is done.
+            let each_step = |tcp: &TcpStream| {
+                if s.expired() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+                }
+                tcp.limit(time_limit(s.expires_at));
+                Ok(())
+            };
+            match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
                 Ok(u) => u,
                 Err(_) => {
                     self.refuse(&mut out, s, &o, 502, "can't start TLS to the route's host");
@@ -615,10 +620,6 @@ fn forward(
     }
     head.extend_from_slice(b"connection: close\r\n\r\n");
 
-    let _ = upstream
-        .tcp()
-        .set_read_timeout(Some(read_limit(expires_at)))
-        .and_then(|()| upstream.tcp().set_write_timeout(Some(IDLE_TIMEOUT)));
     // A connect or a TLS handshake (finished in `Upstream::tls`) can take seconds: no credential
     // goes out once the ticket has ended.
     if now() >= expires_at {
@@ -631,8 +632,12 @@ fn forward(
         return Err(Cut::Failed);
     }
     // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
-    // credential after the ticket ends.
-    let mut upstream = upstream;
+    // credential after the ticket ends. No write to the host waits past the ticket's end, and
+    // none starts after it.
+    let mut upstream = Bounded {
+        inner: upstream,
+        expires_at,
+    };
     let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
     if sent.is_err() {
@@ -650,10 +655,20 @@ fn forward(
         Timed {
             inner: conn,
             expires_at,
-            limit: Half::read_limit,
+            limit: Half::limit,
         },
         early,
     );
+    // The proxy takes the body's framing on itself, so it meets the box's `Expect:
+    // 100-continue` itself too: the host is never asked to.
+    if !matches!(framing, Framing::None)
+        && req
+            .all("expect")
+            .any(|v| v.trim_ascii().eq_ignore_ascii_case(b"100-continue"))
+        && out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+    {
+        return Err(Cut::Failed);
+    }
     let mut up = io::BufWriter::new(upstream);
     let copied = http::copy_body(framing, &mut body, &mut up);
     if copied.is_err() || now() >= expires_at || up.flush().is_err() {
@@ -667,7 +682,7 @@ fn forward(
         return Err(Cut::Failed);
     }
     let upstream = match up.into_inner() {
-        Ok(u) => u,
+        Ok(u) => u.inner,
         Err(_) => return Err(Cut::Failed),
     };
     let secret = credential.map(Credential::secret).unwrap_or_default();
@@ -719,7 +734,10 @@ fn forward(
     if now() >= expires_at || out.write_all(&response.head).is_err() {
         return Err(Cut::Failed);
     }
+    // The last bytes of each piece wait for the next: a quote of the credential that starts in
+    // one piece and ends in the next is withheld whole, its start included.
     let mut quoted = false;
+    let mut held = Vec::new();
     let copied = http::copy_response_body(response.body, &mut answer, |piece| {
         if now() >= expires_at {
             return Err(io::Error::other("the ticket ended"));
@@ -728,12 +746,49 @@ fn forward(
             quoted = true;
             return Err(io::Error::other("quoted"));
         }
-        out.write_all(piece)
+        held.extend_from_slice(piece);
+        let ready = held.len().saturating_sub(scan.holds_back());
+        out.write_all(&held[..ready])?;
+        held.drain(..ready);
+        Ok(())
     });
     if quoted {
+        wipe(&mut held);
         return Err(Cut::Quoted);
     }
-    copied.map_err(|_| Cut::Failed)
+    // The answer ended whole: what was held back quotes too little of the credential to matter.
+    let sent = copied.and_then(|()| out.write_all(&held));
+    wipe(&mut held);
+    sent.map_err(|_| Cut::Failed)
+}
+
+/// The host's side of a route, written to: no write waits past the ticket's end, and none
+/// starts after it.
+struct Bounded {
+    inner: Upstream,
+    expires_at: u64,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.limit()?;
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.limit()?;
+        self.inner.flush()
+    }
+}
+
+impl Bounded {
+    fn limit(&self) -> io::Result<()> {
+        if now() >= self.expires_at {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+        }
+        self.inner
+            .tcp()
+            .set_write_timeout(Some(time_limit(self.expires_at)))
+    }
 }
 
 /// A stream whose every read waits no longer than the idle limit or what is left of the ticket,
@@ -750,7 +805,7 @@ impl<R: Read> Read for Timed<R> {
         if now() >= self.expires_at {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
         }
-        (self.limit)(&self.inner, read_limit(self.expires_at));
+        (self.limit)(&self.inner, time_limit(self.expires_at));
         self.inner.read(buf)
     }
 }
@@ -761,9 +816,8 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
         return;
     };
     // A read waits no longer than the ticket lasts, so a quiet tunnel ends with it too.
-    let _ = boxed.set_timeouts(Some(read_limit(expires_at)), Some(IDLE_TIMEOUT));
-    let _ = upstream.set_read_timeout(Some(read_limit(expires_at)));
-    let _ = upstream.set_write_timeout(Some(IDLE_TIMEOUT));
+    boxed.limit(time_limit(expires_at));
+    upstream.limit(time_limit(expires_at));
     let up_w = upstream;
     // A thread that can't be made ends the tunnel, not the proxy.
     let Ok(outward) = std::thread::Builder::new().spawn(move || {
@@ -779,16 +833,16 @@ fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
 
 trait Half: Read + Write {
     fn close(&self);
-    /// Sets how long a read may wait.
-    fn read_limit(&self, limit: Duration);
+    /// Sets how long a read or a write may wait.
+    fn limit(&self, limit: Duration);
 }
 
 impl Half for Box<dyn Conn> {
     fn close(&self) {
         self.as_ref().shutdown(Shutdown::Both);
     }
-    fn read_limit(&self, limit: Duration) {
-        let _ = self.set_timeouts(Some(limit), Some(IDLE_TIMEOUT));
+    fn limit(&self, limit: Duration) {
+        let _ = self.set_timeouts(Some(limit), Some(limit));
     }
 }
 
@@ -796,8 +850,9 @@ impl Half for TcpStream {
     fn close(&self) {
         let _ = TcpStream::shutdown(self, Shutdown::Both);
     }
-    fn read_limit(&self, limit: Duration) {
+    fn limit(&self, limit: Duration) {
         let _ = self.set_read_timeout(Some(limit));
+        let _ = self.set_write_timeout(Some(limit));
     }
 }
 
@@ -807,12 +862,14 @@ fn copy_until(mut from: impl Half, mut to: impl Half, expires_at: u64) {
         if now() >= expires_at {
             break;
         }
-        // Each read waits no longer than the ticket has left, so a quiet tunnel ends with it.
-        from.read_limit(read_limit(expires_at));
+        // Each read or write waits no longer than the ticket has left, so a quiet or stalled
+        // tunnel ends with it.
+        from.limit(time_limit(expires_at));
         match from.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if to.write_all(&buf[..n]).is_err() {
+                to.limit(time_limit(expires_at));
+                if now() >= expires_at || to.write_all(&buf[..n]).is_err() {
                     break;
                 }
             }
