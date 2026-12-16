@@ -1102,3 +1102,55 @@ fn a_tunnel_s_first_bytes_to_a_host_that_stops_reading_end_with_the_ticket() {
         "the tunnel's first write outlived the ticket"
     );
 }
+
+#[test]
+fn a_write_blocked_in_the_ticket_s_last_second_ends_with_it() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    {
+        use std::os::fd::AsRawFd;
+        shrink(listener.as_raw_fd(), libc::SO_RCVBUF);
+    }
+    let port = listener.local_addr().unwrap().port();
+    let ends = now() + 3;
+    let seen = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&seen);
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let read_at = UNIX_EPOCH + Duration::from_secs(ends) + Duration::from_millis(200);
+        while SystemTime::now() < read_at {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        *record.lock().unwrap() = Some(got);
+    });
+
+    let r = rig(port, 1);
+    *r.net.small.lock().unwrap() = true;
+    let mut c = r.connect_until(ends);
+    let send_at = UNIX_EPOCH + Duration::from_secs(ends) - Duration::from_millis(500);
+    while SystemTime::now() < send_at {
+        thread::sleep(Duration::from_millis(2));
+    }
+    let head = format!(
+        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-pad: {}\r\n\r\n",
+        "a".repeat(60_000)
+    );
+    c.write_all(head.as_bytes()).unwrap();
+    let _ = read_all(c);
+    let until = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().is_none() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let got = seen.lock().unwrap().take().expect("the host read");
+    assert!(
+        !String::from_utf8_lossy(&got).contains(KEY),
+        "the host got the credential after the ticket ended ({} bytes)",
+        got.len()
+    );
+}

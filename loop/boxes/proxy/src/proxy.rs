@@ -36,10 +36,15 @@ impl Session {
     }
 }
 
-/// How long a read or a write may wait: the idle limit, or less when the ticket ends sooner.
+/// How long a read or a write may wait: the idle limit, or less when the ticket ends sooner, to
+/// the millisecond. (A socket takes no zero timeout; an operation that starts after the ticket's
+/// end is refused before it reaches the socket.)
 fn time_limit(expires_at: u64) -> Duration {
-    let left = expires_at.saturating_sub(now()).max(1);
-    IDLE_TIMEOUT.min(Duration::from_secs(left))
+    let end = UNIX_EPOCH + Duration::from_secs(expires_at);
+    let left = end
+        .duration_since(SystemTime::now())
+        .unwrap_or(Duration::ZERO);
+    IDLE_TIMEOUT.min(left).max(Duration::from_millis(1))
 }
 
 pub fn now() -> u64 {
