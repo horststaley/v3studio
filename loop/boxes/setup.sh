@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# One-time machine setup for loop-box and the warden, run by the owner as root. See README.md.
+# One-time machine setup for loop-box, the egress proxy and the warden, run by the owner as root.
+# See README.md.
 #
 #   sudo ./setup.sh [--dry-run] OWNER
 #
-# OWNER is the user V3 Studio runs as. Build both binaries as OWNER first (README.md, "Setup").
+# OWNER is the user V3 Studio runs as. Build the binaries as OWNER first (README.md, "Setup").
 # Safe to run again: each step checks what is already there. --dry-run prints the commands
 # instead, and needs no root.
 set -euo pipefail
 
 AGENT=loop-agent
 WARDEN=loop-warden
+PROXY=loop-proxy
 CALLERS=loop-callers
 DISK_QUOTA_GIB=20
 # Files as well as bytes. (The launcher bounds its own walk of a worktree by the names in it.)
@@ -53,8 +55,9 @@ if ((!dry)) && ! id -u "$owner" >/dev/null 2>&1; then
   exit 1
 fi
 box_bin="$here/target/release/loop-box"
+proxy_bin="$here/proxy/target/release/loop-proxy"
 warden_bin="$warden_dir/target/release/loop-warden"
-for bin in "$box_bin" "$warden_bin"; do
+for bin in "$box_bin" "$proxy_bin" "$warden_bin"; do
   if ((!dry)) && [[ ! -x $bin ]]; then
     echo "setup.sh: build $bin first (README.md, \"Setup\")" >&2
     exit 1
@@ -74,6 +77,11 @@ if ((!dry)) && ! grep -q "^$AGENT:" /etc/subuid; then
 fi
 have_user "$WARDEN" ||
   run useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$WARDEN"
+# The egress proxy holds the model's and registries' credentials, so it is a user of its own,
+# in the warden's group to claim each box's ticket, and in no group of the agents'.
+have_user "$PROXY" ||
+  run useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$PROXY"
+run usermod --append --groups "$WARDEN" "$PROXY"
 # The owner's V3 Studio starts the launcher, which asks the warden and runs the one sudo command.
 # Boxes serve one caller: loop-callers holds only the owner, whose uid the config names.
 run usermod --append --groups "$CALLERS,$WARDEN" "$owner"
@@ -167,10 +175,37 @@ run install -d -m 0700 -o "$WARDEN" -g "$WARDEN" /var/lib/loop-warden /var/lib/l
 run systemctl daemon-reload
 run systemctl enable loop-warden
 
+# The egress proxy. Its run folder is the proxy's, with the agents' group and the set-group-id
+# bit: each box's socket made there is the agents' group's to connect to, and the group may
+# reach a socket by name but not list them.
+if ((dry)); then
+  echo "+ write /etc/tmpfiles.d/loop-proxy.conf: d /run/loop-proxy 2710 $PROXY $AGENT -"
+else
+  printf 'd /run/loop-proxy 2710 %s %s -\n' "$PROXY" "$AGENT" >/etc/tmpfiles.d/loop-proxy.conf
+fi
+run systemd-tmpfiles --create /etc/tmpfiles.d/loop-proxy.conf
+run install -m 0755 -o root -g root "$proxy_bin" /usr/local/bin/loop-proxy
+run install -m 0644 -o root -g root "$here/proxy/loop-proxy.service" \
+  /etc/systemd/system/loop-proxy.service
+run install -d -m 0700 -o "$PROXY" -g "$PROXY" /var/lib/loop-proxy /var/lib/loop-proxy/log \
+  /var/lib/loop-proxy/credentials
+if ((dry)) || [[ ! -e /var/lib/loop-proxy/config.json ]]; then
+  run install -m 0600 -o "$PROXY" -g "$PROXY" "$here/proxy/config.example.json" \
+    /var/lib/loop-proxy/config.json
+  run sed -i "s/\"callers\": \[[0-9]*\]/\"callers\": [$agent_uid]/" /var/lib/loop-proxy/config.json
+fi
+run systemctl daemon-reload
+run systemctl enable loop-proxy
+if ((dry)); then proxy_uid=PROXY_UID; else proxy_uid=$(id -u "$PROXY"); fi
+
 cat >&2 <<EOF
 setup.sh: done. Still to do by hand (README.md, "Setup"):
   - edit $LIBEXEC/config.json: the owner's paths, each project's repo and pinned image;
   - put the warden's policies, config, App key and V3 Studio token in /var/lib/loop-warden, with
-    the owner's uid in its config's "callers", then: systemctl start loop-warden;
+    the owner's uid in its config's "callers" and $PROXY's, $proxy_uid, in its "proxies", then:
+    systemctl start loop-warden;
+  - edit /var/lib/loop-proxy/config.json: each project's allowlist and routes; put each route's
+    credential in /var/lib/loop-proxy/credentials, owned by $PROXY, mode 0600; then:
+    systemctl start loop-proxy;
   - log $owner out and in again, so the new groups apply.
 EOF

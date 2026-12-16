@@ -28,6 +28,11 @@ const LAUNCHER: Peer = Peer {
     gid: 4242,
     pid: 1,
 };
+const PROXY: Peer = Peer {
+    uid: 5151,
+    gid: 5151,
+    pid: 2,
+};
 const CLIENT_ID: &str = "Iv1.test";
 const POLICY: &str =
     r#"permit (principal, action == Loop::Action::"credentials", resource == Loop::Repo::"o/r");"#;
@@ -81,7 +86,8 @@ impl Setup {
             studio,
             BTreeSet::from([LAUNCHER.uid]),
             floors(),
-        );
+        )
+        .with_proxies(BTreeSet::from([PROXY.uid]));
         Warden::new(
             Policies::load(&self.dir.join("policies")).unwrap(),
             AuditLog::open(&self.dir.join("audit.log")).unwrap(),
@@ -164,6 +170,84 @@ fn grants_a_token_for_the_runs_repo_alone() {
     assert_eq!(record["grant"]["repo"], "o/r");
     assert!(record["grant"]["expires_at"].as_u64().unwrap() > unix_now());
     assert_eq!(record["grant"].as_object().unwrap().len(), 2);
+}
+
+fn ticket(ticket: &str) -> Value {
+    json!({"op": "ticket", "ticket": ticket})
+}
+
+#[test]
+fn the_proxy_claims_a_ticket_once_and_no_one_else_can() {
+    let s = setup("ticket");
+    let w = s.warden();
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    let granted = reply.credentials.unwrap();
+    let wpt = granted.proxy_ticket.expose_str().unwrap().to_owned();
+
+    // Neither the launcher, nor a caller the socket can't name, may claim it, and trying
+    // doesn't use it up.
+    for peer in [Some(LAUNCHER), None] {
+        let reply = ask(&w, ticket(&wpt), peer);
+        assert_eq!(reply.decision, Verdict::Deny);
+        assert!(reply.session.is_none());
+    }
+    let reply = ask(&w, ticket(&wpt), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let session = reply.session.unwrap();
+    assert_eq!(
+        (
+            session.run.as_str(),
+            session.step.as_str(),
+            session.repo.as_str()
+        ),
+        ("run-1", "build", "o/r")
+    );
+    assert!(session.expires_at > unix_now());
+    // Claimed once: a second claim, of a copy say, finds nothing.
+    let again = ask(&w, ticket(&wpt), Some(PROXY));
+    assert_eq!(again.decision, Verdict::Deny);
+    assert!(
+        again.reasons[0].contains("claimed already"),
+        "{:?}",
+        again.reasons
+    );
+    let unknown = ask(&w, ticket(&format!("wpt_{}", "ab".repeat(32))), Some(PROXY));
+    assert_eq!(unknown.decision, Verdict::Deny);
+
+    // The records name the session, never the ticket.
+    let records = s.records();
+    let claim = records
+        .iter()
+        .find(|r| r["op"] == "ticket" && r["decision"] == "allow")
+        .unwrap();
+    assert_eq!(claim["run"], "run-1");
+    assert_eq!(claim["step"], "build");
+    assert!(!s.audit().contains(&wpt[4..]));
+    let reply_text = serde_json::to_string(&again).unwrap();
+    assert!(!reply_text.contains(&wpt[4..]));
+}
+
+#[test]
+fn a_forbid_for_the_run_stops_its_ticket_too() {
+    let s = setup("ticket-forbid");
+    let w = s.warden();
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    let wpt = reply
+        .credentials
+        .unwrap()
+        .proxy_ticket
+        .expose_str()
+        .unwrap()
+        .to_owned();
+    let forbid = json!({
+        "op": "forbid",
+        "policy": "forbid (principal, action, resource) when { context.run_id == \"run-1\" };",
+        "reason": "stop run-1",
+    });
+    assert_eq!(ask(&w, forbid, None).decision, Verdict::Allow);
+    let reply = ask(&w, ticket(&wpt), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.session.is_none());
 }
 
 #[test]

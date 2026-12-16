@@ -1,0 +1,728 @@
+//! One box's connection: a tunnel to an allowed host, a request on a route the proxy adds a
+//! credential to, or a request to V3 Studio's MCP endpoint. Anything else is refused.
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Shutdown, TcpStream};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::addr;
+use crate::config::{Allowlist, Credential, ROUTE_DOMAIN, Route, UpstreamHost};
+use crate::http::{self, Framing, HeadError, Input, Request};
+use crate::log::{Entry, Log};
+use crate::net::{self, Conn, DialError, Net, Upstream};
+use crate::secret::{Scanner, wipe};
+
+/// A box's whole request head must arrive within this.
+pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// A connection with nothing read either way for this long is closed. A model's answer can take
+/// minutes before its first byte.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The session a box's ticket was issued for, and its project's allowlist.
+#[derive(Debug)]
+pub struct Session {
+    pub run: String,
+    pub step: String,
+    pub repo: String,
+    /// Unix seconds: the ticket's, after which the box's socket takes nothing more.
+    pub expires_at: u64,
+    pub allowlist: Arc<Allowlist>,
+}
+
+impl Session {
+    pub fn expired(&self) -> bool {
+        now() >= self.expires_at
+    }
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(u64::MAX)
+}
+
+pub struct Proxy {
+    pub net: Arc<dyn Net>,
+    pub log: Arc<dyn Log>,
+}
+
+/// What became of one request, for the log.
+struct Outcome<'a> {
+    kind: &'a str,
+    host: Option<&'a str>,
+    port: Option<u16>,
+    route: Option<&'a str>,
+}
+
+const NONE: Outcome<'static> = Outcome {
+    kind: "refused",
+    host: None,
+    port: None,
+    route: None,
+};
+
+impl Proxy {
+    /// Serves one connection from the box `session` names, then closes it.
+    pub fn serve(&self, conn: Box<dyn Conn>, session: &Session) {
+        let Ok(mut out) = conn.clone_conn() else {
+            return;
+        };
+        if conn
+            .set_timeouts(Some(HEAD_TIMEOUT), Some(IDLE_TIMEOUT))
+            .is_err()
+        {
+            return;
+        }
+        let mut input = Input::new(conn);
+        let head = match input.read_head() {
+            Ok(head) => head,
+            Err(HeadError::Closed | HeadError::Io(_)) => return,
+            Err(HeadError::TooLong) => {
+                let _ = out.write_all(&http::answer(
+                    431,
+                    "Too Large",
+                    "loop-proxy: the head is too long\n",
+                ));
+                return;
+            }
+            Err(HeadError::Malformed) => {
+                let _ = out.write_all(&http::answer(
+                    400,
+                    "Bad Request",
+                    "loop-proxy: a malformed request\n",
+                ));
+                return;
+            }
+        };
+        if session.expired() {
+            self.refuse(
+                &mut out,
+                session,
+                &NONE,
+                403,
+                "the box's proxy ticket has expired",
+            );
+            return;
+        }
+        let req = match Request::parse(&head) {
+            Ok(req) => req,
+            Err(why) => {
+                self.refuse(&mut out, session, &NONE, 400, why);
+                return;
+            }
+        };
+        if req.method == "CONNECT" {
+            self.tunnel(input, out, session, &req);
+        } else if let Some(rest) = req.target.strip_prefix("http://") {
+            let (authority, path) = match rest.find(['/', '?']) {
+                Some(i) => (&rest[..i], &rest[i..]),
+                None => (rest, "/"),
+            };
+            let path = if path.starts_with('?') {
+                format!("/{path}")
+            } else {
+                path.to_owned()
+            };
+            self.plain(input, out, session, &req, authority, &path);
+        } else {
+            self.refuse(
+                &mut out,
+                session,
+                &NONE,
+                400,
+                "send requests through the proxy: CONNECT for https, or a route's http:// address",
+            );
+        }
+    }
+
+    fn refuse(
+        &self,
+        out: &mut Box<dyn Conn>,
+        s: &Session,
+        o: &Outcome<'_>,
+        status: u16,
+        why: &str,
+    ) {
+        let _ = self.log.write(&Entry {
+            run: &s.run,
+            step: &s.step,
+            repo: &s.repo,
+            kind: o.kind,
+            host: o.host,
+            port: o.port,
+            route: o.route,
+            decision: "deny",
+            reason: why,
+        });
+        let reason = match status {
+            400 => "Bad Request",
+            403 => "Forbidden",
+            502 => "Bad Gateway",
+            _ => "Service Unavailable",
+        };
+        let _ = out.write_all(&http::answer(
+            status,
+            reason,
+            &format!("loop-proxy: {why}\n"),
+        ));
+    }
+
+    /// Writes the line for an allowed request first: a request whose line can't be written
+    /// reaches nothing.
+    fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>) -> bool {
+        let written = self.log.write(&Entry {
+            run: &s.run,
+            step: &s.step,
+            repo: &s.repo,
+            kind: o.kind,
+            host: o.host,
+            port: o.port,
+            route: o.route,
+            decision: "allow",
+            reason: "on the project's allowlist",
+        });
+        if written.is_err() {
+            let _ = out.write_all(&http::answer(
+                503,
+                "Service Unavailable",
+                "loop-proxy: can't log the request\n",
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn tunnel(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        req: &Request,
+    ) {
+        let parsed = if req.target.contains(':') {
+            addr::authority(&req.target, 443)
+        } else {
+            Err("CONNECT names a host and a port")
+        };
+        let (host, port) = match parsed {
+            Ok(found) => found,
+            Err(why) => {
+                self.refuse(&mut out, s, &NONE, 400, why);
+                return;
+            }
+        };
+        let o = Outcome {
+            kind: "tunnel",
+            host: Some(&host),
+            port: Some(port),
+            route: None,
+        };
+        if !s.allowlist.allows_host(&host, port) {
+            self.refuse(
+                &mut out,
+                s,
+                &o,
+                403,
+                "the host isn't on the project's allowlist",
+            );
+            return;
+        }
+        let upstream = match net::dial_public(self.net.as_ref(), &host, port) {
+            Ok(upstream) => upstream,
+            Err(e) => {
+                self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                return;
+            }
+        };
+        if !self.allow(&mut out, s, &o) {
+            return;
+        }
+        if out
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+        let early = input.buffered().to_vec();
+        let mut up = upstream;
+        if !early.is_empty() && up.write_all(&early).is_err() {
+            return;
+        }
+        pipe(input.inner, up, s.expires_at);
+    }
+
+    fn plain(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        req: &Request,
+        authority: &str,
+        path: &str,
+    ) {
+        if let Some(Ok((host, port))) = route_host(authority) {
+            let o = Outcome {
+                kind: "route",
+                host: Some(&host),
+                port: Some(port),
+                route: None,
+            };
+            let name = &host[..host.len() - ROUTE_DOMAIN.len()];
+            let Some(route) = s.allowlist.routes.get(name).filter(|_| port == 80) else {
+                self.refuse(
+                    &mut out,
+                    s,
+                    &o,
+                    403,
+                    "the route isn't on the project's allowlist",
+                );
+                return;
+            };
+            self.route(input, out, s, req, route, path);
+            return;
+        }
+        if let Some(mcp) = &s.allowlist.mcp
+            && let Some((ip, port)) = ip_authority(authority)
+            && ip == mcp.ip
+            && port == mcp.port
+        {
+            let host = ip_text(ip, port);
+            let o = Outcome {
+                kind: "mcp",
+                host: Some(&host),
+                port: Some(port),
+                route: None,
+            };
+            if !mcp.allows_path(path) || !clean_path(path) {
+                self.refuse(
+                    &mut out,
+                    s,
+                    &o,
+                    403,
+                    "only V3 Studio's MCP endpoint is allowed there",
+                );
+                return;
+            }
+            let upstream = match net::dial_loopback(self.net.as_ref(), ip, port) {
+                Ok(tcp) => Upstream::Plain(tcp),
+                Err(e) => {
+                    self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                    return;
+                }
+            };
+            if !self.allow(&mut out, s, &o) {
+                return;
+            }
+            let _ = forward(input, &mut out, req, upstream, &host, path, None);
+            return;
+        }
+        let host = addr::authority(authority, 80).ok();
+        let o = Outcome {
+            kind: "refused",
+            host: host.as_ref().map(|(h, _)| h.as_str()),
+            port: host.as_ref().map(|(_, p)| *p),
+            route: None,
+        };
+        self.refuse(
+            &mut out,
+            s,
+            &o,
+            403,
+            "plain http goes only to a route or V3 Studio's MCP endpoint; use https",
+        );
+    }
+
+    fn route(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        req: &Request,
+        route: &Route,
+        path: &str,
+    ) {
+        let up = &route.upstream;
+        let host_text = match &up.host {
+            UpstreamHost::Name(name) => name.clone(),
+            UpstreamHost::Loopback(ip) => ip_text(*ip, up.port),
+        };
+        let o = Outcome {
+            kind: "route",
+            host: Some(&host_text),
+            port: Some(up.port),
+            route: Some(&route.name),
+        };
+        if !clean_path(path) {
+            self.refuse(
+                &mut out,
+                s,
+                &o,
+                400,
+                "a path with . or .. segments or escaped dots or slashes",
+            );
+            return;
+        }
+        let tcp = match &up.host {
+            UpstreamHost::Name(name) => net::dial_public(self.net.as_ref(), name, up.port),
+            UpstreamHost::Loopback(ip) => net::dial_loopback(self.net.as_ref(), *ip, up.port),
+        };
+        let tcp = match tcp {
+            Ok(tcp) => tcp,
+            Err(e) => {
+                self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                return;
+            }
+        };
+        let upstream = if up.tls {
+            let UpstreamHost::Name(name) = &up.host else {
+                self.refuse(&mut out, s, &o, 502, "TLS needs a host name");
+                return;
+            };
+            match Upstream::tls(self.net.as_ref(), name, tcp) {
+                Ok(u) => u,
+                Err(_) => {
+                    self.refuse(&mut out, s, &o, 502, "can't start TLS to the route's host");
+                    return;
+                }
+            }
+        } else {
+            Upstream::Plain(tcp)
+        };
+        if !self.allow(&mut out, s, &o) {
+            return;
+        }
+        let host_header = match (&up.host, up.tls, up.port) {
+            (UpstreamHost::Name(n), true, 443) => n.clone(),
+            _ => host_text.clone(),
+        };
+        let full_path = format!("{}{}", up.base_path, path);
+        if let Err(Cut::Quoted) = forward(
+            input,
+            &mut out,
+            req,
+            upstream,
+            &host_header,
+            &full_path,
+            route.credential.as_ref(),
+        ) {
+            let _ = self.log.write(&Entry {
+                run: &s.run,
+                step: &s.step,
+                repo: &s.repo,
+                kind: "route",
+                host: Some(&host_text),
+                port: Some(up.port),
+                route: Some(&route.name),
+                decision: "cut",
+                reason: "the answer quoted the route's credential, so the box got none of what followed",
+            });
+        }
+    }
+}
+
+fn dial_reason(e: &DialError) -> &'static str {
+    match e {
+        DialError::NotPublic => "the host resolves to an address off the public internet",
+        DialError::NoAddress => "the host doesn't resolve",
+        DialError::Failed => "can't connect to the host",
+    }
+}
+
+/// `<route>.loop.internal[:port]`, the reserved names routes go by.
+fn route_host(authority: &str) -> Option<Result<(String, u16), &'static str>> {
+    let found = addr::authority(authority, 80);
+    match &found {
+        Ok((host, _)) if host.ends_with(ROUTE_DOMAIN) && host.len() > ROUTE_DOMAIN.len() => {
+            let name = &host[..host.len() - ROUTE_DOMAIN.len()];
+            (!name.contains('.')).then_some(found)
+        }
+        _ => None,
+    }
+}
+
+/// `IP:port` or `[IPv6]:port`, as V3 Studio's MCP address is written.
+fn ip_authority(authority: &str) -> Option<(IpAddr, u16)> {
+    let (ip, port) = match authority.strip_prefix('[') {
+        Some(rest) => rest.split_once("]:")?,
+        None => authority.rsplit_once(':')?,
+    };
+    if !port.bytes().all(|b| b.is_ascii_digit()) || port.is_empty() || port.len() > 5 {
+        return None;
+    }
+    Some((ip.parse().ok()?, port.parse().ok()?))
+}
+
+fn ip_text(ip: IpAddr, port: u16) -> String {
+    match ip {
+        IpAddr::V4(v4) => format!("{v4}:{port}"),
+        IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+    }
+}
+
+/// A path the upstream can't read as another: no `.` or `..` segment, no escaped dot, slash or
+/// backslash, and no backslash.
+fn clean_path(path: &str) -> bool {
+    let only_path = path.split('?').next().unwrap_or_default();
+    let lower = only_path.to_ascii_lowercase();
+    only_path.starts_with('/')
+        && !only_path.contains('\\')
+        && !lower.contains("%2e")
+        && !lower.contains("%2f")
+        && !lower.contains("%5c")
+        && !only_path.split('/').any(|seg| seg == "." || seg == "..")
+}
+
+enum Cut {
+    /// The answer quoted the credential the proxy added.
+    Quoted,
+    Failed,
+}
+
+/// Sends `req` to `upstream` with the proxy's own framing and, if given, the credential, and
+/// passes the answer back. The answer is cut the moment it quotes the credential.
+fn forward(
+    mut input: Input<Box<dyn Conn>>,
+    out: &mut Box<dyn Conn>,
+    req: &Request,
+    upstream: Upstream,
+    host_header: &str,
+    path: &str,
+    credential: Option<&Credential>,
+) -> Result<(), Cut> {
+    let framing = match http::framing(req) {
+        Ok(f) => f,
+        Err(why) => {
+            let _ = out.write_all(&http::answer(
+                400,
+                "Bad Request",
+                &format!("loop-proxy: {why}\n"),
+            ));
+            return Err(Cut::Failed);
+        }
+    };
+    if req.has("upgrade") {
+        let _ = out.write_all(&http::answer(
+            400,
+            "Bad Request",
+            "loop-proxy: no protocol upgrades\n",
+        ));
+        return Err(Cut::Failed);
+    }
+    let named = http::connection_named(req.headers.iter().map(|(n, v)| (n.as_str(), v.as_slice())));
+    let mut head = Vec::with_capacity(4096);
+    head.extend_from_slice(req.method.as_bytes());
+    head.push(b' ');
+    head.extend_from_slice(path.as_bytes());
+    head.extend_from_slice(b" HTTP/1.1\r\nhost: ");
+    head.extend_from_slice(host_header.as_bytes());
+    head.extend_from_slice(b"\r\n");
+    for (name, value) in &req.headers {
+        let own = matches!(
+            name.as_str(),
+            "host" | "content-length" | "transfer-encoding" | "accept-encoding" | "expect"
+        );
+        let replaced = credential
+            .is_some_and(|c| *name == c.header || name == "authorization" || name == "x-api-key");
+        if own || replaced || http::HOP_BY_HOP.contains(&name.as_str()) || named.contains(name) {
+            continue;
+        }
+        head.extend_from_slice(name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(value);
+        head.extend_from_slice(b"\r\n");
+    }
+    if let Some(c) = credential {
+        head.extend_from_slice(c.header.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(c.value.expose());
+        head.extend_from_slice(b"\r\n");
+    }
+    // An answer the proxy can read, so it can tell if it quotes the credential.
+    head.extend_from_slice(b"accept-encoding: identity\r\n");
+    match framing {
+        Framing::None => {}
+        Framing::Length(n) => head.extend_from_slice(format!("content-length: {n}\r\n").as_bytes()),
+        Framing::Chunked => head.extend_from_slice(b"transfer-encoding: chunked\r\n"),
+    }
+    head.extend_from_slice(b"connection: close\r\n\r\n");
+
+    let _ = upstream
+        .tcp()
+        .set_read_timeout(Some(IDLE_TIMEOUT))
+        .and_then(|()| upstream.tcp().set_write_timeout(Some(IDLE_TIMEOUT)));
+    let mut up = io::BufWriter::new(upstream);
+    let sent = up.write_all(&head);
+    wipe(&mut head);
+    if sent.is_err() {
+        let _ = out.write_all(&http::answer(
+            502,
+            "Bad Gateway",
+            "loop-proxy: the host closed the connection\n",
+        ));
+        return Err(Cut::Failed);
+    }
+    // The body can take as long as the box needs between reads, up to the idle limit.
+    let _ = input
+        .inner
+        .set_timeouts(Some(IDLE_TIMEOUT), Some(IDLE_TIMEOUT));
+    if http::copy_body(framing, &mut input, &mut up).is_err() || up.flush().is_err() {
+        let _ = out.write_all(&http::answer(
+            502,
+            "Bad Gateway",
+            "loop-proxy: the request's body didn't arrive whole\n",
+        ));
+        return Err(Cut::Failed);
+    }
+    let upstream = match up.into_inner() {
+        Ok(u) => u,
+        Err(_) => return Err(Cut::Failed),
+    };
+    let secret = credential.map(Credential::secret).unwrap_or_default();
+    let mut scan = Scanner::new(secret);
+    let mut answer = Input::new(upstream);
+    let head = match answer.read_head() {
+        Ok(head) => head,
+        Err(_) => {
+            let _ = out.write_all(&http::answer(
+                502,
+                "Bad Gateway",
+                "loop-proxy: no answer from the host\n",
+            ));
+            return Err(Cut::Failed);
+        }
+    };
+    if scan.found(&head) {
+        let _ = out.write_all(&http::answer(
+            502,
+            "Bad Gateway",
+            "loop-proxy: the host's answer was withheld\n",
+        ));
+        return Err(Cut::Quoted);
+    }
+    let (code, head) = match http::response_head(&head) {
+        Ok(found) if found.0 != 101 => found,
+        _ => {
+            let _ = out.write_all(&http::answer(
+                502,
+                "Bad Gateway",
+                "loop-proxy: a malformed answer\n",
+            ));
+            return Err(Cut::Failed);
+        }
+    };
+    let _ = code;
+    if out.write_all(&head).is_err() {
+        return Err(Cut::Failed);
+    }
+    let mut quoted = false;
+    let copied = answer.copy_rest(|piece| {
+        if scan.found(piece) {
+            quoted = true;
+            return Err(io::Error::other("quoted"));
+        }
+        out.write_all(piece)
+    });
+    if quoted {
+        return Err(Cut::Quoted);
+    }
+    copied.map_err(|_| Cut::Failed)
+}
+
+/// Copies each way until either side ends, is idle too long, or the ticket expires.
+fn pipe(boxed: Box<dyn Conn>, upstream: TcpStream, expires_at: u64) {
+    let (Ok(boxed_w), Ok(up_r)) = (boxed.clone_conn(), upstream.try_clone()) else {
+        return;
+    };
+    let _ = boxed.set_timeouts(Some(IDLE_TIMEOUT), Some(IDLE_TIMEOUT));
+    let _ = upstream.set_read_timeout(Some(IDLE_TIMEOUT));
+    let _ = upstream.set_write_timeout(Some(IDLE_TIMEOUT));
+    let up_w = upstream;
+    let outward = std::thread::spawn(move || {
+        copy_until(boxed, up_w, expires_at);
+    });
+    copy_until(up_r, boxed_w, expires_at);
+    let _ = outward.join();
+}
+
+trait Half: Read + Write {
+    fn close(&self);
+}
+
+impl Half for Box<dyn Conn> {
+    fn close(&self) {
+        self.as_ref().shutdown(Shutdown::Both);
+    }
+}
+
+impl Half for TcpStream {
+    fn close(&self) {
+        let _ = TcpStream::shutdown(self, Shutdown::Both);
+    }
+}
+
+fn copy_until(mut from: impl Half, mut to: impl Half, expires_at: u64) {
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        if now() >= expires_at {
+            break;
+        }
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    // Either side ending ends both: the other thread's read returns at once.
+    from.close();
+    to.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_route_and_mcp_addresses() {
+        assert_eq!(
+            route_host("anthropic.loop.internal").unwrap().unwrap(),
+            ("anthropic.loop.internal".into(), 80)
+        );
+        assert!(route_host("a.b.loop.internal").is_none());
+        assert!(route_host("loop.internal").is_none());
+        assert!(route_host("github.com").is_none());
+        assert_eq!(
+            ip_authority("127.0.0.1:3773"),
+            Some(("127.0.0.1".parse().unwrap(), 3773))
+        );
+        assert_eq!(
+            ip_authority("[::1]:3773"),
+            Some(("::1".parse().unwrap(), 3773))
+        );
+        assert_eq!(ip_authority("localhost:3773"), None);
+        assert_eq!(ip_authority("127.0.0.1:+1"), None);
+    }
+
+    #[test]
+    fn refuses_paths_an_upstream_could_read_as_another() {
+        assert!(clean_path("/mcp"));
+        assert!(clean_path("/v1/messages?beta=true&x=../y"));
+        for bad in [
+            "/mcp/../api",
+            "/mcp/%2e%2e/api",
+            "/mcp/%2E./api",
+            "/mcp%2fx",
+            "/mcp\\..\\x",
+            "mcp",
+            "/./mcp",
+        ] {
+            assert!(!clean_path(bad), "{bad}");
+        }
+    }
+}

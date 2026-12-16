@@ -1,0 +1,7 @@
+# The box's git: its credentials come from the helper alone, and the worktree, which the owner's
+# user owns, is one git may work in.
+[credential]
+	helper =
+	helper = /usr/local/libexec/loop-box/git-credential-loop
+[safe]
+	directory = *

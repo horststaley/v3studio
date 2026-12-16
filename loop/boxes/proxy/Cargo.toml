@@ -1,0 +1,18 @@
+[package]
+name = "loop-proxy"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "The loop boxes' egress proxy: each box's only way out, by its project's allowlist, adding credentials the box never holds."
+
+[dependencies]
+httparse = "1.10.1"
+libc = "0.2.191"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+webpki-roots = "1.0.12"
+
+[profile.release]
+panic = "abort"

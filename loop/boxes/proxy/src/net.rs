@@ -1,0 +1,176 @@
+//! Streams in and out: a box's connection, and the proxy's own to the hosts it allows.
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use rustls::pki_types::ServerName;
+
+use crate::addr;
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A two-way stream that can be read and written from two threads at once.
+pub trait Conn: Read + Write + Send {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>>;
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()>;
+    fn shutdown(&self, how: Shutdown);
+}
+
+impl Conn for TcpStream {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+    fn shutdown(&self, how: Shutdown) {
+        let _ = TcpStream::shutdown(self, how);
+    }
+}
+
+impl Conn for UnixStream {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+    fn shutdown(&self, how: Shutdown) {
+        let _ = UnixStream::shutdown(self, how);
+    }
+}
+
+/// Where the proxy's own connections go: names resolved, addresses dialled.
+pub trait Net: Send + Sync {
+    fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>>;
+    fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream>;
+    fn tls(&self) -> Arc<rustls::ClientConfig>;
+}
+
+/// The machine's resolver and network, and Mozilla's roots.
+pub struct RealNet;
+
+impl Net for RealNet {
+    fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        Ok((host, port).to_socket_addrs()?.collect())
+    }
+    fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
+        TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+    }
+    fn tls(&self) -> Arc<rustls::ClientConfig> {
+        static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+        Arc::clone(CONFIG.get_or_init(|| {
+            let roots =
+                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            Arc::new(tls_config(roots))
+        }))
+    }
+}
+
+/// TLS 1.2 or 1.3 on `ring`, verifying the server against `roots`.
+pub fn tls_config(roots: rustls::RootCertStore) -> rustls::ClientConfig {
+    // `ring` rather than aws-lc-rs, as the warden: no second crypto library in C.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("ring supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DialError {
+    /// The name resolved to an address off the public internet, or to none.
+    NotPublic,
+    NoAddress,
+    Failed,
+}
+
+/// Resolves `host` and connects to it, but only if every address it resolves to is public: a
+/// name that leads anywhere else, even beside public addresses, is refused, so DNS can't point
+/// an allowed name at this machine, the local network or a metadata service.
+pub fn dial_public(net: &dyn Net, host: &str, port: u16) -> Result<TcpStream, DialError> {
+    if addr::host_name(host).is_err() {
+        return Err(DialError::NotPublic);
+    }
+    let addrs = net.resolve(host, port).map_err(|_| DialError::NoAddress)?;
+    if addrs.is_empty() {
+        return Err(DialError::NoAddress);
+    }
+    if addrs.iter().any(|a| !addr::is_public(a.ip())) {
+        return Err(DialError::NotPublic);
+    }
+    for a in addrs.iter().take(4) {
+        if let Ok(stream) = net.dial(SocketAddr::new(a.ip(), port)) {
+            return Ok(stream);
+        }
+    }
+    Err(DialError::Failed)
+}
+
+/// Connects to an address of this machine the config names.
+pub fn dial_loopback(net: &dyn Net, ip: IpAddr, port: u16) -> Result<TcpStream, DialError> {
+    if !ip.is_loopback() {
+        return Err(DialError::NotPublic);
+    }
+    net.dial(SocketAddr::new(ip, port))
+        .map_err(|_| DialError::Failed)
+}
+
+/// An upstream stream, plain or TLS.
+pub enum Upstream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Upstream {
+    pub fn tls(net: &dyn Net, host: &str, tcp: TcpStream) -> io::Result<Upstream> {
+        let name = ServerName::try_from(host.to_owned())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a server name"))?;
+        let conn = rustls::ClientConnection::new(net.tls(), name)
+            .map_err(|_| io::Error::other("TLS failed"))?;
+        Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
+    }
+
+    pub fn tcp(&self) -> &TcpStream {
+        match self {
+            Upstream::Plain(s) => s,
+            Upstream::Tls(s) => &s.sock,
+        }
+    }
+}
+
+impl Read for Upstream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Upstream::Plain(s) => s.read(buf),
+            Upstream::Tls(s) => match s.read(buf) {
+                // A server that closes without TLS's close_notify ends the body all the same:
+                // the response's own framing, which the box reads, says if it was whole.
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(0),
+                other => other,
+            },
+        }
+    }
+}
+
+impl Write for Upstream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Upstream::Plain(s) => s.write(buf),
+            Upstream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Upstream::Plain(s) => s.flush(),
+            Upstream::Tls(s) => s.flush(),
+        }
+    }
+}
