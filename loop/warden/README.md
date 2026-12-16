@@ -227,8 +227,8 @@ step V3 Studio gives what was asked (`request`: title, choices, kind, data) besi
 (`result`: choice, `answeredBySession`, `answeredAt`).
 
 Neither client follows a redirect or takes a proxy from the environment, and each call gives up
-after 15 seconds. An answer over 256 KiB is refused, except a page of the gate's reads from GitHub
-(check runs, statuses, branch rules), which may run to 4 MiB.
+after 15 seconds. An answer over 256 KiB is refused, except to the gate's reads from GitHub with its own token
+(the PR, check runs, check suites, statuses and branch rules), which may run to 4 MiB.
 
 ## Policy
 
@@ -260,6 +260,9 @@ warden itself, never taken from the request:
 2. **The checks.** Every required check passed on `head`, as GitHub reports it: the checks the base
    branch's rules require, plus the repo's `required_checks` in the config (for checks a branch
    requires in the older protection settings, which the App can't read without admin rights).
+   Name only checks the branch's own rules or protection also require: GitHub enforces those at
+   merge, which covers a check failing after the gate read it (see below); a check only the
+   config names has no such backstop.
    A check passes only as `success`; neutral, skipped, pending or missing ones don't. Every
    check run and status of a required name must pass: GitHub's latest check run from each check
    suite and the latest status of that context. That can refuse a head where an older suite's run
@@ -319,8 +322,10 @@ as reading the run takes longest; and only if the run's reviews and merge questi
 were, and the PR is still open at `head`, on the same base, with no hold label, is the status
 posted. A head that moved, a PR that closed, was held or
 got a new base, a run that changed, or a post that failed is recorded as a second, refusing record
-that names the first, and the reply refuses. The checks aren't read again: a check that fails in
-those few seconds is caught by the base branch's own rules at merge. A step added to the run after
+that names the first, and the reply refuses. The checks aren't read again: a check that fails after
+they were read is caught at merge by the base branch's rules or protection, which require it,
+as long as `required_checks` names only checks they require too. Reading them again would
+narrow that window, never close it. A step added to the run after
 its last read, such as a new review round, is a change after the decision, as one added after the
 post would be: the status names the run and the record, and what merges must gate again when
 anything changed. Policies can't change from the decision to the post: a forbid sent meanwhile waits, then

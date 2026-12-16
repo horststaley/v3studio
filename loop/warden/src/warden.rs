@@ -362,7 +362,8 @@ impl Warden {
 
     /// What changed since the decision that it rested on: the PR's base, a hold label set on it,
     /// or anything in the run the gate read (a review round, the merge question). None when
-    /// nothing did. The checks aren't read again; GitHub's own rules guard them at merge.
+    /// nothing did. The checks aren't read again: the branch's rules or protection, which the
+    /// config's `required_checks` are to mirror, guard them at merge.
     fn run_changed(&self, outside: &Outside, gate: &Gate, facts: &Facts) -> Option<String> {
         match read_run(
             outside.studio.as_ref(),
