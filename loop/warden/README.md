@@ -373,10 +373,10 @@ clears one. Only the owner sets or releases a hold, in one of two ways:
   - `{"op":"release","run":"run-41","question":"release/7"}` ends one when the question is of
     kind `release`, answered `Release`, with `data` `{"pr": "owner/repo#7", "hold":
     "42-1f0c9a7e3b2d", "body": "Release hold 42-1f0c9a7e3b2d on owner/repo#7"}`. A release
-    names one hold, by its number and its code: the first 12 hex digits of the SHA-256 of the
-    line that recorded the hold, which `holds` lists. No one can know the code before the hold
-    is set, so a question asked before then, and an answer given to it, can't release that hold,
-    whatever the clocks say.
+    names one hold, by its number and its code: 12 random hex digits the warden draws as it
+    records the hold, which `holds` lists. No one can know the code before the hold is set, so
+    a question asked before then, and an answer given to it, can't release that hold, whatever
+    the clocks say.
 
   The body must be exactly that text, with nothing around it, and one the apps show as written
   (see "What the owner is shown"), or the request is refused. Each question sets or releases a
@@ -410,7 +410,7 @@ PR is held wherever they read the gate's reply, and `explain` for the PR shows e
 release.
 
 **Every hold and release is an audit record,** op `hold` or `release`, its `hold` field naming
-the PR and, for a release, the hold it ends, and its reason saying who: the confirmed session and
+the PR and the hold's `code`, or, for a release, the hold it ends (`releases`), and its reason saying who: the confirmed session and
 the question and run it answered, or the uid over the socket and the reason it gave. The log is
 where holds are kept: the warden replays it as it opens it, so a restart forgets none. A hold
 whose record may be in the log after a failed write is put in force anyway, as the next start may

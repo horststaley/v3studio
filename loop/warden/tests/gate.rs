@@ -1415,7 +1415,11 @@ fn a_hold_the_owner_answered_holds_the_gate_until_they_release_it() {
     assert_eq!(
         changes,
         [
-            (json!("hold"), json!({"pr": "o/r#7"}), json!("hold/1")),
+            (
+                json!("hold"),
+                json!({"pr": "o/r#7", "code": name[name.len() - 12..]}),
+                json!("hold/1")
+            ),
             (
                 json!("release"),
                 json!({"pr": "o/r#7", "releases": hold}),

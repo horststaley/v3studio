@@ -232,7 +232,7 @@ pub fn scrub(reasons: &mut [String], secrets: &[&Secret]) {
     }
 }
 
-fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     let mut filled = 0;
     while filled < buf.len() {
         // SAFETY: the pointer and length name the unfilled rest of `buf`.

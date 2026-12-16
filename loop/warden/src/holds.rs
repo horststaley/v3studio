@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{Record, Verdict};
 use crate::request::PrRef;
 
-/// How many hex digits of its record's line digest a hold's code takes.
-pub const CODE_LEN: usize = 12;
+/// How many random bytes a hold's code holds, written as twice as many hex digits.
+pub const CODE_BYTES: usize = 6;
 
 /// What a hold or release record keeps beside the record's own fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,9 @@ pub struct HoldChange {
     /// which its own record's seq names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub releases: Option<u64>,
+    /// For a hold, its code: random hex the warden draws as it records the hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// A hold in force.
@@ -30,8 +33,8 @@ pub struct HoldChange {
 pub struct Hold {
     /// The seq of the record that set it.
     pub hold: u64,
-    /// The first hex digits of the SHA-256 of that record's line, which no one can know before
-    /// the hold is set: a release question names the hold with it.
+    /// Random hex the warden drew as it recorded the hold, which no one can know before the hold
+    /// is set: a release question names the hold with it.
     pub code: String,
     pub pr: String,
     /// Unix seconds.
@@ -94,21 +97,21 @@ impl Holds {
     }
 
     /// The hold a release question names as `<number>-<code>`, if it's in force on `pr` with that
-    /// code. The code comes from the hold's own record, so a question that names it was asked
-    /// after the hold was set: an answer given before can't release it.
+    /// code. The code is drawn at random as the hold is recorded, so a question that names it was
+    /// asked after the hold was set: an answer given before can't release it. A hold with no
+    /// code can't be named.
     pub fn named(&self, name: &str, pr: &str) -> Result<&Hold, String> {
         let refused = || format!("{pr} has no hold {name:?} in force");
         let (hold, _) = name.split_once('-').ok_or_else(refused)?;
         let hold: u64 = hold.parse().map_err(|_| refused())?;
         self.find(hold, pr)
             .ok()
-            .filter(|live| live.name() == name)
+            .filter(|live| !live.code.is_empty() && live.name() == name)
             .ok_or_else(refused)
     }
 
-    /// Folds in one record, as it was written, `digest` being the SHA-256 of its line. Only an
-    /// allowed hold or release changes anything.
-    pub fn apply(&mut self, record: &Record, digest: &str) {
+    /// Folds in one record, as it was written. Only an allowed hold or release changes anything.
+    pub fn apply(&mut self, record: &Record) {
         let Some(change) = &record.hold else {
             return;
         };
@@ -121,7 +124,7 @@ impl Holds {
                     record.seq,
                     Hold {
                         hold: record.seq,
-                        code: digest.chars().take(CODE_LEN).collect(),
+                        code: change.code.clone().unwrap_or_default(),
                         pr: change.pr.clone(),
                         time: record.time,
                         why: record.reasons.first().cloned().unwrap_or_default(),
@@ -163,6 +166,7 @@ mod tests {
         record.hold = Some(HoldChange {
             pr: pr.into(),
             releases,
+            code: None,
         });
         if let Some(question) = question {
             record.run = Some("r".into());
@@ -174,36 +178,42 @@ mod tests {
     #[test]
     fn holds_until_a_release_names_the_hold_on_its_pr() {
         let mut holds = Holds::default();
-        holds.apply(&record(1, "hold", "o/r#7", None, Some("h")), "d");
-        holds.apply(&record(2, "hold", "o/r#7", None, None), "d");
+        holds.apply(&record(1, "hold", "o/r#7", None, Some("h")));
+        holds.apply(&record(2, "hold", "o/r#7", None, None));
         assert_eq!(holds.on("o/r#7").len(), 2);
         assert!(holds.used("r", "h"));
         // Another PR's release, an unknown hold, a denied release, or another op: nothing.
-        holds.apply(&record(3, "release", "o/r#8", Some(1), None), "d");
-        holds.apply(&record(4, "release", "o/r#7", Some(9), None), "d");
+        holds.apply(&record(3, "release", "o/r#8", Some(1), None));
+        holds.apply(&record(4, "release", "o/r#7", Some(9), None));
         let mut denied = record(5, "release", "o/r#7", Some(1), None);
         denied.decision = Verdict::Deny;
-        holds.apply(&denied, "d");
-        holds.apply(&record(6, "gate", "o/r#7", Some(1), None), "d");
-        holds.apply(&record(7, "hold", "o/r#7", Some(1), None), "d");
-        holds.apply(&record(8, "release", "o/r#7", None, None), "d");
+        holds.apply(&denied);
+        holds.apply(&record(6, "gate", "o/r#7", Some(1), None));
+        holds.apply(&record(7, "hold", "o/r#7", Some(1), None));
+        holds.apply(&record(8, "release", "o/r#7", None, None));
         assert_eq!(
             holds.on("o/r#7").iter().map(|h| h.hold).collect::<Vec<_>>(),
             [1, 2]
         );
-        holds.apply(&record(9, "release", "o/r#7", Some(1), Some("x")), "d");
+        holds.apply(&record(9, "release", "o/r#7", Some(1), Some("x")));
         assert_eq!(holds.on("o/r#7")[0].hold, 2);
         assert_eq!(holds.on("o/r#7")[0].why, "why 2");
         assert!(holds.used("r", "x"));
-        holds.apply(&record(10, "release", "o/r#7", Some(2), None), "d");
+        holds.apply(&record(10, "release", "o/r#7", Some(2), None));
         assert!(holds.on("o/r#7").is_empty());
     }
 
     #[test]
     fn a_release_names_a_hold_by_its_number_and_code() {
         let mut holds = Holds::default();
-        holds.apply(&record(3, "hold", "o/r#7", None, None), "0123456789abcdef");
-        let hold = holds.on("o/r#7")[0];
+        let mut set = record(3, "hold", "o/r#7", None, None);
+        set.hold.as_mut().unwrap().code = Some("0123456789ab".into());
+        holds.apply(&set);
+        // A hold recorded with no code can't be named, only released by its number.
+        holds.apply(&record(4, "hold", "o/r#7", None, None));
+        assert!(holds.named("4-", "o/r#7").is_err());
+        assert!(holds.find(4, "o/r#7").is_ok());
+        let hold = holds.find(3, "o/r#7").unwrap();
         assert_eq!(hold.name(), "3-0123456789ab");
         assert!(holds.named("3-0123456789ab", "o/r#7").is_ok());
         for name in [

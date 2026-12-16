@@ -13,11 +13,13 @@ use crate::answer::{
 };
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
-use crate::credentials::{Credentials, Granted, ProxySession, SpendState, scrub, utc_day};
+use crate::credentials::{
+    Credentials, Granted, ProxySession, SpendState, fill_random, scrub, utc_day,
+};
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
 use crate::github::{RepoName, format_utc};
-use crate::holds::{Hold, HoldChange, Holds, hold_body, hold_key, release_body};
+use crate::holds::{CODE_BYTES, Hold, HoldChange, Holds, hold_body, hold_key, release_body};
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
@@ -573,9 +575,16 @@ impl Warden {
             record.reasons = vec![why];
             return self.record(record);
         }
+        // Drawn now, so no one can know it before the hold is set: a release names it.
+        let mut code = [0u8; CODE_BYTES];
+        if let Err(why) = fill_random(&mut code) {
+            record.reasons = vec![clip(&format!("drawing the hold's code: {why}"), MAX_REASON)];
+            return self.record(record);
+        }
         record.hold = Some(HoldChange {
             pr: key,
             releases: None,
+            code: Some(code.iter().map(|b| format!("{b:02x}")).collect()),
         });
         record.decision = Verdict::Allow;
         record.reasons = vec![clip(&why, MAX_REASON)];
@@ -647,6 +656,7 @@ impl Warden {
         record.hold = Some(HoldChange {
             pr: key,
             releases: Some(hold),
+            code: None,
         });
         record.decision = Verdict::Allow;
         record.reasons = vec![clip(&why, MAX_REASON)];
@@ -676,17 +686,13 @@ impl Warden {
         let mut audit = lock(&self.audit);
         audit.stamp(&mut record);
         let written = record.clone();
-        // The line's digest, as the log chains it and a restart reads it: the hold's code.
-        let digest = serde_json::to_vec(&written)
-            .map(|line| sha256_hex(&line))
-            .unwrap_or_default();
         let (mut reply, may_remain) = append_to(&mut audit, record);
         drop(audit);
         let setting = written.hold.as_ref().is_some_and(|h| h.releases.is_none());
         if reply.decision == Verdict::Allow {
-            holds.apply(&written, &digest);
+            holds.apply(&written);
         } else if may_remain && setting {
-            holds.apply(&written, &digest);
+            holds.apply(&written);
             reply.reasons.push(format!(
                 "the record may be in the log, so hold {} is in force",
                 written.seq

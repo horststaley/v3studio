@@ -45,8 +45,9 @@ fuzz_target!(|data: &[u8]| {
         record.hold = Some(HoldChange {
             pr: pr.to_owned(),
             releases,
+            code: None,
         });
-        holds.apply(&record, "0123456789abcdef");
+        holds.apply(&record);
         match (op, allowed, releases) {
             ("hold", true, None) => {
                 model.insert(seq, pr);
