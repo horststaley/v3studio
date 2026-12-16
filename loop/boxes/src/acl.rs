@@ -415,7 +415,8 @@ impl Drop for Dir {
 
 /// Reads an ACL from `fd`, or from `path` (an `O_PATH` descriptor's `/proc` name) when given.
 fn get_at(fd: &OwnedFd, path: Option<&CStr>, name: &CStr) -> io::Result<Option<Vec<Entry>>> {
-    let mut buf = vec![0u8; 4 + 8 * 1024];
+    // On the stack: the walk reads one or two ACLs for every name in the worktree.
+    let mut buf = [0u8; 4 + 8 * 1024];
     // SAFETY: `buf` is valid for its length; `name` and `path` are NUL-terminated.
     let len = unsafe {
         match path {
@@ -441,8 +442,7 @@ fn get_at(fd: &OwnedFd, path: Option<&CStr>, name: &CStr) -> io::Result<Option<V
             _ => Err(e),
         };
     }
-    buf.truncate(len as usize);
-    decode(&buf)
+    decode(&buf[..len as usize])
         .map(Some)
         .ok_or_else(|| io::Error::other("an ACL doesn't parse"))
 }
@@ -455,10 +455,10 @@ fn set_at(
     now: Option<&[Entry]>,
     wanted: &[Entry],
 ) -> io::Result<bool> {
-    if now.is_some_and(|now| encode(now) == encode(wanted)) {
+    let bytes = encode(wanted);
+    if now.is_some_and(|now| encode(now) == bytes) {
         return Ok(false);
     }
-    let bytes = encode(wanted);
     // SAFETY: `bytes` is valid for its length; `name` and `path` are NUL-terminated.
     let result = unsafe {
         match path {

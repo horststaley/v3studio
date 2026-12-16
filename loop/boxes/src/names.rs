@@ -56,7 +56,8 @@ pub const PROVIDERS: [&str; 2] = ["claude", "codex"];
 pub fn provider(value: &str) -> Result<(), String> {
     if !PROVIDERS.contains(&value) {
         return Err(format!(
-            "{value:?} isn't a provider the launcher can box (only claude and codex)"
+            "{value:?} isn't a provider the launcher can box (only {})",
+            PROVIDERS.join(" and ")
         ));
     }
     Ok(())

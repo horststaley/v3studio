@@ -349,7 +349,7 @@ it.effect("a step's thread is known before its turn, which a launcher's request 
       // A step continued on a linked machine before, now continued here: its old turn and
       // machine go with the thread it had.
       yield* store.stepThread("r", "write", "thread-old", "env-b", "turn-old");
-      yield* store.stepThreadFirst("r", "write", "thread-1");
+      yield* store.stepThread("r", "write", "thread-1", null, null);
       assert.deepStrictEqual(yield* store.runningThreads("r"), [
         { name: "write", turn: { threadId: "thread-1" } },
       ]);

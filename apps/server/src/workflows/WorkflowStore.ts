@@ -411,21 +411,17 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /**
+     * The step's thread, machine and turn. With no turn yet, the thread on this server: what reads
+     * the step, such as a launcher's credentials request, finds it as soon as its program can
+     * start.
+     */
     readonly stepThread: (
       runId: string,
       name: string,
       threadId: string,
       environment: string | null,
-      turnId: string,
-    ) => Effect.Effect<void>;
-    /**
-     * A step's thread on this server, before its turn is known: what reads the step, such as a
-     * launcher's credentials request, finds its thread as soon as its program can start.
-     */
-    readonly stepThreadFirst: (
-      runId: string,
-      name: string,
-      threadId: string,
+      turnId: string | null,
     ) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
     readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
@@ -1576,16 +1572,6 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
-    stepThreadFirst: Effect.fn("WorkflowStore.stepThreadFirst")(function* (runId, name, threadId) {
-      yield* write(
-        runId,
-        sql`
-          UPDATE workflow_steps
-          SET thread_id = ${threadId}, environment_id = NULL, turn_id = NULL
-          WHERE run_id = ${runId} AND name = ${name}
-        `,
-      );
-    }),
     runningThreads: Effect.fn("WorkflowStore.runningThreads")(function* (runId) {
       const rows = yield* sql<{
         name: string;

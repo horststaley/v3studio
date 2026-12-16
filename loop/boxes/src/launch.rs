@@ -2,6 +2,7 @@
 //! inner one runs as the agents' user, through the one sudoers line, and starts podman.
 
 use std::ffi::{CStr, CString, OsString};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -47,15 +48,10 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     if let Err(e) = names::run_or_step("run", &run).and(names::run_or_step("step", &step)) {
         return e;
     }
-    let thread = match optional_env("T3CODE_THREAD_ID") {
+    let thread = match thread_from_env() {
         Ok(thread) => thread,
         Err(e) => return e,
     };
-    if let Some(thread) = &thread
-        && let Err(e) = names::thread_id(thread)
-    {
-        return e;
-    }
     let worktree = match current_worktree() {
         Ok(path) => path,
         Err(e) => return e,
@@ -148,11 +144,11 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     // The outer half's checks (the owner's ACL walk, the warden) are the caller's; the inner half
     // can be asked for directly, so it boxes only a worktree its caller owns.
     match std::fs::metadata(&worktree) {
-        Ok(meta) if std::os::unix::fs::MetadataExt::uid(&meta) == caller => {}
+        Ok(meta) if meta.uid() == caller => {}
         Ok(meta) => {
             return format!(
                 "{worktree} is uid {}'s, not the caller's (uid {caller})",
-                std::os::unix::fs::MetadataExt::uid(&meta)
+                meta.uid()
             );
         }
         Err(e) => return format!("can't read {worktree}: {e}"),
@@ -165,15 +161,10 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(v) => v,
         Err(e) => return e,
     };
-    let thread = match optional_env("T3CODE_THREAD_ID") {
+    let thread = match thread_from_env() {
         Ok(thread) => thread,
         Err(e) => return e,
     };
-    if let Some(thread) = &thread
-        && let Err(e) = names::thread_id(thread)
-    {
-        return e;
-    }
     let name = match box_name() {
         Ok(name) => name,
         Err(e) => return e,
@@ -263,8 +254,7 @@ fn list(config: &Config, caller: u32) -> Result<Vec<podman::Listed>, String> {
 }
 
 /// Who ran the inner half through sudo, which sets `SUDO_UID` itself whatever the caller's
-/// environment held.
-/// The caller sudo names, who must be the owner the config names: boxes serve one caller.
+/// environment held. It must be the owner the config names: boxes serve one caller.
 fn caller(config: &Config) -> Result<u32, String> {
     let uid: u32 = std::env::var("SUDO_UID")
         .ok()
@@ -334,7 +324,6 @@ fn checked_worktree(text: &str) -> Result<String, String> {
 /// A worktree's `.git` must be a file of the worktree's owner naming the repository, which the
 /// box sees read-only. A folder there would be a repository the box could write.
 fn git_file(worktree: &Path) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
     let git = worktree.join(".git");
     let refused = |why: String| {
         format!(
@@ -356,6 +345,15 @@ fn git_file(worktree: &Path) -> Result<(), String> {
 }
 
 /// A variable that may be absent. One that is set must be UTF-8.
+/// The session's thread, if V3 Studio named one.
+fn thread_from_env() -> Result<Option<String>, String> {
+    let thread = optional_env("T3CODE_THREAD_ID")?;
+    if let Some(thread) = &thread {
+        names::thread_id(thread)?;
+    }
+    Ok(thread)
+}
+
 fn optional_env(name: &str) -> Result<Option<String>, String> {
     match std::env::var_os(name) {
         None => Ok(None),

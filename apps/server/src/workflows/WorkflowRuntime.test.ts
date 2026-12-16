@@ -644,7 +644,7 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
                 .stepThread(...args)
                 .pipe(
                   Effect.tap(() =>
-                    args[4].endsWith(`/${late}`)
+                    args[4]?.endsWith(`/${late}`) === true
                       ? Deferred.succeed(recorded, undefined)
                       : Effect.void,
                   ),

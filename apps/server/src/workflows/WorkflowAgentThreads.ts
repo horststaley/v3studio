@@ -24,7 +24,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
@@ -62,15 +62,6 @@ const refusalOf = (cause: unknown): string | undefined =>
       ? refusalOf(cause.cause)
       : undefined;
 
-/** A run in one of these has ended: its turn starts no program. */
-const RUN_ENDED: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "interrupted",
-  "cancelled",
-  "rolled_back",
-]);
-
 const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
     reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
@@ -84,7 +75,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
-  const continuing = yield* Semaphore.make(1);
+  const continuing = yield* KeyedLock.make<ThreadId>();
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const scope = yield* Effect.scope;
@@ -194,9 +185,10 @@ const make = Effect.gen(function* () {
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
         const threadId = ThreadId.make(input.thread);
-        // One continuation at a time, from the thread's read to its send, so two steps can't
-        // both take a thread before either's turn is queued.
-        const sent = yield* continuing.withPermits(1)(
+        // One continuation of a thread at a time, from its read to its send, so two steps can't
+        // both take it before either's turn is queued.
+        const sent = yield* continuing.withLock(
+          threadId,
           Effect.gen(function* () {
             const shell = yield* threads
               .getThreadShell(threadId)
@@ -229,19 +221,17 @@ const make = Effect.gen(function* () {
               });
             }
             // The step is the thread's, not each turn's: a turn of another step still to start
-            // or running would start its program as this one. Refused here, with no receipt, so
-            // a retry once that turn ends goes through; the orchestrator checks again under the
-            // thread's lock.
-            const { runs } = yield* threads
-              .getThreadRecords(threadId, ["runs"])
-              .pipe(Effect.mapError(failed("Could not read the thread to continue")));
-            if (
-              (held.runId !== input.origin.runId || held.step !== input.origin.step) &&
-              runs.some((run) => !RUN_ENDED.has(run.status))
-            ) {
-              return yield* new WorkflowAgentError({
-                reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so another step cannot continue it yet.`,
-              });
+            // or running would start its program as this one. Refused here with a plain error;
+            // the orchestrator checks again under the thread's lock.
+            if (held.runId !== input.origin.runId || held.step !== input.origin.step) {
+              const { runs } = yield* threads
+                .getThreadRecords(threadId, ["runs"])
+                .pipe(Effect.mapError(failed("Could not read the thread to continue")));
+              if (runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status))) {
+                return yield* new WorkflowAgentError({
+                  reason: `Thread ${input.thread} still has a turn of step "${held.step}" of run ${held.runId} queued or running, so another step cannot continue it yet.`,
+                });
+              }
             }
             // A new id each time, never a receipt's replay: the thread can change hands and back
             // with its turns unchanged (sends that fail before a turn), and a replayed change would

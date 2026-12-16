@@ -179,8 +179,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // SAFETY: getuid can't fail.
-    let me = unsafe { libc::getuid() };
+    let me = me_uid();
     for wanted in [
         format!("uid={me}"),
         "home=/home/box".into(),

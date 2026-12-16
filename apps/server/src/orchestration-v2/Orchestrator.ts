@@ -11447,14 +11447,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /** Names the step that continues a step's thread; see the command. */
-  /** A run in one of these has ended: its turn starts no program. */
-  const WORKFLOW_STEP_RUN_ENDED: ReadonlySet<string> = new Set([
-    "completed",
-    "failed",
-    "interrupted",
-    "cancelled",
-    "rolled_back",
-  ]);
   const dispatchThreadWorkflowStepContinue = Effect.fn(
     "orchestrationV2.dispatch.threadWorkflowStepContinue",
   )(function* (
@@ -11465,13 +11457,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const { thread } = yield* projectionStore
-      .getThreadRecords(command.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
+    // Read under the thread's lock, so no send queues a turn between the checks and the change.
+    const { thread, runs, runtimeRequests, providerSessions, providerThreads } =
+      yield* loadProjectionForCommand(command, [
+        "runs",
+        "runtimeRequests",
+        "providerSessions",
+        "providerThreads",
+      ]);
+    const reject = (cause: string) =>
+      new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -11481,21 +11480,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // The send that follows would refuse it, leaving the thread changed for nothing.
     if (thread.archivedAt !== null) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${thread.id} is archived, so a step cannot continue it.`,
-      });
+      return yield* reject(`Thread ${thread.id} is archived, so a step cannot continue it.`);
     }
     const origin = thread.workflowRun;
     // A thread no step started is the owner's: its programs run as the owner, so no step may
     // send it work.
     if (origin === undefined) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
-      });
+      return yield* reject(
+        `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
+      );
     }
     if (
       origin.environmentId === command.environmentId &&
@@ -11506,36 +11499,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
+    const held = `step "${origin.step}" of run ${origin.runId}`;
     // The step is the thread's, not each turn's: a turn still to start or still running would
-    // start its program as the new step. Checked here, under the thread's lock, so no send
-    // queues a turn between the check and the change.
-    const { runs, runtimeRequests, providerSessions, providerThreads } = yield* projectionStore
-      .getThreadRecords(command.threadId, [
-        "runs",
-        "runtimeRequests",
-        "providerSessions",
-        "providerThreads",
-      ])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
+    // start its program as the new step.
+    if (threadHasUnfinishedWork({ runs, runtimeRequests: [] })) {
+      return yield* reject(
+        `Thread ${thread.id} still has a turn of ${held} queued or running, so another step cannot continue it yet.`,
       );
-    if (runs.some((run) => !WORKFLOW_STEP_RUN_ENDED.has(run.status))) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${thread.id} still has a turn of step "${origin.step}" of run ${origin.runId} queued or running, so another step cannot continue it yet.`,
-      });
     }
     // A question or approval still open is the step before's: answered, it would steer or start
     // a turn as this step.
     if (runtimeRequests.some((request) => request.status === "pending")) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${thread.id} still has a question or approval of step "${origin.step}" of run ${origin.runId} open, so another step cannot continue it yet.`,
-      });
+      return yield* reject(
+        `Thread ${thread.id} still has a question or approval of ${held} open, so another step cannot continue it yet.`,
+      );
     }
     // The open sessions are detached below, which would end background agents or commands the
     // step before left running after its turn.
@@ -11544,11 +11521,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     for (const session of liveSessions) {
       if (yield* sessionHasBackgroundWork(session, providerThreads)) {
-        return yield* new OrchestratorCommandRejectedError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${thread.id} still has background agents or commands of step "${origin.step}" of run ${origin.runId} running, so another step cannot continue it yet.`,
-        });
+        return yield* reject(
+          `Thread ${thread.id} still has background agents or commands of ${held} running, so another step cannot continue it yet.`,
+        );
       }
     }
     const now = yield* DateTime.now;
@@ -18621,7 +18596,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
-          // A thread no step started, or one already this step's, keeps its origin.
+          // A thread already this step's keeps its origin.
           command.type === "thread.workflow-step.continue" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
@@ -18639,8 +18614,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
-            // A step's continuation is refused while another step's turn is under way, which
-            // can end and start again in place; its retry must be judged afresh, not replayed.
+            // A step's continuation is refused for what ends (a turn, a question, background
+            // work), and each try has an id of its own, so a rejection would only be a dead row.
             (cause._tag === "OrchestratorCommandRejectedError" &&
               command.type === "thread.workflow-step.continue")
           ) {

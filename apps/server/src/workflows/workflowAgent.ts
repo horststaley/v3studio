@@ -283,7 +283,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         issue: options.issue,
         // The step names its thread before the thread's program can start and ask the warden
         // for this step's credentials, which goes by the step's thread.
-        onThread: (threadId) => run.store.stepThreadFirst(run.runId, name, threadId),
+        onThread: (threadId) => run.store.stepThread(run.runId, name, threadId, null, null),
       })
       .pipe(
         Effect.provideContext(touches),

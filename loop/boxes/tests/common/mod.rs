@@ -2,7 +2,6 @@
 //! provider that record what they were given.
 #![allow(dead_code)]
 
-use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -304,10 +303,6 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
     let out = child.wait_with_output().unwrap();
     writer.join().unwrap();
     out
-}
-
-pub fn args(list: &[&str]) -> Vec<OsString> {
-    list.iter().map(OsString::from).collect()
 }
 
 /// This test's own uid, which the stand-in sudo names as the caller.
