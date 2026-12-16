@@ -429,6 +429,67 @@ fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
     }
 }
 
+/// The most GitHub calls one gate makes: an App token, the PR twice, 3 pages each of rules, check
+/// runs and statuses, the check suite count, the post, and revoking a token an answer quoted.
+/// The warden charges a gate request for this many.
+#[test]
+fn a_gate_makes_at_most_fifteen_github_calls() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    let page = |path: &str| -> usize { path.rsplit("page=").next().unwrap().parse().unwrap() };
+    let Some((url, seen)) = serve(Box::new(move |seen| {
+        let ok = |body: Value| (200, vec![], body.to_string());
+        let path = seen.path.as_str();
+        // Full pages but the last, which ends just short: as many pages as the gate reads.
+        let on = |p: usize| if p < 3 { 100 } else { 50 };
+        match path {
+            "/app/installations/7/access_tokens" => (201, vec![], token_answer(gate_permissions())),
+            "/installation/token" => (204, vec![], String::new()),
+            "/repos/o/r/pulls/7" => ok(json!({
+                "state": "open", "merged": false, "head": {"sha": HEAD},
+                "base": {"ref": "main"}, "labels": [],
+            })),
+            path if path.contains("/rules/branches/") => {
+                let n = if page(path) < 3 { 100 } else { 99 };
+                ok(Value::Array(vec![json!({"type": "pull_request"}); n]))
+            }
+            path if path.contains("/check-runs") => {
+                let runs: Vec<Value> = (0..on(page(path)))
+                    .map(|i| json!({"name": format!("c{}-{i}", page(path)), "status": "completed", "conclusion": "success"}))
+                    .collect();
+                ok(json!({"total_count": 250, "check_runs": runs}))
+            }
+            path if path.contains("/check-suites") => {
+                ok(json!({"total_count": 1, "check_suites": []}))
+            }
+            path if path.contains("/status?") => {
+                let statuses: Vec<Value> = (0..on(page(path)))
+                    .map(|i| json!({"context": format!("s{}-{i}", page(path)), "state": "success"}))
+                    .collect();
+                ok(json!({"total_count": 250, "statuses": statuses}))
+            }
+            // The post's answer quotes the token, so it's revoked.
+            path if path.starts_with("/repos/o/r/statuses/") => {
+                (201, vec![], json!({"description": TOKEN}).to_string())
+            }
+            _ => (404, vec![], "{}".into()),
+        }
+    })) else {
+        return;
+    };
+    let client = app(&url, pem);
+    let pr = PrRef::parse("o/r#7").unwrap();
+    let pull = client.pull(&pr).unwrap();
+    client.required_checks("o/r", &pull.base).unwrap();
+    assert_eq!(client.checks("o/r", HEAD).unwrap().len(), 500);
+    client.pull(&pr).unwrap();
+    let err = client.post_gate("o/r", HEAD, "x").unwrap_err();
+    assert!(err.contains("the token was revoked"), "{err}");
+    assert_eq!(seen.lock().unwrap().len(), 15);
+}
+
 #[test]
 fn the_apps_own_id_is_read_once_with_its_jwt() {
     let Some(pem) = key() else {
