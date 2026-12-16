@@ -145,6 +145,9 @@ pub fn parse_statuses(value: &Value) -> Result<(Vec<CheckResult>, usize), String
     Ok((statuses, total(value)?))
 }
 
+/// The checks the rules' `required_status_checks` name. A required workflow or code scanning rule
+/// names a workflow or a tool, not checks, so it adds none: the README has the owner name those
+/// checks in `required_checks`.
 pub fn parse_required(rules: &[Value]) -> Result<Required, String> {
     let mut required = Required::new();
     for rule in rules {
@@ -230,6 +233,10 @@ mod tests {
 
         let required = parse_required(&[
             json!({"type": "pull_request"}),
+            json!({"type": "workflows", "parameters": {"workflows": [
+                {"path": ".github/workflows/verify.yml", "repository_id": 1}]}}),
+            json!({"type": "code_scanning", "parameters": {"code_scanning_tools": [
+                {"tool": "CodeQL", "alerts_threshold": "errors"}]}}),
             json!({"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": "Lint"}, {"context": "Test", "integration_id": 42},
             ]}}),

@@ -258,8 +258,10 @@ warden itself, never taken from the request:
 
 1. **The head.** `head` is the PR's current head, and the PR is open, as GitHub says.
 2. **The checks.** Every required check passed on `head`, as GitHub reports it: the checks the base
-   branch's rules require, plus the repo's `required_checks` in the config (for checks a branch
-   requires in the older protection settings, which the App can't read without admin rights).
+   branch's rules name as required status checks, plus the repo's `required_checks` in the config.
+   Name there the checks a branch requires in the older protection settings, which the App can't
+   read without admin rights, and those of a ruleset's required workflow or code scanning rule,
+   which name a workflow or a tool rather than checks, so the gate reads no checks from them.
    Name only checks the branch's own rules or protection also require: GitHub enforces those at
    merge, which covers a check failing after the gate read it (see below); a check only the
    config names has no such backstop.
