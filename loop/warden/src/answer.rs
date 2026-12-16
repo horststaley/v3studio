@@ -70,10 +70,11 @@ pub struct OwnerAnswer<'a> {
     pub data: &'a Value,
 }
 
-/// The answer to `step`, a question of `kind`, if the owner gave it from a confirmed session.
-/// Says why not otherwise. What the step's own value says of who answered is never read: V3
-/// Studio stamps `answeredBySession` from the answering connection's session, and drops any the
-/// sender names.
+/// The answer to `step`, a question of `kind`, if the owner gave it from a confirmed session to
+/// the asking `step.request` is. Says why not otherwise. What the step's own value says of who
+/// answered is never read: V3 Studio stamps `answeredBySession` from the answering connection's
+/// session, and drops any the sender names. It takes an answer only to the asking the answer
+/// names, and stamps that asking on it.
 pub fn owner_answer<'a>(
     step: &'a Step,
     kind: &str,
@@ -92,6 +93,16 @@ pub fn owner_answer<'a>(
     let Some(choice) = step.result["choice"].as_str() else {
         return Err(format!("question {name:?} ended with no answer"));
     };
+    // An answer to an earlier asking under this name is never this question's.
+    match (step.asking.as_deref(), step.result.get("asking")) {
+        (Some(asking), Some(Value::String(answered)))
+            if !asking.is_empty() && answered == asking => {}
+        _ => {
+            return Err(format!(
+                "question {name:?}'s answer doesn't name the asking it was given for"
+            ));
+        }
+    }
     let session = match step.result.get("answeredBySession") {
         Some(Value::String(session)) if !session.is_empty() => session,
         _ => {
@@ -117,13 +128,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn step(kind: &str, result: Value) -> Step {
+    fn step(kind: &str, mut result: Value) -> Step {
+        if let Some(answer) = result.as_object_mut() {
+            answer.entry("asking").or_insert(json!("asking-2"));
+        }
         Step {
             name: "q".into(),
             kind: "ask".into(),
             status: "completed".into(),
             result,
             request: json!({"kind": kind, "data": {"x": 1}}),
+            asking: Some("asking-2".into()),
         }
     }
 
@@ -161,6 +176,41 @@ mod tests {
         let mut agent = answered;
         agent.kind = "agent".into();
         assert!(owner_answer(&agent, "merge", &confirmed).is_err());
+    }
+
+    #[test]
+    fn accepts_only_an_answer_to_the_asking_it_reads() {
+        let confirmed = BTreeSet::from(["phone".to_owned()]);
+        let answer = json!({"choice": "Merge", "answeredBySession": "phone"});
+        assert!(owner_answer(&step("merge", answer.clone()), "merge", &confirmed).is_ok());
+        // An answer to an earlier asking, one naming none, and a question with no asking.
+        for asking in [
+            json!("asking-1"),
+            json!(""),
+            json!(null),
+            json!(["asking-2"]),
+        ] {
+            let mut stale = answer.clone();
+            stale["asking"] = asking.clone();
+            assert!(
+                owner_answer(&step("merge", stale), "merge", &confirmed).is_err(),
+                "{asking}"
+            );
+        }
+        let mut unnamed = step("merge", answer.clone());
+        unnamed.result.as_object_mut().unwrap().remove("asking");
+        assert!(owner_answer(&unnamed, "merge", &confirmed).is_err());
+        for asking in [None, Some(String::new())] {
+            let mut old = step("merge", answer.clone());
+            old.asking = asking.clone();
+            if let Some(asking) = &asking {
+                old.result["asking"] = json!(asking);
+            }
+            assert!(
+                owner_answer(&old, "merge", &confirmed).is_err(),
+                "{asking:?}"
+            );
+        }
     }
 
     #[test]

@@ -592,8 +592,12 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         watchJson: null,
         deadline: null,
       });
+      const asking = (yield* store.waitAt({ runId: "r1", wait: "approve" }))?.asking ?? "";
+      // An answer that names no asking of it, or another, claims nothing and tells nobody.
       yield* store.waitSignalled("r1", "approve", { expired: false, value: true });
-      yield* store.waitSignalled("r1", "approve", { expired: false, value: false });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: true, asking: "old" });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: true, asking });
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: false, asking });
       yield* store.waitSignalled("r1", "checks", { expired: false, value: null });
       yield* ask("later", {});
       yield* store.waitSignalled("r1", "later", { expired: true, value: null });
@@ -678,6 +682,90 @@ const started = (
       parent,
     }),
   );
+
+it.effect("a question takes an answer only to the asking it names, by signal or by mail", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const ask = (runId: string, data: Schema.Json) =>
+        Effect.andThen(
+          store.stepStarted(runId, "permit", "ask"),
+          store.waitOpened({
+            runId,
+            name: "permit",
+            workflow: "intake",
+            key: undefined,
+            token: `token-${runId}`,
+            schemaJson: "{}",
+            requestJson: WorkflowStore.jsonText({ title: "Permit?", kind: "permit", data }),
+            watchJson: null,
+            deadline: null,
+          }),
+        );
+      const open = Effect.map(
+        store.waitAt({ runId: "r1", wait: "permit" }),
+        (wait) => wait?.asking,
+      );
+      const answer = (asking?: string | null) => ({
+        expired: false,
+        value: { choice: "Permit" },
+        ...(asking == null ? {} : { asking }),
+      });
+      yield* started(store, "r1");
+      yield* ask("r1", { policy: "first" });
+      const first = yield* open;
+      assert.match(first ?? "", /^[0-9a-f]{32}$/);
+      // It ends unanswered and is asked again under its name, with other data.
+      yield* store.waitSignalled("r1", "permit", { expired: true, value: null });
+      yield* store.waitClosed("r1", "permit");
+      yield* ask("r1", { policy: "second" });
+      const second = yield* open;
+      assert.match(second ?? "", /^[0-9a-f]{32}$/);
+      assert.notEqual(second, first);
+      // The first asking's answer, still on its way, lands on nothing: straight or from the mail.
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer(first), "late"));
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer()));
+      yield* store.mailPut({
+        signalId: "kept",
+        address: { runId: "r1", wait: "permit" },
+        valueJson: '{"choice":"Permit"}',
+        expiresAt: "9999-12-31T23:59:59.999Z",
+        sender,
+      });
+      assert.equal(yield* store.mailDeliver("kept", "r1", "permit", answer(first)), "claimed");
+      assert.equal(yield* open, second);
+      // The asking open now takes its answer, once, and the step reads back which asking it was.
+      assert.isTrue(yield* store.waitSignalled("r1", "permit", answer(second), "current"));
+      assert.isFalse(yield* store.waitSignalled("r1", "permit", answer(second), "again"));
+      const step = (yield* store.steps("r1")).find((row) => row.name === "permit");
+      assert.equal(step?.asking, second);
+
+      // A database whose table is from before askings were named gets the column, and each
+      // question still open an asking; one that closed keeps none.
+      yield* started(store, "r2");
+      yield* ask("r2", { policy: "closed" });
+      yield* store.waitClosed("r2", "permit");
+      yield* started(store, "r3");
+      yield* ask("r3", { policy: "open" });
+      yield* sql`ALTER TABLE workflow_step_requests DROP COLUMN asking`;
+      yield* WorkflowStore.make;
+      const askings = yield* sql<{ readonly run_id: string; readonly asking: string | null }>`
+        SELECT run_id, asking FROM workflow_step_requests ORDER BY run_id
+      `;
+      assert.deepStrictEqual(
+        askings.map(({ run_id, asking }) => [run_id, asking !== null]),
+        [
+          ["r1", true],
+          ["r2", false],
+          ["r3", true],
+        ],
+      );
+      const reopened = yield* store.waitAt({ runId: "r3", wait: "permit" });
+      assert.match(reopened?.asking ?? "", /^[0-9a-f]{32}$/);
+    }),
+  ),
+);
 
 it.effect("keeps each workflow's latest skipped runs and deletes older ones with their steps", () =>
   withStore(

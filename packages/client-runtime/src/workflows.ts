@@ -92,6 +92,20 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
 }
 
 /**
+ * What answers `question` with `choice`, and `reason` unless it is empty. It names the question's
+ * asking, so an asking opened since under the same name refuses it. An older server names none.
+ */
+export function workflowAnswerInput(question: WorkflowQuestion, choice: string, reason: string) {
+  return {
+    runId: question.runId,
+    name: question.name,
+    asking: question.asking ?? "",
+    choice,
+    ...(reason === "" ? {} : { reason }),
+  };
+}
+
+/**
  * What a run's detail is read again on, out of the live list: the run's last change once it has
  * ended. Steps do not move a run's `updatedAt`, so one under way is read again on any change.
  */

@@ -234,8 +234,9 @@ To check a rule that does, the warden reads the App's own id once, with the App'
 reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs
 with `GET /api/workflows/runs/:runId/steps/:step`, the name escaped as one path segment; a list
 over 4 MiB is refused, never read in part. For a question
-step V3 Studio gives what was asked (`request`: title, choices, kind, data) beside the answer
-(`result`: choice, `answeredBySession`, `answeredAt`).
+step V3 Studio gives what was asked (`request`: title, choices, kind, data) and which asking of
+the question that is (`asking`) beside the answer (`result`: choice, `answeredBySession`,
+`answeredAt`, and the `asking` it answered).
 
 Neither client follows a redirect or takes a proxy from the environment, and each call gives up
 after 15 seconds. An answer over 256 KiB is refused, except to the gate's reads from GitHub with
@@ -320,14 +321,6 @@ only the run. So an answer holds within its own run: V3 Studio's one-step route 
 PR's runs, so the warden can't see a later run's reviews or its `Hold`. To take back a `Merge`
 already given in one run, don't count on a newer run's answer: set a hold (see "Holds"), add a
 forbid, or take the device's session off the list.
-
-A known gap, outside the warden: V3 Studio names a question an answer is for only by its run and
-step name. So an answer still on its way can land on a later asking of the same name, which the
-warden then reads as the answer to that asking. Hold and release questions too: a release's hold
-code doesn't stop it, since any client can read the code from `holds` once the hold is set. It
-predates the warden's gate (it came with
-answers from signed-in sessions, #49). Its fix, an asking id that every answer must carry, has
-its own ticket, GEN-99, and is required before `workflows-loop` merges into `main`.
 
 The reply and the record give one reason for each, saying whether it held and why.
 
@@ -437,6 +430,10 @@ So the gate reads no label: a label on the PR holds nothing, and taking one off 
 The warden acts on an answer only when V3 Studio recorded it from one of the owner's **confirmed
 sessions**, the `confirmed_sessions` list in the config. That list is the only trust root:
 
+- An answer counts only for the asking of its question it answered. V3 Studio names each asking
+  afresh, takes an answer only when it names the asking open, and stamps that asking on it, so an
+  answer still on its way when a question is asked again under its name is refused. The warden
+  refuses an answer whose `asking` isn't the step's.
 - V3 Studio records `answeredBySession` from the signed-in app connection that sent the answer, and
   drops any session an answer's own value names. Answers from the `v3studio workflow signal`
   command, an MCP client, a thread or a token from `v3studio auth session issue` record none, and

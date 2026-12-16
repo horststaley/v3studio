@@ -97,6 +97,8 @@ export interface StepRow {
   readonly said: string | null;
   /** What a question step asked; null for any other step. */
   readonly request_json: string | null;
+  /** Which asking of the question `request_json` is. */
+  readonly asking: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
@@ -113,6 +115,8 @@ export interface WaitRow {
   readonly opened_at: string;
   /** What it was woken with, once it has been. */
   readonly woke_json: string | null;
+  /** For a question, this asking of it: an answer names it, and only it can take the answer. */
+  readonly asking: string | null;
 }
 
 /** Something a run touched, as the one that touched it knows it. */
@@ -337,7 +341,8 @@ export class WorkflowStore extends Context.Service<
     /** Takes the wait for one signal. False when another signal already has it. */
     /**
      * Claims an open wait for one wake and keeps what it is woken with. False when something else
-     * already claimed it. A signal's id is recorded with the claim, so a retry never claims twice.
+     * already claimed it, or when it is a question and `woke` answers another asking of it. A
+     * signal's id is recorded with the claim, so a retry never claims twice.
      */
     readonly waitSignalled: (
       runId: string,
@@ -351,7 +356,8 @@ export class WorkflowStore extends Context.Service<
     readonly waitsClaimed: (runId: string) => Effect.Effect<ReadonlyArray<WaitRow>>;
     /**
      * Hands one buffered signal to one wait, or to none: the claim and the removal happen
-     * together. `gone` when the signal is expired or absent, `claimed` when the wait was already woken.
+     * together. `gone` when the signal is expired or absent, `claimed` when the wait was already woken
+     * or is a question `woke` answers no open asking of.
      */
     readonly mailDeliver: (
       signalId: string,
@@ -589,16 +595,26 @@ export interface PlaceRow {
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // 128 random bits: an asking is told apart by it, and no sender can name one before it is asked.
+  const newAsking = sql`lower(hex(randomblob(16)))`;
   // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes
-  // with them: what each question asked, kept after its wait closes so a run read can show it.
+  // with them: what each question asked, kept after its wait closes so a run read can show it,
+  // and which asking of the question that was, so an answer to an earlier one never lands here.
   yield* sql`
     CREATE TABLE IF NOT EXISTS workflow_step_requests (
       run_id TEXT NOT NULL,
       name TEXT NOT NULL,
       request_json TEXT NOT NULL,
+      asking TEXT,
       PRIMARY KEY (run_id, name)
     )
   `.pipe(Effect.orDie);
+  const requestColumns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('workflow_step_requests')
+  `.pipe(Effect.orDie);
+  if (!requestColumns.some((column) => column.name === "asking")) {
+    yield* sql`ALTER TABLE workflow_step_requests ADD COLUMN asking TEXT`.pipe(Effect.orDie);
+  }
   // Questions still open from before the table: their waits still hold what they asked. Before
   // it, asking again under a name kept the earlier answer on the step, and a question's answer is
   // written only after its wait closes, so a result beside an open one is an earlier asking's:
@@ -624,12 +640,36 @@ export const make = Effect.gen(function* () {
       ),
     )
     .pipe(Effect.orDie);
+  // Questions still open from before askings were named get one now. A question that has closed
+  // keeps none, and its answer names none: nothing can tell which asking that answer was for.
+  yield* sql`
+    UPDATE workflow_step_requests SET asking = ${newAsking}
+    WHERE asking IS NULL AND (run_id, name) IN (
+      SELECT run_id, name FROM workflow_waits WHERE request_json IS NOT NULL
+    )
+  `.pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
-  const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
+  const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json,
+    (SELECT q.asking FROM workflow_step_requests q
+     WHERE q.run_id = workflow_waits.run_id AND q.name = workflow_waits.name) AS asking`;
+  // A question's wait is claimed by an answer only to the asking the answer names. An expiry or a
+  // withdrawal ends whichever asking is open; nothing outside the server sends either.
+  const askingHolds = (woke: Schema.Json) => {
+    const { expired, asking } =
+      woke !== null && typeof woke === "object" && !Array.isArray(woke)
+        ? (woke as { readonly expired?: unknown; readonly asking?: unknown })
+        : {};
+    if (expired === true) return sql`1 = 1`;
+    return sql`(request_json IS NULL OR EXISTS (
+      SELECT 1 FROM workflow_step_requests q
+      WHERE q.run_id = workflow_waits.run_id AND q.name = workflow_waits.name
+        AND q.asking = ${typeof asking === "string" ? asking : null}
+    ))`;
+  };
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
   const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
@@ -1225,10 +1265,12 @@ export const make = Effect.gen(function* () {
                 WHERE run_id = ${wait.runId} AND name = ${wait.name}
               `;
             } else {
+              // Each asking is named afresh, so no answer to an earlier one can name this one.
               yield* sql`
-                INSERT INTO workflow_step_requests (run_id, name, request_json)
-                VALUES (${wait.runId}, ${wait.name}, ${wait.requestJson})
-                ON CONFLICT (run_id, name) DO UPDATE SET request_json = excluded.request_json
+                INSERT INTO workflow_step_requests (run_id, name, request_json, asking)
+                VALUES (${wait.runId}, ${wait.name}, ${wait.requestJson}, ${newAsking})
+                ON CONFLICT (run_id, name) DO UPDATE
+                SET request_json = excluded.request_json, asking = excluded.asking
               `;
               yield* sql`
                 UPDATE workflow_steps SET result_json = NULL, said = NULL
@@ -1269,6 +1311,7 @@ export const make = Effect.gen(function* () {
         const taken = yield* sql`
           UPDATE workflow_waits SET signalled_at = ${at}, woke_json = ${jsonText(woke)}
           WHERE run_id = ${runId} AND name = ${name} AND signalled_at IS NULL
+            AND ${askingHolds(woke)}
           RETURNING name
         `;
         if (taken.length > 0 && signalId !== undefined) {
@@ -1332,6 +1375,7 @@ export const make = Effect.gen(function* () {
             const claimed = yield* sql`
               UPDATE workflow_waits SET signalled_at = ${at}, woke_json = ${jsonText(woke)}
               WHERE run_id = ${runId} AND name = ${name} AND signalled_at IS NULL
+                AND ${askingHolds(woke)}
               RETURNING name
             `;
             if (claimed.length === 0) return "claimed" as const;
@@ -1994,6 +2038,8 @@ export const make = Effect.gen(function* () {
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
                (SELECT q.request_json FROM workflow_step_requests q
                 WHERE q.run_id = s.run_id AND q.name = s.name) AS request_json,
+               (SELECT q.asking FROM workflow_step_requests q
+                WHERE q.run_id = s.run_id AND q.name = s.name) AS asking,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

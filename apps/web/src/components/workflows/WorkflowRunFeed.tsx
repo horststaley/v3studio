@@ -70,6 +70,7 @@ import {
   workflowRunNow,
   workflowRunState,
   workflowWithdrawal,
+  workflowAnswerInput,
   workflowSaidStart,
   workflowStepReferences,
   workflowStepTime,
@@ -1986,12 +1987,7 @@ function WorkflowQuestionCard({
     setBusy(true);
     const result = await answer({
       environmentId,
-      input: {
-        runId: question.runId,
-        name: question.name,
-        choice: choice.value,
-        ...(given === "" ? {} : { reason: given }),
-      },
+      input: workflowAnswerInput(question, choice.value, given),
     });
     setBusy(false);
     reportFailure(gt`Could not answer the question`, result);

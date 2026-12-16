@@ -246,7 +246,9 @@ const cancelCommand = Command.make("cancel", {
 const signalCommand = Command.make("signal", {
   ...projectLocationFlags,
   value: Argument.String("value").pipe(
-    Argument.withDescription('What the wait receives, as JSON. A question takes {"choice": ...}.'),
+    Argument.withDescription(
+      'What the wait receives, as JSON. A question takes {"choice": ..., "asking": ...}, with the asking `questions` lists for it.',
+    ),
   ),
   run: Flag.String("run").pipe(
     Flag.withDescription("Run id. Pass with --wait, not with --workflow and --channel."),
@@ -395,7 +397,9 @@ const questionsCommand = Command.make("questions", {
         if (flags.json) return yield* printJson(questions);
         for (const question of questions) {
           yield* Console.log(
-            [question.runId, question.name, question.kind ?? ""].join("  ").trimEnd(),
+            [question.runId, question.name, `asking ${question.asking ?? "?"}`, question.kind ?? ""]
+              .join("  ")
+              .trimEnd(),
           );
           yield* printJson(question.request);
         }

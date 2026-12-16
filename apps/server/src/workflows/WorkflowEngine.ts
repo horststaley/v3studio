@@ -47,6 +47,7 @@ import {
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
+  answerAsking,
   answerStamped,
   END_STEP,
   type EngineWorkflow,
@@ -1037,6 +1038,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         request,
         ...(typeof kind === "string" ? { kind } : {}),
         askedAt: wait.opened_at,
+        ...(wait.asking === null ? {} : { asking: wait.asking }),
         thread: threads.get(wait.run_id) ?? null,
       };
     });
@@ -1195,33 +1197,36 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   /**
    * A signal to a question, as its wait receives it: with who sent it and when, which the sender
-   * does not get to say. Undefined for a wait that is not a question, or one asked before answers
-   * kept that, whose closed schema would refuse them.
+   * does not get to say, and the asking it answers. Refused unless it names the asking open now:
+   * one sent to an asking that has since ended must not answer the next. Undefined for a wait that
+   * is not a question.
    */
   const answerOf = Effect.fn("WorkflowEngine.answerOf")(function* (
-    wait: { readonly request_json: string | null; readonly schema_json: string },
+    wait: Pick<WorkflowStore.WaitRow, "name" | "request_json" | "schema_json" | "asking">,
     value: Schema.Json,
     sender: WorkflowStore.SignalSender,
   ) {
-    if (wait.request_json === null || typeof value !== "object" || value === null) return undefined;
-    if (Array.isArray(value)) return undefined;
+    if (wait.request_json === null) return undefined;
+    const asking = answerAsking(value);
+    if (asking === undefined) {
+      return yield* new WorkflowInputError({
+        problem: `An answer to ${wait.name} names the asking it answers: send the question's \`asking\` in it.`,
+      });
+    }
+    if (wait.asking === null || asking !== wait.asking) {
+      return yield* new WorkflowInputError({
+        problem: `${wait.name} has been asked again since the asking this answers, so it is not taken. Read the question again.`,
+      });
+    }
     const problem = answerProblem(WorkflowStore.jsonValue(wait.request_json), value);
     if (problem !== undefined) return yield* new WorkflowInputError({ problem });
-    return stamped(wait, value, sender);
-  });
-  /** `answerOf` without the words for an answer that lacks its reason, which the schema refuses too. */
-  const stamped = (
-    wait: { readonly request_json: string | null; readonly schema_json: string },
-    value: Schema.Json,
-    sender: WorkflowStore.SignalSender,
-  ) => {
     const answer = answerStamped(
-      { request: wait.request_json !== null, schemaJson: wait.schema_json },
+      { request: true, schemaJson: wait.schema_json, asking },
       value,
       sender,
     );
-    return answer === undefined ? undefined : { expired: false, value: answer };
-  };
+    return answer === undefined ? undefined : { expired: false, value: answer, asking };
+  });
   const notForQueue = (name: string) =>
     new WorkflowInputError({
       problem: `${name} waits for a place in a pool, and only the pool lets it in.`,
@@ -1298,8 +1303,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
+      const answered = (yield* answerOf(late, value, sender)) ?? woke;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-      const answered = stamped(late, value, sender) ?? woke;
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
       }
@@ -1580,6 +1585,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ...(step.request_json === null
             ? {}
             : { request: WorkflowStore.jsonValue(step.request_json) }),
+          ...(step.asking === null ? {} : { asking: step.asking }),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
           startedAt: step.started_at,

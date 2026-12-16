@@ -49,7 +49,7 @@ v3studio workflow show <run>
 v3studio workflow resume <run>
 v3studio workflow cancel <run> [--reason '<why>']
 v3studio workflow questions [--kind <kind>]
-v3studio workflow signal '{"choice":"yes"}' --run <run> --wait <name>
+v3studio workflow signal '{"choice":"yes","asking":"<asking>"}' --run <run> --wait <name>
 v3studio workflow signal '<json>' --workflow <name> --channel <channel>
 v3studio workflow withdraw --run <run> --wait <name> [--reason '<why>']
 v3studio workflow hooks
@@ -59,6 +59,7 @@ v3studio workflow store set <key> '<json>'
 
 - `--key` deduplicates starts across retries and version bumps.
 - `signal` answers an open question or wakes a channel wait (signals sent before a channel wait are buffered for 7 days by default).
+- An answer names the question's `asking`, which `questions` lists. A question asked again under the same name is a new asking, and an answer to the earlier one is refused.
 - `withdraw` cancels an open question so `ask` returns `None`.
 - `store` reads/writes shared state persisted between runs.
 
