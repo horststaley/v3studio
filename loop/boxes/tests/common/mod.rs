@@ -106,7 +106,7 @@ impl Bed {
 
         let r = record.display();
         // sudo: checks the launcher's form, then runs the command with only env_keep's variables,
-        // as env_reset does.
+        // as env_reset does, and the caller's uid in SUDO_UID, as sudo sets it.
         write_exec(
             &fakes.join("sudo"),
             &format!(
@@ -119,7 +119,7 @@ keep=()
 for name in LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
   [[ -n ${{!name+x}} ]] && keep+=("$name=${{!name}}")
 done
-exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" "$@"
+exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
 "#
             ),
         );
@@ -232,6 +232,7 @@ esac
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
+            .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "stub", run, STEP])
             .arg(&self.worktree)
             .arg("--")
@@ -297,4 +298,10 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
 
 pub fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
+}
+
+/// This test's own uid, which the stand-in sudo names as the caller.
+pub fn me_uid() -> u32 {
+    // SAFETY: getuid can't fail.
+    unsafe { libc::getuid() }
 }

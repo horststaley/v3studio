@@ -140,6 +140,22 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     if let Err(e) = git_file(Path::new(&worktree)) {
         return e;
     }
+    // The outer half's checks (the owner's ACL walk, the warden) are the caller's; the inner half
+    // can be asked for directly, so it boxes only a worktree its caller owns.
+    let caller = match caller() {
+        Ok(uid) => uid,
+        Err(e) => return e,
+    };
+    match std::fs::metadata(&worktree) {
+        Ok(meta) if std::os::unix::fs::MetadataExt::uid(&meta) == caller => {}
+        Ok(meta) => {
+            return format!(
+                "{worktree} is uid {}'s, not the caller's (uid {caller})",
+                std::os::unix::fs::MetadataExt::uid(&meta)
+            );
+        }
+        Err(e) => return format!("can't read {worktree}: {e}"),
+    }
     let token = match secret_from_env("LOOP_BOX_GITHUB_TOKEN") {
         Ok(v) => v,
         Err(e) => return e,
@@ -169,6 +185,7 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         limits: &config.limits,
         project,
         program: &program.box_program,
+        caller,
         args: &args[5..],
     });
     let mut podman = podman_command(config);
@@ -189,7 +206,7 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
 pub fn inner_clean(config: &Config, run: &str) -> Result<String, String> {
     as_agent(config)?;
     names::run_or_step("run", run)?;
-    let listed = list(config)?;
+    let listed = list(config, caller()?)?;
     let ids: Vec<String> = podman::of_run(&listed, run)
         .into_iter()
         .map(|b| b.id.clone())
@@ -211,7 +228,7 @@ pub fn inner_clean(config: &Config, run: &str) -> Result<String, String> {
 /// `inner stale`: one JSON line for each box made over a day ago.
 pub fn inner_stale(config: &Config) -> Result<Vec<String>, String> {
     as_agent(config)?;
-    let listed = list(config)?;
+    let listed = list(config, caller()?)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "the clock is before 1970")?
@@ -231,7 +248,8 @@ pub fn inner_stale(config: &Config) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn list(config: &Config) -> Result<Vec<podman::Listed>, String> {
+/// The caller's boxes alone.
+fn list(config: &Config, caller: u32) -> Result<Vec<podman::Listed>, String> {
     let out = podman_command(config)
         .args(podman::list_args())
         .stderr(Stdio::inherit())
@@ -240,7 +258,16 @@ fn list(config: &Config) -> Result<Vec<podman::Listed>, String> {
     if !out.status.success() {
         return Err(format!("podman ps failed: {}", out.status));
     }
-    podman::parse_list(&out.stdout)
+    Ok(podman::of_caller(podman::parse_list(&out.stdout)?, caller))
+}
+
+/// Who ran the inner half through sudo, which sets `SUDO_UID` itself whatever the caller's
+/// environment held.
+fn caller() -> Result<u32, String> {
+    std::env::var("SUDO_UID")
+        .ok()
+        .and_then(|uid| uid.parse().ok())
+        .ok_or_else(|| "the inner half runs only through sudo, which names its caller".into())
 }
 
 /// Podman with only what rootless podman needs of the environment.

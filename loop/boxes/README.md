@@ -62,11 +62,13 @@ the launcher's own exits 125, as podman's does.
   refused, nor its input or output, whatever the rest of sudoers sets: a session's arguments and
   stdio are its own. No credential is in any argument of the launcher, sudo or podman: V3 Studio
   gives Claude and Codex their MCP credentials over stdin, and the warden's grant travels in
-  sudo's kept variables and podman's environment. The line names the
-  launcher, not podman: a
+  sudo's kept variables and podman's environment. The line names the launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
-  `loop-agent`.
+  `loop-agent`. A member can ask for the inner half directly, past the outer half's ACL walk and
+  warden, so the inner half takes its caller from sudo's own `SUDO_UID`: it boxes only a worktree
+  its caller owns, labels the box with the caller's uid, and `clean` and `stale` see only the
+  caller's boxes. The setup puts only the owner in the group.
 
 The warden sees none of this: it hands out credentials. The box is the wall.
 
@@ -203,7 +205,8 @@ config in a test folder:
   session that isn't a step runs unboxed; a step with no warden, outside a project, or with a bad
   run starts nothing; neither half starts a worktree whose `.git` is missing, a folder or a link;
   the inner half refuses other worktrees, links, `..`, unknown providers, missing tokens, any user
-  but the agent's, and a config others can write.
+  but the agent's, a config others can write, no `SUDO_UID`, and a caller who doesn't own the
+  worktree; `clean` and `stale` leave another caller's boxes alone.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
   starts.

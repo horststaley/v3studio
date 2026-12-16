@@ -252,6 +252,34 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
 }
 
 #[test]
+fn the_inner_half_boxes_only_its_caller_s_worktree() {
+    // Asked for directly through sudo, the inner half skips the outer half's checks, so it takes
+    // its caller from sudo's SUDO_UID and boxes only a worktree that caller owns.
+    let bed = Bed::new("inner-caller");
+    let out = bed.inner_run(&[]).env_remove("SUDO_UID").output().unwrap();
+    refused(&out, "runs only through sudo");
+    let out = bed
+        .inner_run(&[])
+        .env("SUDO_UID", (me_uid() + 1).to_string())
+        .output()
+        .unwrap();
+    refused(&out, "not the caller's");
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    // Its own worktree, it boxes, and the box says whose it is.
+    let out = bed.inner_run(&[]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        bed.recorded("podman-run.args")
+            .unwrap()
+            .contains(&format!("--label=loop-box.caller={}", me_uid()))
+    );
+}
+
+#[test]
 fn a_worktree_without_its_own_git_file_starts_nothing() {
     let bed = Bed::new("git-file");
     let git = bed.worktree.join(".git");
@@ -327,11 +355,17 @@ fn a_config_others_could_change_is_refused() {
 #[test]
 fn clean_removes_exactly_a_run_s_boxes_through_sudo() {
     let bed = Bed::new("clean");
+    let uid = me_uid();
+    // dd44 is the same run's, but another caller's: theirs to clean.
     bed.set(
         "podman-ps.json",
-        r#"[{"Id":"aa11","Created":1,"Labels":{"loop-box.run":"run-41"}},
-            {"Id":"bb22","Created":1,"Labels":{"loop-box.run":"run-41x"}},
-            {"Id":"cc33","Created":1,"Labels":{"loop-box.run":"run-41","loop-box.step":"s"}}]"#,
+        &format!(
+            r#"[{{"Id":"aa11","Created":1,"Labels":{{"loop-box.run":"run-41","loop-box.caller":"{uid}"}}}},
+            {{"Id":"bb22","Created":1,"Labels":{{"loop-box.run":"run-41x","loop-box.caller":"{uid}"}}}},
+            {{"Id":"cc33","Created":1,"Labels":{{"loop-box.run":"run-41","loop-box.step":"s","loop-box.caller":"{uid}"}}}},
+            {{"Id":"dd44","Created":1,"Labels":{{"loop-box.run":"run-41","loop-box.caller":"{other}"}}}}]"#,
+            other = uid + 1
+        ),
     );
     let out = bed.admin(&["clean", RUN]).output().unwrap();
     assert!(
@@ -360,13 +394,17 @@ fn stale_lists_boxes_over_a_day_old() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
+    let uid = me_uid();
+    // cc33 is old too, but another caller's.
     bed.set(
         "podman-ps.json",
         &format!(
-            r#"[{{"Id":"aa11","Created":{},"State":"running","Labels":{{"loop-box.run":"old","loop-box.step":"s"}}}},
-                {{"Id":"bb22","Created":{},"State":"running","Labels":{{"loop-box.run":"new"}}}}]"#,
-            now - 25 * 3600,
-            now - 3600
+            r#"[{{"Id":"aa11","Created":{old},"State":"running","Labels":{{"loop-box.run":"old","loop-box.step":"s","loop-box.caller":"{uid}"}}}},
+                {{"Id":"bb22","Created":{new},"State":"running","Labels":{{"loop-box.run":"new","loop-box.caller":"{uid}"}}}},
+                {{"Id":"cc33","Created":{old},"State":"running","Labels":{{"loop-box.run":"old","loop-box.caller":"{other}"}}}}]"#,
+            old = now - 25 * 3600,
+            new = now - 3600,
+            other = uid + 1
         ),
     );
     let out = bed.admin(&["stale"]).output().unwrap();

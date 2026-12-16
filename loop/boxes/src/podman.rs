@@ -9,6 +9,8 @@ use crate::config::{Limits, Project};
 
 pub const LABEL_RUN: &str = "loop-box.run";
 pub const LABEL_STEP: &str = "loop-box.step";
+/// The uid that asked for the box, as sudo names it: `clean` and `stale` see only their own.
+pub const LABEL_CALLER: &str = "loop-box.caller";
 
 /// The variables a box's program gets, by name, from podman's own environment, so no value is
 /// in podman's arguments.
@@ -31,6 +33,8 @@ pub struct Box<'a> {
     pub limits: &'a Limits,
     pub project: &'a Project,
     pub program: &'a str,
+    /// Who asked for the box, by uid.
+    pub caller: u32,
     /// The provider's arguments, after the image: podman reads none of them as its own.
     pub args: &'a [OsString],
 }
@@ -48,6 +52,7 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         format!("--name={}", b.name),
         format!("--label={LABEL_RUN}={}", b.run),
         format!("--label={LABEL_STEP}={}", b.step),
+        format!("--label={LABEL_CALLER}={}", b.caller),
         "--pull=missing".into(),
         // A pull's progress would land on the program's stderr; its errors still do.
         "--quiet".into(),
@@ -142,6 +147,15 @@ pub fn of_run<'a>(listed: &'a [Listed], run: &str) -> Vec<&'a Listed> {
         .collect()
 }
 
+/// The boxes `caller` asked for.
+pub fn of_caller(listed: Vec<Listed>, caller: u32) -> Vec<Listed> {
+    let caller = caller.to_string();
+    listed
+        .into_iter()
+        .filter(|b| b.label(LABEL_CALLER) == Some(caller.as_str()))
+        .collect()
+}
+
 /// The boxes made more than `max_age_secs` before `now`.
 pub fn older_than(listed: &[Listed], now: i64, max_age_secs: i64) -> Vec<&Listed> {
     listed
@@ -172,6 +186,7 @@ mod tests {
             .collect();
         let args = run_args(&Box {
             name: "loop-box-0123",
+            caller: 1000,
             run: "run-41",
             step: "review/2/glm",
             worktree: "/w/p/gen-86",
@@ -204,6 +219,7 @@ mod tests {
             "--entrypoint=/usr/local/bin/claude",
             "--label=loop-box.run=run-41",
             "--label=loop-box.step=review/2/glm",
+            "--label=loop-box.caller=1000",
             "--env=GH_TOKEN",
         ] {
             assert!(
