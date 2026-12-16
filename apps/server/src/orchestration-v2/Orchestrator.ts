@@ -11500,8 +11500,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The step is the thread's, not each turn's: a turn still to start or still running would
     // start its program as the new step. Checked here, under the thread's lock, so no send
     // queues a turn between the check and the change.
-    const { runs, providerSessions, providerThreads } = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs", "providerSessions", "providerThreads"])
+    const { runs, runtimeRequests, providerSessions, providerThreads } = yield* projectionStore
+      .getThreadRecords(command.threadId, [
+        "runs",
+        "runtimeRequests",
+        "providerSessions",
+        "providerThreads",
+      ])
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -11512,6 +11517,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${thread.id} still has a turn of step "${origin.step}" of run ${origin.runId} queued or running, so another step cannot continue it yet.`,
+      });
+    }
+    // A question or approval still open is the step before's: answered, it would steer or start
+    // a turn as this step.
+    if (runtimeRequests.some((request) => request.status === "pending")) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${thread.id} still has a question or approval of step "${origin.step}" of run ${origin.runId} open, so another step cannot continue it yet.`,
       });
     }
     // The open sessions are detached below, which would end background agents or commands the

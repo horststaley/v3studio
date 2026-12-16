@@ -617,6 +617,40 @@ it.effect("a step that takes another step's thread replaces its open session", (
       (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
       "write",
     );
+    // A question the write step left open would, answered, start a turn as the check step:
+    // refused while it is open, again with no receipt.
+    const question = {
+      id: RuntimeRequestId.make("workflow-step-session:question"),
+      nodeId: NodeId.make("workflow-step-session:question"),
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "pending" as const,
+      responseCapability: { type: "message" as const },
+      createdAt: now,
+      resolvedAt: null,
+    };
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:question-open"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: question,
+    });
+    const asking = yield* Effect.flip(continueAs(taken, "check"));
+    assert.equal(asking._tag, "OrchestratorCommandRejectedError");
+    assert.include(String("cause" in asking ? asking.cause : ""), "question or approval");
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun?.step,
+      "write",
+    );
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:question-answered"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...question, status: "resolved", resolvedAt: now },
+    });
     // The session's program and MCP credential were the write step's: the check step's next
     // turn starts them afresh.
     yield* continueAs(taken, "check");
