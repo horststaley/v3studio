@@ -11512,6 +11512,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const held = `step "${origin.step}" of run ${origin.runId}`;
+    // A thread whose provider conversation is on its instance's shared session (a Codex step's
+    // thread from before steps had sessions of their own) reopens that session on its next turn,
+    // whose process never starts with a step, so its program would run unboxed.
+    const activeProviderThread = providerThreads.find(
+      (providerThread) => providerThread.id === thread.activeProviderThreadId,
+    );
+    if (
+      activeProviderThread !== undefined &&
+      activeProviderThread.providerSessionId ===
+        IdAllocator.derive.providerSession({
+          providerInstanceId: activeProviderThread.providerInstanceId,
+        })
+    ) {
+      return yield* reject(
+        `Thread ${thread.id} runs on its provider's shared session, which starts no step's program, so another step cannot continue it.`,
+      );
+    }
     // The step is the thread's, not each turn's: a turn still to start or still running would
     // start its program as the new step.
     if (threadHasUnfinishedWork({ runs, runtimeRequests: [] })) {

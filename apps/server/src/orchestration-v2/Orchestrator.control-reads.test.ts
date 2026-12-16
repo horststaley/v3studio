@@ -50,6 +50,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -734,6 +735,41 @@ it.effect("a step that takes another step's thread replaces its open session", (
       "workflow-step-session:subagent",
     );
     yield* refusedAs("workflow-step-session:subagent", "is a provider's own subagent");
+    // A thread whose conversation is on its instance's shared session (from before a Codex
+    // step had a session of its own) would reopen it, and that process never starts with a step.
+    const legacyProviderThreadId = ProviderThreadId.make("provider-thread:workflow-step-shared");
+    yield* projections.apply({
+      id: EventId.make("workflow-step-session:shared-provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: legacyProviderThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: IdAllocator.derive.providerSession({ providerInstanceId: instanceId }),
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: adapter.driver,
+          nativeId: "native:workflow-step-shared",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* patch(
+      { activeProviderThreadId: legacyProviderThreadId },
+      "workflow-step-session:shared",
+    );
+    yield* refusedAs("workflow-step-session:shared", "runs on its provider's shared session");
     yield* patch({}, "workflow-step-session:restored");
     // An archived thread is refused, as the send that follows would be, and keeps its step.
     yield* orchestrator.dispatch({
