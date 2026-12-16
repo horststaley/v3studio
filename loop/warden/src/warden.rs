@@ -1148,18 +1148,28 @@ fn read_question(outside: &Outside, run: &str, question: &str) -> Result<Step, S
     }
 }
 
+/// Why a hold or release question whose body the apps could show as other text is refused: a
+/// PR's name may hold a `_` they'd take for emphasis, as `o/a__b#7` shows as `o/ab#7` on the
+/// phone.
+const NOT_SHOWN: &str = "the apps may show the question's body as other text, so the owner \
+                         wasn't shown what they answered; hold or release this PR from the \
+                         command line";
+
 /// The PR a hold question names, and who held it, when the owner answered `Hold` from a confirmed
 /// session to a question whose body is exactly `Hold <pr>`.
 fn hold_answer(outside: &Outside, run: &str, question: &str) -> Result<(String, String), String> {
     let step = read_question(outside, run, question)?;
     let (pr, body, session) = answered(outside, &step, "hold", HOLD)?;
     let shown = hold_body(pr);
-    if !shows_as_written(&shown) || body != shown {
+    if body != shown {
         return Err(
-            "the hold question's body isn't exactly `Hold <pr>` as the apps show it, so the owner \
-             wasn't shown what they answered"
+            "the hold question's body isn't exactly `Hold <pr>`, so the owner wasn't shown what \
+             they answered"
                 .into(),
         );
+    }
+    if !shows_as_written(&shown) {
+        return Err(NOT_SHOWN.into());
     }
     Ok((
         pr.to_owned(),
@@ -1181,12 +1191,15 @@ fn release_answer(
         return Err("the release question's data names no hold".into());
     };
     let shown = release_body(hold, pr);
-    if !shows_as_written(&shown) || body != shown {
+    if body != shown {
         return Err(
-            "the release question's body isn't exactly `Release hold <number>-<code> on <pr>` as \
-             the apps show it, so the owner wasn't shown what they answered"
+            "the release question's body isn't exactly `Release hold <number>-<code> on <pr>`, so \
+             the owner wasn't shown what they answered"
                 .into(),
         );
+    }
+    if !shows_as_written(&shown) {
+        return Err(NOT_SHOWN.into());
     }
     Ok((
         pr.to_owned(),

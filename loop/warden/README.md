@@ -323,7 +323,9 @@ forbid, or take the device's session off the list.
 
 A known gap, outside the warden: V3 Studio names a question an answer is for only by its run and
 step name. So an answer still on its way can land on a later asking of the same name, which the
-warden then reads as the answer to that asking. It predates the warden's gate (it came with
+warden then reads as the answer to that asking. Hold and release questions too: a release's hold
+code doesn't stop it, since any client can read the code from `holds` once the hold is set. It
+predates the warden's gate (it came with
 answers from signed-in sessions, #49). Its fix, an asking id that every answer must carry, has
 its own ticket, GEN-99, and is required before `workflows-loop` merges into `main`.
 
@@ -379,7 +381,9 @@ clears one. Only the owner sets or releases a hold, in one of two ways:
     the clocks say.
 
   The body must be exactly that text, with nothing around it, and one the apps show as written
-  (see "What the owner is shown"), or the request is refused. Each question sets or releases a
+  (see "What the owner is shown"), or the request is refused. So a PR whose repo's name has a `_`
+  next to anything but a letter or digit, which the phone could show as other text, is held and
+  released only from the command line. Each question sets or releases a
   hold once: sent again, even after a restart, it's refused, so an old answer can't set again a
   hold the owner has released.
 

@@ -1603,6 +1603,26 @@ fn a_hold_question_must_show_what_it_holds() {
         );
     }
     assert!(s.held().is_empty());
+    // A PR whose name the phone would show as `o/ab#7` can't be held from the apps, only from
+    // the command line.
+    s.add_step(asked(
+        "h7",
+        "hold",
+        json!({"pr": "o/a__b#7", "body": "Hold o/a__b#7"}),
+        "Hold",
+        Some(PHONE),
+    ));
+    let reply = s.ask(
+        json!({"op": "hold", "run": "run-1", "question": "h7"}),
+        None,
+    );
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply.reasons[0].contains("from the command line"),
+        "{:?}",
+        reply.reasons
+    );
+    assert!(s.held().is_empty());
     // Over the socket too, only a repo the gate serves; in any case, as GitHub's names are.
     let reply = s.ask(
         json!({"op": "hold", "pr": "x/y#7", "reason": "r"}),
