@@ -164,11 +164,23 @@ elif ! delegated; then
   }
 fi
 
-# Where loop-agent's podman keeps its containers and their volumes, every box's checkout among
-# them, must be under its 0700 home, so no one else reads them and the quota below covers them.
-# A storage config can move them, so podman itself is asked.
+# The mount loop-agent's home is on, whose filesystem gets the quota below.
 if ((dry)); then
-  echo "+ ask podman as $AGENT where it keeps its containers and volumes; refuse any not under $agent_home"
+  agent_fs=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
+  [[ -n $agent_fs ]] || agent_fs=/var/lib
+else
+  agent_fs=$(df --output=target "$agent_home" | tail -1) || {
+    echo "setup.sh: can't find the filesystem of $AGENT's home, $agent_home" >&2
+    exit 1
+  }
+fi
+
+# Where loop-agent's podman keeps its containers and their volumes, every box's checkout among
+# them, must be under its 0700 home and on the home's own mount: no one else reads them there,
+# and the quota covers them. Another filesystem, or a bind mount of a folder from elsewhere,
+# is refused. A storage config can move them, so podman itself is asked.
+if ((dry)); then
+  echo "+ ask podman as $AGENT where it keeps its containers and volumes; refuse any not under $agent_home on $agent_fs"
 else
   stores=$(cd / && runuser -u "$AGENT" -- env -i PATH=/usr/local/bin:/usr/bin:/bin \
     HOME="$agent_home" XDG_RUNTIME_DIR="/run/user/$agent_uid" \
@@ -176,28 +188,24 @@ else
     echo "setup.sh: can't ask podman, as $AGENT, where it keeps its containers" >&2
     exit 1
   }
-  home_device=$(stat -c %d "$agent_home")
-  while read -r store; do
+  while IFS= read -r store; do
     [[ $(realpath -m "$store") == "$agent_home"/* ]] || {
-      echo "setup.sh: $AGENT's podman keeps its storage at $store, outside its home," \
+      echo "setup.sh: $AGENT's podman keeps its storage at '$store', outside its home," \
         "$agent_home; keep it there (README.md, \"Disk\")" >&2
       exit 1
     }
-    # On the home's own filesystem too, which the quota covers: podman makes the volumes folder
-    # when it first needs it, so its nearest folder counts.
+    # Podman makes the volumes folder when it first needs it: its nearest folder counts.
     folder=$store
     while [[ ! -e $folder ]]; do folder=$(dirname "$folder"); done
-    [[ $(stat -c %d "$folder") == "$home_device" ]] || {
-      echo "setup.sh: $AGENT's podman keeps its storage at $store, on another filesystem than" \
-        "its home's, which the quota doesn't cover (README.md, \"Disk\")" >&2
+    [[ $(df --output=target "$folder" | tail -1) == "$agent_fs" ]] || {
+      echo "setup.sh: $AGENT's podman keeps its storage at '$store', on another mount than" \
+        "its home's, $agent_fs (README.md, \"Disk\")" >&2
       exit 1
     }
   done <<<"$stores"
 fi
 
 # The disk and file quota, on the filesystem of loop-agent's home.
-agent_fs=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
-[[ -n $agent_fs ]] || agent_fs=/var/lib
 if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
   run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
 else

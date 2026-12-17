@@ -82,12 +82,17 @@ fn checkout_of(podman: &PathBuf, run: &str) -> String {
     names
 }
 
+/// Whether podman has the volume: it says no by exiting 1, and anything else but yes is an error.
 fn volume_exists(podman: &PathBuf, name: &str) -> bool {
-    Command::new(podman)
+    let status = Command::new(podman)
         .args(["volume", "exists", name])
         .status()
-        .unwrap()
-        .success()
+        .unwrap();
+    match status.code() {
+        Some(0) => true,
+        Some(1) => false,
+        _ => panic!("podman volume exists {name}: {status}"),
+    }
 }
 
 /// Every file of the project's `.git` but the bed's own folder, with what it holds.
