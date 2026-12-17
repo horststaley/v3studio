@@ -363,6 +363,8 @@ const wardenServer = (world: World) =>
 const ticketDetail = (world: World) =>
   ({
     ...issue,
+    // Where the run's own moves left it.
+    state: { category: "open", name: world.ticketStates.at(-1) ?? "Todo" },
     body: "Please add the thing.",
     writable: true,
     states: [

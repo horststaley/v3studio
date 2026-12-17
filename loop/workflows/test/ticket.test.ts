@@ -91,7 +91,7 @@ describe("the ticket run", () => {
     expect(ended.world.ticketComments[0]).toContain(`https://github.com/${REPO}/pull/7`);
   });
 
-  it("sends a CI failure back to the builder's own thread, then merges the fixed head", async () => {
+  it("sends a CI failure back to a new builder thread, then merges the fixed head", async () => {
     const base = agents();
     const ended = await runTicket(
       scenario({
@@ -108,9 +108,15 @@ describe("the ticket run", () => {
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
     const build = ended.world.turns.find((turn) => turn.step === "build")!;
     const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
-    // A step continues only a thread a step of this run started.
-    expect(fix.thread).toBe(build.threadId);
-    expect(fix.prompt).toContain("CI failed on your last push:");
+    // A continued thread would keep no role: the fix is a new builder thread on the PR's branch.
+    expect([fix.thread, fix.role]).toEqual([undefined, "builder"]);
+    expect(fix.threadId).not.toBe(build.threadId);
+    expect(fix.workspace).toEqual({
+      type: "worktree",
+      baseRef: "loop/gen-89",
+      startFromOrigin: true,
+    });
+    expect(fix.prompt).toContain("CI failed on the pull request's last push:");
     expect(fix.prompt).toContain("Test: failure");
     expect(steps(ended).filter((name) => name.startsWith("review/"))).toEqual([
       "review/2/first",
@@ -340,6 +346,21 @@ describe("the ticket run", () => {
     });
     expect(fix.prompt).toContain("git push origin HEAD:loop/gen-89");
     expect(ended.world.turns.every((turn) => turn.thread === undefined)).toBe(true);
+  });
+
+  it("doesn't move a ticket that is already in the done state", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          // As if the done step had moved it, then crashed before its result was kept.
+          if (turn.step === "review/1/second") world.ticketStates.push("Done");
+          return base(turn, world);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.ticketStates).toEqual(["Done"]);
   });
 
   it("stops on a PR from another branch than the one the loop named", async () => {

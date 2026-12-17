@@ -271,29 +271,22 @@ export const ticket = workflow(
         stop(reason),
       );
 
-    let thread = built.thread;
     /**
-     * Sends work back to the builder. On this machine it continues the thread a step of this run
-     * started; on a linked machine, where a step may continue no thread, it starts a new one on
-     * the PR's branch.
+     * Sends work back to the builder, in a new builder thread on the PR's branch: a continued
+     * thread would keep no role, and a step on a linked machine may continue none.
      */
     const sendBack = Effect.fn("sendBack")(function* (name: string, why: SendBack) {
-      const continued = p.environment === undefined;
-      const brief = fixBrief(p.templates, ticketText, { ...build, pr: number }, why, continued);
-      const fixed = continued
-        ? yield* agent(name, { thread, brief, returns: Built, timeout: span(p.timeouts.build) })
-        : yield* agent(name, {
-            ...builderOf(p),
-            workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-            brief,
-            returns: Built,
-          });
+      const fixed = yield* agent(name, {
+        ...builderOf(p),
+        workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
+        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
+        returns: Built,
+      });
       yield* step(
         `${name}/kept`,
         { returns: Schema.Void },
         remember(run.id, [fixed.value.worktree]),
       );
-      thread = fixed.thread;
     });
 
     const ciOf = Effect.fn(function* (round: number) {
@@ -443,7 +436,14 @@ export const ticket = workflow(
       break;
     }
 
-    yield* step("done", { returns: Schema.Void }, issues.setState(issue, p.done));
+    // Moved once: a step run again after a crash finds the ticket already there.
+    yield* step(
+      "done",
+      { returns: Schema.Void },
+      Effect.flatMap(issues.read(issue), (detail) =>
+        detail.state.name === p.done ? Effect.void : issues.setState(issue, p.done),
+      ),
+    );
     return { pr, merged: true };
   }),
 );

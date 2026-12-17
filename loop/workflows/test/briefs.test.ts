@@ -41,13 +41,19 @@ describe("the briefs", () => {
     expect(brief).toContain("Work on the branch `loop/gen-1`, which starts from `main`.");
     expect(brief).toContain("submit `pr`");
   });
-  it("send a continued thread only the reason, and a new one the whole brief", () => {
-    const why = { kind: "ci", failing: ["Lint: failure"] } as const;
-    const continued = fixBrief(templates, ticket, { ...build, pr: 7 }, why, true);
-    expect(continued).not.toContain("Build GEN-1");
-    expect(continued).toContain("CI failed on your last push:\n\n```text\nLint: failure\n```");
-    expect(continued).toContain("the same pull request, #7");
-    const fresh = fixBrief(
+  it("send work back with the whole brief and the reason", () => {
+    const ci = fixBrief(
+      templates,
+      ticket,
+      { ...build, pr: 7 },
+      { kind: "ci", failing: ["Lint: failure"] },
+    );
+    expect(ci).toContain("Build GEN-1");
+    expect(ci).toContain(
+      "CI failed on the pull request's last push:\n\n```text\nLint: failure\n```",
+    );
+    expect(ci).toContain("the same pull request, #7");
+    const review = fixBrief(
       templates,
       ticket,
       { ...build, pr: 7 },
@@ -55,11 +61,9 @@ describe("the briefs", () => {
         kind: "review",
         findings: [{ reviewer: "first", summary: "off by one", file: "a.ts", line: 3 }],
       },
-      false,
     );
-    expect(fresh).toContain("Build GEN-1");
-    expect(fresh).toContain("first: a.ts:3: off by one");
-    expect(fresh).toContain("git push origin HEAD:loop/gen-1");
+    expect(review).toContain("first: a.ts:3: off by one");
+    expect(review).toContain("git push origin HEAD:loop/gen-1");
   });
   it("name the exact head a reviewer reviews", () => {
     const brief = reviewerBrief(templates, ticket, { ...build, pr: 7, head: HEAD, round: 2 });

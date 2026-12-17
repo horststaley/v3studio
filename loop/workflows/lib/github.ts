@@ -236,12 +236,39 @@ export const comment = (
     if (answer.status !== 201) throw failed("POST", path, answer);
   });
 
+/** Why the PR, as GitHub has it now, may not be merged at the gated head; undefined if it may. */
+const unready = (
+  json: PullJson,
+  gated: { readonly head: string; readonly base: string },
+  pr: string,
+): Landed | undefined => {
+  const pull = pullOf(json);
+  if (pull.state === "merged") {
+    return pull.head === gated.head
+      ? { outcome: "merged", sha: json.merge_commit_sha ?? null }
+      : { outcome: "refused", why: `${pr} was merged at ${pull.head}, not ${gated.head}` };
+  }
+  if (pull.state === "closed") return { outcome: "closed" };
+  if (pull.head !== gated.head) return { outcome: "moved", head: pull.head };
+  if (pull.base !== gated.base) {
+    return { outcome: "refused", why: `${pr} now merges into ${pull.base}, not ${gated.base}` };
+  }
+  return undefined;
+};
+
+const attempt = <A>(use: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: use,
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
 /**
  * Merges the PR at exactly the head the warden gated in this run, and only while that still
- * holds: open at that head on that base, no hold, and the head's newest `loop/gate` this run's,
- * naming this PR. A merge already done at that head, by this step run before, is merged again.
+ * holds: open at that head on that base, the head's newest `loop/gate` this run's naming this PR,
+ * and no hold. The holds and the PR are read last, just before the merge, which names the head.
+ * A merge already done at that head, by this step run before, is reported merged again.
  */
-export const land = (
+export const land = Effect.fn("land")(function* (
   config: GitHubConfig,
   gated: {
     readonly repo: string;
@@ -253,60 +280,60 @@ export const land = (
     readonly method: "merge" | "squash" | "rebase";
   },
   holds: (pr: string) => Effect.Effect<number, Error>,
-): Effect.Effect<Landed, Error> => {
+) {
   const pr = prName(gated.repo, gated.number);
-  return Effect.flatMap(holds(pr), (held) =>
-    withRepo(config, gated.repo, async (call): Promise<Landed> => {
-      const json = await readPullWith(call, gated.number);
-      const pull = pullOf(json);
-      if (pull.state === "merged") {
-        return pull.head === gated.head
-          ? { outcome: "merged", sha: json.merge_commit_sha ?? null }
-          : { outcome: "refused", why: `${pr} was merged at ${pull.head}, not ${gated.head}` };
-      }
-      if (pull.state === "closed") return { outcome: "closed" };
-      if (pull.head !== gated.head) return { outcome: "moved", head: pull.head };
-      if (pull.base !== gated.base) {
-        return { outcome: "refused", why: `${pr} now merges into ${pull.base}, not ${gated.base}` };
-      }
-      if (held > 0)
-        return { outcome: "refused", why: `${pr} has ${held} of the owner's holds on it` };
-      const statuses = (await ok(
-        call,
-        `/commits/${gated.head}/statuses?per_page=100`,
-      )) as ReadonlyArray<{
-        readonly context: string;
-        readonly state: string;
-        readonly description: string | null;
-        readonly creator: { readonly login: string } | null;
-      }>;
-      const problem = gateStatusProblem(
-        statuses.map((status): GateStatus => ({
-          context: status.context,
-          state: status.state,
-          description: status.description,
-          creator: status.creator?.login ?? null,
-        })),
-        { seq: gated.seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
-      );
-      if (problem !== undefined) return { outcome: "refused", why: problem };
-      const path = `/pulls/${gated.number}/merge`;
-      const answer = await call("PUT", path, { sha: gated.head, merge_method: gated.method });
-      if (answer.status === 200) {
-        const sha = (answer.json as { sha?: unknown } | null)?.sha;
-        return { outcome: "merged", sha: typeof sha === "string" ? sha : null };
-      }
-      // GitHub's answer when the head is no longer `sha`.
-      if (answer.status === 409) {
-        const now = pullOf(await readPullWith(call, gated.number));
-        return now.head === gated.head
-          ? { outcome: "refused", why: failed("PUT", path, answer).message }
-          : { outcome: "moved", head: now.head };
-      }
-      if (answer.status === 405 || answer.status === 422) {
-        return { outcome: "refused", why: failed("PUT", path, answer).message };
-      }
-      throw failed("PUT", path, answer);
-    }),
+  const token = yield* attempt(() => repoToken(config, gated.repo));
+  const call = (method: string, path: string, body?: object) =>
+    send(config, `Bearer ${token}`, method, `/repos/${gated.repo}${path}`, body);
+  const first = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
+  if (first !== undefined) return first;
+  const statuses = (yield* attempt(() =>
+    ok(call, `/commits/${gated.head}/statuses?per_page=100`),
+  )) as ReadonlyArray<{
+    readonly context: string;
+    readonly state: string;
+    readonly description: string | null;
+    readonly creator: { readonly login: string } | null;
+  }>;
+  const problem = gateStatusProblem(
+    statuses.map((status): GateStatus => ({
+      context: status.context,
+      state: status.state,
+      description: status.description,
+      creator: status.creator?.login ?? null,
+    })),
+    { seq: gated.seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
   );
-};
+  if (problem !== undefined) return { outcome: "refused", why: problem } satisfies Landed;
+  const held = yield* holds(pr);
+  if (held > 0) {
+    return {
+      outcome: "refused",
+      why: `${pr} has ${held} of the owner's holds on it`,
+    } satisfies Landed;
+  }
+  // GitHub's merge names the head but not the base: read the base once more, as late as it can be.
+  const last = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
+  if (last !== undefined) return last;
+  const path = `/pulls/${gated.number}/merge`;
+  const answer = yield* attempt(() =>
+    call("PUT", path, { sha: gated.head, merge_method: gated.method }),
+  );
+  if (answer.status === 200) {
+    const sha = (answer.json as { sha?: unknown } | null)?.sha;
+    return { outcome: "merged", sha: typeof sha === "string" ? sha : null } satisfies Landed;
+  }
+  // GitHub's answer when the head is no longer `sha`.
+  if (answer.status === 409) {
+    const now = pullOf(yield* attempt(() => readPullWith(call, gated.number)));
+    return (
+      now.head === gated.head
+        ? { outcome: "refused", why: failed("PUT", path, answer).message }
+        : { outcome: "moved", head: now.head }
+    ) satisfies Landed;
+  }
+  if (answer.status === 405 || answer.status === 422) {
+    return { outcome: "refused", why: failed("PUT", path, answer).message } satisfies Landed;
+  }
+  return yield* Effect.fail(failed("PUT", path, answer));
+});

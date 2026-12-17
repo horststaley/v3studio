@@ -91,7 +91,7 @@ export type SendBack =
 
 const sentBack = (why: SendBack) =>
   why.kind === "ci"
-    ? `CI failed on your last push:\n\n${quoted(why.failing.join("\n"))}`
+    ? `CI failed on the pull request's last push:\n\n${quoted(why.failing.join("\n"))}`
     : `The reviewers asked for changes:\n\n${quoted(
         why.findings
           .map(
@@ -101,26 +101,18 @@ const sentBack = (why: SendBack) =>
           .join("\n"),
       )}`;
 
-/**
- * Sends work back to the builder. A continued thread already has its brief, so it gets only the
- * reason and the step; a new one gets the whole brief again.
- */
+/** Sends work back to the builder, in a new thread: the whole brief again, then the reason. */
 export const fixBrief = (
   templates: Templates,
   ticket: Ticket,
   build: Build & { readonly pr: number },
   why: SendBack,
-  continued: boolean,
 ) =>
-  (continued ? "" : `${builderBrief(templates, ticket, build)}\n`) +
+  `${builderBrief(templates, ticket, build)}\n` +
   sentBack(why) +
   section([
     `Fix it on \`${build.branch}\` and push to \`origin\`, to the same pull request, #${build.pr}.`,
-    ...(continued
-      ? []
-      : [
-          `This checkout may be on another branch name: push with \`git push origin HEAD:${build.branch}\`.`,
-        ]),
+    `This checkout may be on another branch name: push with \`git push origin HEAD:${build.branch}\`.`,
     "Never merge it, mark it ready, or force-push.",
     "Then submit `pr`, `head` (the commit you pushed) and `worktree` (`pwd`).",
   ]);

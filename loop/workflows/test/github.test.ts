@@ -117,6 +117,23 @@ describe("land", () => {
     }),
   );
 
+  it.live("reads the PR again after the holds, and doesn't merge a base changed meanwhile", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const result = yield* landed(github, () =>
+        Effect.sync(() => {
+          github.state.pulls.get(7)!.base = "release";
+          return 0;
+        }),
+      );
+      expect(result).toEqual({
+        outcome: "refused",
+        why: `${REPO}#7 now merges into release, not main`,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
   it.live("doesn't count a merge done at another head as its own", () =>
     Effect.gen(function* () {
       const github = yield* gated();
