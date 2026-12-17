@@ -387,6 +387,11 @@ config (with the owner's uid in `callers`), App key and V3 Studio token in `/var
 as its README says, and `systemctl start loop-warden`; log out and in so the groups apply. Then
 run this crate's tests once (`cargo test`): the podman tests run where podman can.
 
+A machine that ran boxes before the box's own checkout (GEN-100) gave `loop-agent` read and
+write on each boxed worktree by ACL, which nothing now takes away. Remove them there, as the
+owner: `setfacl -R -x u:loop-agent <worktree>`, and from its folders' defaults,
+`find <worktree> -type d -exec setfacl -x d:u:loop-agent {} +`.
+
 ### Disk
 
 The quota needs user quotas on the filesystem of `loop-agent`'s home, `/var/lib/loop-agent`,

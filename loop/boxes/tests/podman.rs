@@ -361,6 +361,8 @@ fn the_time_limit_stops_a_real_box() {
     let run = run_id("time-limit");
     let started_at = Instant::now();
     let child = started(&mut bed.inner_run_as(&run, &[]));
+    let checkout = checkout_of(&podman, &run);
+    assert!(volume_exists(&podman, &checkout));
     let out = child.wait_with_output().unwrap();
     assert!(!out.status.success(), "{out:?}");
     assert!(
@@ -368,7 +370,12 @@ fn the_time_limit_stops_a_real_box() {
         "{:?}",
         started_at.elapsed()
     );
+    // The time limit takes the box's checkout with it, as it does a killed podman's box.
     assert_eq!(boxes_of(&podman, &run), "");
+    assert!(
+        !volume_exists(&podman, &checkout),
+        "{checkout} outlived its box"
+    );
 }
 
 #[test]
