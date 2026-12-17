@@ -1,0 +1,615 @@
+// The loop's ticket run: one run per ticket, from a ticket labelled for the loop to its PR
+// merged at the head the warden gated. `loop-intake` starts it for a new ticket and `loop-sweep`
+// for any it missed. Everything that touches the world happens in a step or an agent step; the
+// body only decides from what they journaled.
+import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
+
+import {
+  builderBrief,
+  dispatchBrief,
+  fixBrief,
+  reviewerBrief,
+  type SendBack,
+} from "./lib/briefs.ts";
+import * as cards from "./lib/cards.ts";
+import { afterReviews, branchOf, notOurs, prName } from "./lib/decide.ts";
+import * as github from "./lib/github.ts";
+import * as keys from "./lib/keys.ts";
+import {
+  loadSettings,
+  type Project,
+  Project as ProjectSchema,
+  readProject,
+  type Settings,
+  span,
+} from "./lib/projects.ts";
+import { Built, Ci, Dispatch, Gate, Landed, Pull, TicketFacts, Verdict } from "./lib/schemas.ts";
+import * as warden from "./lib/warden.ts";
+
+const {
+  workflow,
+  step,
+  agent,
+  sleep,
+  title,
+  subject,
+  stop,
+  skip,
+  start,
+  store,
+  issues,
+  every,
+  Issue,
+  Tick,
+} = T3;
+
+/** The warden's policies and gate name a run by its workflow. */
+const WORKFLOW = "loop-ticket";
+const settings = loadSettings();
+const entries = Object.entries(settings?.projects ?? {});
+
+const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
+
+/**
+ * The one project entry a ticket is for: the first whose V3 Studio project and labels it has.
+ * Intake and the sweep both pick by it, so no ticket gets a run under two entries.
+ */
+const entryFor = (projects: Settings["projects"], issue: Issue) => {
+  const labels = new Set(issue.labels.map((label) => label.name));
+  return Object.entries(projects).find(
+    ([, entry]) =>
+      entry.project === issue.projectId && entry.labels.every((label) => labels.has(label)),
+  )?.[0];
+};
+type Issue = typeof Issue.Type;
+
+const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
+
+const worktreesOf = (runId: string) =>
+  store.entry(keys.worktrees(runId), Schema.Array(Schema.String));
+
+/** Keeps the checkouts the run's agents worked in, for its cleanup. Inside a step only. */
+const remember = (runId: string, paths: ReadonlyArray<string>) =>
+  worktreesOf(runId).update((kept) => {
+    const all = new Set(Option.getOrElse(kept, () => []));
+    for (const path of paths) all.add(path);
+    return [...all];
+  });
+
+const ticketFacts = (issue: Issue) =>
+  Effect.map(issues.read(issue), (detail): TicketFacts => ({
+    key: detail.key,
+    displayKey: detail.displayKey,
+    title: detail.title,
+    url: detail.url,
+    body: detail.body,
+    closed: detail.state.category === "closed",
+  }));
+
+const commentedOf = (runId: string) =>
+  store.entry(keys.commented(runId), Schema.Array(Schema.String));
+
+/**
+ * Posts `body` on the ticket at most once, however often the step runs. The tracker shows one
+ * page of comments, so a marker posted before a crash or a lost reply could hide beyond it: the
+ * run notes the comment before posting it, and a post that failed is not tried again.
+ */
+const commentOnce = Effect.fn("commentOnce")(function* (
+  issue: Issue,
+  runId: string,
+  name: string,
+  body: string,
+) {
+  const noted = commentedOf(runId);
+  const posted: ReadonlyArray<string> = Option.getOrElse(yield* noted.get, () => []);
+  if (posted.includes(name)) return;
+  const marker = keys.commentMarker(runId, name);
+  const detail = yield* issues.read(issue);
+  if (detail.comments.some((entry) => entry.body.includes(marker))) return;
+  yield* noted.update((kept) => [...Option.getOrElse(kept, () => []), name]);
+  yield* issues.comment(issue, `${body}\n\n${marker}`);
+});
+
+/**
+ * Removes the run's boxes and the checkouts its agents worked in, once it ends. It reads only the
+ * settings it needs, and forgets the checkouts only once they are cleaned.
+ */
+const cleanup = Effect.fn("cleanup")(function* (
+  payload: typeof TicketRun.Type,
+  end: { readonly id: string },
+) {
+  yield* commentedOf(end.id).delete;
+  const kept = worktreesOf(end.id);
+  const paths = Option.getOrElse(yield* kept.get, () => []);
+  const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
+  const settings = read._tag === "Success" ? read.success : undefined;
+  const project = settings?.projects[payload.project];
+  // Settings that can't be read keep the record, for a cleanup by hand.
+  if (settings === undefined || project === undefined) return;
+  // On a linked machine nothing here can clean them: the record stays, for a cleanup there.
+  if (project.environment !== undefined) return;
+  const boxes = settings.boxes;
+  const boxed = yield* Effect.result(
+    boxes === undefined
+      ? Effect.void
+      : Effect.tryPromise({ try: () => exec(boxes, ["clean", end.id]), catch: failure }),
+  );
+  const checkout = project.checkout;
+  const worktrees = project.worktrees;
+  const removed = yield* Effect.result(
+    checkout === undefined || worktrees === undefined
+      ? Effect.void
+      : Effect.gen(function* () {
+          const folder = NodePath.resolve(worktrees);
+          const listed = yield* Effect.tryPromise({
+            try: () => exec("git", ["-C", checkout, "worktree", "list", "--porcelain"]),
+            catch: failure,
+          });
+          // `git worktree list --porcelain`: one block per worktree, its path and its branch.
+          const listedWorktrees = listed.stdout.split("\n\n").map((block) => {
+            const lines = block.split("\n");
+            const field = (name: string) =>
+              lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1);
+            return { path: field("worktree"), branch: field("branch") };
+          });
+          const known = new Set(listedWorktrees.map((listedTree) => listedTree.path));
+          // An agent that never returned left no path; the builder's checkout is on the run's
+          // branch, so it is found by that.
+          const onBranch = listedWorktrees
+            .filter((listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue)}`)
+            .flatMap((listedTree) => (listedTree.path === undefined ? [] : [listedTree.path]));
+          // Only a worktree of the project's checkout, directly in its worktrees folder: the
+          // paths are the agents' word.
+          for (const path of new Set([...paths, ...onBranch])) {
+            if (
+              path !== NodePath.resolve(path) ||
+              NodePath.dirname(path) !== folder ||
+              !known.has(path)
+            )
+              continue;
+            yield* Effect.tryPromise({
+              try: () => exec("git", ["-C", checkout, "worktree", "remove", "--force", path]),
+              catch: failure,
+            });
+          }
+        }),
+  );
+  if (boxed._tag === "Failure") return yield* Effect.fail(boxed.failure);
+  if (removed._tag === "Failure") return yield* Effect.fail(removed.failure);
+  yield* kept.delete;
+});
+
+const builderOf = (p: Project) => ({
+  role: "builder" as const,
+  project: p.project,
+  ...(p.environment === undefined ? {} : { environment: p.environment }),
+  model: p.builder,
+  timeout: span(p.timeouts.build),
+});
+
+export const ticket = workflow(
+  WORKFLOW,
+  {
+    version: 1,
+    payload: TicketRun,
+    asks: cards.ASKS,
+    onEnd: cleanup,
+  },
+  Effect.fn(function* ({ project: name, issue }, run) {
+    yield* title(`${issue.displayKey} ${issue.title}`);
+    yield* subject(issue);
+    const p = yield* step("project", { returns: ProjectSchema }, readProject(name));
+    const facts = yield* step("ticket", { returns: TicketFacts }, ticketFacts(issue));
+    if (facts.closed) return yield* skip(`${facts.displayKey} is closed`);
+    const at = { repo: p.repo, base: p.base };
+    const ticketText = {
+      displayKey: facts.displayKey,
+      title: facts.title,
+      url: facts.url,
+      body: facts.body,
+    };
+
+    const dispatch = yield* agent("dispatch", {
+      role: "dispatch",
+      project: p.project,
+      ...(p.environment === undefined ? {} : { environment: p.environment }),
+      ...(p.dispatch === undefined ? {} : { model: p.dispatch }),
+      workspace: { type: "worktree", baseRef: p.base, startFromOrigin: true },
+      brief: dispatchBrief(p.templates, ticketText, at),
+      returns: Dispatch,
+      timeout: span(p.timeouts.dispatch),
+    });
+    yield* step(
+      "dispatch/kept",
+      { returns: Schema.Void },
+      remember(run.id, [dispatch.value.worktree]),
+    );
+    if (dispatch.value.decision === "decline") {
+      yield* step(
+        "declined",
+        { returns: Schema.Void },
+        commentOnce(
+          issue,
+          run.id,
+          "declined",
+          `The loop won't build this: ${dispatch.value.reason}`,
+        ),
+      );
+      return yield* stop(`declined: ${dispatch.value.reason}`);
+    }
+
+    // A permit for the workflow on the repo picks the ticket up; without one, the owner does.
+    const permitted = yield* step(
+      "pickup/check",
+      { returns: Schema.Boolean },
+      warden.allows(p.warden, {
+        run: run.id,
+        principal: WORKFLOW,
+        action: "run_workflow",
+        repo: p.repo,
+      }),
+    );
+    if (!permitted) {
+      const pickup = yield* cards.pickup("pickup", {
+        ticket: facts.displayKey,
+        title: facts.title,
+        repo: p.repo,
+        plan: dispatch.value.plan,
+        timeout: span(p.timeouts.question),
+      });
+      if (pickup === "decline") return yield* stop("the owner didn't pick it up");
+      if (pickup === "always") {
+        const permit = yield* cards.permit("permit/pickup", {
+          title: `Let the loop pick up every ticket of ${p.repo} without asking?`,
+          policy: cards.pickupPolicy(WORKFLOW, p.repo),
+          timeout: span(p.timeouts.question),
+        });
+        if (permit === "unaskable") {
+          yield* step(
+            "permit/pickup/unaskable",
+            { returns: Schema.Void },
+            commentOnce(
+              issue,
+              run.id,
+              "permit/pickup/unaskable",
+              `The loop can't ask for a standing permit for ${p.repo}: a permit question can't show its policy as written. It will ask to pick up each ticket.`,
+            ),
+          );
+        }
+        if (permit === "permit") {
+          yield* step(
+            "permit/pickup/add",
+            {
+              returns: Schema.Struct({
+                added: Schema.Boolean,
+                reasons: Schema.Array(Schema.String),
+              }),
+              retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+            },
+            warden.permit(p.warden, { run: run.id, question: "permit/pickup" }),
+          );
+        }
+      }
+    }
+
+    const branch = branchOf(issue);
+    const build = { ...at, branch, plan: dispatch.value.plan };
+    const built = yield* agent("build", {
+      ...builderOf(p),
+      workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
+      brief: builderBrief(p.templates, ticketText, build),
+      returns: Built,
+    });
+    yield* step("build/kept", { returns: Schema.Void }, remember(run.id, [built.value.worktree]));
+    const opened = yield* step(
+      "pr",
+      { returns: Pull },
+      github.readPull(p.github, p.repo, built.value.pr),
+    );
+    const stranger = notOurs(opened, { ...at, branch });
+    if (stranger !== undefined) return yield* stop(stranger);
+    const number = opened.number;
+    const pr = prName(p.repo, number);
+    yield* step(
+      "ticket/pr",
+      { returns: Schema.Void },
+      commentOnce(issue, run.id, "ticket/pr", `The loop opened ${opened.url} for this.`),
+    );
+
+    /** Stops the run, saying why on the PR. */
+    const stopWith = (reason: string, at: string) =>
+      Effect.andThen(
+        step(
+          `said/${at}`,
+          { returns: Schema.Void },
+          github.comment(
+            p.github,
+            p.repo,
+            number,
+            `The loop stopped: ${reason}`,
+            keys.commentMarker(run.id, `said/${at}`),
+          ),
+        ),
+        stop(reason),
+      );
+
+    /**
+     * Sends work back to the builder, in a new builder thread on the PR's branch: a continued
+     * thread would keep no role, and a step on a linked machine may continue none.
+     */
+    const sendBack = Effect.fn("sendBack")(function* (name: string, why: SendBack) {
+      const fixed = yield* agent(name, {
+        ...builderOf(p),
+        workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
+        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
+        returns: Built,
+      });
+      yield* step(
+        `${name}/kept`,
+        { returns: Schema.Void },
+        remember(run.id, [fixed.value.worktree]),
+      );
+    });
+
+    const ciOf = Effect.fn(function* (round: number) {
+      for (let poll = 1; ; poll++) {
+        const ci = yield* step(
+          `ci/${round}/${poll}`,
+          { returns: Ci },
+          github.ciOn(p.github, p.repo, number),
+        );
+        if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
+        yield* sleep(`ci/${round}/${poll}/wait`, span(p.ci.poll));
+      }
+    });
+
+    // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
+    const askedHeads = new Set<string>();
+    /**
+     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
+     * head) or `conflict` (the builder updates the branch), or stops.
+     */
+    const gateAndLand = Effect.fn(function* (round: number, head: string) {
+      for (let attempt = 1; ; attempt++) {
+        const gated = yield* step(
+          `gate/${round}/${attempt}`,
+          { returns: Gate, retry: { times: 5, schedule: Schedule.exponential("10 seconds") } },
+          warden.gate(p.warden, { run: run.id, pr, head }),
+        );
+        let why = gated.reasons.join("; ");
+        if (gated.allow && gated.seq !== null) {
+          const seq = gated.seq;
+          const landed = yield* step(
+            `land/${round}/${attempt}`,
+            { returns: Landed, retry: { times: 3, schedule: Schedule.exponential("10 seconds") } },
+            github.land(
+              p.github,
+              {
+                repo: p.repo,
+                number,
+                head,
+                base: p.base,
+                run: run.id,
+                seq,
+                method: p.merge_method,
+              },
+              (name) => warden.holdsOn(p.warden, name),
+            ),
+          );
+          if (landed.outcome === "merged") return "merged" as const;
+          if (landed.outcome === "moved") return "moved" as const;
+          if (landed.outcome === "conflict") return "conflict" as const;
+          if (landed.outcome === "closed") return yield* stop(`${pr} was closed`);
+          why = landed.why;
+        }
+        // A no from the gate or the merge: a PR changed since the round approved it is the
+        // round's to take up, and no answer or gate again can pass it.
+        const now = yield* step(
+          `recheck/${round}/${attempt}`,
+          { returns: Pull },
+          github.readPull(p.github, p.repo, number),
+        );
+        if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
+        if (now.head !== head) return "moved" as const;
+        if (now.base !== p.base) {
+          return yield* stopWith(
+            `${pr} now merges into ${now.base}, not ${p.base}`,
+            `recheck/${round}/${attempt}`,
+          );
+        }
+        if (!gated.allow && !askedHeads.has(head)) {
+          // The owner's answer to the merge question for this head stands in for a permit.
+          askedHeads.add(head);
+          const answer = yield* cards.merge({
+            pr,
+            base: p.base,
+            head,
+            ticket: facts.displayKey,
+            why: "The gate needs your answer.",
+            timeout: span(p.timeouts.question),
+          });
+          if (answer === "unaskable") {
+            return yield* stopWith(
+              `${pr} can't be named in a merge question the apps show as written`,
+              `merge/${round}`,
+            );
+          }
+          if (answer === "hold")
+            return yield* stopWith("the owner held the merge", `merge/${round}`);
+          continue;
+        }
+        const again = yield* cards.refused(`refused/${round}/${attempt}`, {
+          ticket: facts.displayKey,
+          why,
+          timeout: span(p.timeouts.question),
+        });
+        if (!again) return yield* stopWith(`not merged: ${why}`, `refused/${round}/${attempt}`);
+      }
+    });
+
+    let budget = p.rounds;
+    let last = "";
+    for (let round = 1; ; round++) {
+      if (round > budget) {
+        const more = yield* cards.stuck(`stuck/${round}`, {
+          ticket: facts.displayKey,
+          rounds: p.rounds,
+          last,
+          timeout: span(p.timeouts.question),
+        });
+        if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
+        budget += p.rounds;
+      }
+      const ci = yield* ciOf(round);
+      if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+      if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
+      if (ci.state === "failing") {
+        last = `CI failed: ${ci.failing.join("; ")}`;
+        yield* sendBack(`fix/${round}`, { kind: "ci", failing: ci.failing });
+        continue;
+      }
+      const head = ci.head;
+      const verdicts = yield* Effect.forEach(
+        p.reviewers,
+        (reviewer) =>
+          Effect.gen(function* () {
+            const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
+              role: "reviewer",
+              project: p.project,
+              ...(p.environment === undefined ? {} : { environment: p.environment }),
+              model: reviewer.model,
+              workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
+              brief: reviewerBrief(p.templates, ticketText, {
+                ...at,
+                branch,
+                pr: number,
+                head,
+                round,
+              }),
+              returns: Verdict,
+              timeout: span(p.timeouts.review),
+            });
+            // Kept as each review returns, so a sibling that fails can't lose it. Not under
+            // `review/`: the warden reads every step there as a review.
+            yield* step(
+              `kept/review/${round}/${reviewer.name}`,
+              { returns: Schema.Void },
+              remember(run.id, [reviewed.value.worktree]),
+            );
+            return { reviewer: reviewer.name, verdict: reviewed.value };
+          }),
+        { concurrency: "unbounded" },
+      );
+      const now = yield* step(
+        `head/${round}`,
+        { returns: Pull },
+        github.readPull(p.github, p.repo, number),
+      );
+      const next = afterReviews(head, now, verdicts);
+      if (next.kind === "closed") return yield* stop(`${pr} was closed`);
+      if (next.kind === "moved") continue;
+      if (next.kind === "changes") {
+        last = next.findings.map((finding) => `${finding.reviewer}: ${finding.summary}`).join("\n");
+        yield* sendBack(`fix/${round}`, { kind: "review", findings: next.findings });
+        continue;
+      }
+      const landed = yield* gateAndLand(round, head);
+      if (landed === "moved") continue;
+      if (landed === "conflict") {
+        last = `${pr} conflicts with ${p.base}`;
+        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base });
+        continue;
+      }
+      break;
+    }
+
+    // Moved once: a step run again after a crash finds the ticket already there.
+    yield* step(
+      "done",
+      { returns: Schema.Void },
+      Effect.flatMap(issues.read(issue), (detail) =>
+        detail.state.name === p.done ? Effect.void : issues.setState(issue, p.done),
+      ),
+    );
+    return { pr, merged: true };
+  }),
+);
+
+/** Starts the ticket run for an issue a project's trigger saw opened. */
+workflow(
+  "loop-intake",
+  {
+    version: 1,
+    payload: Issue,
+    // One trigger for each project and labels, however many entries share them.
+    triggers: [
+      ...new Map(
+        entries.map(([, entry]) => {
+          const labels = [...new Set(entry.labels)].toSorted();
+          return [JSON.stringify([entry.project, labels]), { project: entry.project, labels }];
+        }),
+      ).values(),
+    ].map((watched) => issues.opened(watched)),
+  },
+  Effect.fn(function* (issue) {
+    const started = yield* step(
+      "start",
+      { returns: Schema.NullOr(Schema.String) },
+      Effect.gen(function* () {
+        const name = entryFor(loadSettings()?.projects ?? {}, issue);
+        if (name === undefined) return null;
+        const { runId } = yield* start(
+          ticket,
+          { project: name, issue },
+          { key: keys.ticketRun(name, issue), subject: issue },
+        );
+        return runId;
+      }),
+    );
+    if (started === null) return yield* skip(`${issue.displayKey} is no project's loop ticket`);
+    return started;
+  }),
+);
+
+/** Starts the ticket run for every open loop ticket, so one intake missed still runs. */
+workflow(
+  "loop-sweep",
+  { version: 1, payload: Tick, triggers: [every(span(settings?.sweep ?? "15 minutes"))] },
+  Effect.fn(function* () {
+    return yield* step(
+      "start",
+      { returns: Schema.Struct({ started: Schema.Number, refused: Schema.Array(Schema.String) }) },
+      Effect.gen(function* () {
+        let started = 0;
+        const refused: Array<string> = [];
+        const projects = loadSettings()?.projects ?? {};
+        for (const [name, entry] of Object.entries(projects)) {
+          const open = yield* issues.list({
+            project: entry.project,
+            labels: entry.labels,
+            state: "open",
+            limit: 100,
+          });
+          for (const issue of open) {
+            if (entryFor(projects, issue) !== name) continue;
+            // One ticket the engine won't start, such as one whose ended run was pruned, leaves
+            // the rest of the sweep to go on.
+            const result = yield* Effect.result(
+              start(
+                ticket,
+                { project: name, issue },
+                { key: keys.ticketRun(name, issue), subject: issue },
+              ),
+            );
+            if (result._tag === "Success") started++;
+            else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
+          }
+        }
+        return { started, refused };
+      }),
+    );
+  }),
+);

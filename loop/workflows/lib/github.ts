@@ -1,0 +1,347 @@
+// GitHub as the loop's own GitHub App: read PRs and CI, comment, and merge at an exact head.
+// Each call mints a token for the one repo and keeps it in memory for that call alone, so no
+// token reaches a step's journaled result. Used only inside steps.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+
+import {
+  type CheckRun,
+  type CommitStatus,
+  ciOf,
+  gateStatusProblem,
+  type GateStatus,
+  prName,
+} from "./decide.ts";
+import type { Ci, Landed, Pull } from "./schemas.ts";
+
+export interface GitHubConfig {
+  /** GitHub's REST API. Plain `http://` only to this machine, for tests. */
+  readonly api: string;
+  /** The loop's App: its client id, its private key's file and its installation. */
+  readonly app: {
+    readonly client_id: string;
+    readonly private_key: string;
+    readonly installation: number;
+  };
+  /** The login the warden's own App posts `loop/gate` as, such as `loop-gate[bot]`. */
+  readonly gate_app: string;
+}
+
+const CALL_MS = 30_000;
+// What the run asks GitHub to do and read, and nothing more.
+const PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  checks: "read",
+  statuses: "read",
+} as const;
+
+const base64url = (data: Buffer | string) => Buffer.from(data).toString("base64url");
+
+const appJwt = (app: GitHubConfig["app"], key: string, nowSeconds: number) => {
+  const head = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  // Issued a minute early for clock drift, and good for nine minutes: GitHub takes ten at most.
+  const claims = base64url(
+    JSON.stringify({ iat: nowSeconds - 60, exp: nowSeconds + 540, iss: app.client_id }),
+  );
+  const signature = NodeCrypto.sign("RSA-SHA256", Buffer.from(`${head}.${claims}`), key);
+  return `${head}.${claims}.${base64url(signature)}`;
+};
+
+const checkApi = (api: string) => {
+  const url = URL.parse(api);
+  const local = url !== null && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  if (url === null || !(url.protocol === "https:" || (url.protocol === "http:" && local))) {
+    throw new Error(`github.api must be an https:// address, not ${api}`);
+  }
+  return api.replace(/\/+$/, "");
+};
+
+const send = async (
+  config: GitHubConfig,
+  authorization: string,
+  method: string,
+  path: string,
+  body?: object,
+): Promise<{ readonly status: number; readonly json: unknown }> => {
+  const response = await fetch(`${checkApi(config.api)}${path}`, {
+    method,
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization,
+      "x-github-api-version": "2022-11-28",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(CALL_MS),
+  });
+  const text = await response.text();
+  let json: unknown = null;
+  try {
+    json = text === "" ? null : JSON.parse(text);
+  } catch {
+    throw new Error(`GitHub answered ${method} ${path} with HTTP ${response.status} and no JSON`);
+  }
+  return { status: response.status, json };
+};
+
+const failed = (method: string, path: string, answer: { status: number; json: unknown }) => {
+  const message = (answer.json as { message?: unknown } | null)?.message;
+  return new Error(
+    `GitHub answered ${method} ${path} with HTTP ${answer.status}${typeof message === "string" ? `: ${message.slice(0, 200)}` : ""}`,
+  );
+};
+
+/** A token of the loop's App for `repo` alone, with only what the run needs. */
+const repoToken = async (config: GitHubConfig, repo: string) => {
+  const key = await NodeFSP.readFile(config.app.private_key, "utf8");
+  const jwt = appJwt(config.app, key, Math.floor(Date.now() / 1000));
+  const path = `/app/installations/${config.app.installation}/access_tokens`;
+  const name = repo.split("/")[1] ?? repo;
+  const answer = await send(config, `Bearer ${jwt}`, "POST", path, {
+    repositories: [name],
+    permissions: PERMISSIONS,
+  });
+  const token = (answer.json as { token?: unknown } | null)?.token;
+  if (answer.status !== 201 || typeof token !== "string" || token === "") {
+    throw failed("POST", path, { status: answer.status, json: null });
+  }
+  return token;
+};
+
+/** Runs `use` with a client for `repo` holding a fresh token, as one effect a step can run. */
+const withRepo = <A>(
+  config: GitHubConfig,
+  repo: string,
+  use: (
+    call: (
+      method: string,
+      path: string,
+      body?: object,
+    ) => Promise<{ status: number; json: unknown }>,
+  ) => Promise<A>,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      const token = await repoToken(config, repo);
+      return use((method, path, body) =>
+        send(config, `Bearer ${token}`, method, `/repos/${repo}${path}`, body),
+      );
+    },
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
+const ok = async (
+  call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
+  path: string,
+) => {
+  const answer = await call("GET", path);
+  if (answer.status !== 200) throw failed("GET", path, answer);
+  return answer.json;
+};
+
+interface PullJson {
+  readonly number: number;
+  readonly state: string;
+  readonly merged?: boolean;
+  readonly merged_at?: string | null;
+  readonly merge_commit_sha?: string | null;
+  readonly mergeable_state?: string;
+  readonly html_url: string;
+  readonly head: {
+    readonly sha: string;
+    readonly ref: string;
+    readonly repo: { readonly full_name: string } | null;
+  };
+  readonly base: { readonly ref: string };
+}
+
+const pullOf = (json: PullJson): Pull => ({
+  number: json.number,
+  state:
+    json.merged === true || (json.merged_at ?? null) !== null
+      ? "merged"
+      : json.state === "open"
+        ? "open"
+        : "closed",
+  head: json.head.sha,
+  headRef: json.head.ref,
+  headRepo: json.head.repo?.full_name ?? null,
+  base: json.base.ref,
+  url: json.html_url,
+});
+
+const readPullWith = async (
+  call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
+  number: number,
+) => (await ok(call, `/pulls/${number}`)) as PullJson;
+
+/** The PR as GitHub has it now. */
+export const readPull = (config: GitHubConfig, repo: string, number: number) =>
+  withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
+
+/** Where CI stands on the PR's head now: its check runs and the latest status of each context. */
+export const ciOn = (config: GitHubConfig, repo: string, number: number) =>
+  withRepo(config, repo, async (call): Promise<Ci> => {
+    const pull = pullOf(await readPullWith(call, number));
+    if (pull.state !== "open") return { head: pull.head, state: "closed", failing: [] };
+    const runs = (await ok(
+      call,
+      `/commits/${pull.head}/check-runs?filter=latest&per_page=100`,
+    )) as {
+      readonly total_count: number;
+      readonly check_runs: ReadonlyArray<CheckRun>;
+    };
+    const combined = (await ok(call, `/commits/${pull.head}/status?per_page=100`)) as {
+      readonly total_count: number;
+      readonly statuses: ReadonlyArray<CommitStatus>;
+    };
+    if (
+      runs.total_count > runs.check_runs.length ||
+      combined.total_count > combined.statuses.length
+    ) {
+      return {
+        head: pull.head,
+        state: "failing",
+        failing: ["more checks than one page of 100 holds"],
+      };
+    }
+    return ciOf(pull.head, runs.check_runs, combined.statuses);
+  });
+
+/**
+ * Posts `body` on the PR once: a comment carrying `marker` already there is the same step's,
+ * run again, and nothing more is posted.
+ */
+export const comment = (
+  config: GitHubConfig,
+  repo: string,
+  number: number,
+  body: string,
+  marker: string,
+) =>
+  withRepo(config, repo, async (call) => {
+    for (let page = 1; page <= 10; page++) {
+      const listed = (await ok(
+        call,
+        `/issues/${number}/comments?per_page=100&page=${page}`,
+      )) as ReadonlyArray<{
+        readonly body?: string | null;
+      }>;
+      if (listed.some((entry) => (entry.body ?? "").includes(marker))) return;
+      if (listed.length < 100) break;
+    }
+    const path = `/issues/${number}/comments`;
+    const answer = await call("POST", path, { body: `${body}\n\n${marker}` });
+    if (answer.status !== 201) throw failed("POST", path, answer);
+  });
+
+/** Why the PR, as GitHub has it now, may not be merged at the gated head; undefined if it may. */
+const unready = (
+  json: PullJson,
+  gated: { readonly head: string; readonly base: string },
+  pr: string,
+): Landed | undefined => {
+  const pull = pullOf(json);
+  if (pull.state === "merged") {
+    // The run's own merge, done before a crash, checked the base: a merge does not change it.
+    return pull.head === gated.head && pull.base === gated.base
+      ? { outcome: "merged", sha: json.merge_commit_sha ?? null }
+      : {
+          outcome: "refused",
+          why: `${pr} was merged into ${pull.base} at ${pull.head}, not into ${gated.base} at ${gated.head}`,
+        };
+  }
+  if (pull.state === "closed") return { outcome: "closed" };
+  if (pull.head !== gated.head) return { outcome: "moved", head: pull.head };
+  if (pull.base !== gated.base) {
+    return { outcome: "refused", why: `${pr} now merges into ${pull.base}, not ${gated.base}` };
+  }
+  return undefined;
+};
+
+const attempt = <A>(use: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: use,
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
+/**
+ * Merges the PR at exactly the head the warden gated in this run, and only while that still
+ * holds: open at that head on that base, the head's newest `loop/gate` this run's naming this PR,
+ * and no hold. The holds and the PR are read last, just before the merge, which names the head.
+ * A merge already done at that head, by this step run before, is reported merged again.
+ */
+export const land = Effect.fn("land")(function* (
+  config: GitHubConfig,
+  gated: {
+    readonly repo: string;
+    readonly number: number;
+    readonly head: string;
+    readonly base: string;
+    readonly run: string;
+    readonly seq: number;
+    readonly method: "merge" | "squash" | "rebase";
+  },
+  holds: (pr: string) => Effect.Effect<number, Error>,
+) {
+  const pr = prName(gated.repo, gated.number);
+  const token = yield* attempt(() => repoToken(config, gated.repo));
+  const call = (method: string, path: string, body?: object) =>
+    send(config, `Bearer ${token}`, method, `/repos/${gated.repo}${path}`, body);
+  const first = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
+  if (first !== undefined) return first;
+  const statuses = (yield* attempt(() =>
+    ok(call, `/commits/${gated.head}/statuses?per_page=100`),
+  )) as ReadonlyArray<{
+    readonly context: string;
+    readonly state: string;
+    readonly description: string | null;
+    readonly creator: { readonly login: string } | null;
+  }>;
+  const problem = gateStatusProblem(
+    statuses.map((status): GateStatus => ({
+      context: status.context,
+      state: status.state,
+      description: status.description,
+      creator: status.creator?.login ?? null,
+    })),
+    { seq: gated.seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
+  );
+  if (problem !== undefined) return { outcome: "refused", why: problem } satisfies Landed;
+  const held = yield* holds(pr);
+  if (held > 0) {
+    return {
+      outcome: "refused",
+      why: `${pr} has ${held} of the owner's holds on it`,
+    } satisfies Landed;
+  }
+  // GitHub's merge names the head but not the base: read the base once more, as late as it can be.
+  const last = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
+  if (last !== undefined) return last;
+  const path = `/pulls/${gated.number}/merge`;
+  const answer = yield* attempt(() =>
+    call("PUT", path, { sha: gated.head, merge_method: gated.method }),
+  );
+  if (answer.status === 200) {
+    const sha = (answer.json as { sha?: unknown } | null)?.sha;
+    return { outcome: "merged", sha: typeof sha === "string" ? sha : null } satisfies Landed;
+  }
+  // GitHub's answer when the head is no longer `sha`.
+  if (answer.status === 409) {
+    const now = pullOf(yield* attempt(() => readPullWith(call, gated.number)));
+    return (
+      now.head === gated.head
+        ? { outcome: "refused", why: failed("PUT", path, answer).message }
+        : { outcome: "moved", head: now.head }
+    ) satisfies Landed;
+  }
+  if (answer.status === 405 || answer.status === 422) {
+    // Conflicts with the base are the builder's to fix; any other reason is the owner's.
+    const now = yield* attempt(() => readPullWith(call, gated.number));
+    if (now.mergeable_state === "dirty") return { outcome: "conflict" } satisfies Landed;
+    return { outcome: "refused", why: failed("PUT", path, answer).message } satisfies Landed;
+  }
+  return yield* Effect.fail(failed("PUT", path, answer));
+});

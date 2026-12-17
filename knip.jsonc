@@ -22,6 +22,10 @@
       // The grader loads these answers by path, as the server loads a definitions file.
       "entry": ["workflow-authoring/fixtures/*.ts"],
     },
+    "loop/workflows": {
+      // V3 Studio loads the workflow file by path, from the folder it watches.
+      "entry": ["ticket.ts"],
+    },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
       // worktree setup (from t3.json) run directly. release-desktop.yml bundles the
