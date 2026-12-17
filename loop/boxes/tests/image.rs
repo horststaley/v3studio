@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use common::{TEST_LIMIT, run_within, skip, watch};
+use common::{TEST_LIMIT, git, run_within, skip, watch};
 
 /// The longest one image's build may take, and one look into it.
 const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
@@ -384,10 +384,93 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         );
         assert_eq!(out.status.code(), Some(3), "{}", text(&out));
 
+        a_box_commits_in_its_own_checkout(&podman, &tag, role);
+
         run_within(
             Command::new(&podman).args(["rmi", "--force", &tag]),
             b"",
             RUN_LIMIT,
         );
     }
+}
+
+/// The launcher's own options with the role's image: the relay makes the box's checkout from
+/// the project's objects, and the box commits there, changing nothing of the project's.
+fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("image-checkout-{role}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README"), "from the project\n").unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "README"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let before = git(&repo, &["for-each-ref"]);
+    let objects = repo.join(".git/objects");
+    let count = |dir: &Path| walk_count(dir);
+    let objects_before = count(&objects);
+    // A box's proxy socket is the proxy's; nothing here reaches the network, so any file will do.
+    let socket = root.join("proxy.sock");
+    std::fs::write(&socket, "").unwrap();
+    let limits = loop_box::config::Limits::default();
+    let program_args: Vec<std::ffi::OsString> = [
+        "-c",
+        "set -e
+         git symbolic-ref HEAD; git rev-parse HEAD; cat README
+         echo made > made.txt; git add made.txt
+         git -c user.name=box -c user.email=box@example.invalid commit --quiet -m made
+         git rev-parse HEAD^
+         if touch /run/loop-box/objects/x 2>/dev/null; then echo wrote-objects; fi
+         echo done",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let args = loop_box::podman::run_args(&loop_box::podman::Box {
+        name: &format!("loop-box-image-{role}-{}", std::process::id()),
+        run: "image-test",
+        step: "checkout",
+        checkout: "/w/proj/wt-1",
+        objects: &objects,
+        limits: &limits,
+        image: tag,
+        proxy_socket: &socket,
+        program: "sh",
+        caller: 0,
+        args: &program_args,
+    });
+    let out = run_within(
+        Command::new(podman)
+            .args(args)
+            .env("GH_TOKEN", "ghs_imagetest0123")
+            .env("T3CODE_WORKFLOW_RUN_ID", "image-test")
+            .env("T3CODE_WORKFLOW_STEP", "checkout")
+            .env("LOOP_BOX_COMMIT", &commit)
+            .env("LOOP_BOX_BRANCH", "loop/image-test")
+            .env("LOOP_BOX_REPO", "o/r"),
+        b"",
+        RUN_LIMIT,
+    );
+    assert!(out.status.success(), "{role}: {}", text(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("refs/heads/loop/image-test\n{commit}\nfrom the project\n{commit}\ndone\n"),
+        "{role}: {}",
+        text(&out)
+    );
+    assert_eq!(git(&repo, &["for-each-ref"]), before);
+    assert_eq!(count(&objects), objects_before);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn walk_count(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let path = e.unwrap().path();
+            if path.is_dir() { walk_count(&path) } else { 1 }
+        })
+        .sum()
 }

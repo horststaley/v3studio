@@ -119,6 +119,41 @@ pub fn repo(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A commit's id, as git names it: 40 hex digits, or 64 in a SHA-256 repository.
+pub fn commit(value: &str) -> Result<(), String> {
+    let ok = matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !ok {
+        return Err(format!("{value:?} isn't a commit's id"));
+    }
+    Ok(())
+}
+
+/// A branch's name without `refs/heads/`, as `git check-ref-format --branch` takes it, held to
+/// letters, digits and `/ . _ -`.
+pub fn branch(value: &str) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value.len() <= 255
+        && value != "HEAD"
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        && !value.contains("..")
+        && value.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with('.')
+                && !part.ends_with(".lock")
+        });
+    if !ok {
+        return Err(format!("{value:?} isn't a branch's name the box takes"));
+    }
+    Ok(())
+}
+
 /// An image pinned by digest, `registry/path@sha256:<64 hex>`, with no tag.
 pub fn image(value: &str) -> Result<(), String> {
     let refuse = || Err("must be an image pinned by digest, name@sha256:<64 hex>".into());
@@ -193,5 +228,57 @@ mod tests {
         assert!(user_name("loop-agent").is_ok());
         assert!(user_name("root").is_err());
         assert!(user_name("-x").is_err());
+    }
+
+    #[test]
+    fn commits_and_branches_are_git_s_own_and_plain() {
+        assert!(commit(&"0a".repeat(20)).is_ok());
+        assert!(commit(&"f".repeat(64)).is_ok());
+        for bad in [
+            "",
+            "HEAD",
+            &"0".repeat(39),
+            &"0".repeat(41),
+            &"A".repeat(40),
+            &format!("{}g", "0".repeat(39)),
+        ] {
+            assert!(commit(bad).is_err(), "{bad}");
+        }
+        for good in [
+            "main",
+            "loop/gen-100-0a1b2c",
+            "horststaley/gen-100-box-checkouts",
+            "v1.2_x",
+        ] {
+            assert!(branch(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "HEAD",
+            "-x",
+            "/a",
+            "a/",
+            "a//b",
+            "a..b",
+            ".a",
+            "a/.b",
+            "a.",
+            "a.lock",
+            "a.lock/b",
+            "a b",
+            "a,b",
+            "a:b",
+            "a=b",
+            "a\nb",
+            "a@{1}",
+            "a~1",
+            "a^",
+            "a*",
+            "a?",
+            "a[b",
+            &"b".repeat(256),
+        ] {
+            assert!(branch(bad).is_err(), "{bad:?}");
+        }
     }
 }

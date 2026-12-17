@@ -62,6 +62,55 @@ fn run_id(name: &str) -> String {
     format!("{name}-{}", std::process::id())
 }
 
+/// The run's box's checkout: its one volume, by name.
+fn checkout_of(podman: &PathBuf, run: &str) -> String {
+    let id = boxes_of(podman, run);
+    let out = Command::new(podman)
+        .args([
+            "inspect",
+            "--format",
+            "{{range .Mounts}}{{if eq .Type \"volume\"}}{{.Name}} {{end}}{{end}}",
+            id.trim(),
+        ])
+        .output()
+        .unwrap();
+    let names = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(
+        !names.is_empty() && !names.contains(' '),
+        "wanted one volume: {names:?}"
+    );
+    names
+}
+
+fn volume_exists(podman: &PathBuf, name: &str) -> bool {
+    Command::new(podman)
+        .args(["volume", "exists", name])
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// Every file of the project's `.git` but the bed's own folder, with what it holds.
+fn snapshot(git_dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut folders = vec![git_dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("objects/bed") {
+                continue;
+            }
+            if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                folders.push(path);
+            } else {
+                found.push((path.clone(), std::fs::read(&path).unwrap_or_default()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 fn boxes_of(podman: &PathBuf, run: &str) -> String {
     let out = Command::new(podman)
         .args(["ps", "--all", "--quiet", "--filter"])
@@ -94,6 +143,8 @@ fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
     let _image = shared_image();
     let bed = bed("pass", podman.clone(), 600);
     bed.set("exit-code", "42");
+    // The box can't write the bed's record, so the stub says its arguments first, on stdout.
+    bed.set("mode", "args");
     let args = [
         "--privileged",
         "-v",
@@ -107,9 +158,13 @@ fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
     let out = run_with(&mut bed.inner_run_as(&run, &args), &input);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(42), "{stderr}");
-    assert!(out.stdout == input, "stdout differs from stdin");
+    let mut said: Vec<u8> = args
+        .iter()
+        .flat_map(|a| [a.as_bytes(), b"\0"].concat())
+        .collect();
+    said.extend_from_slice(&input);
+    assert!(out.stdout == said, "stdout isn't the arguments, then stdin");
     assert_eq!(stderr, "to stderr\n");
-    assert_eq!(bed.recorded("provider.args").unwrap(), args);
     assert_eq!(boxes_of(&podman, &run), "", "the box outlived its program");
 }
 
@@ -142,7 +197,7 @@ fn a_first_run_s_stderr_is_the_program_s_alone() {
 }
 
 #[test]
-fn a_real_box_sees_its_worktree_and_nothing_else() {
+fn a_real_box_sees_its_own_checkout_and_nothing_else() {
     let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
@@ -150,6 +205,7 @@ fn a_real_box_sees_its_worktree_and_nothing_else() {
     std::fs::write(bed.root.join("outside.txt"), "host").unwrap();
     let wt = bed.worktree.display();
     let root = bed.root.display();
+    let repo = bed.repo.display();
     let proxy_dir = bed.proxy_dir.display();
     bed.set("mode", "run");
     bed.set(
@@ -161,19 +217,29 @@ echo "uid=$(id -u)"
 echo "home=$HOME"
 echo "token=$GH_TOKEN"
 echo "passed=${{LOOP_BOX_GITHUB_TOKEN:-unset}}"
+echo "commit=$LOOP_BOX_COMMIT"
+echo "branch=$LOOP_BOX_BRANCH"
+echo "repo=$LOOP_BOX_REPO"
 echo "memory=$(cat /sys/fs/cgroup/memory.max)"
 echo "pids=$(cat /sys/fs/cgroup/pids.max)"
 grep -E '^(CapEff|NoNewPrivs):' /proc/self/status | tr -d ' \t' | tr ':' '='
 echo "siblings=$(ls {wt}/.. | tr '\n' ' ')"
+echo "here=$(pwd)"
+echo "checkout=$(ls -A {wt} | tr '\n' ' ')"
+echo "checkout_owner=$(stat -c %u {wt})"
 say outside "test -e {root}/outside.txt"
+say owner_repo "test -e {repo}"
 # The keep-id user couldn't write the image's root folders anyway: look at the mount itself.
 echo "root_mount=$(awk '$5 == "/" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 say root_writable "touch /etc/x"
-say worktree_writable "echo from-box > {wt}/from-box"
-say git_readable "grep -q gitdir {wt}/.git"
-say git_writable "echo 'gitdir: .' > {wt}/.git"
-say git_movable "mv {wt}/.git {wt}/moved-git"
-say git_removable "rm -f {wt}/.git"
+# Its checkout is its own to write in full, settings and hooks among it.
+say checkout_writable "echo from-box > {wt}/from-box"
+say git_planted "mkdir -p {wt}/.git/hooks && echo 'echo ran' > {wt}/.git/hooks/post-checkout && echo '[core]' > {wt}/.git/config && echo '* filter=x' > {wt}/.gitattributes"
+# The project's objects, to read and never to change.
+say objects_readable "ls /run/loop-box/objects/info"
+say objects_writable "touch /run/loop-box/objects/x"
+say objects_removable "rm -rf /run/loop-box/objects/info"
+echo "objects_mount=$(awk '$5 == "/run/loop-box/objects" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
 say proxy_socket "test -S /run/loop-box/proxy.sock"
 say proxy_folder "test -e {proxy_dir}"
@@ -184,6 +250,8 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 "#
         ),
     );
+    let before = snapshot(&bed.repo.join(".git"));
+    let worktree_before = snapshot(&bed.worktree);
     let out = run_with(&mut bed.inner_run_as(&run_id("walls"), &[]), b"");
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -197,19 +265,28 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "home=/home/box".into(),
         format!("token={TOKEN}"),
         "passed=unset".into(),
+        format!("commit={}", bed.commit),
+        format!("branch={BRANCH}"),
+        "repo=o/r".into(),
         format!("memory={}", 16u64 << 30),
         "pids=4096".into(),
         "CapEff=0000000000000000".into(),
         "NoNewPrivs=1".into(),
         "siblings=wt-1 ".into(),
+        format!("here={wt}"),
+        // A fresh, empty checkout of its own where the worktree is, and nothing of the worktree.
+        "checkout=".into(),
+        format!("checkout_owner={me}"),
         "outside=no".into(),
+        "owner_repo=no".into(),
         "root_mount=ro".into(),
         "root_writable=no".into(),
-        "worktree_writable=yes".into(),
-        "git_readable=yes".into(),
-        "git_writable=no".into(),
-        "git_movable=no".into(),
-        "git_removable=no".into(),
+        "checkout_writable=yes".into(),
+        "git_planted=yes".into(),
+        "objects_readable=yes".into(),
+        "objects_writable=no".into(),
+        "objects_removable=no".into(),
+        "objects_mount=ro".into(),
         "interfaces=lo ".into(),
         // Its own proxy socket, and nothing else of the proxy's; no ticket anywhere.
         "proxy_socket=yes".into(),
@@ -224,13 +301,30 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
             "wanted {wanted:?} in:\n{said}"
         );
     }
-    let git = std::fs::read_to_string(bed.worktree.join(".git")).unwrap();
-    assert!(git.starts_with("gitdir: /"), "{git}");
-    let made = bed.worktree.join("from-box");
-    assert_eq!(std::fs::read_to_string(&made).unwrap(), "from-box\n");
-    assert_eq!(
-        std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&made).unwrap()),
-        me
+    // Nothing the box wrote reached the owner's worktree or repository.
+    assert_eq!(snapshot(&bed.worktree), worktree_before);
+    assert_eq!(snapshot(&bed.repo.join(".git")), before);
+}
+
+#[test]
+fn a_real_box_s_checkout_goes_with_it() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
+    let Some(podman) = podman() else { return };
+    let _image = shared_image();
+    let bed = bed("checkout-gone", podman.clone(), 600);
+    bed.set("mode", "wait");
+    let run = run_id("checkout-gone");
+    let child = started(&mut bed.inner_run_as(&run, &[]));
+    let checkout = checkout_of(&podman, &run);
+    assert!(volume_exists(&podman, &checkout));
+    // SAFETY: the child's pid is ours to signal; it hasn't been waited for.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(143), "{out:?}");
+    assert_eq!(boxes_of(&podman, &run), "");
+    assert!(
+        !volume_exists(&podman, &checkout),
+        "the checkout outlived its box"
     );
 }
 
@@ -279,6 +373,7 @@ fn clean_stops_and_removes_a_run_s_boxes() {
     let run = run_id("clean");
     let child = started(&mut bed.inner_run_as(&run, &[]));
     assert_ne!(boxes_of(&podman, &run), "");
+    let checkout = checkout_of(&podman, &run);
 
     // As sudo starts it, naming the caller, whose boxes alone it sees.
     let out = bed
@@ -294,6 +389,10 @@ fn clean_stops_and_removes_a_run_s_boxes() {
     let out = child.wait_with_output().unwrap();
     assert!(!out.status.success());
     assert_eq!(boxes_of(&podman, &run), "");
+    assert!(
+        !volume_exists(&podman, &checkout),
+        "clean left the checkout"
+    );
 
     let out = bed
         .admin(&["inner", "stale"])

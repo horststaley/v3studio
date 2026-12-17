@@ -14,7 +14,7 @@ WARDEN=loop-warden
 PROXY=loop-proxy
 CALLERS=loop-callers
 DISK_QUOTA_GIB=20
-# Files as well as bytes. (The launcher bounds its own walk of a worktree by the names in it.)
+# Files as well as bytes. (The launcher bounds its own walk of the objects by the names in them.)
 FILE_QUOTA=2000000
 LIBEXEC=/usr/local/libexec/loop-box
 SUDOERS=/etc/sudoers.d/loop-box
@@ -71,6 +71,8 @@ if ! have_user "$AGENT"; then
   run useradd --create-home --home-dir "/var/lib/$AGENT" --shell /usr/sbin/nologin "$AGENT"
 fi
 run passwd --lock "$AGENT"
+# Its containers' storage, every box's checkout among it, is its own: no one else reads it.
+run chmod 0700 "/var/lib/$AGENT"
 if ((!dry)) && ! grep -q "^$AGENT:" /etc/subuid; then
   echo "setup.sh: $AGENT has no range in /etc/subuid, which rootless podman needs" >&2
   exit 1
@@ -92,7 +94,8 @@ if ((!dry)); then
     exit 1
   fi
 fi
-# The box sees only its worktree; nothing else of the owner's home is open to others.
+# The launcher opens only the projects' objects in it to loop-agent, to read; nothing else of the
+# owner's home is open to others.
 run chmod 0750 "$(getent passwd "$owner" | cut -d: -f6 || echo "/home/$owner")"
 
 # Rootless podman for loop-agent: its own systemd user instance, so its runtime folder exists
@@ -139,13 +142,13 @@ elif ! delegated; then
   }
 fi
 
-# The disk and file quota, on the filesystem of the owner's home, where the worktrees are.
-home_fs=$(df --output=target "$(getent passwd "$owner" | cut -d: -f6 || echo /home)" 2>/dev/null |
-  tail -1 || echo /home)
-if ((dry)) || quotaon -pu "$home_fs" 2>/dev/null | grep -q ' is on'; then
-  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$home_fs"
+# The disk and file quota, on the filesystem of loop-agent's home, where its containers' storage
+# keeps every box's checkout.
+agent_fs=$(df --output=target "/var/lib/$AGENT" 2>/dev/null | tail -1 || echo /var/lib)
+if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
+  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
 else
-  echo "setup.sh: user quotas are off on $home_fs, so loop-agent's disk isn't limited;" \
+  echo "setup.sh: user quotas are off on $agent_fs, so loop-agent's disk isn't limited;" \
     "README.md, \"Disk\", says how to turn them on" >&2
 fi
 
@@ -200,8 +203,8 @@ if ((dry)); then proxy_uid=PROXY_UID; else proxy_uid=$(id -u "$PROXY"); fi
 
 cat >&2 <<EOF
 setup.sh: done. Still to do by hand (README.md, "Setup"):
-  - edit $LIBEXEC/config.json: the owner's paths, each project's repo and its pinned image for
-    each role;
+  - edit $LIBEXEC/config.json: the owner's paths, each project's main checkout, repo and its
+    pinned image for each role;
   - put the warden's policies, config, App key and V3 Studio token in /var/lib/loop-warden, with
     the owner's uid in its config's "callers" and $PROXY's, $proxy_uid, in its "proxies", then:
     systemctl start loop-warden;

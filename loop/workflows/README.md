@@ -91,8 +91,9 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 
 ## Not yet
 
-- No real boxes run until GEN-100. The agent steps pass their role (`builder`, `reviewer`,
-  `dispatch`) and the server decides what runs them.
+- Boxed steps need the owner's one-time setup (`loop/boxes/README.md`, "Setup"). The agent
+  steps pass their role (`builder`, `reviewer`, `dispatch`) and the server decides what runs
+  them. A boxed step works in a checkout of its own, so its work reaches the run only by push.
 - Box egress moves to proxy routes in GEN-104. Nothing here depends on CONNECT tunnels.
 
 ## Tests

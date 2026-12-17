@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::config::Config;
 use crate::podman::{self, LABEL_RUN, LABEL_STEP};
-use crate::{acl, names, proxy, warden};
+use crate::{acl, checkout, names, proxy, warden};
 
 /// What the outer half hands the inner half through sudo's `env_keep`, and nothing else.
 pub const PASSED_ENV: [&str; 3] = [
@@ -78,13 +78,21 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     if let Err(e) = project.image_for(&role) {
         return e;
     }
+    // The box gets a checkout of its own of where the worktree starts, never the worktree.
+    let start = match checkout::start_of(&worktree) {
+        Ok(start) => start,
+        Err(e) => return e,
+    };
+    if let Err(e) = same_repository(&start.common_dir, &project.checkout) {
+        return e;
+    }
     let agent = match uid_of(&config.agent_user) {
         Ok(uid) => uid,
         Err(e) => return e,
     };
     // SAFETY: getuid can't fail.
     let me = unsafe { libc::getuid() };
-    if let Err(e) = acl::share_worktree(&worktree, me, agent) {
+    if let Err(e) = acl::share_objects(&project.objects(), me, agent) {
         return e;
     }
     let granted =
@@ -104,6 +112,7 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
         .arg(exe)
         .args(["inner", "run", provider, &run, &step, &role])
         .arg(&worktree)
+        .args([&start.commit, start.branch.as_deref().unwrap_or("")])
         .arg("--")
         .args(&args);
     let e = sudo.exec();
@@ -123,7 +132,8 @@ pub fn outer_admin(config: &Config, exe: &Path, args: &[String]) -> String {
     format!("can't start {}: {e}", config.sudo.display())
 }
 
-/// `inner run PROVIDER RUN STEP ROLE WORKTREE -- ARGS...`, as the agents' user.
+/// `inner run PROVIDER RUN STEP ROLE WORKTREE COMMIT BRANCH -- ARGS...`, as the agents' user.
+/// BRANCH is empty for a detached HEAD.
 pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     if let Err(e) = as_agent(config) {
         return e;
@@ -134,10 +144,27 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Err(e) => return e,
     };
     let text = |i: usize| args.get(i).and_then(|a| a.to_str());
-    let (Some(provider), Some(run), Some(step), Some(role), Some(worktree), Some("--")) =
-        (text(0), text(1), text(2), text(3), text(4), text(5))
+    let (
+        Some(provider),
+        Some(run),
+        Some(step),
+        Some(role),
+        Some(worktree),
+        Some(commit),
+        Some(branch),
+        Some("--"),
+    ) = (
+        text(0),
+        text(1),
+        text(2),
+        text(3),
+        text(4),
+        text(5),
+        text(6),
+        text(7),
+    )
     else {
-        return "usage: inner run PROVIDER RUN STEP ROLE WORKTREE -- ARGS...".into();
+        return "usage: inner run PROVIDER RUN STEP ROLE WORKTREE COMMIT BRANCH -- ARGS...".into();
     };
     let Some(program) = config.providers.get(provider) else {
         return format!("no provider {provider:?} in the config");
@@ -145,32 +172,32 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     if let Err(e) = names::run_or_step("run", run).and(names::run_or_step("step", step)) {
         return e;
     }
-    let worktree = match checked_worktree(worktree) {
-        Ok(path) => path,
-        Err(e) => return e,
-    };
-    let Some(project) = config.project_of(Path::new(&worktree)) else {
+    // Only a name here: the box's checkout appears at the worktree's path, and nothing of the
+    // worktree itself is read or mounted.
+    if let Err(e) = names::box_path(worktree) {
+        return e;
+    }
+    let Some(project) = config.project_of(Path::new(worktree)) else {
         return format!("{worktree} isn't a worktree of a project the config names");
     };
     let image = match project.image_for(role) {
         Ok(image) => image,
         Err(e) => return e,
     };
-    if let Err(e) = git_file(Path::new(&worktree)) {
+    if let Err(e) = names::commit(commit) {
+        return e;
+    }
+    if !branch.is_empty()
+        && let Err(e) = names::branch(branch)
+    {
         return e;
     }
     // The outer half's checks (the owner's ACL walk, the warden) are the caller's; the inner half
-    // can be asked for directly, so it boxes only a worktree its caller owns.
-    match std::fs::metadata(&worktree) {
-        Ok(meta) if meta.uid() == caller => {}
-        Ok(meta) => {
-            return format!(
-                "{worktree} is uid {}'s, not the caller's (uid {caller})",
-                meta.uid()
-            );
-        }
-        Err(e) => return format!("can't read {worktree}: {e}"),
-    }
+    // can be asked for directly, so it lends a box only objects its caller owns.
+    let objects = match checked_objects(&project.objects(), caller) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
     let token = match secret_from_env("LOOP_BOX_GITHUB_TOKEN") {
         Ok(v) => v,
         Err(e) => return e,
@@ -203,21 +230,23 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         name: &name,
         run,
         step,
-        worktree: &worktree,
+        checkout: worktree,
+        objects: &objects,
         limits: &config.limits,
         image,
-        // A reviewer edits nothing, whichever provider runs it.
-        read_only: role == "reviewer",
         proxy_socket: &socket,
         program: &program.box_program,
         caller,
-        args: &args[6..],
+        args: &args[8..],
     });
     let mut podman = podman_command(config);
     podman
         .env("GH_TOKEN", token)
         .env("T3CODE_WORKFLOW_RUN_ID", run)
         .env("T3CODE_WORKFLOW_STEP", step)
+        .env("LOOP_BOX_COMMIT", commit)
+        .env("LOOP_BOX_BRANCH", branch)
+        .env("LOOP_BOX_REPO", &project.repo)
         .args(podman_args);
     if let Some(thread) = thread {
         podman.env("T3CODE_THREAD_ID", thread);
@@ -363,23 +392,53 @@ fn current_worktree() -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-/// The caller's worktree, which must already be its own canonical path: no link anywhere in it.
-fn checked_worktree(text: &str) -> Result<String, String> {
-    names::box_path(text)?;
-    let canonical = Path::new(text)
+/// The worktree's repository must be the project's main checkout, whose objects its box borrows.
+fn same_repository(common_dir: &Path, checkout: &Path) -> Result<(), String> {
+    let theirs = common_dir
         .canonicalize()
-        .map_err(|e| format!("can't resolve {text}: {e}"))?;
-    if canonical.as_os_str() != text {
-        return Err(format!("{text} isn't its own canonical path"));
+        .map_err(|e| format!("can't resolve {}: {e}", common_dir.display()))?;
+    let ours = checkout
+        .join(".git")
+        .canonicalize()
+        .map_err(|e| format!("can't resolve {}/.git: {e}", checkout.display()))?;
+    if theirs != ours {
+        return Err(format!(
+            "the worktree's repository is {}, not the project's checkout {}",
+            theirs.display(),
+            checkout.display()
+        ));
     }
-    if !canonical.is_dir() {
-        return Err(format!("{text} isn't a folder"));
-    }
-    Ok(text.to_string())
+    Ok(())
 }
 
-/// A worktree's `.git` must be a file of the worktree's owner naming the repository, which the
-/// box sees read-only. A folder there would be a repository the box could write.
+/// The project's objects folder: its own canonical path, no link in it, and the caller's.
+fn checked_objects(objects: &Path, caller: u32) -> Result<PathBuf, String> {
+    let canonical = objects
+        .canonicalize()
+        .map_err(|e| format!("can't resolve {}: {e}", objects.display()))?;
+    if canonical != objects {
+        return Err(format!(
+            "{} isn't its own canonical path",
+            objects.display()
+        ));
+    }
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("can't read {}: {e}", objects.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} isn't a folder", objects.display()));
+    }
+    if meta.uid() != caller {
+        return Err(format!(
+            "{} is uid {}'s, not the caller's (uid {caller})",
+            objects.display(),
+            meta.uid()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// A worktree's `.git` must be a file of the worktree's owner naming the project's repository:
+/// a folder there would be a repository of its own, whose settings git would read.
 fn git_file(worktree: &Path) -> Result<(), String> {
     let git = worktree.join(".git");
     let refused = |why: String| {

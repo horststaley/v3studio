@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::checkout::BOX_OBJECTS;
 use crate::config::Limits;
 use crate::proxy::BOX_SOCKET;
 
@@ -15,12 +16,16 @@ pub const LABEL_STEP: &str = "loop-box.step";
 pub const LABEL_CALLER: &str = "loop-box.caller";
 
 /// The variables a box's program gets, by name, from podman's own environment, so no value is
-/// in podman's arguments. The proxy ticket is not one: the box has its socket instead.
-pub const BOX_ENV: [&str; 4] = [
+/// in podman's arguments. The proxy ticket is not one: the box has its socket instead. The
+/// `LOOP_BOX_` ones tell the image's relay which checkout to make.
+pub const BOX_ENV: [&str; 7] = [
     "GH_TOKEN",
     "T3CODE_THREAD_ID",
     "T3CODE_WORKFLOW_RUN_ID",
     "T3CODE_WORKFLOW_STEP",
+    "LOOP_BOX_COMMIT",
+    "LOOP_BOX_BRANCH",
+    "LOOP_BOX_REPO",
 ];
 
 /// The box's home and scratch: tmpfs, counted in its memory.
@@ -30,12 +35,14 @@ pub struct Box<'a> {
     pub name: &'a str,
     pub run: &'a str,
     pub step: &'a str,
-    pub worktree: &'a str,
+    /// The session's worktree, where the box's own checkout appears inside it. Nothing of the
+    /// worktree itself is mounted.
+    pub checkout: &'a str,
+    /// The project's objects, which the box's checkout borrows, read-only.
+    pub objects: &'a Path,
     pub limits: &'a Limits,
     /// The image for the step's role, pinned by digest.
     pub image: &'a str,
-    /// The worktree mounted read-only: a reviewer's.
-    pub read_only: bool,
     /// The box's own socket, which the egress proxy made for its ticket.
     pub proxy_socket: &'a Path,
     pub program: &'a str,
@@ -72,22 +79,18 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--read-only".into(),
         format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
         format!("--env=HOME={BOX_HOME}"),
+        // The box's checkout: a volume of its own, made empty for this box, the box's user's,
+        // and removed with the box. Nothing of the owner's ever reads it.
+        format!("--mount=type=volume,destination={},U=true", b.checkout),
         format!(
-            "--mount=type=bind,source={0},destination={0}{1}",
-            b.worktree,
-            if b.read_only { ",ro=true" } else { "" }
-        ),
-        // Its `.git` names the owner's repository, whose hooks and config the owner's git runs:
-        // read-only, and, as a mountpoint, not to be renamed or removed.
-        format!(
-            "--mount=type=bind,source={0}/.git,destination={0}/.git,ro=true",
-            b.worktree
+            "--mount=type=bind,source={},destination={BOX_OBJECTS},ro=true",
+            b.objects.display()
         ),
         format!(
             "--mount=type=bind,source={},destination={BOX_SOCKET}",
             b.proxy_socket.display()
         ),
-        format!("--workdir={}", b.worktree),
+        format!("--workdir={}", b.checkout),
         format!("--memory={}m", limits.memory_mib),
         format!("--memory-swap={}m", limits.memory_mib),
         format!("--pids-limit={}", limits.pids),
@@ -117,9 +120,9 @@ pub fn list_args() -> Vec<OsString> {
     .collect()
 }
 
-/// Removes the given containers, stopping each first, ten seconds' grace.
+/// Removes the given containers and their checkouts, stopping each first, ten seconds' grace.
 pub fn remove_args(ids: &[String]) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["rm", "--force", "--time", "10", "--"]
+    let mut args: Vec<OsString> = ["rm", "--force", "--volumes", "--time", "10", "--"]
         .into_iter()
         .map(OsString::from)
         .collect();
@@ -199,10 +202,10 @@ mod tests {
             caller: 1000,
             run: "run-41",
             step: "review/2/glm",
-            worktree: "/w/p/gen-86",
+            checkout: "/w/p/gen-86",
+            objects: Path::new("/h/repo/.git/objects"),
             limits: &limits,
             image: &image,
-            read_only: false,
             proxy_socket: Path::new(&socket),
             program: "/usr/local/bin/claude",
             args: &provider_args,
@@ -234,14 +237,18 @@ mod tests {
             "--label=loop-box.step=review/2/glm",
             "--label=loop-box.caller=1000",
             "--env=GH_TOKEN",
+            "--env=LOOP_BOX_COMMIT",
+            "--env=LOOP_BOX_BRANCH",
+            "--env=LOOP_BOX_REPO",
         ] {
             assert!(
                 options.contains(&wanted),
                 "{wanted} missing from {options:?}"
             );
         }
-        // The worktree, its `.git` read-only and the box's own proxy socket; one network; and no
-        // option that would widen the box, or choose its entrypoint over the image's relay.
+        // The box's own checkout, the project's objects read-only and the box's own proxy socket,
+        // and no other host path; one network; and no option that would widen the box, or choose
+        // its entrypoint over the image's relay.
         let mounts: Vec<&&str> = options
             .iter()
             .filter(|o| o.starts_with("--mount"))
@@ -249,8 +256,8 @@ mod tests {
         assert_eq!(
             mounts,
             [
-                &"--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86",
-                &"--mount=type=bind,source=/w/p/gen-86/.git,destination=/w/p/gen-86/.git,ro=true",
+                &"--mount=type=volume,destination=/w/p/gen-86,U=true",
+                &"--mount=type=bind,source=/h/repo/.git/objects,destination=/run/loop-box/objects,ro=true",
                 &&*format!(
                     "--mount=type=bind,source={socket},destination=/run/loop-box/proxy.sock"
                 ),
@@ -280,28 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reviewer_s_worktree_is_read_only() {
-        let limits = Limits::default();
-        let image = format!("mirror.gcr.io/library/alpine@sha256:{}", "a".repeat(64));
-        let args = run_args(&Box {
-            name: "loop-box-0123",
-            caller: 1000,
-            run: "run-41",
-            step: "review",
-            worktree: "/w/p/gen-86",
-            limits: &limits,
-            image: &image,
-            read_only: true,
-            proxy_socket: Path::new("/run/loop-proxy/box-0.sock"),
-            program: "/usr/local/bin/codex",
-            args: &[],
-        });
-        assert!(args.contains(&OsString::from(
-            "--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86,ro=true"
-        )));
-    }
-
-    #[test]
     fn finds_a_run_s_boxes_and_old_ones() {
         let json = br#"[
             {"Id":"aa","Created":1000,"State":"running","Labels":{"loop-box.run":"run-1","loop-box.step":"s"}},
@@ -320,6 +305,7 @@ mod tests {
             .collect();
         assert_eq!(old, ["aa"]);
         assert!(parse_list(br#"[{"Id":"-rf","Created":1}]"#).is_err());
-        assert_eq!(remove_args(&["aa".into()])[5], "aa");
+        assert_eq!(remove_args(&["aa".into()])[6], "aa");
+        assert!(remove_args(&[]).contains(&OsString::from("--volumes")));
     }
 }

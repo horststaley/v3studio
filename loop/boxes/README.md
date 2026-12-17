@@ -22,14 +22,17 @@ nothing under another name.
    which V3 Studio sets from the thread's workflow origin, held by the server alone. The worktree
    must be a direct child of a project's `worktrees` folder in the config, and that project must
    name an image for the role. A step with no role, or whose role has no image, starts no box,
-   and nothing runs unboxed in its place. The launcher gives `loop-agent` that worktree by ACL
-   (below).
+   and nothing runs unboxed in its place. The launcher reads where the worktree starts, its
+   commit and branch, from the owner's repository, which must be the project's `checkout`, and
+   gives `loop-agent` that repository's objects to read, by ACL (below). The box gets a
+   checkout of its own of that commit (see "The box's checkout"), never the worktree.
 3. It asks the warden for the session's credentials:
    `{"op":"credentials","run","step","repo","role"}`, the repo being the project's. The warden
    mints by the role V3 Studio names for the step, and refuses one asked as another role, so the
    box's token is its role's: a reviewer's reads and can't push. A refusal, or no warden, ends
    the launch with the warden's reasons; nothing has started.
-4. It runs `sudo -n -u loop-agent -- /usr/local/libexec/loop-box/loop-box inner run …`, with only
+4. It runs `sudo -n -u loop-agent -- /usr/local/libexec/loop-box/loop-box inner run …` (the
+   provider, run, step, role, worktree, commit and branch, then V3 Studio's arguments), with only
    the token, the proxy ticket and the thread id in sudo's environment. That inner half checks its
    arguments again (the role and its image among them), as `loop-agent`, against the root-owned
    config.
@@ -48,12 +51,12 @@ the launcher's own exits 125, as podman's does.
 
 ## What the box enforces
 
-- **Mounts:** the worktree, read-write, at its own path (read-only for a reviewer, whichever
-  provider runs it), and nothing else of the host. Its `.git`
-  file, which names the owner's repository, is mounted read-only over itself, so the box can't
-  change, rename or remove it, and a worktree whose `.git` isn't such a file of the worktree's
-  owner starts no box. The image's root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
-  tmpfs, counted in its memory.
+- **Mounts:** the box's own checkout, read-write, at the worktree's path, in a podman volume
+  made for this box alone and removed with it; the project's objects, read-only, at
+  `/run/loop-box/objects`; and its proxy socket. Nothing of the worktree, and nothing else of the
+  host. A worktree whose `.git` isn't a file of the worktree's owner naming the project's
+  repository starts no box. The image's root is read-only; `/home/box` (its `HOME`) and
+  podman's `/tmp`, `/run` and `/dev/shm` are tmpfs, counted in its memory.
 - **Network:** none. Every box runs with `--network=none`: a loopback interface and nothing
   else, so it reaches no other box and nothing on the host directly. Its one way out is the
   socket the egress proxy made for its ticket, mounted at `/run/loop-box/proxy.sock`, nothing
@@ -62,14 +65,12 @@ the launcher's own exits 125, as podman's does.
   program is `loop-agent`'s uid, not root), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
   by default) after which podman's `--timeout` stops the container. Each is in the config.
-- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of the
-  owner's home, where the worktrees are, when that filesystem has user quotas on. It counts the
-  bytes and files every box makes there, all boxes together, but not what a box adds to a file
-  of the owner's it was given, which counts against the owner. The launcher looks at every name
-  in the worktree at each launch, one at a time, and starts no box for a worktree of more than
-  2,000,000 names. See "Disk".
+- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of its
+  home, where its containers' storage keeps every box's checkout, when that filesystem has user
+  quotas on. It counts all boxes together. See "Disk".
 - **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `T3CODE_THREAD_ID`,
-  `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP` and `HOME`, beside the image's own. The proxy
+  `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP`, `HOME`, and `LOOP_BOX_COMMIT`,
+  `LOOP_BOX_BRANCH` and `LOOP_BOX_REPO` for its checkout, beside the image's own. The proxy
   ticket isn't there: the inner half spends it on the box's socket before podman starts. Values reach podman by name from its environment, never in its arguments. Nothing
   else of V3 Studio's environment, the owner's API keys among it, gets in.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
@@ -84,23 +85,16 @@ the launcher's own exits 125, as podman's does.
   `loop-agent`. Boxes serve one caller, the owner: `loop-callers` holds only the owner, and the
   inner half, which a member can ask for directly, past the outer half's ACL walk and warden,
   takes its caller from sudo's own `SUDO_UID` and refuses anyone but the owner the config names,
-  before it reads a path. It also boxes only a worktree its caller owns, labels the box with the
-  caller's uid, and `clean` and `stale` see only the caller's boxes.
+  before it reads a path. It also lends a box only objects its caller owns, labels the box with
+  the caller's uid, and `clean` and `stale` see only the caller's boxes.
 
 The warden sees none of this: it hands out credentials. The box is the wall.
 
 ## What waits on later tickets
 
-- **Git in a linked worktree.** V3 Studio's worktrees are `git worktree`s, whose `.git` names a
-  folder in the project's checkout. The box mounts only the worktree, so git in it can't commit.
-  Mounting the shared `.git` would let a box change hooks and config the owner's own git runs.
-  GEN-100 gives each boxed step a self-contained checkout. Until then, a box writes the worktree
-  the owner's own tools then read: run git, and tools that take settings from the folder they
-  run in, at a boxed worktree's root only, never in a folder below it. M1 runs no boxes until
-  GEN-100 lands.
 - **Host paths in the provider's arguments** (an attachments folder, a settings file) don't exist
   in the box. V3 Studio's MCP server is reachable only through the proxy, at the one endpoint the
-  project's allowlist names; wiring the box's MCP config to it waits on GEN-100.
+  project's allowlist names; wiring the box's MCP config to it waits on a later ticket.
 - **Credentials past the hour.** The warden's token lasts GitHub's hour, and the proxy ticket
   with it. A box's network ends with its ticket's hour: its socket is removed and every
   connection through it closed. A box that runs longer keeps a dead token and has no way out,
@@ -111,10 +105,9 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   continue a thread there is refused before anything is sent, and fails. Starting a new thread on
   a linked machine is unchanged, and so is asking that thread again for the result its step owes.
 - **A reviewer's token.** The warden gives every step the same one-hour token for the
-  project's repo, which can push. A reviewer's box can't change its worktree, but a reviewer
-  that clones the repo into its home could push with that token. GEN-103 gives reviewer steps a
-  repo token that can't push.
-- **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
+  project's repo, which can push. A reviewer's box writes only its own checkout, but could push
+  from it with that token. GEN-103 gives reviewer steps a repo token that can't push.
+- **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
 
@@ -242,43 +235,79 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   `CLAUDE.md` and `skills/`, which the image puts in `/etc/claude-code`, Claude Code's managed
   folder: root's, read-only to everyone else, under a root that is read-only in a box anyway.
   These are Claude Code's rules, matched on the command's text, a guard for the agent rather
-  than a wall; Codex reads none of them. What holds
-  whichever provider runs is the launcher's, a reviewer's worktree mounted read-only, and the
-  warden's: a reviewer's token reads the repo and writes nothing on GitHub.
+  than a wall; Codex reads none of them. Whichever provider runs, a box writes only its own
+  checkout, which nothing of the owner's reads, and the warden's token is its role's: a
+  reviewer's reads the repo and writes nothing on GitHub.
 - **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
   `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
   nothing and erases nothing.
 - **The model:** `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` name the proxy's routes, and the
   `*_API_KEY` variables hold a placeholder the proxy drops.
 
-## Worktree access: ACLs
+## The box's checkout
 
-V3 Studio makes worktrees as the owner, and the box, as `loop-agent`, must write to its own. The
-launcher, running as the owner, gives `loop-agent` read and write on everything the owner owns in
-the one worktree but its `.git` (search on folders, and execute where the owner's file has it), a default ACL on
-each folder so files either side makes there stay open to the other, and search alone on each
-folder above the worktree that the owner owns and `loop-agent` can't search (the home, `~/.t3`,
-`~/.t3/worktrees`, the project's folder). It does this at every launch, so files the owner made
-since are covered, and changes only what differs. Adding `loop-agent` widens an ACL's mask, so
-every other user and group in it first keeps only what the old mask let it have: no one else gains
-access. A default ACL takes the place of the umask of whoever creates a file in the folder, so a
-folder that has none gets one made from its mode less the owner's umask (the launcher's), not its
-mode alone: with a umask of 077, new files there stay closed to the folder's group and others.
+V3 Studio's worktrees are linked `git worktree`s, whose `.git` names a folder in the project's
+main checkout: git in a box that saw only the worktree couldn't commit, and a box that could
+write the shared `.git` could change hooks and config the owner's own git runs. So the box never
+sees the worktree. It gets a checkout of its own, of the commit and branch the worktree starts
+at, which it can write in full:
+
+- **Where:** an anonymous podman volume, made empty for each box and given to its user
+  (`--mount=type=volume,…,U=true`), mounted at the worktree's own path, so the provider's
+  folder and paths are as V3 Studio gave them. It lives in `loop-agent`'s containers' storage,
+  which only `loop-agent` can read, and goes with the box: `--rm` removes it when the program
+  ends, and `loop-box clean` removes it with the box (`podman rm --volumes`). A box whose podman
+  was killed outright keeps its checkout until its time limit ends it, and `stale` lists it.
+- **Objects:** borrowed, not copied. The project's `.git/objects` is mounted read-only at
+  `/run/loop-box/objects`, and the checkout's `objects/info/alternates` names it, as
+  `git clone --shared` would. The box's own commits, refs, hooks and config are in its own
+  `.git`; git never writes to an alternate, and the mount refuses it anyway. A box sees every
+  object in the owner's repository, other branches' among them, and none of its refs, config
+  or hooks.
+- **Made by:** the image's relay, in the box, as the box's user, before the provider starts:
+  `git init`, the alternate, `origin` as `https://github.com/OWNER/NAME.git` (the project's
+  repo), the branch (or a detached HEAD) at the commit, with `origin` as its upstream, and a
+  hard reset. Only into an empty folder; if any step fails, the program doesn't start and the
+  box exits 125. What the worktree holds but hasn't committed isn't in it.
+- **Its work comes back** only by push, through the egress proxy, to the project's repo on
+  GitHub, with the box's token. Nothing of the owner's reads the box's checkout: the owner's
+  tools and V3 Studio's server never run git, or anything that reads a folder's own settings,
+  in a checkout a box can write. The worktree V3 Studio made stays the owner's, unchanged; a
+  boxed step's changes show on its branch, not in the worktree. The push names only GitHub's
+  https URL, so it works through today's tunnel and, unchanged, through a GitHub route of the
+  proxy's once the image's git config points GitHub's URL there.
+
+The launcher reads the worktree's start with the owner's git (`git rev-parse`), in the owner's
+worktree, with none of the caller's environment, and refuses a worktree of any repository but
+the project's `checkout`.
+
+## Objects access: ACLs
+
+The box's user, `loop-agent`, must read the project's objects. The launcher, running as the
+owner, gives it read on everything the owner owns in the project's `.git/objects` (and search on
+its folders), a default ACL on each folder there so objects the owner's git writes later are
+readable too, and search alone on each folder above it that the owner owns and `loop-agent` can't
+search (the home, the checkout and its `.git`). It takes away any write `loop-agent` had there.
+It does this at every launch, changes only what differs, and starts no box for objects of more
+than 2,000,000 names. Adding `loop-agent` widens an ACL's mask, so every other user and group in
+it first keeps only what the old mask let it have: no one else gains access. A default ACL takes
+the place of the umask of whoever creates a file in the folder, so a folder that has none gets
+one made from its mode less the owner's umask (the launcher's), not its mode alone.
 
 An idmapped mount would map the owner's files to the box without touching them, but making one
 takes `CAP_SYS_ADMIN` in the filesystem's user namespace, which for a host filesystem is root's:
 rootless podman can't, and the only root path here is the one sudoers line. ACLs need no root and
 no new privileged code.
 
-A box may have written to the worktree before, so the walk follows no link: each entry is opened
-relative to its folder's descriptor with `O_NOFOLLOW`, and its ACL is set through that
-descriptor, so a link swapped in mid-walk can't point it at another of the owner's files. It
-doesn't cross into other filesystems, and leaves alone what the owner doesn't own (a box's own
-files).
+The walk follows no link: each entry is opened relative to its folder's descriptor with
+`O_NOFOLLOW`, and its ACL is set through that descriptor, so a link swapped in mid-walk can't
+point it at another of the owner's files. It doesn't cross into other filesystems, and leaves
+alone what the owner doesn't own.
 
-What's left: search on the owner's home lets a process running as `loop-agent` outside a
-container open, by name, a file in the home whose own mode lets others read it. A box's program
-can't: it sees only its mount. To close even that, keep boxed projects' worktrees outside the home.
+What's left: search on the owner's home and the checkout's `.git` lets a process running as
+`loop-agent` outside a container open, by name, a file there whose own mode lets others read it
+(the repository's config among them). A box's program can't: it sees only its mounts. To close
+even that, keep boxed projects' checkouts outside the home.
 
 ## The config
 
@@ -292,7 +321,8 @@ to start otherwise. `config.example.json` shows every field.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
 - `providers`: `claude`, `codex` or both, each with `host_program` (unboxed sessions) and
   `box_program` (its path in the image).
-- `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `repo`
+- `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `checkout`
+  (the project's main checkout, whose `.git` folder its worktrees share), `repo`
   (`owner/name`, as the warden's policies name it) and `images`, the image for each role
   (`builder`, `reviewer`, `dispatch`), pinned by digest (`name@sha256:…`). A role with no image
   starts no box. Podman pulls a missing image as `loop-agent`.
@@ -326,24 +356,18 @@ disk quota; installs the launcher, its links
 (if none is there; it says so if an existing config names another) and the sudoers line (checked with `visudo` first); and installs and enables the warden's
 unit. It's safe to run again.
 
-Then by hand: edit the config's paths, projects, repos and images; put the warden's policies,
+Then by hand: edit the config's paths, projects, checkouts, repos and images; put the warden's policies,
 config (with the owner's uid in `callers`), App key and V3 Studio token in `/var/lib/loop-warden`
 as its README says, and `systemctl start loop-warden`; log out and in so the groups apply. Then
 run this crate's tests once (`cargo test`): the podman tests run where podman can.
 
 ### Disk
 
-The quota needs user quotas on the filesystem of the owner's home. For ext4 that is the `usrquota`
-mount option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted);
-the setup only sets the limit, and says so when quotas are off.
-
-The setup sets it on the filesystem of the owner's home. Worktrees on another filesystem, as
-"Worktree access" suggests, need the same limit there, set once by hand:
-`setquota -u loop-agent 0 20971520 0 2000000 FILESYSTEM`.
-
-A box can also grow the owner's files it was given, which counts against the owner, not
-`loop-agent`. Until GEN-100 gives each box a checkout of its own, keep an eye on that filesystem
-(or give the owner a quota too).
+The quota needs user quotas on the filesystem of `loop-agent`'s home, `/var/lib/loop-agent`,
+where its containers' storage keeps every box's checkout. For ext4 that is the `usrquota` mount
+option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the
+setup only sets the limit, and says so when quotas are off. A box writes nothing of the
+owner's.
 
 ## Cleanup and the health check
 
@@ -352,9 +376,9 @@ loop-box clean RUN   # stops and removes every box of RUN, running or not
 loop-box stale       # one JSON line for each box made over a day ago
 ```
 
-Both run the inner half as `loop-agent` through the same sudoers line. Each box is removed when
-its program exits (`--rm`); one whose podman was killed outright keeps running until its time
-limit, and `stale` lists what outlives a day.
+Both run the inner half as `loop-agent` through the same sudoers line. Each box is removed, with
+its checkout, when its program exits (`--rm`); one whose podman was killed outright keeps
+running until its time limit, and `stale` lists what outlives a day.
 
 ## Checks
 
@@ -364,35 +388,48 @@ config in a test folder:
 - `launch`: with stand-ins for sudo, podman and the provider. Arguments (options, empty, spaces,
   newlines), 300 KB of binary stdin to stdout, stderr, the exit code and SIGTERM pass through; a
   session that isn't a step runs unboxed; a step with no warden, outside a project, or with a bad
-  run starts nothing; neither half starts a worktree whose `.git` is missing, a folder or a link;
-  the inner half refuses other worktrees, links, `..`, unknown providers, missing tokens, any user
-  but the agent's, a config others can write, no `SUDO_UID`, a caller who isn't the config's
-  owner (in `run`, `clean` and `stale`), and a caller who doesn't own the worktree; `clean` and
+  run starts nothing; no worktree whose `.git` is missing, a folder or a link, or of another
+  repository than the project's, starts a box, whatever git settings the caller's environment
+  holds; the inner half refuses other worktrees, `..`, a malformed commit or branch, unknown
+  providers, missing tokens, any user but the agent's, a config others can write, no
+  `SUDO_UID`, a caller who isn't the config's owner (in `run`, `clean` and `stale`), and objects
+  that are a link's or not the caller's; `clean` removes boxes with their checkouts, and it and
   `stale` leave another caller's boxes alone; a config that names no owner starts nothing; a
   provider other than Claude or Codex starts nothing, step or not. With a stand-in proxy on a
   Unix socket: a step with no role, or a role with no image, starts no box and asks neither the
   warden nor the proxy; a box gets the one socket the proxy made for its ticket and nothing else
   of the proxy's, and with the ticket spent, refused or no proxy, no box starts; a socket in
   another folder, a link, a file, the control socket, or another name is never mounted; and the
-  ticket is in neither the box's environment nor podman's, nor any argument.
+  ticket is in neither the box's environment nor podman's, nor any argument. A box's mounts are
+  its own checkout at the worktree's path, the project's objects read-only and its socket, and
+  it is told the worktree's commit, branch and repo.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
-  reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
-  starts.
+  reaches the box under its own names and sudo gets nothing else, with the worktree's commit and
+  branch; refused or hung up, nothing starts.
 - `acl`: the walk on a real filesystem, and with `sudo -n -u nobody` standing for `loop-agent`,
-  that it writes the worktree but its `.git`, and reads nothing a link leads to.
+  that it reads the objects, those written after the walk too, changes none of them, and reads
+  nothing a link leads to.
 - `sudoers`: `cvtsudoers` reads the file as one rule for `loop-callers`, as `loop-agent`, with no
   password, for the launcher alone, and `visudo` takes it.
-- `podman`: real boxes: a first run's stderr, pass-through, the walls (the worktree alone, its
-  `.git` read-only, read-only root, only loopback, the limits, no capabilities, its own proxy
-  socket and not the proxy's folder, no ticket in its environment or its init's), a signal, the
-  time limit, `clean`, and an image podman can't get.
-- `relay`: the image's entrypoint passes the program's exit code, output and signals through,
-  answers `502` when the box has no proxy socket, and carries a connection to the socket and back.
+- `podman`: real boxes: a first run's stderr, pass-through, the walls (an empty checkout of its
+  own at the worktree's path, which it writes in full, hooks and settings among it, while the
+  owner's worktree and repository stay as they were; the objects read-only; nothing else of the
+  host; read-only root, only loopback, the limits, no capabilities, its own proxy socket and not
+  the proxy's folder, no ticket in its environment or its init's), a signal, the checkout gone
+  with its box, the time limit, `clean` (the checkout too), and an image podman can't get.
+- `relay`: the image's entrypoint makes the box's checkout (the branch or a detached HEAD at the
+  commit, `origin` the project's repo on GitHub), where the box commits while the project's
+  `.git` stays as it was, and runs no program when the folder isn't empty or a name is wrong;
+  a push goes to GitHub through the proxy's socket; it passes the program's exit code, output
+  and signals through, answers `502` when the box has no proxy socket, and carries a connection
+  to the socket and back.
 - `image`: the credential helper answers `https://github.com` alone, with a token that can't add
   a line; the pins name a version and digest for each download and the dev container's Node; each
   role's settings deny what its role may not do. With `LOOP_BOX_IMAGE` set, it builds each role's
   image and checks the pinned versions, that the role's files and the tools are root's and the
-  agent's user can't change them, git's credentials, and the relay as the entrypoint.
+  agent's user can't change them, git's credentials, the relay as the entrypoint, and, with the
+  launcher's own options, a box that commits in its own checkout and changes none of the
+  project's objects or refs.
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 

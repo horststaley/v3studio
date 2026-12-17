@@ -46,15 +46,37 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
 
     let podman = bed.recorded("podman-run.args").unwrap();
     let image = podman.iter().position(|a| a == IMAGE).unwrap();
-    assert_eq!(
-        podman[image + 1],
-        bed.worktree.join("stub.sh").to_str().unwrap()
-    );
+    assert_eq!(podman[image + 1], bed.stub.to_str().unwrap());
     assert_eq!(&podman[image + 2..], AWKWARD);
-    assert!(podman[..image].contains(&format!(
-        "--mount=type=bind,source={0},destination={0}",
-        bed.worktree.display()
-    )));
+    // A checkout of its own where the worktree was, the project's objects to read, and its
+    // proxy socket: nothing of the worktree, and no other host folder.
+    let mounts: Vec<&String> = podman[..image]
+        .iter()
+        .filter(|a| a.starts_with("--mount"))
+        .collect();
+    assert_eq!(mounts.len(), 3, "{mounts:?}");
+    assert_eq!(
+        mounts[0],
+        &format!(
+            "--mount=type=volume,destination={},U=true",
+            bed.worktree.display()
+        )
+    );
+    assert_eq!(
+        mounts[1],
+        &format!(
+            "--mount=type=bind,source={},destination=/run/loop-box/objects,ro=true",
+            bed.repo.join(".git/objects").display()
+        )
+    );
+    assert!(mounts[2].ends_with(",destination=/run/loop-box/proxy.sock"));
+    // Which checkout to make: where the worktree starts, and the project's repo to push to.
+    assert_eq!(
+        bed.provider_env("LOOP_BOX_COMMIT").as_deref(),
+        Some(bed.commit.as_str())
+    );
+    assert_eq!(bed.provider_env("LOOP_BOX_BRANCH").as_deref(), Some(BRANCH));
+    assert_eq!(bed.provider_env("LOOP_BOX_REPO").as_deref(), Some("o/r"));
     // The grant reaches the box under its own names, and never podman's arguments.
     assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
     assert_eq!(
@@ -233,13 +255,10 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
     let bed = Bed::new("inner-refusals");
     let outside = bed.root.join("outside");
     fs::create_dir(&outside).unwrap();
-    let link = bed.worktree.parent().unwrap().join("link");
-    symlink(&outside, &link).unwrap();
     let dotted = format!("{}/../proj/wt-1", bed.worktree.parent().unwrap().display());
 
     for (worktree, why) in [
         (outside.to_str().unwrap(), "isn't a worktree of a project"),
-        (link.to_str().unwrap(), "isn't its own canonical path"),
         (dotted.as_str(), "must be an absolute path"),
         ("/w/a,b", "must be an absolute path"),
         (
@@ -251,28 +270,59 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree])
+            .args([&bed.commit, BRANCH, "--"])
             .output()
             .unwrap();
         refused(&out, why);
     }
     let wt = bed.worktree.to_str().unwrap();
+    let c = bed.commit.as_str();
     for (args, why) in [
         (
-            vec!["inner", "run", "other", RUN, STEP, ROLE, wt, "--"],
+            vec![
+                "inner", "run", "other", RUN, STEP, ROLE, wt, c, BRANCH, "--",
+            ],
             "no provider",
         ),
         (
-            vec!["inner", "run", "claude", "", STEP, ROLE, wt, "--"],
+            vec![
+                "inner", "run", "claude", "", STEP, ROLE, wt, c, BRANCH, "--",
+            ],
             "run must be",
         ),
         (
-            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, "x"],
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, BRANCH, "x",
+            ],
             "usage",
         ),
-        (vec!["inner", "run", "claude", RUN, STEP, ROLE, wt], "usage"),
-        // The form before roles: the worktree where the role goes.
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, c, BRANCH],
+            "usage",
+        ),
+        // The forms before checkouts and before roles.
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, "--"],
+            "usage",
+        ),
         (vec!["inner", "run", "claude", RUN, STEP, wt, "--"], "usage"),
+        (
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, "HEAD", BRANCH, "--",
+            ],
+            "isn't a commit's id",
+        ),
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, c, "-b", "--"],
+            "isn't a branch's name",
+        ),
+        (
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, "a,b", "--",
+            ],
+            "isn't a branch's name",
+        ),
     ] {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
@@ -360,8 +410,6 @@ fn a_worktree_without_its_own_git_file_starts_nothing() {
     ];
     for (case, make) in cases {
         make();
-        let out = bed.inner_run(&[]).output().unwrap();
-        refused(&out, "must be a git worktree's .git file");
         let out = run_with(&mut bed.step(), b"");
         refused(&out, "must be a git worktree's .git file");
         assert!(
@@ -438,7 +486,16 @@ fn clean_removes_exactly_a_run_s_boxes_through_sudo() {
     assert_eq!(bed.recorded_text("sudo.env").unwrap(), "PATH\n");
     assert_eq!(
         bed.recorded("podman-rm.args").unwrap(),
-        ["rm", "--force", "--time", "10", "--", "aa11", "cc33"]
+        [
+            "rm",
+            "--force",
+            "--volumes",
+            "--time",
+            "10",
+            "--",
+            "aa11",
+            "cc33"
+        ]
     );
 }
 
@@ -539,7 +596,8 @@ fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", RUN, STEP, role, wt, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, role, wt])
+            .args([&bed.commit, BRANCH, "--"])
             .output()
             .unwrap();
         refused(&out, why);
@@ -692,25 +750,53 @@ fn an_image_podman_can_t_get_spends_no_ticket() {
 }
 
 #[test]
-fn a_reviewer_s_box_can_t_change_the_worktree() {
-    let bed = Bed::new("reviewer");
+fn a_step_gets_a_checkout_only_of_the_project_s_own_repository() {
+    let bed = Bed::new("other-repo");
+    // A worktree in the project's folder, but of another repository.
+    let other = bed.root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("f"), "other").unwrap();
+    git(&other, &["init", "--quiet"]);
+    git(&other, &["add", "f"]);
+    git(&other, &["commit", "--quiet", "-m", "other"]);
+    let elsewhere = bed.worktree.with_file_name("wt-2");
+    git(
+        &other,
+        &["worktree", "add", "--quiet", elsewhere.to_str().unwrap()],
+    );
+    let out = run_with(bed.step().current_dir(&elsewhere), b"");
+    refused(&out, "not the project's checkout");
+    assert!(!show(&out).contains("warden"), "{}", show(&out));
+    // The caller's git settings can't point the launcher at another repository: it reads the
+    // project's worktree as it is, and goes on to ask the warden.
+    let out = run_with(
+        bed.step()
+            .env("GIT_DIR", other.join(".git"))
+            .env("GIT_COMMON_DIR", other.join(".git"))
+            .env("GIT_CONFIG_PARAMETERS", "'core.bare'='true'"),
+        b"",
+    );
+    refused(&out, "can't reach the warden");
+    assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
+}
+
+#[test]
+fn the_inner_half_lends_only_the_caller_s_own_objects() {
+    let bed = Bed::new("objects");
+    // Through a link: the checkout named by a path that isn't its own.
+    let link = bed.root.join("repo-link");
+    symlink(&bed.repo, &link).unwrap();
     bed.edit_config(|config| {
-        config["projects"][0]["images"]["reviewer"] = IMAGE.into();
+        config["projects"][0]["checkout"] = link.to_str().unwrap().into();
     });
-    let Some(_proxy) = bed.proxy() else { return };
-    let wt = bed.worktree.to_str().unwrap();
-    let out = Command::new(&bed.bin)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
-        .env("LOOP_BOX_PROXY_TICKET", TICKET)
-        .env("SUDO_UID", me_uid().to_string())
-        .args(["inner", "run", "claude", RUN, STEP, "reviewer", wt, "--"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", show(&out));
-    let podman = bed.recorded("podman-run.args").unwrap();
-    assert!(podman.contains(&format!(
-        "--mount=type=bind,source={wt},destination={wt},ro=true"
-    )));
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "isn't its own canonical path",
+    );
+    // A checkout that isn't a repository.
+    bed.edit_config(|config| {
+        config["projects"][0]["checkout"] = bed.root.join("libexec").to_str().unwrap().into();
+    });
+    refused(&bed.inner_run(&[]).output().unwrap(), "can't resolve");
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
 }

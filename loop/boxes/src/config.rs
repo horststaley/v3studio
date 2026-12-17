@@ -63,8 +63,12 @@ pub struct Provider {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
-    /// The folder V3 Studio makes this project's worktrees in; a box mounts one of its children.
+    /// The folder V3 Studio makes this project's worktrees in. A box's checkout appears at one
+    /// of its children's paths, in place of that worktree.
     pub worktrees: PathBuf,
+    /// The project's main checkout, whose `.git` every worktree of it shares. A box sees its
+    /// objects, read-only, and nothing else of it.
+    pub checkout: PathBuf,
     /// The GitHub repo the project pushes to, `owner/name`, which credentials are asked for.
     pub repo: String,
     /// The image for each role a step may have, each pinned by digest. A step whose role has
@@ -76,6 +80,11 @@ pub struct Project {
 pub const ROLES: [&str; 3] = ["builder", "reviewer", "dispatch"];
 
 impl Project {
+    /// The objects a box's checkout borrows.
+    pub fn objects(&self) -> PathBuf {
+        self.checkout.join(".git/objects")
+    }
+
     /// The image for `role`, or why there is none.
     pub fn image_for(&self, role: &str) -> Result<&str, String> {
         names::role(role)?;
@@ -180,6 +189,8 @@ impl Config {
         for (i, project) in self.projects.iter().enumerate() {
             names::box_path(&project.worktrees.to_string_lossy())
                 .map_err(|e| format!("projects[{i}].worktrees: {e}"))?;
+            names::box_path(&project.checkout.to_string_lossy())
+                .map_err(|e| format!("projects[{i}].checkout: {e}"))?;
             names::repo(&project.repo).map_err(|e| format!("projects[{i}].repo: {e}"))?;
             for (role, image) in &project.images {
                 names::role(role).map_err(|e| format!("projects[{i}].images: {e}"))?;
@@ -242,6 +253,10 @@ mod tests {
             (r#""sudo": "/usr/bin/sudo""#, r#""sudo": "sudo""#),
             (r#""builder": "#, r#""root": "#),
             (r#""builder": "#, r#""": "#),
+            (
+                r#""checkout": "/home/OWNER/v3studio""#,
+                r#""checkout": "/home/OWNER/v3,studio""#,
+            ),
             (
                 r#""proxy_socket": "/run/loop-proxy/control.sock""#,
                 r#""proxy_socket": "/run/loop-proxy,x/control.sock""#,

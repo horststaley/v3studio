@@ -1,5 +1,6 @@
-//! The box image's entrypoint, outside a box: it runs the program as its child, passes on its
-//! signals and exit code, and carries connections on its port to the proxy's socket.
+//! The box image's entrypoint, outside a box: it makes the box's checkout, runs the program as
+//! its child, passes on its signals and exit code, and carries connections on its port to the
+//! proxy's socket.
 
 mod common;
 
@@ -9,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::{TEST_LIMIT, skip, watch};
+use common::{TEST_LIMIT, git, show, skip, watch};
 
 /// A relay listening on a port of its own: the box's port may be taken outside a box.
 fn relay() -> (Command, String) {
@@ -150,4 +151,231 @@ fn carries_a_connection_to_the_proxy_socket_and_back() {
     child.kill().unwrap();
     child.wait().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The project's checkout, with a branch of two commits, and an empty folder for the box's.
+struct Project {
+    root: PathBuf,
+    repo: PathBuf,
+    commit: String,
+    first: String,
+    checkout: PathBuf,
+}
+
+fn project(name: &str) -> Project {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("relay-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    let checkout = root.join("box");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&checkout).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    std::fs::write(repo.join("README"), "one\n").unwrap();
+    git(&repo, &["add", "README"]);
+    git(&repo, &["commit", "--quiet", "-m", "one"]);
+    let first = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "two\n").unwrap();
+    git(&repo, &["add", "src"]);
+    git(&repo, &["commit", "--quiet", "-m", "two"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    Project {
+        root,
+        repo,
+        commit,
+        first,
+        checkout,
+    }
+}
+
+/// Every file of the project's `.git`, with what it holds: its objects, refs, hooks and config.
+fn snapshot(git_dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut folders = vec![git_dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                folders.push(path);
+            } else {
+                found.push((path.clone(), std::fs::read(&path).unwrap_or_default()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The relay as the launcher starts it in a box: in the box's empty checkout, naming the commit,
+/// the branch and the repo, with the project's objects where the box would see them. It listens
+/// on a port the system picks, which no other test's relay can be given too.
+fn in_checkout(p: &Project, branch: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_loop-box-relay"));
+    command
+        .env("LOOP_BOX_RELAY_LISTEN", "127.0.0.1:0")
+        .current_dir(&p.checkout)
+        .env("LOOP_BOX_COMMIT", &p.commit)
+        .env("LOOP_BOX_BRANCH", branch)
+        .env("LOOP_BOX_REPO", "o/r")
+        .env("LOOP_BOX_OBJECTS", p.repo.join(".git/objects"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "box")
+        .env("GIT_AUTHOR_EMAIL", "box@example.invalid")
+        .env("GIT_COMMITTER_NAME", "box")
+        .env("GIT_COMMITTER_EMAIL", "box@example.invalid");
+    command
+}
+
+#[test]
+fn makes_the_box_s_checkout_and_the_box_commits_only_in_it() {
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project("checkout");
+    let before = snapshot(&p.repo.join(".git"));
+    // The box commits, and plants what would run as whoever next used git there.
+    let out = in_checkout(&p, "loop/gen-100")
+        .args([
+            "sh",
+            "-c",
+            "set -e
+             git symbolic-ref HEAD
+             git rev-parse HEAD
+             git remote get-url origin
+             git config branch.loop/gen-100.remote
+             git config branch.loop/gen-100.merge
+             git status --porcelain
+             cat README src/lib.rs
+             echo made > made.txt
+             git add made.txt
+             git commit --quiet -m made
+             git rev-parse HEAD^
+             printf '#!/bin/sh\\necho hook ran > /dev/stderr\\n' > .git/hooks/post-checkout
+             chmod +x .git/hooks/post-checkout
+             git config core.fsmonitor 'echo fsmonitor ran'
+             echo '* filter=evil' > .gitattributes",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    let said = String::from_utf8_lossy(&out.stdout);
+    let wanted = format!(
+        "refs/heads/loop/gen-100\n{c}\nhttps://github.com/o/r.git\norigin\nrefs/heads/loop/gen-100\none\ntwo\n{c}\n",
+        c = p.commit
+    );
+    assert_eq!(said, wanted, "{}", show(&out));
+    // The box's commit and objects are its own: the project's `.git` is as it was.
+    assert_eq!(snapshot(&p.repo.join(".git")), before);
+    let alternates =
+        std::fs::read_to_string(p.checkout.join(".git/objects/info/alternates")).unwrap();
+    assert_eq!(
+        alternates.trim(),
+        p.repo.join(".git/objects").to_str().unwrap()
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+#[test]
+fn a_detached_head_s_checkout_is_detached() {
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project("detached");
+    let out = in_checkout(&p, "")
+        .args([
+            "sh",
+            "-c",
+            "git symbolic-ref -q HEAD || echo detached; git rev-parse HEAD; git for-each-ref refs/heads",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("detached\n{}\n", p.commit)
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+#[test]
+fn a_checkout_that_can_t_be_made_runs_no_program() {
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project("refused");
+    let ran = p.root.join("ran");
+    let program = ["sh", "-c", "touch \"$0\"", ran.to_str().unwrap()];
+    // A folder that isn't empty: a checkout is only ever made afresh.
+    std::fs::write(p.checkout.join("left"), "").unwrap();
+    let out = in_checkout(&p, "main").args(program).output().unwrap();
+    assert_eq!(out.status.code(), Some(125), "{}", show(&out));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't empty"));
+    std::fs::remove_file(p.checkout.join("left")).unwrap();
+    // A commit the objects don't hold, and names git or the launcher wouldn't take.
+    for (var, value) in [
+        ("LOOP_BOX_COMMIT", "0".repeat(40)),
+        ("LOOP_BOX_COMMIT", "HEAD".into()),
+        ("LOOP_BOX_BRANCH", "-x".into()),
+        ("LOOP_BOX_REPO", "o/r/x".into()),
+    ] {
+        let out = in_checkout(&p, "main")
+            .env(var, &value)
+            .args(program)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(125),
+            "{var}={value}: {}",
+            show(&out)
+        );
+        for leftover in std::fs::read_dir(&p.checkout).unwrap() {
+            std::fs::remove_dir_all(leftover.unwrap().path()).unwrap();
+        }
+    }
+    assert!(!ran.exists(), "the program ran");
+    // The first commit, an ancestor, is a start like any other.
+    let out = in_checkout(&p, "main")
+        .env("LOOP_BOX_COMMIT", &p.first)
+        .args(["git", "rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), p.first);
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+/// The box's work leaves by push, to the project's repo on GitHub, through the relay and the
+/// proxy's socket: the one way out a box has.
+#[test]
+fn the_box_pushes_to_github_through_the_proxy_socket() {
+    let _watch = watch(TEST_LIMIT, None);
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    let p = project("push");
+    let path = p.root.join("proxy.sock");
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(e) => {
+            skip(&format!("can't make a Unix socket here: {e}"));
+            return;
+        }
+    };
+    // The proxy reads the request's first line, then refuses it, as it would a host off the list.
+    let proxy = std::thread::spawn(move || {
+        let (conn, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&conn).read_line(&mut line).unwrap();
+        let _ = (&conn).write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
+        line
+    });
+    let listen = relay().1;
+    let out = in_checkout(&p, "loop/gen-100")
+        .env("LOOP_BOX_RELAY_LISTEN", &listen)
+        .env("LOOP_BOX_PROXY_SOCKET", &path)
+        .env("HTTPS_PROXY", format!("http://{listen}"))
+        .env("https_proxy", format!("http://{listen}"))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["git", "push", "--quiet", "origin", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", show(&out));
+    assert_eq!(proxy.join().unwrap(), "CONNECT github.com:443 HTTP/1.1\r\n");
+    std::fs::remove_dir_all(&p.root).unwrap();
 }

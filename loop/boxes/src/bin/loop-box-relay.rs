@@ -1,7 +1,9 @@
-//! `relay PROGRAM ARGS…`, the box image's entrypoint. The box has no network but its loopback,
-//! so the relay listens there, at the address the image's `HTTPS_PROXY` names, and carries each
-//! connection to the egress proxy's socket, which the launcher mounts into the box. Then it runs
-//! the provider's program as its child, passing on its signals, and exits as the program did.
+//! `relay PROGRAM ARGS…`, the box image's entrypoint. First it makes the box's checkout in its
+//! working folder, the box's own volume, when the launcher names one. The box has no network but
+//! its loopback, so the relay listens there, at the address the image's `HTTPS_PROXY` names, and
+//! carries each connection to the egress proxy's socket, which the launcher mounts into the box.
+//! Then it runs the provider's program as its child, passing on its signals, and exits as the
+//! program did.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -9,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+use loop_box::checkout::{self, BOX_OBJECTS};
 use loop_box::proxy::BOX_SOCKET;
 
 /// Where the box's tools send their proxy requests.
@@ -31,6 +34,10 @@ fn main() -> ExitCode {
         eprintln!("loop-box-relay: usage: relay PROGRAM ARGS…");
         return ExitCode::from(125);
     };
+    if let Err(e) = make_checkout() {
+        eprintln!("loop-box-relay: can't make the box's checkout: {e}");
+        return ExitCode::from(125);
+    }
     // Another socket and address only for the relay's own tests; podman sets the box's
     // environment, and the image sets neither.
     let socket = std::env::var_os("LOOP_BOX_PROXY_SOCKET").unwrap_or_else(|| BOX_SOCKET.into());
@@ -103,6 +110,25 @@ fn main() -> ExitCode {
             return ExitCode::from(code as u8);
         }
     }
+}
+
+/// The launcher names the commit, branch and repo; without a commit there's no checkout to make.
+fn make_checkout() -> Result<(), String> {
+    let Ok(commit) = std::env::var("LOOP_BOX_COMMIT") else {
+        return Ok(());
+    };
+    let branch = std::env::var("LOOP_BOX_BRANCH").unwrap_or_default();
+    let repo = std::env::var("LOOP_BOX_REPO").unwrap_or_default();
+    // Other objects only for the relay's own tests, as with the socket.
+    let objects = std::env::var("LOOP_BOX_OBJECTS").unwrap_or_else(|_| BOX_OBJECTS.into());
+    let here = std::env::current_dir().map_err(|e| format!("no working folder: {e}"))?;
+    checkout::make(
+        &here,
+        &objects,
+        &commit,
+        Some(branch.as_str()).filter(|b| !b.is_empty()),
+        &repo,
+    )
 }
 
 fn signal_set() -> libc::sigset_t {
