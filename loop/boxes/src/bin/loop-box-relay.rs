@@ -114,8 +114,10 @@ fn main() -> ExitCode {
 
 /// The launcher names the commit, branch and repo; without a commit there's no checkout to make.
 fn make_checkout() -> Result<(), String> {
-    let Ok(commit) = std::env::var("LOOP_BOX_COMMIT") else {
-        return Ok(());
+    let commit = match std::env::var("LOOP_BOX_COMMIT") {
+        Ok(commit) => commit,
+        Err(std::env::VarError::NotPresent) => return Ok(()),
+        Err(std::env::VarError::NotUnicode(_)) => return Err("LOOP_BOX_COMMIT isn't text".into()),
     };
     let branch = std::env::var("LOOP_BOX_BRANCH").unwrap_or_default();
     let repo = std::env::var("LOOP_BOX_REPO").unwrap_or_default();

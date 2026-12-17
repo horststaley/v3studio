@@ -105,9 +105,6 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
   continue a thread there is refused before anything is sent, and fails. Starting a new thread on
   a linked machine is unchanged, and so is asking that thread again for the result its step owes.
-- **A reviewer's token.** The warden gives every step the same one-hour token for the
-  project's repo, which can push. A reviewer's box writes only its own checkout, but could push
-  from it with that token. GEN-103 gives reviewer steps a repo token that can't push.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
@@ -296,16 +293,18 @@ the project's `checkout`. It also refuses a project the box's checkout can't car
   (`git fetch --unshallow`) to box its steps.
 - **a partial clone, or one that borrows objects itself** (`objects/info/alternates`): some of
   its objects aren't in its own `objects`, the only ones a box gets.
+- **one with grafts** (`info/grafts`): its history isn't the one the box's checkout would see.
 - **one with submodules** (a `.gitmodules` or a submodule's entry in the worktree's commit): a
   submodule's objects and checkout are its own, and a box gets neither.
-- **one that keeps files in Git LFS** (`filter=lfs` in a `.gitattributes` of the commit): the
-  box's checkout would hold their pointers, not their contents.
+- **one that keeps files in Git LFS** (`filter=lfs` in a `.gitattributes` of the commit, or in
+  the repository's `info/attributes`): the box's checkout would hold their pointers, not their
+  contents. A `.gitattributes` over 1 MiB is refused unread.
 
 It reads the commit's own tree, as the box will check it out: no replacement (`refs/replace`) of
 the owner's changes what it sees.
 
-The branch may be any name `git check-ref-format --branch` takes, up to 255 bytes, except one
-with a component ending in `.`. It passes to git and sudo only as an argument of its own, and to the box by name.
+The branch may be any UTF-8 name `git check-ref-format --branch` takes, up to 255 bytes, except
+one with a component ending in `.`. It passes to git and sudo only as an argument of its own, and to the box by name.
 
 ## Objects access: ACLs
 
@@ -332,8 +331,9 @@ alone what the owner doesn't own.
 
 What's left: search on the owner's home and the checkout's `.git` lets a process running as
 `loop-agent` outside a container open, by name, a file there whose own mode lets others read it
-(the repository's config among them). A box's program can't: it sees only its mounts. To close
-even that, keep boxed projects' checkouts outside the home.
+(the repository's config among them). A box's program can't: it sees only its mounts. Keeping
+boxed projects' checkouts outside the home takes the home out of that, but not the checkout's
+`.git`, which the objects are in.
 
 ## The config
 
@@ -390,7 +390,9 @@ run this crate's tests once (`cargo test`): the podman tests run where podman ca
 A machine that ran boxes before the box's own checkout (GEN-100) gave `loop-agent` read and
 write on each boxed worktree by ACL, which nothing now takes away. Remove them there, as the
 owner: `setfacl -R -x u:loop-agent <worktree>`, and from its folders' defaults,
-`find <worktree> -type d -exec setfacl -x d:u:loop-agent {} +`.
+`find <worktree> -type d -exec setfacl -x d:u:loop-agent {} +`. That walk also gave it search on
+each folder above the worktree up to `/`: take that off the ones the project's objects aren't
+under, as `setfacl -x u:loop-agent <folder>`.
 
 ### Disk
 

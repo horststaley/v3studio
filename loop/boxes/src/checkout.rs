@@ -24,8 +24,9 @@ pub struct Start {
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
 /// point git elsewhere. A project the box's checkout can't carry whole is refused: a shallow one,
 /// whose borrowed objects would end where its history is cut; a partial clone, or one that
-/// borrows objects itself, whose objects aren't all in its own `objects`; and one with
-/// submodules, whose own objects and checkouts the box doesn't get.
+/// borrows objects itself, whose objects aren't all in its own `objects`; one with grafts, whose
+/// history the box wouldn't see; one with submodules, whose own objects and checkouts the box
+/// doesn't get; and one that keeps files in Git LFS, whose contents it doesn't get either.
 pub fn start_of(worktree: &Path) -> Result<Start, String> {
     let start = parse_start(&owner_git(
         worktree,
@@ -42,17 +43,28 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
     // A partial clone's missing objects come from its promisor remote on demand, which a box's
     // checkout doesn't know; another repository's objects that the project borrows aren't in the
     // box at all.
-    // git marks one by `extensions.partialClone` or by a remote's `promisor`; `--get-regexp`
-    // exits 1 when nothing matches.
-    let partial = owner_git_or_none(
+    // git marks one by `extensions.partialClone` or by a remote's `promisor` set true;
+    // `--get-regexp` exits 1 when nothing matches.
+    let extension = owner_git(
         worktree,
         &[
             "config",
-            "--get-regexp",
-            r"^(extensions\.partialclone|remote\..*\.promisor)$",
+            "--default",
+            "",
+            "--get",
+            "extensions.partialClone",
         ],
     )?;
-    if !partial.trim().is_empty() {
+    let promisors = owner_git_or_none(
+        worktree,
+        &[
+            "config",
+            "--type=bool",
+            "--get-regexp",
+            r"^remote\..*\.promisor$",
+        ],
+    )?;
+    if !extension.trim().is_empty() || promisors.lines().any(|l| l.ends_with(" true")) {
         return Err(format!(
             "the repository at {} is a partial clone: a box's checkout needs all its objects",
             start.common_dir.display()
@@ -70,6 +82,25 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("can't read {}: {e}", alternates.display())),
+    }
+    // Grafts change the history the owner's git sees, and the box's checkout has none.
+    if !small_file(&start.common_dir.join("info/grafts"))?
+        .trim_ascii()
+        .is_empty()
+    {
+        return Err(format!(
+            "the repository at {} has grafts (info/grafts): a box's checkout would see another \
+             history",
+            start.common_dir.display()
+        ));
+    }
+    // The repository's own attributes, beside the commit's: the box's checkout has none of them.
+    if lfs(&small_file(&start.common_dir.join("info/attributes"))?) {
+        return Err(format!(
+            "the repository at {} keeps files in Git LFS (info/attributes), whose contents a \
+             box's checkout doesn't carry",
+            start.common_dir.display()
+        ));
     }
     // The commit's own tree, which the box would check out, whatever the worktree holds: a
     // `.gitmodules`, or a submodule's entry (a gitlink) with or without one; and files kept in
@@ -97,8 +128,20 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         }
     }
     for oid in attributes {
+        // Its size first: a `.gitattributes` is read whole, so a huge one is refused unread.
+        let size = owner_git(worktree, &["cat-file", "-s", &oid])?;
+        if size
+            .trim()
+            .parse::<u64>()
+            .map_or(true, |n| n > ATTRIBUTES_MAX)
+        {
+            return Err(format!(
+                "{} has a .gitattributes over {ATTRIBUTES_MAX} bytes",
+                start.commit
+            ));
+        }
         let text = owner_bytes(worktree, &["cat-file", "blob", &oid], false)?;
-        if text.windows(10).any(|w| w == b"filter=lfs") {
+        if lfs(&text) {
             return Err(format!(
                 "{} keeps files in Git LFS, whose contents a box's checkout doesn't carry",
                 start.commit
@@ -106,6 +149,25 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         }
     }
     Ok(start)
+}
+
+/// The most of a `.gitattributes` the launcher reads.
+const ATTRIBUTES_MAX: u64 = 1 << 20;
+
+fn lfs(attributes: &[u8]) -> bool {
+    attributes.windows(10).any(|w| w == b"filter=lfs")
+}
+
+/// A file of the owner's repository, none if it isn't there; one over `ATTRIBUTES_MAX` is refused.
+fn small_file(path: &Path) -> Result<Vec<u8>, String> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.len() > ATTRIBUTES_MAX => {
+            Err(format!("{} is over {ATTRIBUTES_MAX} bytes", path.display()))
+        }
+        Ok(_) => std::fs::read(path).map_err(|e| format!("can't read {}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("can't read {}: {e}", path.display())),
+    }
 }
 
 /// Runs the owner's git in `worktree`, with nothing of the caller's environment and no

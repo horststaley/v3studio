@@ -393,6 +393,22 @@ fn a_checkout_that_can_t_be_made_runs_no_program() {
     std::fs::remove_dir_all(&p.root).unwrap();
 }
 
+#[test]
+fn a_commit_that_isn_t_text_runs_no_program() {
+    use std::os::unix::ffi::OsStrExt;
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project("not-text");
+    let ran = p.root.join("ran");
+    let out = in_checkout(&p, "main")
+        .env("LOOP_BOX_COMMIT", std::ffi::OsStr::from_bytes(b"\xff"))
+        .args(["sh", "-c", "touch \"$0\"", ran.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(125), "{}", show(&out));
+    assert!(!ran.exists(), "the program ran");
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
 /// The box's work leaves by push, to the project's repo on GitHub, through the relay and the
 /// proxy's socket: the one way out a box has.
 #[test]

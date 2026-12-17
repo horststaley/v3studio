@@ -918,3 +918,36 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     let e = loop_box::checkout::start_of(&shared).unwrap_err();
     assert!(e.contains("borrows objects"), "{e}");
 }
+
+#[test]
+fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
+    let bed = Bed::new("repo-state");
+    let start = || loop_box::checkout::start_of(&bed.worktree);
+    let info = bed.repo.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    // A promisor set false is no partial clone; set true, it is.
+    git(&bed.repo, &["config", "remote.origin.promisor", "false"]);
+    assert!(start().is_ok());
+    git(&bed.repo, &["config", "remote.origin.promisor", "true"]);
+    let e = start().unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    git(&bed.repo, &["config", "--unset", "remote.origin.promisor"]);
+    // Grafts: the owner's git would see another history than the box's checkout.
+    std::fs::write(info.join("grafts"), format!("{}\n", bed.commit)).unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("grafts"), "{e}");
+    std::fs::remove_file(info.join("grafts")).unwrap();
+    // Git LFS by the repository's own attributes, which the box's checkout doesn't have.
+    std::fs::write(info.join("attributes"), "*.bin filter=lfs\n").unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    std::fs::remove_file(info.join("attributes")).unwrap();
+    assert!(start().is_ok());
+    // A `.gitattributes` too big to read whole is refused unread.
+    let attributes = bed.worktree.join(".gitattributes");
+    std::fs::write(&attributes, "# x\n".repeat((1 << 18) + 1)).unwrap();
+    git(&bed.worktree, &["add", ".gitattributes"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "big"]);
+    let e = start().unwrap_err();
+    assert!(e.contains("over"), "{e}");
+}
