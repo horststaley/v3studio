@@ -263,7 +263,9 @@ at, which it can write in full:
 - **Objects:** borrowed, not copied. The project's `.git/objects` is mounted read-only at
   `/run/loop-box/objects`, and the checkout's `objects/info/alternates` names it, as
   `git clone --shared` would. The box's own commits, refs, hooks and config are in its own
-  `.git`; git never writes to an alternate, and the mount refuses it anyway. A box sees every
+  `.git`; git never writes to an alternate, and the mount refuses it anyway. Nor can the box
+  hard-link an object into its writable checkout to write it there: `link()` refuses across
+  mounts, even on one filesystem. A box sees every
   object in the owner's repository, other branches' among them, and none of its refs, config
   or hooks.
 - **Made by:** the image's relay, in the box, as the box's user, before the provider starts:

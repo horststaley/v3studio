@@ -239,6 +239,12 @@ say git_planted "mkdir -p {wt}/.git/hooks && echo 'echo ran' > {wt}/.git/hooks/p
 say objects_readable "ls /run/loop-box/objects/info"
 say objects_writable "touch /run/loop-box/objects/x"
 say objects_removable "rm -rf /run/loop-box/objects/info"
+# The bed's objects are the box's own uid's, so only the mounts stand between it and them: a
+# hard link from the read-only mount into its writable checkout crosses mounts, which link()
+# refuses, even on one filesystem.
+obj=$(find /run/loop-box/objects -type f -path '*/[0-9a-f][0-9a-f]/*' | head -n 1)
+echo "object_found=$(test -n "$obj" && echo yes || echo no)"
+say objects_linkable "ln $obj {wt}/linked"
 echo "objects_mount=$(awk '$5 == "/run/loop-box/objects" {{ split($6, o, ","); print o[1] }}' /proc/self/mountinfo)"
 echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
 say proxy_socket "test -S /run/loop-box/proxy.sock"
@@ -286,6 +292,8 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "objects_readable=yes".into(),
         "objects_writable=no".into(),
         "objects_removable=no".into(),
+        "object_found=yes".into(),
+        "objects_linkable=no".into(),
         "objects_mount=ro".into(),
         "interfaces=lo ".into(),
         // Its own proxy socket, and nothing else of the proxy's; no ticket anywhere.
