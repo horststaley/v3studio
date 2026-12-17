@@ -23,21 +23,13 @@ pub struct Start {
 /// Reads `worktree`'s start with the owner's git, in the owner's own worktree, which no box
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
 /// point git elsewhere. A project the box's checkout can't carry whole is refused: a shallow one,
-/// whose borrowed objects would end where its history is cut, and one with submodules, whose
-/// own objects and checkouts the box doesn't get.
+/// whose borrowed objects would end where its history is cut; a partial clone, or one that
+/// borrows objects itself, whose objects aren't all in its own `objects`; and one with
+/// submodules, whose own objects and checkouts the box doesn't get.
 pub fn start_of(worktree: &Path) -> Result<Start, String> {
-    if std::fs::symlink_metadata(worktree.join(".gitmodules")).is_ok() {
-        return Err(format!(
-            "{} has submodules, which a box's checkout doesn't carry",
-            worktree.display()
-        ));
-    }
-    let out = Command::new("git")
-        .env_clear()
-        .env("PATH", PATH)
-        .arg("-C")
-        .arg(worktree)
-        .args([
+    let start = parse_start(&owner_git(
+        worktree,
+        &[
             "rev-parse",
             "--path-format=absolute",
             "--git-common-dir",
@@ -45,11 +37,85 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
             "--symbolic-full-name",
             "HEAD",
             "--is-shallow-repository",
-        ])
+        ],
+    )?)?;
+    // A partial clone's missing objects come from its promisor remote on demand, which a box's
+    // checkout doesn't know; another repository's objects that the project borrows aren't in the
+    // box at all.
+    // git marks one by `extensions.partialClone` or by a remote's `promisor`; `--get-regexp`
+    // exits 1 when nothing matches.
+    let partial = owner_git_or_none(
+        worktree,
+        &[
+            "config",
+            "--get-regexp",
+            r"^(extensions\.partialclone|remote\..*\.promisor)$",
+        ],
+    )?;
+    if !partial.trim().is_empty() {
+        return Err(format!(
+            "the repository at {} is a partial clone: a box's checkout needs all its objects",
+            start.common_dir.display()
+        ));
+    }
+    let alternates = start.common_dir.join("objects/info/alternates");
+    match std::fs::read_to_string(&alternates) {
+        Ok(text) if !text.trim().is_empty() => {
+            return Err(format!(
+                "the repository at {} borrows objects from another (objects/info/alternates): \
+                 a box gets only its own",
+                start.common_dir.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("can't read {}: {e}", alternates.display())),
+    }
+    // The commit's own `.gitmodules`, which the box would check out, whatever the worktree holds.
+    let modules = owner_git(
+        worktree,
+        &[
+            "ls-tree",
+            "--full-tree",
+            "--name-only",
+            &start.commit,
+            "--",
+            ".gitmodules",
+        ],
+    )?;
+    if !modules.is_empty() {
+        return Err(format!(
+            "{} has submodules, which a box's checkout doesn't carry",
+            start.commit
+        ));
+    }
+    Ok(start)
+}
+
+/// Runs the owner's git in `worktree`, with nothing of the caller's environment; its output.
+fn owner_git(worktree: &Path, args: &[&str]) -> Result<String, String> {
+    run_owner_git(worktree, args, false)
+}
+
+/// As `owner_git`, but an exit of 1 with nothing said is an empty answer.
+fn owner_git_or_none(worktree: &Path, args: &[&str]) -> Result<String, String> {
+    run_owner_git(worktree, args, true)
+}
+
+fn run_owner_git(worktree: &Path, args: &[&str], none_ok: bool) -> Result<String, String> {
+    let out = Command::new("git")
+        .env_clear()
+        .env("PATH", PATH)
+        .arg("-C")
+        .arg(worktree)
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("can't start git: {e}"))?;
+    if none_ok && out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty() {
+        return Ok(String::new());
+    }
     if !out.status.success() {
         return Err(format!(
             "git can't read where {} starts: {}",
@@ -57,8 +123,7 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    let text = String::from_utf8(out.stdout).map_err(|_| "git's answer isn't UTF-8")?;
-    parse_start(&text)
+    String::from_utf8(out.stdout).map_err(|_| "git's answer isn't UTF-8".into())
 }
 
 /// `git rev-parse --path-format=absolute --git-common-dir HEAD --symbolic-full-name HEAD

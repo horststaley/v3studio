@@ -820,13 +820,16 @@ fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
 #[test]
 fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     let bed = Bed::new("whole");
-    // Submodules: their objects and checkouts aren't the project's own.
+    // Submodules: their objects and checkouts aren't the project's own. The commit's
+    // `.gitmodules` counts, not the worktree's.
     let modules = bed.worktree.join(".gitmodules");
     std::fs::write(&modules, "").unwrap();
+    assert!(loop_box::checkout::start_of(&bed.worktree).is_ok());
+    git(&bed.worktree, &["add", ".gitmodules"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "modules"]);
+    std::fs::remove_file(&modules).unwrap();
     let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
-    std::fs::remove_file(&modules).unwrap();
-    assert!(loop_box::checkout::start_of(&bed.worktree).is_ok());
     // A shallow clone: its history ends where the clone cut it.
     git(
         &bed.repo,
@@ -847,4 +850,33 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     );
     let e = loop_box::checkout::start_of(&shallow).unwrap_err();
     assert!(e.contains("shallow"), "{e}");
+    // A partial clone: its missing objects would come from its promisor remote on demand.
+    git(&bed.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let partial = bed.repo.with_file_name("partial");
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            &from,
+            partial.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&partial).unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    // A repository that borrows another's objects: the box would see only its own.
+    let shared = bed.repo.with_file_name("shared");
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--shared",
+            &bed.repo.display().to_string(),
+            shared.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&shared).unwrap_err();
+    assert!(e.contains("borrows objects"), "{e}");
 }

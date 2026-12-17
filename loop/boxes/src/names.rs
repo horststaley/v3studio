@@ -132,18 +132,18 @@ pub fn commit(value: &str) -> Result<(), String> {
 }
 
 /// A branch's name without `refs/heads/`, as `git check-ref-format --branch` takes it: no
-/// control character, space or `~ ^ : ? * [ \`, no `..` or `@{`, no empty component or one
-/// starting with `.` or ending in `.` or `.lock`, and not `HEAD`, `@` or a leading `-`. It goes
-/// to git and sudo as an argument of its own and to the box by name, never into a shell.
+/// ASCII control character, space or `~ ^ : ? * [ \`, no `..` or `@{`, no empty component or one
+/// starting with `.` or ending in `.lock`, no `.` at the end, and not `HEAD` or a leading `-`.
+/// Stricter than git only in refusing a `.` at the end of any component, and over 255 bytes.
+/// It goes to git and sudo as an argument of its own and to the box by name, never into a shell.
 pub fn branch(value: &str) -> Result<(), String> {
     let ok = !value.is_empty()
         && value.len() <= 255
         && value != "HEAD"
-        && value != "@"
         && !value.starts_with('-')
         && !value
             .chars()
-            .any(|c| c.is_control() || c == ' ' || "~^:?*[\\".contains(c))
+            .any(|c| c < ' ' || c == '\u{7f}' || " ~^:?*[\\".contains(c))
         && !value.contains("..")
         && !value.contains("@{")
         && value.split('/').all(|part| {
@@ -256,6 +256,8 @@ mod tests {
             "feature/review@1",
             "a,b=c+d",
             "fix/ünïcode",
+            "@",
+            "a\u{85}b",
         ] {
             assert!(branch(good).is_ok(), "{good}");
         }
@@ -278,7 +280,6 @@ mod tests {
             "a\nb",
             "a\tb",
             "a\u{7f}",
-            "@",
             "a@{1}",
             "a~1",
             "a^",
