@@ -71,8 +71,15 @@ if ! have_user "$AGENT"; then
   run useradd --create-home --home-dir "/var/lib/$AGENT" --shell /usr/sbin/nologin "$AGENT"
 fi
 run passwd --lock "$AGENT"
+# Its home, as its account names it: an account made before may have another than this one.
+agent_home=$(getent passwd "$AGENT" | cut -d: -f6 || true)
+[[ -n $agent_home ]] || agent_home=/var/lib/$AGENT
+if ((!dry)) && [[ ! -d $agent_home ]]; then
+  echo "setup.sh: $AGENT's home, $agent_home, isn't a folder" >&2
+  exit 1
+fi
 # Its containers' storage, every box's checkout among it, is its own: no one else reads it.
-run chmod 0700 "/var/lib/$AGENT"
+run chmod 0700 "$agent_home"
 if ((!dry)) && ! grep -q "^$AGENT:" /etc/subuid; then
   echo "setup.sh: $AGENT has no range in /etc/subuid, which rootless podman needs" >&2
   exit 1
@@ -144,7 +151,7 @@ fi
 
 # The disk and file quota, on the filesystem of loop-agent's home, where its containers' storage
 # keeps every box's checkout.
-agent_fs=$(df --output=target "/var/lib/$AGENT" 2>/dev/null | tail -1 || true)
+agent_fs=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
 [[ -n $agent_fs ]] || agent_fs=/var/lib
 if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
   run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"

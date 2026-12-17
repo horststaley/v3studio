@@ -296,9 +296,12 @@ the project's `checkout`. It also refuses a project the box's checkout can't car
 - **one with grafts** (`info/grafts`): its history isn't the one the box's checkout would see.
 - **one with submodules** (a `.gitmodules` or a submodule's entry in the worktree's commit): a
   submodule's objects and checkout are its own, and a box gets neither.
-- **one that keeps files in Git LFS** (`filter=lfs` in a `.gitattributes` of the commit, or in
-  the repository's `info/attributes`): the box's checkout would hold their pointers, not their
-  contents. A `.gitattributes` over 1 MiB is refused unread.
+- **one that keeps files in Git LFS** (`filter=lfs` set in a `.gitattributes` of the commit or
+  in the repository's `info/attributes`, or an `lfs` folder in its `.git`, which LFS fills
+  whichever attributes asked for it): the box's checkout would hold their pointers, not their
+  contents. A `.gitattributes` over 1 MiB is refused unread. Other filters aren't refused: with
+  none of the owner's filter drivers, the box's checkout holds the files as committed, as any
+  fresh clone does.
 
 It reads the commit's own tree, as the box will check it out: no replacement (`refs/replace`) of
 the owner's changes what it sees.
@@ -388,15 +391,19 @@ as its README says, and `systemctl start loop-warden`; log out and in so the gro
 run this crate's tests once (`cargo test`): the podman tests run where podman can.
 
 A machine that ran boxes before the box's own checkout (GEN-100) gave `loop-agent` read and
-write on each boxed worktree by ACL, which nothing now takes away. Remove them there, as the
-owner: `setfacl -R -x u:loop-agent <worktree>`, and from its folders' defaults,
-`find <worktree> -type d -exec setfacl -x d:u:loop-agent {} +`. That walk also gave it search on
-each folder above the worktree up to `/`: take that off the ones the project's objects aren't
-under, as `setfacl -x u:loop-agent <folder>`.
+write on each boxed worktree by ACL, which nothing now takes away. There, first stop every box
+the old launcher started, with `loop-box clean <run>` for each run that has one, or wait out the
+config's time limit, which ends them all: a running one keeps its mount of the worktree. Then remove those worktrees, since a box could have left files in
+them that `loop-agent` owns, and that no ACL change takes back. To keep one instead, as root:
+`chown -R <owner>: <worktree>`, `setfacl -R -x u:loop-agent <worktree>`, and, for its folders'
+defaults, `find <worktree> -type d -exec setfacl -x d:u:loop-agent {} +`. The old walk also gave
+`loop-agent` search on each folder above the worktree up to `/`: take that off the ones the
+project's objects aren't under, as `setfacl -x u:loop-agent <folder>`.
 
 ### Disk
 
-The quota needs user quotas on the filesystem of `loop-agent`'s home, `/var/lib/loop-agent`,
+The quota needs user quotas on the filesystem of `loop-agent`'s home (`/var/lib/loop-agent`,
+unless its account was made before the setup with another),
 where its containers' storage keeps every box's checkout. For ext4 that is the `usrquota` mount
 option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the
 setup only sets the limit, and says so when quotas are off. A box writes nothing of the

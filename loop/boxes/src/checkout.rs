@@ -94,6 +94,20 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
             start.common_dir.display()
         ));
     }
+    // Git LFS keeps the contents it checks out in the repository's `lfs` folder, whichever
+    // attributes asked for them, the owner's own config's among them; the box gets none of it.
+    let lfs_store = start.common_dir.join("lfs");
+    match std::fs::symlink_metadata(&lfs_store) {
+        Ok(_) => {
+            return Err(format!(
+                "the repository at {} keeps files in Git LFS (its lfs folder), whose contents a \
+                 box's checkout doesn't carry",
+                start.common_dir.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("can't read {}: {e}", lfs_store.display())),
+    }
     // The repository's own attributes, beside the commit's: the box's checkout has none of them.
     if lfs(&small_file(&start.common_dir.join("info/attributes"))?) {
         return Err(format!(
@@ -154,8 +168,15 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
 /// The most of a `.gitattributes` the launcher reads.
 const ATTRIBUTES_MAX: u64 = 1 << 20;
 
+/// Whether an attributes file sets `filter=lfs` on any line, comments aside.
 fn lfs(attributes: &[u8]) -> bool {
-    attributes.windows(10).any(|w| w == b"filter=lfs")
+    attributes.split(|&b| b == b'\n').any(|line| {
+        let line = line.trim_ascii_start();
+        !line.starts_with(b"#")
+            && line
+                .split(u8::is_ascii_whitespace)
+                .any(|token| token == b"filter=lfs")
+    })
 }
 
 /// A file of the owner's repository, none if it isn't there; one over `ATTRIBUTES_MAX` is refused.
@@ -333,6 +354,15 @@ mod tests {
         assert_eq!(start.branch.as_deref(), Some("loop/gen-100"));
         let detached = parse_start(&format!("/r/.git\n{commit}\nHEAD\nfalse\n")).unwrap();
         assert_eq!(detached.branch, None);
+    }
+
+    #[test]
+    fn finds_lfs_only_where_an_attribute_sets_it() {
+        assert!(lfs(b"*.bin filter=lfs diff=lfs merge=lfs -text\n"));
+        assert!(lfs(b"# a comment\n  \"a b.bin\"\tfilter=lfs\r\n"));
+        assert!(!lfs(b"# filter=lfs isn't used here\n"));
+        assert!(!lfs(b"*.bin filter=lfs-off\n*.txt xfilter=lfs\n"));
+        assert!(!lfs(b""));
     }
 
     #[test]

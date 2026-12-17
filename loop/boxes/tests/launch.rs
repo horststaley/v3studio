@@ -942,6 +942,19 @@ fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
     let e = start().unwrap_err();
     assert!(e.contains("Git LFS"), "{e}");
     std::fs::remove_file(info.join("attributes")).unwrap();
+    // Git LFS by any attributes, the owner's own config's among them: its store is the sign.
+    std::fs::create_dir_all(bed.repo.join(".git/lfs/objects")).unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("lfs folder"), "{e}");
+    std::fs::remove_dir_all(bed.repo.join(".git/lfs")).unwrap();
+    // Only a set attribute counts, not a comment or another filter's name.
+    std::fs::write(
+        info.join("attributes"),
+        "# filter=lfs isn't used here\n*.bin filter=lfs-off\n",
+    )
+    .unwrap();
+    assert!(start().is_ok());
+    std::fs::remove_file(info.join("attributes")).unwrap();
     assert!(start().is_ok());
     // A `.gitattributes` too big to read whole is refused unread.
     let attributes = bed.worktree.join(".gitattributes");

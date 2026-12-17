@@ -114,15 +114,13 @@ fn main() -> ExitCode {
 
 /// The launcher names the commit, branch and repo; without a commit there's no checkout to make.
 fn make_checkout() -> Result<(), String> {
-    let commit = match std::env::var("LOOP_BOX_COMMIT") {
-        Ok(commit) => commit,
-        Err(std::env::VarError::NotPresent) => return Ok(()),
-        Err(std::env::VarError::NotUnicode(_)) => return Err("LOOP_BOX_COMMIT isn't text".into()),
+    let Some(commit) = text("LOOP_BOX_COMMIT")? else {
+        return Ok(());
     };
-    let branch = std::env::var("LOOP_BOX_BRANCH").unwrap_or_default();
-    let repo = std::env::var("LOOP_BOX_REPO").unwrap_or_default();
+    let branch = text("LOOP_BOX_BRANCH")?.unwrap_or_default();
+    let repo = text("LOOP_BOX_REPO")?.unwrap_or_default();
     // Other objects only for the relay's own tests, as with the socket.
-    let objects = std::env::var("LOOP_BOX_OBJECTS").unwrap_or_else(|_| BOX_OBJECTS.into());
+    let objects = text("LOOP_BOX_OBJECTS")?.unwrap_or_else(|| BOX_OBJECTS.into());
     let here = std::env::current_dir().map_err(|e| format!("no working folder: {e}"))?;
     checkout::make(
         &here,
@@ -131,6 +129,15 @@ fn make_checkout() -> Result<(), String> {
         Some(branch.as_str()).filter(|b| !b.is_empty()),
         &repo,
     )
+}
+
+/// A variable the launcher set, which must be text if it is set at all.
+fn text(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} isn't text")),
+    }
 }
 
 fn signal_set() -> libc::sigset_t {
