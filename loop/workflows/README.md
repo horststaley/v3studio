@@ -1,0 +1,90 @@
+# Loop workflows
+
+V3 Studio workflows that take a Linear ticket labelled for the loop to a PR merged at the
+head the warden gated.
+
+- `ticket.ts` holds three workflows. `loop-ticket` is one run per ticket, keyed by the project
+  and the ticket. `loop-intake` starts it when a ticket with the project's labels is opened.
+  `loop-sweep` starts it on a timer for every open labelled ticket, so a missed intake still
+  gets its run. A key keeps its run, ended or not, so neither one starts a second run for a
+  ticket.
+- `lib/` holds what the runs use. `schemas.ts` has what agents return, `keys.ts` has every
+  store key and comment marker, `decide.ts` has the pure decisions, `warden.ts` talks to the
+  warden's socket, `github.ts` talks to GitHub as the loop's App, `cards.ts` asks every
+  question, `projects.ts` reads a project's entry and `briefs.ts` fills the role briefs.
+
+## A ticket's run
+
+1. It reads the project's entry and the ticket. A closed ticket is skipped.
+2. A dispatch agent decides whether to build and plans the work. If it declines, the run
+   says so on the ticket and stops.
+3. The run asks the warden whether a permit lets `loop-ticket` run on the repo
+   (`run_workflow`). If none does, the owner gets the pickup question: build, build always,
+   or decline. "Build always" then asks the permit question, with the policy in a cedar block
+   as its whole body.
+4. A builder agent builds in a worktree from the base, on the branch `loop/<ticket>`, and
+   opens the PR. A PR from any other branch, fork or base stops the run.
+5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
+   reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
+   different model. A verdict on any other head counts as asking for changes. Changes go back
+   to the builder. A push during review starts a new round. When the rounds run out, the
+   owner is asked whether to give it more rounds or stop.
+6. When every reviewer approves the head, the run asks the warden to gate that PR at that
+   head. If the gate refuses, the owner gets the merge question
+   `Merge <owner/repo#n> into <base> at <head>` once for that head, then the run gates again.
+7. After an allowed gate, the merge step checks that the PR is still open at that head on that
+   base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
+   from the warden's App, names this PR, this base and this run, and carries this gate's
+   record. Then it merges with GitHub's `sha` set to that head. Anything else gates again, or
+   asks the owner.
+8. The ticket moves to the project's done state. When the run ends, however it ends, its
+   boxes are cleaned and the worktrees its agents reported are removed.
+
+The workflow never sets or clears a hold. Holds belong to the owner.
+
+## Setting it up
+
+V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
+workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
+
+Settings live in `projects.json` next to `ticket.ts`, or in the file `LOOP_PROJECTS` names.
+`projects.example.json` shows every field. Copy it and fill it in. Keep the real file, the
+briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.json` and
+`briefs/`.
+
+- `warden.path` is the warden's socket. `github.app` is the loop's own App: its client id,
+  its private key's file and its installation. Each call mints a token for that one repo.
+- `github.gate_app` is the login the warden's App posts `loop/gate` statuses as.
+- Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
+  `done` state, its `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
+  `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
+  `rounds`, `merge_method`, `timeouts` and CI polling.
+- `environment` runs the project's agents on a linked machine. There, work sent back starts
+  a new builder thread on the PR's branch, because a step there may continue no thread.
+- `checkout` and `worktrees` let the cleanup remove the agents' worktrees. It removes only
+  worktrees of that checkout directly inside that folder. `boxes` is the box command. The
+  cleanup runs `<boxes> clean <run>`.
+
+On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
+principal for this workflow is `Loop::Agent::"loop-ticket"`.
+
+Triggers come from the settings when the file loads. After editing `projects.json`, touch
+`ticket.ts` so the server loads it again.
+
+## Not yet
+
+- No real boxes run until GEN-100. The agent steps pass their role (`builder`, `reviewer`,
+  `dispatch`) and the server decides what runs them.
+- A reviewer step's token can still push until GEN-103.
+- Box egress moves to proxy routes in GEN-104. Nothing here depends on CONNECT tunnels.
+
+## Tests
+
+`vp run test` from this folder runs the unit tests (briefs, decisions, question bodies, the
+GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
+engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
+the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
+review, rounds running out, a refused gate, the merge question, the owner's hold, a gate
+status for another PR on the same commit, the pickup and permit questions, a linked machine,
+a PR from the wrong branch, and the sweep starting a ticket once. The tests reach the warden
+over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.

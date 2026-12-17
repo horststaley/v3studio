@@ -2,6 +2,7 @@ packages:
   - apps/*
   - evals
   - infra/*
+  - loop/workflows
   - oxlint-plugin-t3code
   - packages/*
   - scripts

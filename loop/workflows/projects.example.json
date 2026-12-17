@@ -1,0 +1,45 @@
+{
+  "warden": { "path": "/run/loop-warden/sock" },
+  "github": {
+    "api": "https://api.github.com",
+    "app": {
+      "client_id": "Iv23liEXAMPLE",
+      "private_key": "/home/OWNER/.config/loop/loop-app.pem",
+      "installation": 12345678
+    },
+    "gate_app": "loop-gate[bot]"
+  },
+  "boxes": "/usr/local/bin/loop-box",
+  "sweep": "15 minutes",
+  "projects": {
+    "example": {
+      "project": "00000000-0000-4000-8000-000000000000",
+      "repo": "owner/example",
+      "base": "main",
+      "labels": ["loop"],
+      "done": "Done",
+      "briefs": "/home/OWNER/.config/loop/briefs/example",
+      "dispatch": { "instanceId": "claude", "model": "claude-sonnet-5-5" },
+      "builder": {
+        "instanceId": "claude",
+        "model": "claude-opus-5-5",
+        "options": [{ "id": "effort", "value": "high" }]
+      },
+      "reviewers": [
+        { "name": "first", "model": { "instanceId": "claude", "model": "claude-sonnet-5-5" } },
+        { "name": "second", "model": { "instanceId": "codex", "model": "gpt-5" } }
+      ],
+      "rounds": 3,
+      "merge_method": "squash",
+      "timeouts": {
+        "dispatch": "30 minutes",
+        "build": "4 hours",
+        "review": "1 hour",
+        "question": "7 days"
+      },
+      "ci": { "poll": "2 minutes", "polls": 60 },
+      "checkout": "/home/OWNER/code/example",
+      "worktrees": "/home/OWNER/.t3/worktrees/example"
+    }
+  }
+}

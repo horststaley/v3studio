@@ -565,6 +565,18 @@ export default defineConfig({
         rules: { "effecttsgo/node-builtin-import": "off" },
       },
       {
+        // Workflow files import nothing from `effect` and get no platform layer: inside a step
+        // they reach the world with Node and its clock, and a failure is the step's reason.
+        files: ["loop/workflows/**"],
+        rules: {
+          "effecttsgo/node-builtin-import": "off",
+          "effecttsgo/global-date": "off",
+          "effecttsgo/global-fetch": "off",
+          "effecttsgo/global-error-in-effect-catch": "off",
+          "effecttsgo/global-error-in-effect-failure": "off",
+        },
+      },
+      {
         // Ban vi.mock / vi.doMock / Layer.mock in all new tests and story helpers; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
         files: [
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",

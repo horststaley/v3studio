@@ -1,0 +1,151 @@
+// Fills a project's role briefs with a ticket's facts. A template names a fact as `{{name}}`;
+// the run then adds the part of the brief the workflow depends on (where to work, what to
+// return), so no template can leave it out. Text a person or an agent wrote is quoted as such.
+import type { Finding } from "./schemas.ts";
+
+export interface Ticket {
+  readonly displayKey: string;
+  readonly title: string;
+  readonly url: string;
+  readonly body: string;
+}
+
+export interface Templates {
+  readonly dispatch: string;
+  readonly builder: string;
+  readonly reviewer: string;
+}
+
+/** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
+export const quoted = (text: string) => {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}text\n${text}\n${fence}`;
+};
+
+/**
+ * `template` with each `{{name}}` replaced by `values[name]`, in one pass: a value that holds
+ * `{{…}}` stays as it is. A name with no value is a mistake in the template, and throws.
+ */
+export const fill = (template: string, values: Readonly<Record<string, string>>) =>
+  template.replace(/\{\{\s*([A-Za-z][\w.]*)\s*\}\}/g, (_, name: string) => {
+    const value = values[name];
+    if (value === undefined) {
+      throw new Error(
+        `The brief names {{${name}}}, which isn't one of: ${Object.keys(values).join(", ")}.`,
+      );
+    }
+    return value;
+  });
+
+const ticketValues = (ticket: Ticket, repo: string, base: string) => ({
+  "ticket.key": ticket.displayKey,
+  "ticket.title": ticket.title,
+  "ticket.url": ticket.url,
+  "ticket.body": quoted(ticket.body),
+  repo,
+  base,
+});
+
+const section = (lines: ReadonlyArray<string>) =>
+  `\n\n## This step\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
+
+export const dispatchBrief = (
+  templates: Templates,
+  ticket: Ticket,
+  at: { readonly repo: string; readonly base: string },
+) =>
+  fill(templates.dispatch, ticketValues(ticket, at.repo, at.base)) +
+  section([
+    "Read the ticket and the repo. Change nothing, push nothing and comment nothing.",
+    "Submit `decision` `build` when the ticket is clear and in scope for the loop, or `decline` when it isn't.",
+    "Submit `plan`, what the builder should do, in a paragraph, `reason`, why, in a sentence, and `worktree` (this checkout's absolute path: `pwd`).",
+  ]);
+
+export interface Build {
+  readonly repo: string;
+  readonly base: string;
+  readonly branch: string;
+  readonly plan: string;
+}
+
+export const builderBrief = (templates: Templates, ticket: Ticket, build: Build) =>
+  fill(templates.builder, {
+    ...ticketValues(ticket, build.repo, build.base),
+    branch: build.branch,
+    plan: quoted(build.plan),
+  }) +
+  section([
+    `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
+    `Push it to \`origin\` and open one pull request from it into \`${build.base}\` in ${build.repo}, its title starting with ${ticket.displayKey}.`,
+    "Never merge it, mark it ready, or push to any other branch.",
+    "Then submit `pr` (its number), `head` (the full commit id you pushed: `git rev-parse HEAD`) and `worktree` (this checkout's absolute path: `pwd`).",
+  ]);
+
+export type SendBack =
+  | { readonly kind: "ci"; readonly failing: ReadonlyArray<string> }
+  | {
+      readonly kind: "review";
+      readonly findings: ReadonlyArray<Finding & { readonly reviewer: string }>;
+    };
+
+const sentBack = (why: SendBack) =>
+  why.kind === "ci"
+    ? `CI failed on your last push:\n\n${quoted(why.failing.join("\n"))}`
+    : `The reviewers asked for changes:\n\n${quoted(
+        why.findings
+          .map(
+            (finding) =>
+              `${finding.reviewer}: ${finding.file === undefined ? "" : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: `}${finding.summary}`,
+          )
+          .join("\n"),
+      )}`;
+
+/**
+ * Sends work back to the builder. A continued thread already has its brief, so it gets only the
+ * reason and the step; a new one gets the whole brief again.
+ */
+export const fixBrief = (
+  templates: Templates,
+  ticket: Ticket,
+  build: Build & { readonly pr: number },
+  why: SendBack,
+  continued: boolean,
+) =>
+  (continued ? "" : `${builderBrief(templates, ticket, build)}\n`) +
+  sentBack(why) +
+  section([
+    `Fix it on \`${build.branch}\` and push to \`origin\`, to the same pull request, #${build.pr}.`,
+    ...(continued
+      ? []
+      : [
+          `This checkout may be on another branch name: push with \`git push origin HEAD:${build.branch}\`.`,
+        ]),
+    "Never merge it, mark it ready, or force-push.",
+    "Then submit `pr`, `head` (the commit you pushed) and `worktree` (`pwd`).",
+  ]);
+
+export interface Review {
+  readonly repo: string;
+  readonly base: string;
+  readonly branch: string;
+  readonly pr: number;
+  readonly head: string;
+  readonly round: number;
+}
+
+export const reviewerBrief = (templates: Templates, ticket: Ticket, review: Review) =>
+  fill(templates.reviewer, {
+    ...ticketValues(ticket, review.repo, review.base),
+    branch: review.branch,
+    pr: String(review.pr),
+    head: review.head,
+    round: String(review.round),
+  }) +
+  section([
+    `Review ${review.repo}#${review.pr} at exactly ${review.head}, against \`${review.base}\`.`,
+    `Check that this checkout is at that commit (\`git rev-parse HEAD\`). If it isn't, read that commit's changes (\`git diff ${review.base}...${review.head}\`) without changing the checkout.`,
+    "Change nothing, commit nothing, push nothing and comment nothing.",
+    "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
+    "Submit `head`, the full commit id you reviewed, and `worktree` (`pwd`).",
+  ]);

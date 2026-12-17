@@ -1,0 +1,156 @@
+// The ticket run's decisions, as plain functions of what its steps read.
+import type { Ci, Finding, Pull, Verdict } from "./schemas.ts";
+
+/** The status the warden posts, which only its GitHub App may post on a gated repo. */
+export const GATE_CONTEXT = "loop/gate";
+// GitHub keeps a status's description to this length; the warden clips its own to it.
+const GATE_DESCRIPTION_MAX = 120;
+
+/** The branch a ticket's builder works on: the loop names it, never the agent. */
+export const branchOf = (ticketKey: string) =>
+  `loop/${ticketKey
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")}`;
+
+/** `owner/repo#n`, as the warden names a PR. */
+export const prName = (repo: string, number: number) => `${repo}#${number}`;
+
+/**
+ * Why `pull` isn't the run's own PR: from the branch the loop named, in the project's repo, into
+ * its base. Undefined when it is.
+ */
+export const notOurs = (
+  pull: Pull,
+  want: { readonly repo: string; readonly branch: string; readonly base: string },
+): string | undefined => {
+  if (pull.headRepo === null || pull.headRepo.toLowerCase() !== want.repo.toLowerCase()) {
+    return `${prName(want.repo, pull.number)}'s branch isn't in ${want.repo}`;
+  }
+  if (pull.headRef !== want.branch) {
+    return `${prName(want.repo, pull.number)} is from ${pull.headRef}, not ${want.branch}`;
+  }
+  if (pull.base !== want.base) {
+    return `${prName(want.repo, pull.number)} merges into ${pull.base}, not ${want.base}`;
+  }
+  return undefined;
+};
+
+export interface CheckRun {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+}
+export interface CommitStatus {
+  readonly context: string;
+  readonly state: string;
+}
+
+const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
+
+/**
+ * Where CI stands from a head's check runs and the latest status of each context. Anything still
+ * running is pending, so the failures sent back are all of them. `loop/gate` is the warden's, not
+ * CI's. A head with nothing listed yet is pending: checks take a moment to appear after a push.
+ */
+export const ciOf = (
+  head: string,
+  runs: ReadonlyArray<CheckRun>,
+  statuses: ReadonlyArray<CommitStatus>,
+): Ci => {
+  const counted = statuses.filter((status) => status.context !== GATE_CONTEXT);
+  const pending =
+    runs.some((run) => run.status !== "completed") ||
+    counted.some((status) => status.state === "pending");
+  const failing = [
+    ...runs
+      .filter((run) => run.status === "completed" && FAILED.has(run.conclusion ?? ""))
+      .map((run) => `${run.name}: ${run.conclusion}`),
+    ...counted
+      .filter((status) => status.state === "failure" || status.state === "error")
+      .map((status) => `${status.context}: ${status.state}`),
+  ];
+  const nothing = runs.length === 0 && counted.length === 0;
+  const state = pending || nothing ? "pending" : failing.length > 0 ? "failing" : "passing";
+  return { head, state, failing };
+};
+
+export type AfterReviews =
+  | { readonly kind: "approved" }
+  | { readonly kind: "moved" }
+  | { readonly kind: "closed" }
+  | { readonly kind: "changes"; readonly findings: ReadonlyArray<Finding & { reviewer: string }> };
+
+/**
+ * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
+ * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
+ * head than the one asked about approves nothing.
+ */
+export const afterReviews = (
+  head: string,
+  now: Pull,
+  verdicts: ReadonlyArray<{ readonly reviewer: string; readonly verdict: Verdict }>,
+): AfterReviews => {
+  if (now.state !== "open") return { kind: "closed" };
+  if (now.head !== head) return { kind: "moved" };
+  if (verdicts.every(({ verdict }) => verdict.verdict === "approve" && verdict.head === head)) {
+    return { kind: "approved" };
+  }
+  const findings = verdicts.flatMap(({ reviewer, verdict }) => {
+    if (verdict.head !== head) {
+      return [{ reviewer, summary: `reviewed ${verdict.head}, not ${head}; review again` }];
+    }
+    if (verdict.verdict === "approve") return [];
+    return verdict.findings.length === 0
+      ? [{ reviewer, summary: "asked for changes without naming any" }]
+      : verdict.findings.map((finding) => ({ ...finding, reviewer }));
+  });
+  return { kind: "changes", findings };
+};
+
+/** The description the warden's `loop/gate` status has when it gated this PR in this run. */
+export const gateDescription = (gated: {
+  readonly seq: number;
+  readonly pr: string;
+  readonly base: string;
+  readonly run: string;
+}) => `warden record ${gated.seq}: ${gated.pr} into ${gated.base}, run ${gated.run}`;
+
+export interface GateStatus {
+  readonly context: string;
+  readonly state: string;
+  readonly description: string | null;
+  readonly creator: string | null;
+}
+
+/**
+ * Why the head's `loop/gate` doesn't let this PR merge, from the head's statuses, newest first.
+ * The status is the commit's, so GitHub shows it on any PR at that head: only the newest one
+ * counts, it must be the warden App's success, and it must name exactly this PR, its base and
+ * this run's gate record. Undefined when it lets it merge.
+ */
+export const gateStatusProblem = (
+  statuses: ReadonlyArray<GateStatus>,
+  gated: {
+    readonly seq: number;
+    readonly pr: string;
+    readonly base: string;
+    readonly run: string;
+    readonly app: string;
+  },
+): string | undefined => {
+  const want = gateDescription(gated);
+  if (want.length > GATE_DESCRIPTION_MAX) {
+    return `the warden clips its ${GATE_CONTEXT} description past ${GATE_DESCRIPTION_MAX} characters, so it can't name this PR and run in full`;
+  }
+  const newest = statuses.find((status) => status.context === GATE_CONTEXT);
+  if (newest === undefined) return `the head has no ${GATE_CONTEXT} status`;
+  if (newest.creator !== gated.app) {
+    return `the head's newest ${GATE_CONTEXT} is from ${newest.creator ?? "no one"}, not ${gated.app}`;
+  }
+  if (newest.state !== "success") return `the head's newest ${GATE_CONTEXT} is ${newest.state}`;
+  if (newest.description !== want) {
+    return `the head's newest ${GATE_CONTEXT} says "${newest.description ?? ""}", not "${want}"`;
+  }
+  return undefined;
+};

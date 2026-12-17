@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  afterReviews,
+  branchOf,
+  ciOf,
+  gateDescription,
+  gateStatusProblem,
+  notOurs,
+} from "../lib/decide.ts";
+import type { Pull, Verdict } from "../lib/schemas.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const pull = (over: Partial<Pull> = {}): Pull => ({
+  number: 7,
+  state: "open",
+  head: A,
+  headRef: "loop/gen-89",
+  headRepo: "owner/repo",
+  base: "main",
+  url: "https://github.com/owner/repo/pull/7",
+  ...over,
+});
+const verdict = (over: Partial<Verdict> = {}): Verdict => ({
+  verdict: "approve",
+  head: A,
+  findings: [],
+  worktree: "/w",
+  ...over,
+});
+
+describe("branchOf", () => {
+  it("names the branch after the ticket, in letters, digits and dashes", () => {
+    expect(branchOf("GEN-89")).toBe("loop/gen-89");
+    expect(branchOf("A b/../C")).toBe("loop/a-b-c");
+  });
+});
+
+describe("notOurs", () => {
+  const want = { repo: "owner/repo", branch: "loop/gen-89", base: "main" };
+  it("takes the PR from the named branch in the repo into its base", () => {
+    expect(notOurs(pull(), want)).toBeUndefined();
+    expect(notOurs(pull({ headRepo: "Owner/Repo" }), want)).toBeUndefined();
+  });
+  it("refuses a PR from a fork, another branch or into another base", () => {
+    expect(notOurs(pull({ headRepo: "someone/repo" }), want)).toMatch(/isn't in owner\/repo/);
+    expect(notOurs(pull({ headRepo: null }), want)).toMatch(/isn't in owner\/repo/);
+    expect(notOurs(pull({ headRef: "feature" }), want)).toMatch(/is from feature/);
+    expect(notOurs(pull({ base: "release" }), want)).toMatch(/merges into release/);
+  });
+});
+
+describe("ciOf", () => {
+  const done = (name: string, conclusion: string) => ({ name, status: "completed", conclusion });
+  it("passes only when everything finished and passed", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "success"), done("Docs", "skipped")],
+        [{ context: "ci", state: "success" }],
+      ),
+    ).toEqual({
+      head: A,
+      state: "passing",
+      failing: [],
+    });
+  });
+  it("waits while anything runs, or before anything is listed", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "failure"), { name: "Test", status: "in_progress", conclusion: null }],
+        [],
+      ).state,
+    ).toBe("pending");
+    expect(ciOf(A, [], [{ context: "ci", state: "pending" }]).state).toBe("pending");
+    expect(ciOf(A, [], []).state).toBe("pending");
+  });
+  it("names every failure", () => {
+    expect(
+      ciOf(
+        A,
+        [done("Lint", "failure"), done("Test", "timed_out")],
+        [{ context: "ci", state: "error" }],
+      ),
+    ).toEqual({
+      head: A,
+      state: "failing",
+      failing: ["Lint: failure", "Test: timed_out", "ci: error"],
+    });
+  });
+  it("leaves the warden's loop/gate out of CI", () => {
+    expect(
+      ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,
+    ).toBe("passing");
+    expect(ciOf(A, [], [{ context: "loop/gate", state: "success" }]).state).toBe("pending");
+  });
+});
+
+describe("afterReviews", () => {
+  const both = (first: Verdict, second: Verdict) => [
+    { reviewer: "first", verdict: first },
+    { reviewer: "second", verdict: second },
+  ];
+  it("approves when both approve the head that is still the PR's", () => {
+    expect(afterReviews(A, pull(), both(verdict(), verdict()))).toEqual({ kind: "approved" });
+  });
+  it("reviews again when the head moved while they read", () => {
+    expect(afterReviews(A, pull({ head: B }), both(verdict(), verdict()))).toEqual({
+      kind: "moved",
+    });
+  });
+  it("stops on a closed or merged PR", () => {
+    expect(afterReviews(A, pull({ state: "closed" }), both(verdict(), verdict()))).toEqual({
+      kind: "closed",
+    });
+    expect(afterReviews(A, pull({ state: "merged" }), both(verdict(), verdict()))).toEqual({
+      kind: "closed",
+    });
+  });
+  it("sends back each finding, and counts no approval of another head", () => {
+    const next = afterReviews(
+      A,
+      pull(),
+      both(
+        verdict({ head: B }),
+        verdict({
+          verdict: "changes",
+          findings: [{ summary: "off by one", file: "a.ts", line: 3 }],
+        }),
+      ),
+    );
+    expect(next).toEqual({
+      kind: "changes",
+      findings: [
+        { reviewer: "first", summary: `reviewed ${B}, not ${A}; review again` },
+        { reviewer: "second", summary: "off by one", file: "a.ts", line: 3 },
+      ],
+    });
+  });
+  it("sends back a request for changes that names none", () => {
+    expect(afterReviews(A, pull(), both(verdict(), verdict({ verdict: "changes" })))).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "asked for changes without naming any" }],
+    });
+  });
+});
+
+describe("gateStatusProblem", () => {
+  const gated = { seq: 12, pr: "owner/repo#7", base: "main", run: "run-1", app: "loop-gate[bot]" };
+  const status = (
+    over: Partial<{
+      context: string;
+      state: string;
+      description: string | null;
+      creator: string | null;
+    }> = {},
+  ) => ({
+    context: "loop/gate",
+    state: "success",
+    description: gateDescription(gated),
+    creator: "loop-gate[bot]",
+    ...over,
+  });
+  it("lets the PR merge on the warden's own status for it, this run and this base", () => {
+    expect(gateDescription(gated)).toBe("warden record 12: owner/repo#7 into main, run run-1");
+    expect(gateStatusProblem([{ ...status(), context: "ci" }, status()], gated)).toBeUndefined();
+  });
+  it("doesn't let another PR at the same commit merge on it", () => {
+    const other = { ...gated, pr: "owner/repo#8" };
+    expect(gateStatusProblem([status()], other)).toMatch(/not "warden record 12: owner\/repo#8/);
+  });
+  it("counts only the newest loop/gate, which a gate for another PR replaces", () => {
+    const newer = status({
+      description: gateDescription({ ...gated, seq: 13, pr: "owner/repo#8" }),
+    });
+    expect(gateStatusProblem([newer, status()], gated)).toMatch(/owner\/repo#8/);
+  });
+  it("refuses another run's record, another base, another writer, or no success", () => {
+    expect(gateStatusProblem([status()], { ...gated, run: "run-2" })).toBeDefined();
+    expect(gateStatusProblem([status()], { ...gated, seq: 11 })).toBeDefined();
+    expect(gateStatusProblem([status()], { ...gated, base: "release" })).toBeDefined();
+    expect(gateStatusProblem([status({ creator: "someone" })], gated)).toMatch(/from someone/);
+    expect(gateStatusProblem([status({ state: "failure" })], gated)).toMatch(/is failure/);
+    expect(gateStatusProblem([], gated)).toMatch(/no loop\/gate/);
+  });
+  it("refuses a description the warden would clip", () => {
+    const long = { ...gated, run: "r".repeat(100) };
+    expect(gateStatusProblem([status({ description: gateDescription(long) })], long)).toMatch(
+      /clips/,
+    );
+  });
+});

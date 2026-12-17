@@ -1,0 +1,366 @@
+// The ticket run end to end, on a test V3 Studio with stub agents and stand-ins for the warden,
+// GitHub and the tracker. Nothing here runs a real agent, box or podman.
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  builds,
+  dispatches,
+  GATE_APP,
+  REPO,
+  reviews,
+  runTicket,
+  type Scenario,
+  issue,
+  sha,
+  type World,
+} from "./harness.ts";
+
+const H1 = sha("first push");
+const H2 = sha("second push");
+const H3 = sha("third push");
+
+/** Builds H1, then pushes each next head when sent back; reviewers approve unless told. */
+const scenario = (
+  over: Partial<Scenario> & { readonly heads?: ReadonlyArray<string> },
+): Scenario => {
+  const heads = over.heads ?? [H1, H2, H3];
+  let pushed = 0;
+  return {
+    agent: (turn, world) => {
+      if (turn.step === "dispatch") return dispatches(turn);
+      if (turn.step === "build" || turn.step.startsWith("fix/"))
+        return builds(world, turn, heads[pushed++]!);
+      return reviews(world, turn, "approve");
+    },
+    answer: () => undefined,
+    ...over,
+  };
+};
+
+/** The default agents, keeping one count of pushes for a test that wraps them. */
+const agents = () => scenario({}).agent;
+
+const merges = (world: World) => world.github.merges;
+const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
+  ended.steps.map((step) => step.name);
+
+describe("the ticket run", () => {
+  it("merges a clean PR at the head both reviewers approved, then moves the ticket", async () => {
+    const ended = await runTicket(scenario({}));
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    expect(ended.world.ticketStates).toEqual(["Done"]);
+    // Each agent step carries its role, so V3 Studio can start the right box.
+    expect(ended.world.turns.map((turn) => [turn.step, turn.role, turn.thread])).toEqual([
+      ["dispatch", "dispatch", undefined],
+      ["build", "builder", undefined],
+      ["review/1/first", "reviewer", undefined],
+      ["review/1/second", "reviewer", undefined],
+    ]);
+    // The reviewers are the project's two, on different models.
+    expect(
+      new Set(
+        ended.world.turns.filter((turn) => turn.role === "reviewer").map((turn) => turn.model),
+      ).size,
+    ).toBe(2);
+    expect(ended.world.turns.find((turn) => turn.step === "build")?.workspace).toEqual({
+      type: "worktree",
+      baseRef: "main",
+      branch: "loop/gen-89",
+      startFromOrigin: true,
+    });
+    // What the warden's gate reads: round 1's reviews approve exactly the gated head.
+    const review = ended.steps.filter((step) => step.name.startsWith("review/1/"));
+    expect(
+      review.map((step) => [
+        step.kind,
+        step.status,
+        (step.result as { verdict: string; head: string }).verdict,
+        (step.result as { head: string }).head,
+      ]),
+    ).toEqual([
+      ["agent", "completed", "approve", H1],
+      ["agent", "completed", "approve", H1],
+    ]);
+    expect(ended.world.wardenRequests.filter((request) => request["op"] === "gate")).toEqual([
+      { op: "gate", run: ended.run.runId, pr: `${REPO}#7`, head: H1 },
+    ]);
+    // A permit picked it up, so the owner was asked nothing.
+    expect(ended.world.answered).toEqual([]);
+    expect(ended.world.ticketComments).toHaveLength(1);
+    expect(ended.world.ticketComments[0]).toContain(`https://github.com/${REPO}/pull/7`);
+  });
+
+  it("sends a CI failure back to the builder's own thread, then merges the fixed head", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          if (turn.step === "build")
+            world.github.checks.set(H1, [
+              { name: "Test", status: "completed", conclusion: "failure" },
+            ]);
+          return base(turn, world);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    const build = ended.world.turns.find((turn) => turn.step === "build")!;
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    // A step continues only a thread a step of this run started.
+    expect(fix.thread).toBe(build.threadId);
+    expect(fix.prompt).toContain("CI failed on your last push:");
+    expect(fix.prompt).toContain("Test: failure");
+    expect(steps(ended).filter((name) => name.startsWith("review/"))).toEqual([
+      "review/2/first",
+      "review/2/second",
+    ]);
+  });
+
+  it("sends a review's findings back, and merges only once a later round approves", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) =>
+          turn.step === "review/1/second" ? reviews(world, turn, "changes") : base(turn, world),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    expect(fix.prompt).toContain("second: a.ts:1: review/1/second found a problem");
+    expect(
+      ended.world.wardenRequests
+        .filter((request) => request["op"] === "gate")
+        .map((request) => request["head"]),
+    ).toEqual([H2]);
+  });
+
+  it("reviews a head pushed during review again, and never merges the older one", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          // Someone pushes while the first round reads H1.
+          if (turn.step === "review/1/second") world.github.push(7, H2);
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    expect(steps(ended).filter((name) => /^(review|fix|gate)\//.test(name))).toEqual([
+      "review/1/first",
+      "review/1/second",
+      "review/2/first",
+      "review/2/second",
+      "gate/2/1",
+    ]);
+  });
+
+  it("asks whether to go on once the rounds run out, and stops when the owner says so", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        project: { rounds: 2 },
+        agent: (turn, world) =>
+          turn.step.startsWith("review/") && turn.step.endsWith("/second")
+            ? reviews(world, turn, "changes")
+            : base(turn, world),
+        answer: (name) => (name === "stuck/3" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/3"]);
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.wardenRequests.filter((request) => request["op"] === "gate")).toEqual([]);
+    expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([
+      expect.stringContaining("The loop stopped: no approval in 2 rounds"),
+    ]);
+  });
+
+  it("asks the merge question when the gate refuses, and merges once the owner's Merge lets it pass", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? {
+                  allow: false,
+                  reasons: [
+                    "no permit allows it, and the owner answered no merge question for this head",
+                  ],
+                }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+        answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    const [merge] = ended.world.answered;
+    // Exactly the question the warden reads: its name, kind and data, the body in its one format.
+    expect(merge?.request).toMatchObject({
+      kind: "merge",
+      choices: ["Merge", "Hold"],
+      data: { pr: `${REPO}#7`, base: "main", head: H1, body: `Merge ${REPO}#7 into main at ${H1}` },
+    });
+    expect(Object.keys((merge as { request: { data: object } }).request.data).toSorted()).toEqual([
+      "base",
+      "body",
+      "head",
+      "pr",
+    ]);
+  });
+
+  it("stops when the gate refuses after the owner's Merge, and merges nothing", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { gate: () => ({ allow: false, reasons: ["Lint is failure"] }) },
+        answer: (name) =>
+          name === `merge/${H1}` ? "Merge" : name === "refused/1/2" ? "Stop" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.answered.map((answer) => answer.name)).toEqual([
+      `merge/${H1}`,
+      "refused/1/2",
+    ]);
+    expect(ended.world.answered[1]?.request).toMatchObject({
+      kind: "refused",
+      data: { body: "Lint is failure" },
+    });
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.ticketStates).toEqual([]);
+  });
+
+  it("stops when the owner holds the merge", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { gate: () => ({ allow: false, reasons: ["no permit allows it"] }) },
+        answer: (name) => (name === `merge/${H1}` ? "Hold" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(merges(ended.world)).toEqual([]);
+  });
+
+  it("doesn't merge on a gate status the same commit has for another PR", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          // The warden gates another PR at the same commit right after this run's gate.
+          afterGate: (request, world) =>
+            world.github.status(request.head, {
+              context: "loop/gate",
+              state: "success",
+              description: `warden record 99: ${REPO}#8 into main, run another-run`,
+              creator: { login: GATE_APP },
+            }),
+        },
+        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(merges(ended.world)).toEqual([]);
+    expect(
+      String(
+        (ended.world.answered[0] as { request: { data: { body: string } } }).request.data.body,
+      ),
+    ).toContain(`${REPO}#8`);
+  });
+
+  it("doesn't merge while the owner holds the PR, and never sets or clears a hold", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { holds: [{ hold: 3, code: "abc", pr: `${REPO}#7` }] },
+        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.wardenRequests.map((request) => request["op"])).not.toContain("hold");
+    expect(ended.world.wardenRequests.map((request) => request["op"])).not.toContain("release");
+  });
+
+  it("asks to pick a ticket up without a permit, and asks for the permit in its one format", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        answer: (name) =>
+          name === "pickup" ? "Build always" : name === "permit/pickup" ? "Permit" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const policy = `permit (\n  principal == Loop::Agent::"loop-ticket",\n  action == Loop::Action::"run_workflow",\n  resource == Loop::Repo::"${REPO}"\n);`;
+    expect(ended.world.answered[1]?.request).toMatchObject({
+      kind: "permit",
+      data: { policy, body: `\`\`\`cedar\n${policy}\n\`\`\`` },
+    });
+    expect(ended.world.wardenRequests.filter((request) => request["op"] === "permit")).toEqual([
+      { op: "permit", run: ended.run.runId, question: "permit/pickup" },
+    ]);
+  });
+
+  it("stops without building when the owner declines the pickup", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        answer: (name) => (name === "pickup" ? "Decline" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch"]);
+  });
+
+  it("on a linked machine, sends work back in a new builder thread, never a continued one", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        project: { environment: "env-1" },
+        agent: (turn, world) => {
+          if (turn.step === "build")
+            world.github.checks.set(H1, [
+              { name: "Test", status: "completed", conclusion: "failure" },
+            ]);
+          return base(turn, world);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    expect([fix.thread, fix.role, fix.environment]).toEqual([undefined, "builder", "env-1"]);
+    expect(fix.workspace).toEqual({
+      type: "worktree",
+      baseRef: "loop/gen-89",
+      startFromOrigin: true,
+    });
+    expect(fix.prompt).toContain("git push origin HEAD:loop/gen-89");
+    expect(ended.world.turns.every((turn) => turn.thread === undefined)).toBe(true);
+  });
+
+  it("stops on a PR from another branch than the one the loop named", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") world.github.pulls.get(7)!.headRef = "someone-elses";
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.run.detail).toContain("is from someone-elses, not loop/gen-89");
+    expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch", "build"]);
+  });
+
+  it("is started once per ticket, however often the sweep finds it", async () => {
+    const ended = await runTicket(scenario({ sweep: true, listed: [issue] }));
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toHaveLength(1);
+  });
+});
