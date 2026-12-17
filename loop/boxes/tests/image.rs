@@ -5,9 +5,11 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{TEST_LIMIT, git, run_within, skip, watch};
@@ -44,9 +46,9 @@ fn helper(arg: &str, input: &str, token: Option<&str>) -> Output {
 }
 
 #[test]
-fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
+fn the_credential_helper_gives_the_session_s_token_to_github_s_route_alone() {
     let _watch = watch(TEST_LIMIT, None);
-    let asked = "protocol=https\nhost=github.com\npath=o/r.git\n\n";
+    let asked = "protocol=http\nhost=github.localhost\npath=o/r.git\n\n";
     let out = helper("get", asked, Some("ghs_0123456789abcdef"));
     assert!(out.status.success());
     assert_eq!(
@@ -54,18 +56,39 @@ fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
         "username=x-access-token\npassword=ghs_0123456789abcdef\n"
     );
     for (input, token) in [
-        // Another host, another protocol, or a host that only starts like GitHub's.
+        // Another host or route, another protocol, GitHub's own host, which no box reaches but
+        // through the route, or a host that only starts like the route's.
         (
-            "protocol=https\nhost=evil.example\n\n",
+            "protocol=http\nhost=evil.example\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=https\nhost=github.localhost\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=https\nhost=github.com\n\n",
             "ghs_0123456789abcdef",
         ),
         ("protocol=http\nhost=github.com\n\n", "ghs_0123456789abcdef"),
         (
-            "protocol=https\nhost=github.com.evil.example\n\n",
+            "protocol=http\nhost=github.localhost.evil.example\n\n",
             "ghs_0123456789abcdef",
         ),
         (
-            "protocol=https\nhost=api.github.com\n\n",
+            "protocol=http\nhost=npm.loop.internal\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=http\nhost=github.localhost:8080\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=http\nhost=api.github.localhost\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=http\nhost=github.loop.internal\n\n",
             "ghs_0123456789abcdef",
         ),
         // A token that would add a line to the answer, or none.
@@ -85,7 +108,7 @@ fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
     for op in ["store", "erase"] {
         let out = helper(
             op,
-            "protocol=https\nhost=github.com\npassword=x\n\n",
+            "protocol=http\nhost=github.localhost\npassword=x\n\n",
             Some("ghs_y"),
         );
         assert!(out.status.success() && out.stdout.is_empty());
@@ -300,7 +323,8 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
              cat /etc/loop-box-role; cat /etc/claude-code/managed-settings.json; \
              stat -c '%u %a %n' /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
                /etc/claude-code/.claude/skills /usr/local/bin/claude /usr/local/lib/codex/bin/codex \
-               /usr/local/libexec/loop-box/relay /usr/local/libexec/loop-box/git-credential-loop /etc/gitconfig; \
+               /usr/local/libexec/loop-box/relay /usr/local/libexec/loop-box/git-credential-loop /etc/gitconfig \
+               /usr/local/etc/npmrc /.cargo /.cargo/config.toml; \
              echo \"proxy=$HTTPS_PROXY\"",
         );
         let said = text(&out);
@@ -343,6 +367,7 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         .arg(
             "for f in /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
                    /etc/claude-code/.claude/skills/new /usr/local/bin/claude /etc/gitconfig \
+                   /usr/local/etc/npmrc /.cargo/config.toml /.cargo/new \
                    /usr/local/libexec/loop-box/relay; do \
                    if (echo x >> \"$f\") 2>/dev/null; then echo \"wrote $f\"; fi; done; \
                  if mkdir /etc/claude-code/managed-settings.d 2>/dev/null; then echo made; fi",
@@ -351,7 +376,8 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         assert!(out.status.success(), "{}", text(&out));
         assert!(out.stdout.is_empty(), "{}", text(&out));
 
-        // git asks the helper, and the helper gives the session's token to GitHub alone.
+        // git names GitHub's route for GitHub, and the helper gives the session's token to that
+        // route alone; npm names its route for the registry.
         let out = sh(
             &podman,
             &tag,
@@ -360,12 +386,16 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
                 "--tmpfs=/home/box:rw,mode=1777",
                 "--env=HOME=/home/box",
             ],
-            "printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill; \
-             printf 'protocol=https\\nhost=gitlab.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; echo end",
+            "git ls-remote --get-url https://github.com/o/r.git; \
+             printf 'protocol=http\\nhost=github.localhost\\n\\n' | git credential fill; \
+             printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
+             npm config get registry; echo end",
         );
         let said = text(&out);
+        assert!(said.contains("http://github.localhost/o/r.git\n"), "{said}");
         assert!(said.contains("password=ghs_imagetest0123\n"), "{said}");
         assert_eq!(said.matches("password=").count(), 1, "{said}");
+        assert!(said.contains("\nhttp://npm.loop.internal/\n"), "{said}");
 
         // The relay is the entrypoint: the program's exit code comes through it.
         let out = run_within(
@@ -411,9 +441,9 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
     let objects = repo.join(".git/objects");
     let count = |dir: &Path| walk_count(dir);
     let objects_before = count(&objects);
-    // A box's proxy socket is the proxy's; nothing here reaches the network, so any file will do.
+    // A stand-in for the proxy on the box's socket, which records each request's head.
     let socket = root.join("proxy.sock");
-    std::fs::write(&socket, "").unwrap();
+    let heads = stand_in_proxy(&socket);
     let limits = loop_box::config::Limits::default();
     let program_args: Vec<std::ffi::OsString> = [
         "-c",
@@ -425,7 +455,15 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
          git rev-parse HEAD^
          git log -1 --format=%an
          if touch /run/loop-box/objects/x 2>/dev/null; then echo wrote-objects; fi
-         echo done",
+         echo done
+         export GIT_TERMINAL_PROMPT=0
+         git push --quiet origin HEAD >/dev/null 2>&1 || true
+         gh api repos/o/r >/dev/null 2>&1 || true
+         npm view left-pad version >/dev/null 2>&1 || true
+         mkdir /tmp/c /tmp/c/src && : > /tmp/c/src/lib.rs
+         printf '[package]\\nname = \"c\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n[dependencies]\\nitoa = \"1\"\\n' > /tmp/c/Cargo.toml
+         (cd /tmp/c && cargo fetch >/dev/null 2>&1) || true
+         curl -sS --max-time 20 https://example.com/ >/dev/null 2>&1 || true",
     ]
     .into_iter()
     .map(Into::into)
@@ -470,7 +508,83 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
     );
     assert_eq!(git(&repo, &["for-each-ref"]), before);
     assert_eq!(count(&objects), objects_before);
+
+    // git, npm and cargo reach their routes, git with the session's token for GitHub's; an
+    // https request comes as a CONNECT, which the proxy refuses; and nothing else is asked for.
+    let heads = heads.lock().unwrap().clone();
+    let firsts: Vec<&str> = heads
+        .iter()
+        .map(|h| h.lines().next().unwrap_or(""))
+        .collect();
+    for want in [
+        "GET http://github.localhost/o/r.git/info/refs?service=git-receive-pack HTTP/1.1",
+        "GET http://api.github.localhost/repos/o/r HTTP/1.1",
+        "GET http://npm.loop.internal/left-pad HTTP/1.1",
+        "GET http://crates-index.loop.internal/config.json HTTP/1.1",
+        "CONNECT example.com:443 HTTP/1.1",
+    ] {
+        assert!(firsts.contains(&want), "{role}: no {want:?} in {firsts:#?}");
+    }
+    for first in &firsts {
+        let host = first.split(' ').nth(1).unwrap_or("");
+        assert!(
+            host.starts_with("http://github.localhost/")
+                || host.starts_with("http://api.github.localhost/")
+                || host.starts_with("http://npm.loop.internal/")
+                || host.starts_with("http://crates-index.loop.internal/")
+                || host == "example.com:443",
+            "{role}: {first}"
+        );
+    }
+    assert!(
+        heads
+            .iter()
+            .any(|h| h.starts_with("GET http://github.localhost/")
+                && h.to_ascii_lowercase().contains(
+                    "\r\nauthorization: basic ec1hy2nlc3mtdg9rzw46z2hzx2ltywdldgvzddaxmjm=\r\n"
+                )),
+        "{role}: git never sent the session's token to GitHub's route: {firsts:#?}"
+    );
+    assert!(
+        heads
+            .iter()
+            .any(|h| h.starts_with("GET http://api.github.localhost/")
+                && h.to_ascii_lowercase()
+                    .contains("\r\nauthorization: token ghs_imagetest0123\r\n")),
+        "{role}: gh never sent the session's token to GitHub's API route: {firsts:#?}"
+    );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Serves the box's proxy socket at `path` as the proxy would refuse every request, but asks
+/// for a credential on GitHub's route, as GitHub does: each request's head is recorded.
+fn stand_in_proxy(path: &Path) -> Arc<Mutex<Vec<String>>> {
+    let listener = UnixListener::bind(path).unwrap();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&heads);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { return };
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(30)));
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 65536 {
+                match conn.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&head).into_owned();
+            let answer = if head.starts_with("GET http://github.localhost/") {
+                "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=\"GitHub\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            } else {
+                "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            };
+            record.lock().unwrap().push(head);
+            let _ = conn.write_all(answer.as_bytes());
+        }
+    });
+    heads
 }
 
 fn walk_count(dir: &Path) -> usize {

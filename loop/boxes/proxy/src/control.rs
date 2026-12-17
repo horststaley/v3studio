@@ -22,7 +22,7 @@ use crate::warden::Warden;
 pub const MAX_BOXES: usize = 256;
 /// Most connections at once from one box.
 pub const MAX_PER_BOX: usize = 64;
-/// Most connections at once from all boxes. A tunnel takes two threads, so this keeps the
+/// Most connections at once from all boxes, a thread each, which keeps the
 /// proxy's threads well inside its unit's `TasksMax`.
 pub const MAX_CONNECTIONS: usize = 1024;
 /// Most control requests at once.

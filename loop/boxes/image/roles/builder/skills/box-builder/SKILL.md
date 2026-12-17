@@ -5,14 +5,16 @@ description: How to build, test and push from inside a loop box, where every con
 
 # Building in a loop box
 
-- **Network:** `HTTPS_PROXY` points at the box's relay. Tools that honour it (git, gh, npm,
-  pnpm, cargo, curl) reach the project's allowed hosts. Anything that ignores it reaches
-  nothing. Don't unset the proxy variables.
-- **Refusals:** a `403` from `loop-proxy` names why: the host isn't on the project's allowlist,
-  or it resolves to an address off the public internet. Report it; don't work around it.
-- **The model and registries:** reached by routes, `http://<route>.loop.internal`, which the
-  proxy turns into the real host with the credential added. The `*_API_KEY` values in the box
-  are placeholders.
+- **Network:** the proxy variables point at the box's relay, and the proxy takes plain http to
+  its routes alone, `http://<route>.loop.internal`, and makes each connection to the real host
+  itself. git, gh, npm and cargo are set up for them already: GitHub is `github.localhost` to
+  git and gh, npm's registry and crates.io are their routes. An `https://` request through the
+  proxy (curl, a download in a build script) is refused. Don't unset the proxy variables or
+  change the tools' registry settings.
+- **Refusals:** a `403` from `loop-proxy` names why: the route isn't on the project's allowlist,
+  or the request wasn't to a route. Report it; don't work around it.
+- **The model:** reached by its route too, with the credential added outside the box. The
+  `*_API_KEY` values in the box are placeholders.
 - **git:** `git push origin HEAD:<your branch>` uses the session's GitHub token, which lasts an
   hour. Run git at the worktree's root.
 - **Time:** the box and its token end; commit and push your work as you go.

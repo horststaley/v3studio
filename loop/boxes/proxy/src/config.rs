@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::addr;
+use crate::links::Links;
 use crate::secret::{Secret, wipe};
 
 const MAX_CONFIG: u64 = 1024 * 1024;
@@ -18,6 +19,8 @@ const MAX_CREDENTIAL: u64 = 8 * 1024;
 
 /// The reserved domain a box names a route by: `http://<route>.loop.internal/…` through the proxy.
 pub const ROUTE_DOMAIN: &str = ".loop.internal";
+/// The domain of a route's local names, which never names a host on the network.
+pub const LOCAL_DOMAIN: &str = ".localhost";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +45,19 @@ pub struct RouteFile {
     /// `https://host[:port][/path]`, or `http://` to this machine's loopback address.
     pub upstream: String,
     pub credential: Option<CredentialFile>,
+    /// The box's own `authorization` goes on to the host, as on GitHub's routes, where the box's
+    /// token is the one the warden minted for its step's role.
+    #[serde(default)]
+    pub box_credential: bool,
+    /// In this route's answers, every URL of a route the box's allowlist names is rewritten to
+    /// that route's: for an index that names its download host, as crates.io's does.
+    #[serde(default)]
+    pub rewrite_urls: bool,
+    /// Names under `.localhost` the box may name this route by too, for a tool that picks its
+    /// host's name itself: gh speaks plain http to a GitHub named `github.localhost`, and to its
+    /// API as `api.github.localhost`.
+    #[serde(default)]
+    pub local_names: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,10 +75,6 @@ pub struct CredentialFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllowlistFile {
-    /// Hosts a box may open a tunnel to: `name`, `name:port` (443 if not given), or `*.name` for
-    /// any name under it.
-    #[serde(default)]
-    pub hosts: Vec<String>,
     /// Routes, by name, that the box may use.
     #[serde(default)]
     pub routes: Vec<String>,
@@ -82,16 +94,8 @@ pub struct Config {
 
 #[derive(Debug)]
 pub struct Allowlist {
-    pub hosts: Vec<HostRule>,
     pub routes: BTreeMap<String, Arc<Route>>,
     pub mcp: Option<Mcp>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostRule {
-    Exact(String, u16),
-    /// Any name under the domain (not the domain itself), on the port.
-    Under(String, u16),
 }
 
 #[derive(Debug)]
@@ -99,6 +103,19 @@ pub struct Route {
     pub name: String,
     pub upstream: Upstream,
     pub credential: Option<Credential>,
+    pub box_credential: bool,
+    pub rewrite_urls: bool,
+    pub local_names: Vec<String>,
+}
+
+impl Route {
+    /// The URL the box reaches this route at: its first local name's, or `<route>.loop.internal`.
+    pub fn url(&self) -> String {
+        match self.local_names.first() {
+            Some(name) => format!("http://{name}"),
+            None => format!("http://{}{ROUTE_DOMAIN}", self.name),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -183,8 +200,22 @@ impl Config {
             return Err("callers must name the agents' uid, and not root's".into());
         }
         let mut routes = BTreeMap::new();
+        let mut local_names = BTreeSet::new();
         for (name, route) in file.routes {
             route_name(&name).map_err(|e| format!("routes: {e}"))?;
+            for local in &route.local_names {
+                let ok = addr::host_name(local).is_ok_and(|h| h == *local)
+                    && local.len() > LOCAL_DOMAIN.len()
+                    && local.ends_with(LOCAL_DOMAIN);
+                if !ok {
+                    return Err(format!(
+                        "routes.{name}.local_names: {local:?} isn't a lowercase name under {LOCAL_DOMAIN}"
+                    ));
+                }
+                if !local_names.insert(local.clone()) {
+                    return Err(format!("routes.{name}.local_names names {local} twice"));
+                }
+            }
             let upstream =
                 upstream(&route.upstream).map_err(|e| format!("routes.{name}.upstream: {e}"))?;
             let credential = match route.credential {
@@ -193,7 +224,12 @@ impl Config {
                     credential(c, &read).map_err(|e| format!("routes.{name}.credential: {e}"))?,
                 ),
             };
-            if credential.is_some()
+            if credential.is_some() && route.box_credential {
+                return Err(format!(
+                    "routes.{name}: a route adds its own credential or passes the box's, not both"
+                ));
+            }
+            if (credential.is_some() || route.box_credential)
                 && !upstream.tls
                 && !matches!(upstream.host, UpstreamHost::Loopback(_))
             {
@@ -205,16 +241,15 @@ impl Config {
                     name,
                     upstream,
                     credential,
+                    box_credential: route.box_credential,
+                    rewrite_urls: route.rewrite_urls,
+                    local_names: route.local_names,
                 }),
             );
         }
         let mut allowlists = BTreeMap::new();
         for (name, list) in file.allowlists {
             route_name(&name).map_err(|e| format!("allowlists: {e}"))?;
-            let mut hosts = Vec::new();
-            for rule in &list.hosts {
-                hosts.push(host_rule(rule).map_err(|e| format!("allowlists.{name}.hosts: {e}"))?);
-            }
             let mut chosen = BTreeMap::new();
             for route in &list.routes {
                 let found = routes
@@ -231,7 +266,6 @@ impl Config {
             allowlists.insert(
                 name,
                 Arc::new(Allowlist {
-                    hosts,
                     routes: chosen,
                     mcp,
                 }),
@@ -261,17 +295,42 @@ impl Config {
 }
 
 impl Allowlist {
-    /// Whether a tunnel to `host:port` is allowed. `host` is as `addr::host_name` gives it.
-    pub fn allows_host(&self, host: &str, port: u16) -> bool {
-        self.hosts.iter().any(|rule| match rule {
-            HostRule::Exact(name, p) => *p == port && name == host,
-            HostRule::Under(domain, p) => {
-                *p == port
-                    && host.len() > domain.len() + 1
-                    && host.ends_with(domain.as_str())
-                    && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
-            }
-        })
+    /// The route a box names by `host`: `<route>.loop.internal`, or one of a route's local names.
+    pub fn route_for(&self, host: &str) -> Option<&Arc<Route>> {
+        match host.strip_suffix(ROUTE_DOMAIN) {
+            Some(name) => self.routes.get(name),
+            None => self
+                .routes
+                .values()
+                .find(|route| route.local_names.iter().any(|n| n == host)),
+        }
+    }
+
+    /// Each route's upstream URL and the route's own, to rewrite one to the other in answers.
+    pub fn links(&self) -> Links {
+        Links::new(
+            self.routes
+                .values()
+                .map(|route| (route.upstream.url().into_bytes(), route.url().into_bytes())),
+        )
+    }
+}
+
+impl Upstream {
+    /// Its host, with the port unless it's the scheme's own: the Host header the proxy sends.
+    pub fn authority(&self) -> String {
+        match (&self.host, self.tls, self.port) {
+            (UpstreamHost::Name(n), true, 443) | (UpstreamHost::Name(n), false, 80) => n.clone(),
+            (UpstreamHost::Name(n), _, port) => format!("{n}:{port}"),
+            (UpstreamHost::Loopback(IpAddr::V4(ip)), _, port) => format!("{ip}:{port}"),
+            (UpstreamHost::Loopback(IpAddr::V6(ip)), _, port) => format!("[{ip}]:{port}"),
+        }
+    }
+
+    /// The URL its answers name it by.
+    pub fn url(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}{}", self.authority(), self.base_path)
     }
 }
 
@@ -316,25 +375,6 @@ fn repo_name(repo: &str) -> Result<(), String> {
         Some((owner, name)) if ok(owner) && ok(name) => Ok(()),
         _ => Err(format!("{repo:?} isn't owner/name")),
     }
-}
-
-fn host_rule(rule: &str) -> Result<HostRule, String> {
-    let (under, rest) = match rule.strip_prefix("*.") {
-        Some(rest) => (true, rest),
-        None => (false, rule),
-    };
-    let (host, port) = addr::authority(rest, 443).map_err(|e| format!("{rule:?}: {e}"))?;
-    if host.ends_with(ROUTE_DOMAIN) || *host == ROUTE_DOMAIN[1..] {
-        return Err(format!("{rule:?} is in the routes' own domain"));
-    }
-    if under && !host.contains('.') {
-        return Err(format!("{rule:?} would allow a whole top-level domain"));
-    }
-    Ok(if under {
-        HostRule::Under(host, port)
-    } else {
-        HostRule::Exact(host, port)
-    })
 }
 
 fn split_url(url: &str) -> Result<(bool, &str, &str), String> {
@@ -557,12 +597,32 @@ mod tests {
     fn the_example_is_valid() {
         let config = Config::build(example(), fake_read).unwrap();
         let list = config.allowlist("Owner/Repo").unwrap();
-        assert!(list.allows_host("github.com", 443));
-        assert!(!list.allows_host("github.com", 22));
-        assert!(list.allows_host("objects.githubusercontent.com", 443));
-        assert!(!list.allows_host("githubusercontent.com", 443));
-        assert!(!list.allows_host("evilgithubusercontent.com", 443));
-        assert!(!list.allows_host("example.com", 443));
+        let github = &list.routes["github"];
+        assert!(github.box_credential && github.credential.is_none());
+        assert_eq!(github.url(), "http://github.localhost");
+        assert_eq!(list.routes["npm"].url(), "http://npm.loop.internal");
+        for (host, route) in [
+            ("github.loop.internal", Some("github")),
+            ("github.localhost", Some("github")),
+            ("api.github.localhost", Some("github-api")),
+            ("npm.loop.internal", Some("npm")),
+            ("nope.loop.internal", None),
+            ("other.localhost", None),
+            ("github.com", None),
+        ] {
+            assert_eq!(
+                list.route_for(host).map(|r| r.name.as_str()),
+                route,
+                "{host}"
+            );
+        }
+        assert!(list.routes["crates-index"].rewrite_urls);
+        assert!(!list.routes["npm"].rewrite_urls && !list.routes["npm"].box_credential);
+        assert_eq!(
+            list.links()
+                .url(b"https://static.crates.io/crates/a/1.0.0/download"),
+            Some(b"http://crates.loop.internal/crates/a/1.0.0/download".to_vec())
+        );
         let route = &list.routes["anthropic"];
         let credential = route.credential.as_ref().unwrap();
         assert_eq!(credential.value.expose(), b"sk-test-0123456789");
@@ -579,10 +639,11 @@ mod tests {
     fn refuses_what_would_widen_an_allowlist() {
         let text = include_str!("../config.example.json");
         let bad = [
-            (r#""github.com","#, r#""*.com","#),
-            (r#""github.com","#, r#""127.0.0.1","#),
-            (r#""github.com","#, r#""[::1]:443","#),
-            (r#""github.com","#, r#""x.loop.internal","#),
+            // Tunnels are gone: an allowlist names routes alone.
+            (
+                r#""routes": ["anthropic""#,
+                r#""hosts": ["github.com"], "routes": ["anthropic""#,
+            ),
             (
                 r#""https://api.anthropic.com""#,
                 r#""http://api.anthropic.com""#,
@@ -607,6 +668,18 @@ mod tests {
             (r#""header": "x-api-key""#, r#""header": "host""#),
             (r#""header": "x-api-key""#, r#""header": "x-api-key\r\nx""#),
             (r#""routes": ["anthropic""#, r#""routes": ["nope""#),
+            // A box's own credential goes over https alone, and never beside the route's own.
+            (r#""https://github.com""#, r#""http://github.com""#),
+            (
+                r#""upstream": "https://api.anthropic.com","#,
+                r#""upstream": "https://api.anthropic.com", "box_credential": true,"#,
+            ),
+            // A local name is under .localhost alone, and names one route.
+            (r#"["github.localhost"]"#, r#"["github.com"]"#),
+            (r#"["github.localhost"]"#, r#"["localhost"]"#),
+            (r#"["github.localhost"]"#, r#"["GitHub.localhost"]"#),
+            (r#"["github.localhost"]"#, r#"["x.loop.internal"]"#),
+            (r#"["github.localhost"]"#, r#"["api.github.localhost"]"#),
         ];
         for (from, to) in bad {
             assert!(text.contains(from), "{from}");
@@ -615,6 +688,35 @@ mod tests {
                 assert!(Config::build(file, fake_read).is_err(), "{to} was taken");
             }
         }
+    }
+
+    #[test]
+    fn names_an_upstream_by_its_url_and_host_header() {
+        let up = |host: UpstreamHost, tls, port, base: &str| Upstream {
+            tls,
+            host,
+            port,
+            base_path: base.into(),
+        };
+        let name = || UpstreamHost::Name("api.example.com".into());
+        assert_eq!(up(name(), true, 443, "").authority(), "api.example.com");
+        assert_eq!(
+            up(name(), true, 8443, "").authority(),
+            "api.example.com:8443"
+        );
+        assert_eq!(
+            up(name(), true, 8443, "/v1").url(),
+            "https://api.example.com:8443/v1"
+        );
+        let loopback = |ip: &str| UpstreamHost::Loopback(ip.parse().unwrap());
+        assert_eq!(
+            up(loopback("127.0.0.1"), false, 8080, "").url(),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            up(loopback("::1"), false, 8080, "").authority(),
+            "[::1]:8080"
+        );
     }
 
     #[test]

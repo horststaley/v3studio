@@ -16,7 +16,7 @@ pub struct Entry<'a> {
     pub run: &'a str,
     pub step: &'a str,
     pub repo: &'a str,
-    /// `open`, `tunnel`, `route`, `mcp` or `refused`.
+    /// `open`, `connect` (refused), `route`, `mcp` or `refused`.
     pub kind: &'a str,
     pub host: Option<&'a str>,
     pub port: Option<u16>,

@@ -2,7 +2,7 @@
 //! fake resolver and dialler, and fake upstreams on this machine.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -15,17 +15,8 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
-use loop_proxy::tls::{hello_for, hello_with};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
-
-/// A box's CONNECT to github.com, its ClientHello for github.com, and then `rest`.
-fn connect_github(rest: &[u8]) -> Vec<u8> {
-    let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
-    sent.extend_from_slice(&hello_for(Some("github.com")));
-    sent.extend_from_slice(rest);
-    sent
-}
 
 /// Resolves names from a table, and dials every address to one local server.
 struct FakeNet {
@@ -121,6 +112,14 @@ fn rig(route_port: u16, mcp_port: u16) -> Rig {
     )
 }
 
+/// The example config with `route` sent to a server on this machine at `port`.
+fn rig_route(route: &str, port: u16) -> Rig {
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    config["routes"][route]["upstream"] = format!("http://127.0.0.1:{port}").into();
+    rig_from(&config.to_string())
+}
+
 /// The example config as it is: the `anthropic` route goes over TLS to its host's name.
 fn tls_rig() -> Rig {
     rig_from(include_str!("../config.example.json"))
@@ -140,12 +139,13 @@ fn rig_from(text: &str) -> Rig {
     let names = BTreeMap::from([
         ("github.com".to_owned(), vec![public]),
         ("api.anthropic.com".to_owned(), vec![public]),
+        ("static.crates.io".to_owned(), vec![public]),
         (
             "registry.npmjs.org".to_owned(),
             vec!["127.0.0.1:0".parse().unwrap()],
         ),
         (
-            "objects.githubusercontent.com".to_owned(),
+            "index.crates.io".to_owned(),
             vec![public, "[fd00:ec2::254]:0".parse().unwrap()],
         ),
         (
@@ -270,86 +270,79 @@ fn done(got: &[u8]) -> bool {
     }
 }
 
-fn echo_server() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            thread::spawn(move || {
-                let mut reader = stream.try_clone().unwrap();
-                let _ = io::copy(&mut reader, &mut stream);
-            });
-        }
-    });
-    addr
-}
-
 #[test]
-fn tunnels_to_an_allowed_host_and_logs_it() {
-    let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(echo_server());
-    let mut c = r.connect();
-    let hello = hello_for(Some("github.com"));
-    let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\nhost: github.com:443\r\n\r\n".to_vec();
-    sent.extend_from_slice(&hello);
-    sent.extend_from_slice(b"early");
-    c.write_all(&sent).unwrap();
-    let mut reader = BufReader::new(c.try_clone().unwrap());
-    let mut status = String::new();
-    reader.read_line(&mut status).unwrap();
-    assert_eq!(status, "HTTP/1.1 200 Connection established\r\n");
-    let mut blank = String::new();
-    reader.read_line(&mut blank).unwrap();
-    c.write_all(b" and later").unwrap();
-    let mut echoed = vec![0u8; hello.len() + 15];
-    reader.read_exact(&mut echoed).unwrap();
-    assert_eq!(&echoed[..hello.len()], &hello[..]);
-    assert_eq!(&echoed[hello.len()..], b"early and later");
+fn refuses_every_connect_and_logs_it() {
+    // The proxy makes every connection itself: a CONNECT reaches nothing, whatever host it
+    // names, a route's own among them, and whatever the box sends after it.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig(port, 1);
+    *r.net.target.lock().unwrap() = Some(format!("127.0.0.1:{port}").parse().unwrap());
+    let targets = [
+        "github.com:443",
+        "api.anthropic.com:443",
+        "example.com:443",
+        "github.com:80",
+        "140.82.112.3:443",
+        "anthropic.loop.internal:80",
+    ];
+    for target in targets {
+        let mut c = r.connect();
+        write!(
+            c,
+            "CONNECT {target} HTTP/1.1\r\nhost: {target}\r\n\r\n\x16\x03\x01\x00\x05hello GET / HTTP/1.1\r\n\r\n"
+        )
+        .unwrap();
+        let answer = read_all(c);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{target}: {answer}");
+        assert!(answer.contains("no CONNECT"), "{target}: {answer}");
+    }
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
     let lines = r.lines();
-    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines.len(), targets.len(), "{lines:?}");
     assert!(
-        lines[0].contains(r#""kind":"tunnel","host":"github.com","port":443"#),
+        lines
+            .iter()
+            .all(|l| l.contains(r#""kind":"connect""#) && l.contains(r#""decision":"deny""#))
+    );
+    assert!(
+        lines[0].contains(r#""host":"github.com","port":443"#),
         "{}",
         lines[0]
     );
-    assert!(lines[0].contains(r#""decision":"allow""#));
     assert!(lines[0].contains(r#""run":"run-1","step":"build","repo":"owner/repo""#));
 }
 
 #[test]
-fn refuses_a_host_off_the_list_and_logs_it() {
+fn refuses_a_host_that_is_no_route_and_logs_it() {
     let r = rig(1, 1);
     for target in [
-        "example.com:443",
-        "github.com:22",
-        "github.com.evil.com:443",
-        "githubusercontent.com:443",
+        "http://example.com/",
+        "http://github.com/o/r.git/info/refs",
+        "http://github.loop.internal.evil.com/",
+        "http://evil.com/.loop.internal/",
+        "http://registry.npmjs.org:443/",
     ] {
         let mut c = r.connect();
-        write!(c, "CONNECT {target} HTTP/1.1\r\n\r\n").unwrap();
+        write!(c, "GET {target} HTTP/1.1\r\n\r\n").unwrap();
         let answer = read_all(c);
         assert!(answer.starts_with("HTTP/1.1 403"), "{target}: {answer}");
     }
     assert!(r.net.dialled.lock().unwrap().is_empty());
     let lines = r.lines();
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 5);
     assert!(lines.iter().all(|l| l.contains(r#""decision":"deny""#)));
     assert!(lines[0].contains(r#""host":"example.com""#));
 }
 
 #[test]
-fn refuses_an_allowed_name_that_resolves_off_the_public_internet() {
+fn refuses_a_route_whose_host_resolves_off_the_public_internet() {
     let r = rig(1, 1);
-    for target in [
-        "registry.npmjs.org:443",
-        "api.github.com:443",
-        "objects.githubusercontent.com:443",
-    ] {
+    for route in ["npm", "github-api", "crates-index"] {
         let mut c = r.connect();
-        write!(c, "CONNECT {target} HTTP/1.1\r\n\r\n").unwrap();
+        write!(c, "GET http://{route}.loop.internal/x HTTP/1.1\r\n\r\n").unwrap();
         let answer = read_all(c);
-        assert!(answer.starts_with("HTTP/1.1 502"), "{target}: {answer}");
+        assert!(answer.starts_with("HTTP/1.1 502"), "{route}: {answer}");
         assert!(answer.contains("off the public internet"), "{answer}");
     }
     assert!(r.net.dialled.lock().unwrap().is_empty());
@@ -359,10 +352,10 @@ fn refuses_an_allowed_name_that_resolves_off_the_public_internet() {
 fn refuses_addresses_and_anything_but_routes_over_plain_http() {
     let r = rig(1, 1);
     for (request, status) in [
-        ("CONNECT 140.82.112.3:443 HTTP/1.1\r\n\r\n", "400"),
-        ("CONNECT [::1]:443 HTTP/1.1\r\n\r\n", "400"),
-        ("CONNECT github.com HTTP/1.1\r\n\r\n", "400"),
+        ("CONNECT [::1]:443 HTTP/1.1\r\n\r\n", "403"),
+        ("CONNECT github.com HTTP/1.1\r\n\r\n", "403"),
         ("GET http://github.com/ HTTP/1.1\r\n\r\n", "403"),
+        ("GET http://140.82.112.3/ HTTP/1.1\r\n\r\n", "403"),
         ("GET http://127.0.0.1:9/ HTTP/1.1\r\n\r\n", "403"),
         ("GET http://nope.loop.internal/ HTTP/1.1\r\n\r\n", "403"),
         (
@@ -370,6 +363,10 @@ fn refuses_addresses_and_anything_but_routes_over_plain_http() {
             "403",
         ),
         ("GET / HTTP/1.1\r\nhost: github.com\r\n\r\n", "400"),
+        (
+            "GET /x HTTP/1.1\r\nhost: github.loop.internal\r\n\r\n",
+            "400",
+        ),
         ("GET https://github.com/ HTTP/1.1\r\n\r\n", "400"),
         ("GET http://github.com/ HTTP/1.0\r\n\r\n", "400"),
     ] {
@@ -661,9 +658,8 @@ fn reaches_studio_s_mcp_endpoint_and_nothing_else_of_studio() {
 #[test]
 fn refuses_everything_once_the_ticket_expires() {
     let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(echo_server());
     let mut c = r.connect_until(now().saturating_sub(1));
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+    c.write_all(b"GET http://github.loop.internal/o/r.git/info/refs HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
@@ -675,14 +671,13 @@ fn refuses_everything_once_the_ticket_expires() {
 fn reaches_nothing_when_the_log_can_t_be_written() {
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let r = rig(port, 1);
-    *r.net.target.lock().unwrap() = Some(echo_server());
+    *r.net.target.lock().unwrap() = Some(format!("127.0.0.1:{port}").parse().unwrap());
     r.log.fail.store(true, Ordering::SeqCst);
     let mut c = r.connect();
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\nhello")
+    c.write_all(b"GET http://github.loop.internal/o/r.git/info/refs HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
-    assert!(!answer.contains("hello"));
     let mut c = r.connect();
     c.write_all(b"GET http://anthropic.loop.internal/v1 HTTP/1.1\r\n\r\n")
         .unwrap();
@@ -795,13 +790,12 @@ fn a_request_still_coming_when_the_ticket_ends_goes_no_further() {
 }
 
 #[test]
-fn refuses_an_allowed_name_that_resolves_to_this_machine_s_own_public_address() {
+fn refuses_a_route_whose_host_resolves_to_this_machine_s_own_public_address() {
     let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(echo_server());
     // github.com resolves to 140.82.112.3 here: make that this machine's own.
     *r.net.own.lock().unwrap() = vec!["140.82.112.3".parse().unwrap()];
     let mut c = r.connect();
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+    c.write_all(b"GET http://github.loop.internal/ HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
@@ -828,8 +822,7 @@ fn the_machine_s_own_addresses_are_read() {
 
 #[test]
 fn a_dial_that_ends_after_the_ticket_sends_nothing() {
-    // The ticket ends while the proxy is still connecting: the route's credential never goes out,
-    // and a tunnel's early bytes don't either.
+    // The ticket ends while the proxy is still connecting: the route's credential never goes out.
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let r = rig(port, 1);
     *r.net.delay.lock().unwrap() = Duration::from_secs(2);
@@ -847,15 +840,6 @@ fn a_dial_that_ends_after_the_ticket_sends_nothing() {
             .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
         "the host got the credential"
     );
-
-    let echo = echo_server();
-    *r.net.target.lock().unwrap() = Some(echo);
-    let mut c = r.connect_until(now() + 1);
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\nhello")
-        .unwrap();
-    let answer = read_all(c);
-    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
-    assert!(!answer.contains("hello"), "{answer}");
 }
 
 #[test]
@@ -864,7 +848,7 @@ fn a_head_still_coming_when_the_ticket_ends_is_dropped() {
     let r = rig(1, 1);
     let mut c = r.connect_until(now() + 1);
     let started = Instant::now();
-    for b in b"CONNECT github.com:443 HTTP/1.1\r\n" {
+    for b in b"GET http://github.loop.internal/ HTTP/1.1\r\n" {
         if c.write_all(&[*b]).is_err() {
             break;
         }
@@ -880,13 +864,29 @@ fn a_head_still_coming_when_the_ticket_ends_is_dropped() {
     assert!(r.net.dialled.lock().unwrap().is_empty());
 }
 
+/// What a fake host records, one entry a connection.
+type Recorded<T> = Arc<Mutex<Vec<T>>>;
+
 /// A TLS server for `api.anthropic.com` whose certificate the rig's proxy trusts. It holds each
 /// handshake until `hold` says go, then records what it was sent and answers `200 ok`.
 fn tls_upstream(r: &Rig, hold: fn()) -> Arc<Mutex<Vec<Vec<u8>>>> {
-    let made = rcgen::generate_simple_self_signed(vec!["api.anthropic.com".to_owned()]).unwrap();
+    tls_upstream_as(r, "api.anthropic.com", true, hold).0
+}
+
+/// A TLS server with a certificate for `name`, which the proxy trusts if `trusted`. It records
+/// what it was sent, and the server name each TLS hello asked for.
+fn tls_upstream_as(
+    r: &Rig,
+    name: &str,
+    trusted: bool,
+    hold: fn(),
+) -> (Recorded<Vec<u8>>, Recorded<String>) {
+    let made = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
     let cert = made.cert.der().clone();
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
-    r.net.roots.lock().unwrap().push(cert.clone());
+    if trusted {
+        r.net.roots.lock().unwrap().push(cert.clone());
+    }
     // `ring`, as the proxy's own.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
@@ -901,7 +901,9 @@ fn tls_upstream(r: &Rig, hold: fn()) -> Arc<Mutex<Vec<Vec<u8>>>> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let names = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&seen);
+    let record_name = Arc::clone(&names);
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut tcp = stream.unwrap();
@@ -914,6 +916,10 @@ fn tls_upstream(r: &Rig, hold: fn()) -> Arc<Mutex<Vec<Vec<u8>>>> {
                     break;
                 }
             }
+            record_name
+                .lock()
+                .unwrap()
+                .push(tls.server_name().unwrap_or_default().to_owned());
             let mut stream = rustls::StreamOwned::new(tls, tcp);
             let mut buf = [0u8; 4096];
             while !done(&got) {
@@ -928,7 +934,7 @@ fn tls_upstream(r: &Rig, hold: fn()) -> Arc<Mutex<Vec<Vec<u8>>>> {
             let _ = stream.flush();
         }
     });
-    seen
+    (seen, names)
 }
 
 #[test]
@@ -946,6 +952,244 @@ fn a_route_over_tls_adds_the_credential() {
     assert!(got.starts_with("GET /v1/models HTTP/1.1\r\n"), "{got}");
     assert!(got.contains("host: api.anthropic.com\r\n"), "{got}");
     assert!(got.contains(KEY), "the host didn't get the credential");
+}
+
+#[test]
+fn a_route_reaches_its_own_host_whatever_host_the_box_names() {
+    // The TLS server name and the Host header are the route's host's alone: none the box sends,
+    // in its head or its target, reaches the host.
+    let r = tls_rig();
+    let (seen, names) = tls_upstream_as(&r, "api.anthropic.com", true, || {});
+    for request in [
+        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nhost: other.example\r\nHost: other.example:443\r\n\r\n",
+        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-forwarded-host: other.example\r\n:authority: other.example\r\n\r\n",
+    ] {
+        let mut c = r.connect();
+        c.write_all(request.as_bytes()).unwrap();
+        let answer = read_all(c);
+        assert!(
+            answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 400"),
+            "{answer}"
+        );
+    }
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty());
+    for got in seen.iter() {
+        let got = String::from_utf8_lossy(got).to_ascii_lowercase();
+        assert_eq!(got.matches("\r\nhost: ").count(), 1, "{got}");
+        assert!(got.contains("\r\nhost: api.anthropic.com\r\n"), "{got}");
+        assert!(!got.contains("\r\nhost: other"), "{got}");
+    }
+    assert!(
+        names
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|n| n == "api.anthropic.com"),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_route_reaches_only_a_host_whose_certificate_it_checks() {
+    // A certificate the proxy doesn't trust, or one for another name, ends the connection
+    // before any of the request, the credential among it, goes out.
+    for (name, trusted) in [("api.anthropic.com", false), ("other.example", true)] {
+        let r = tls_rig();
+        let (seen, _) = tls_upstream_as(&r, name, trusted, || {});
+        let mut c = r.connect();
+        c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let answer = read_all(c);
+        assert!(answer.starts_with("HTTP/1.1 502"), "{name}: {answer}");
+        assert!(answer.contains("can't start TLS"), "{answer}");
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            seen.lock().unwrap().iter().all(Vec::is_empty),
+            "{name}: the host was sent a request"
+        );
+        let lines = r.lines();
+        assert!(lines.iter().all(|l| !l.contains(KEY)), "{lines:?}");
+    }
+}
+
+#[test]
+fn a_route_speaks_only_tls_to_its_host() {
+    // A host that answers in plain HTTP on the route's port gets a TLS hello, never the request.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+    let r = tls_rig();
+    *r.net.target.lock().unwrap() = Some(format!("127.0.0.1:{port}").parse().unwrap());
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(!answer.contains("ok"), "{answer}");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].first(), Some(&0x16), "not a TLS handshake");
+    assert!(!String::from_utf8_lossy(&seen[0]).contains("/v1/models"));
+    assert!(!String::from_utf8_lossy(&seen[0]).contains(KEY));
+}
+
+#[test]
+fn the_github_route_passes_the_box_s_own_token_and_no_other_credential() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+    let r = rig_route("github", port);
+    let mut c = r.connect();
+    c.write_all(
+        b"POST http://github.loop.internal/o/r.git/git-receive-pack HTTP/1.1\r\n\
+          host: github.loop.internal\r\n\
+          authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hzX2JveA==\r\n\
+          x-api-key: box-key\r\n\
+          proxy-authorization: Basic eDp5\r\n\
+          content-type: application/x-git-receive-pack-request\r\n\
+          content-length: 4\r\n\r\n\
+          0000",
+    )
+    .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
+    assert!(
+        sent.starts_with("POST /o/r.git/git-receive-pack HTTP/1.1\r\n"),
+        "{sent}"
+    );
+    assert!(
+        sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
+        "{sent}"
+    );
+    assert!(
+        sent.contains("authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hzX2JveA==\r\n"),
+        "{sent}"
+    );
+    for gone in ["box-key", "proxy-authorization", "github.loop.internal"] {
+        assert!(!sent.contains(gone), "{gone} reached the host: {sent}");
+    }
+    // Neither the model's credentials nor any other route's go with it.
+    assert!(!sent.contains(KEY) && !sent.contains("sk-openai"), "{sent}");
+    let lines = r.lines();
+    assert!(lines[0].contains(r#""route":"github""#), "{lines:?}");
+    assert!(!lines[0].contains("eC1hY2Nlc3M") && !lines[0].contains("/o/r.git"));
+}
+
+#[test]
+fn reaches_a_route_by_its_local_name() {
+    // gh names a GitHub it speaks plain http to `github.localhost`, and its API
+    // `api.github.localhost`: the routes that carry those names, and no others, answer to them.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+    let r = rig_route("github-api", port);
+    let mut c = r.connect();
+    c.write_all(
+        b"POST http://api.github.localhost/graphql HTTP/1.1\r\nhost: api.github.localhost\r\nauthorization: token ghs_box\r\ncontent-length: 2\r\n\r\n{}",
+    )
+    .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
+    assert!(sent.starts_with("POST /graphql HTTP/1.1\r\n"), "{sent}");
+    assert!(sent.contains("authorization: token ghs_box\r\n"), "{sent}");
+    assert!(
+        sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
+        "{sent}"
+    );
+    for target in [
+        "http://localhost/",
+        "http://other.localhost/",
+        "http://api.github.localhost:8080/",
+        "http://evil.api.github.localhost/",
+    ] {
+        let mut c = r.connect();
+        write!(c, "GET {target} HTTP/1.1\r\n\r\n").unwrap();
+        let answer = read_all(c);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{target}: {answer}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn names_a_route_in_place_of_its_host_in_a_redirect() {
+    // A redirect to a route's host names the route, so the box's next request goes to it; one
+    // to any other host is passed on as it is, and goes nowhere.
+    let (port, _) = upstream(
+        b"HTTP/1.1 302 Found\r\n\
+          Location: https://static.crates.io/crates/a/1.0.0/download\r\n\
+          Link: <https://api.github.com/repos/o/r/pulls?page=2>; rel=\"next\", <https://evil.example/x>; rel=\"last\"\r\n\
+          content-length: 0\r\n\r\n",
+    );
+    let r = rig(port, 1);
+    let mut c = r.connect();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 302"), "{answer}");
+    assert!(
+        answer.contains("\r\nLocation: http://crates.loop.internal/crates/a/1.0.0/download\r\n"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("<http://api.github.localhost/repos/o/r/pulls?page=2>; rel=\"next\", <https://evil.example/x>"),
+        "{answer}"
+    );
+    for elsewhere in [
+        "https://evil.example/static.crates.io",
+        "https://static.crates.io.evil.example/",
+        "https://static.crates.io:8443/",
+    ] {
+        let (port, _) = upstream(Box::leak(
+            format!("HTTP/1.1 301 Moved\r\nlocation: {elsewhere}\r\ncontent-length: 0\r\n\r\n")
+                .into_bytes()
+                .into_boxed_slice(),
+        ));
+        let r = rig(port, 1);
+        let mut c = r.connect();
+        c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let answer = read_all(c);
+        assert!(
+            answer.contains(&format!("\r\nlocation: {elsewhere}\r\n")),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn rewrites_an_index_s_download_url_to_its_route() {
+    // crates.io's index names its download host in its config: the route that rewrites its
+    // answers names the box's route there instead.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: 76\r\n\r\n\
+          {\n  \"dl\": \"https://static.crates.io/crates\",\n  \"api\": \"https://crates.io\"\n}\n",
+    );
+    let r = rig_route("crates-index", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://crates-index.loop.internal/config.json HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // Its length changed: it ends at the close.
+    assert!(
+        !answer.to_ascii_lowercase().contains("content-length"),
+        "{answer}"
+    );
+    assert_eq!(
+        body_of(&answer),
+        "{\n  \"dl\": \"http://crates.loop.internal/crates\",\n  \"api\": \"https://crates.io\"\n}\n"
+    );
+    // A route that doesn't rewrite its answers passes the same body on as it is.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-length: 41\r\n\r\n{\"dl\": \"https://static.crates.io/crates\"}",
+    );
+    let r = rig_route("npm", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://npm.loop.internal/x HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.contains("content-length: 41\r\n"), "{answer}");
+    assert_eq!(
+        body_of(&answer),
+        "{\"dl\": \"https://static.crates.io/crates\"}"
+    );
 }
 
 #[test]
@@ -1022,98 +1266,6 @@ fn logs_a_malformed_or_oversized_head() {
     assert!(lines.iter().all(|l| l.contains(r#""decision":"deny""#)));
 }
 
-#[test]
-fn a_tunnel_carries_the_answer_after_the_box_ends_its_sending() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let target = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut got = Vec::new();
-        let _ = stream.read_to_end(&mut got);
-        let _ = stream.write_all(b"answer-after-");
-        let _ = stream.write_all(&got);
-    });
-    let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(target);
-    let mut c = r.connect();
-    c.write_all(&connect_github(b"request")).unwrap();
-    c.shutdown(std::net::Shutdown::Write).unwrap();
-    let answer = read_all(c);
-    assert!(answer.contains("\r\n\r\nanswer-after-"), "{answer:?}");
-    assert!(answer.ends_with("request"), "{answer:?}");
-}
-
-#[test]
-fn a_tunnel_carries_only_tls_for_the_host_it_named() {
-    let (port, got) = upstream(b"");
-    let target: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(target);
-    let wrong = [
-        (
-            hello_for(Some("not-github.example")),
-            "the TLS server name isn't the tunnel's host",
-        ),
-        (hello_for(None), "the TLS hello names no server"),
-        (
-            hello_with(Some("github.com"), &[(0xfe0d, &[0, 1, 2, 3])]),
-            "the TLS hello hides the server it is for",
-        ),
-        (
-            b"GET / HTTP/1.1\r\nhost: not-github.example\r\n\r\n".to_vec(),
-            "a tunnel carries only TLS",
-        ),
-    ];
-    for (first, why) in &wrong {
-        let mut c = r.connect();
-        let mut sent = b"CONNECT github.com:443 HTTP/1.1\r\n\r\n".to_vec();
-        sent.extend_from_slice(first);
-        sent.extend_from_slice(b"and the rest");
-        c.write_all(&sent).unwrap();
-        // The box had its 200; then the tunnel ends, with nothing passed on.
-        let answer = read_all(c);
-        assert_eq!(
-            answer, "HTTP/1.1 200 Connection established\r\n\r\n",
-            "{why}"
-        );
-    }
-    // A hello that never comes ends the tunnel too, within the ticket.
-    let mut c = r.connect_until(now() + 2);
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
-        .unwrap();
-    let answer = read_all(c);
-    assert_eq!(answer, "HTTP/1.1 200 Connection established\r\n\r\n");
-    thread::sleep(Duration::from_millis(200));
-    assert!(
-        got.lock().unwrap().iter().all(|request| request.is_empty()),
-        "the host was sent something"
-    );
-    let lines = r.lines();
-    let mut reasons = wrong.iter().map(|(_, why)| *why).collect::<Vec<_>>();
-    reasons.push("no TLS hello in time");
-    assert_eq!(lines.len(), 2 * reasons.len(), "{lines:?}");
-    for (pair, why) in lines.chunks(2).zip(reasons) {
-        assert!(pair[0].contains(r#""decision":"allow""#), "{pair:?}");
-        assert!(pair[1].contains(r#""decision":"deny""#), "{pair:?}");
-        assert!(pair[1].contains(why), "{why}: {pair:?}");
-    }
-    // The host's own name, in any case, opens the tunnel, though its hello comes in pieces.
-    let hello = hello_for(Some("GitHub.com"));
-    let mut c = r.connect();
-    c.write_all(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
-        .unwrap();
-    c.write_all(&hello[..20]).unwrap();
-    thread::sleep(Duration::from_millis(100));
-    c.write_all(&hello[20..]).unwrap();
-    c.shutdown(std::net::Shutdown::Write).unwrap();
-    let _ = read_all(c);
-    thread::sleep(Duration::from_millis(200));
-    assert!(
-        got.lock().unwrap().iter().any(|request| request == &hello),
-        "the hello didn't reach the host"
-    );
-}
-
 /// Serves one connection from a box whose socket's send buffer is small, and says when the
 /// proxy is done with it.
 fn serve_small(r: &Rig, ends: u64) -> (TcpStream, std::sync::mpsc::Receiver<()>) {
@@ -1164,28 +1316,6 @@ fn an_answer_to_a_box_that_stops_reading_ends_with_the_ticket() {
         "the write to the box outlived the ticket"
     );
     drop(c);
-}
-
-#[test]
-fn a_tunnel_s_first_bytes_to_a_host_that_stops_reading_end_with_the_ticket() {
-    use std::os::fd::AsRawFd;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    shrink(listener.as_raw_fd(), libc::SO_RCVBUF);
-    let target = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        let (_stream, _) = listener.accept().unwrap();
-        thread::sleep(Duration::from_secs(10));
-    });
-    let r = rig(1, 1);
-    *r.net.target.lock().unwrap() = Some(target);
-    *r.net.small.lock().unwrap() = true;
-    let ends = now() + 2;
-    let (mut c, finished) = serve_small(&r, ends);
-    c.write_all(&connect_github(&[b'x'; 60_000])).unwrap();
-    assert!(
-        finished.recv_timeout(Duration::from_secs(6)).is_ok(),
-        "the tunnel's first write outlived the ticket"
-    );
 }
 
 #[test]

@@ -5,6 +5,10 @@
 	helper = /usr/local/libexec/loop-box/git-credential-loop
 [safe]
 	directory = *
+# GitHub through the proxy's route, by the name gh gives a GitHub it speaks plain http to: plain
+# http to the proxy, which makes the connection to GitHub itself. Fetches and pushes alike.
+[url "http://github.localhost/"]
+	insteadOf = https://github.com/
 # Who the box's commits are by: a box's own HOME is empty, and its work is the loop's.
 [user]
 	name = loop-box

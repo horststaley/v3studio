@@ -57,19 +57,24 @@ RUN case "${ROLE:-}" in builder|reviewer) ;; *) echo "ROLE must be builder or re
 COPY --from=relay --chown=root:root --chmod=0755 /src/target/release/loop-box-relay /usr/local/libexec/loop-box/relay
 COPY --chown=root:root --chmod=0755 image/git-credential-loop /usr/local/libexec/loop-box/git-credential-loop
 COPY --chown=root:root --chmod=0644 image/gitconfig /etc/gitconfig
+COPY --chown=root:root --chmod=0644 image/npmrc /usr/local/etc/npmrc
+COPY --chown=root:root --chmod=0644 image/cargo-config.toml /.cargo/config.toml
 # Claude Code's managed settings, instructions and skills: root's, read by everyone, written by
 # no one else, under a root that is read-only in a box anyway.
 COPY --chown=root:root --chmod=0644 image/roles/${ROLE}/managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chown=root:root --chmod=0644 image/roles/${ROLE}/CLAUDE.md /etc/claude-code/CLAUDE.md
 COPY --chown=root:root image/roles/${ROLE}/skills /etc/claude-code/.claude/skills
-RUN chmod -R a+rX,go-w /etc/claude-code /usr/local/libexec/loop-box \
+RUN chmod -R a+rX,go-w /etc/claude-code /usr/local/libexec/loop-box /.cargo \
     && echo "${ROLE}" > /etc/loop-box-role
 
 LABEL org.opencontainers.image.source="https://github.com/horststaley/v3studio" \
       org.opencontainers.image.description="The loop boxes' agent image"
 
-# Every way out is the proxy, through the relay on the box's loopback. Routes add the model's
-# credentials outside the box: what the box holds in their place is no key at all.
+# Every way out is the proxy, through the relay on the box's loopback, which takes requests to its
+# routes alone: git, npm and cargo name them (/etc/gitconfig, /usr/local/etc/npmrc,
+# /.cargo/config.toml), and gh reaches GitHub's API route as the plain-http GitHub its GH_HOST
+# names. Routes add the model's credentials outside the box: what the box holds in their place is
+# no key at all.
 ENV PATH=/usr/local/bin:/usr/bin:/bin \
     HTTPS_PROXY=http://127.0.0.1:3128 \
     HTTP_PROXY=http://127.0.0.1:3128 \
@@ -77,6 +82,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     http_proxy=http://127.0.0.1:3128 \
     NO_PROXY= \
     no_proxy= \
+    GH_HOST=github.localhost \
     ANTHROPIC_BASE_URL=http://anthropic.loop.internal \
     ANTHROPIC_API_KEY=added-by-the-loop-proxy \
     OPENAI_BASE_URL=http://openai.loop.internal/v1 \

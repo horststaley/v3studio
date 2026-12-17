@@ -1,0 +1,15 @@
+# The box's cargo: crates.io through the proxy's routes, plain http to the proxy, which makes the
+# connections to crates.io itself. The index's route names the download route in its config.
+[source.crates-io]
+replace-with = "loop-proxy"
+
+[source.loop-proxy]
+registry = "sparse+http://crates-index.loop.internal/"
+
+[http]
+# One request a connection, as the proxy takes them.
+multiplexing = false
+
+[net]
+# git dependencies with the image's git, whose config names GitHub's route.
+git-fetch-with-cli = true

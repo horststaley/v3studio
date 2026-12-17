@@ -1,8 +1,8 @@
 # You work in a loop box, as a builder
 
 This session runs in a box: a container that sees only this worktree, with no network of its
-own. Every connection goes out through the loop's egress proxy, which allows only this
-project's hosts, logs each one, and refuses the rest.
+own. Every connection goes out through the loop's egress proxy, which makes each connection to
+this project's hosts itself, by its routes, logs each one, and refuses the rest.
 
 - The model and the registries the project names are reached through the proxy's routes; their
   credentials are added outside the box. There is no key in here to find or to print.
