@@ -922,7 +922,9 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     );
     let e = loop_box::checkout::start_of(&shared, &home, None).unwrap_err();
     assert!(e.contains("borrows objects"), "{e}");
-    // An alternate named with spaces alone is one too: git doesn't trim the name.
+    // An alternate named with spaces alone is one too: git doesn't trim the name, and reads the
+    // store of that name beside its own.
+    std::fs::create_dir(shared.join(".git/objects/ ")).unwrap();
     std::fs::write(shared.join(".git/objects/info/alternates"), " \n").unwrap();
     let e = loop_box::checkout::start_of(&shared, &home, None).unwrap_err();
     assert!(e.contains("borrows objects"), "{e}");
