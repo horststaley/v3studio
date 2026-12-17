@@ -85,7 +85,11 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
         Ok(home) => home,
         Err(e) => return format!("can't find the owner's home: {e}"),
     };
-    let start = match checkout::start_of(&worktree, &home) {
+    // The owner's own config folder too, as git reads it; a relative one means none.
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let start = match checkout::start_of(&worktree, &home, config_home.as_deref()) {
         Ok(start) => start,
         Err(e) => return e,
     };

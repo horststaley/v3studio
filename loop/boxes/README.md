@@ -66,9 +66,9 @@ the launcher's own exits 125, as podman's does.
   `loop-agent`'s uid, not root, and the files it makes count against its quota), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
   by default) after which podman's `--timeout` stops the container. Each is in the config.
-- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of its
-  home, where its containers' storage keeps every box's checkout, when that filesystem has user
-  quotas on. It counts all boxes together. See "Disk".
+- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on each filesystem where
+  its containers' storage keeps every box's checkout (its home, by default), when that filesystem
+  has user quotas on. It counts all boxes together. See "Disk".
 - **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `T3CODE_THREAD_ID`,
   `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP`, `HOME`, and `LOOP_BOX_COMMIT`,
   `LOOP_BOX_BRANCH` and `LOOP_BOX_REPO` for its checkout, beside the image's own. The proxy
@@ -285,8 +285,9 @@ at, which it can write in full:
   proxy's once the image's git config points GitHub's URL there.
 
 The launcher reads the worktree's start with the owner's git (`git rev-parse`), in the owner's
-worktree, with none of the caller's environment but the owner's home from the user database
-(so git reads the owner's own config and attributes, as it does for the owner), and refuses a worktree of any repository but
+worktree, with none of the caller's environment but the owner's home from the user database and
+the caller's `XDG_CONFIG_HOME`, if absolute (so git reads the owner's own config and attributes,
+as it does for the owner), and refuses a worktree of any repository but
 the project's `checkout`. It also refuses a project the box's checkout can't carry whole:
 
 - **a shallow one:** its objects end where the clone cut its history, which the box's checkout
@@ -403,9 +404,11 @@ project's objects aren't under, as `setfacl -x u:loop-agent <folder>`.
 
 ### Disk
 
-The quota needs user quotas on the filesystem of `loop-agent`'s home (`/var/lib/loop-agent`,
-unless its account was made before the setup with another),
-where its containers' storage keeps every box's checkout. For ext4 that is the `usrquota` mount
+The quota needs user quotas on each filesystem where `loop-agent`'s podman keeps its containers
+and volumes, every box's checkout among them: by default under its home, `/var/lib/loop-agent`.
+The setup asks podman where they are, so a storage config that moves them is followed. An account
+made before the setup may have another home, but it must be a folder `loop-agent` owns, with no
+link in its path, in a folder only root can change; the setup makes it 0700. For ext4 that is the `usrquota` mount
 option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the
 setup only sets the limit, and says so when quotas are off. A box writes nothing of the
 owner's.

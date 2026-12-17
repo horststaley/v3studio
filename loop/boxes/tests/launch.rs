@@ -805,7 +805,7 @@ fn the_inner_half_lends_only_the_caller_s_own_objects() {
 fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
     let bed = Bed::new("start");
     let home = owner_home(&bed);
-    let start = loop_box::checkout::start_of(&bed.worktree, &home).unwrap();
+    let start = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap();
     assert_eq!(start.commit, bed.commit);
     assert_eq!(start.branch.as_deref(), Some(BRANCH));
     assert_eq!(
@@ -813,7 +813,7 @@ fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
         bed.repo.join(".git").canonicalize().unwrap()
     );
     git(&bed.worktree, &["checkout", "--quiet", "--detach"]);
-    let detached = loop_box::checkout::start_of(&bed.worktree, &home).unwrap();
+    let detached = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap();
     assert_eq!(detached.commit, bed.commit);
     assert_eq!(detached.branch, None);
 }
@@ -826,11 +826,11 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     // `.gitmodules` counts, not the worktree's.
     let modules = bed.worktree.join(".gitmodules");
     std::fs::write(&modules, "").unwrap();
-    assert!(loop_box::checkout::start_of(&bed.worktree, &home).is_ok());
+    assert!(loop_box::checkout::start_of(&bed.worktree, &home, None).is_ok());
     git(&bed.worktree, &["add", ".gitmodules"]);
     git(&bed.worktree, &["commit", "--quiet", "-m", "modules"]);
     std::fs::remove_file(&modules).unwrap();
-    let e = loop_box::checkout::start_of(&bed.worktree, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
     // A submodule's entry with no `.gitmodules` is one too.
     git(&bed.worktree, &["rm", "--quiet", "--cached", ".gitmodules"]);
@@ -840,7 +840,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
         &["update-index", "--add", "--cacheinfo", &gitlink],
     );
     git(&bed.worktree, &["commit", "--quiet", "-m", "gitlink"]);
-    let e = loop_box::checkout::start_of(&bed.worktree, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
     // A replacement (`refs/replace`) the box wouldn't have hides nothing: the launcher reads the
     // commit itself, as the box will.
@@ -850,7 +850,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     );
     let plain = git(&bed.worktree, &["commit-tree", &tree, "-m", "plain"]);
     git(&bed.worktree, &["replace", "HEAD", &plain]);
-    let e = loop_box::checkout::start_of(&bed.worktree, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
     git(
         &bed.worktree,
@@ -858,7 +858,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     );
     git(&bed.worktree, &["rm", "--quiet", "--cached", "sub"]);
     git(&bed.worktree, &["commit", "--quiet", "-m", "no gitlink"]);
-    assert!(loop_box::checkout::start_of(&bed.worktree, &home).is_ok());
+    assert!(loop_box::checkout::start_of(&bed.worktree, &home, None).is_ok());
     // Files kept in Git LFS: the box would hold only their pointers.
     std::fs::create_dir(bed.worktree.join("assets")).unwrap();
     std::fs::write(
@@ -871,7 +871,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     git(&bed.worktree, &["commit", "--quiet", "-m", "lfs"]);
     // The commit's attributes count, not the worktree's.
     std::fs::remove_file(bed.worktree.join("assets/.gitattributes")).unwrap();
-    let e = loop_box::checkout::start_of(&bed.worktree, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
     assert!(e.contains("Git LFS"), "{e}");
     // A shallow clone: its history ends where the clone cut it.
     git(
@@ -891,7 +891,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
             shallow.to_str().unwrap(),
         ],
     );
-    let e = loop_box::checkout::start_of(&shallow, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&shallow, &home, None).unwrap_err();
     assert!(e.contains("shallow"), "{e}");
     // A partial clone: its missing objects would come from its promisor remote on demand.
     git(&bed.repo, &["config", "uploadpack.allowFilter", "true"]);
@@ -906,7 +906,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
             partial.to_str().unwrap(),
         ],
     );
-    let e = loop_box::checkout::start_of(&partial, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&partial, &home, None).unwrap_err();
     assert!(e.contains("partial clone"), "{e}");
     // A repository that borrows another's objects: the box would see only its own.
     let shared = bed.repo.with_file_name("shared");
@@ -920,7 +920,7 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
             shared.to_str().unwrap(),
         ],
     );
-    let e = loop_box::checkout::start_of(&shared, &home).unwrap_err();
+    let e = loop_box::checkout::start_of(&shared, &home, None).unwrap_err();
     assert!(e.contains("borrows objects"), "{e}");
 }
 
@@ -928,7 +928,10 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
 fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
     let bed = Bed::new("repo-state");
     let home = owner_home(&bed);
-    let start = || loop_box::checkout::start_of(&bed.worktree, &home);
+    let config_home = bed.root.join("owner-config");
+    let start = || loop_box::checkout::start_of(&bed.worktree, &home, None);
+    let start_with_config_home =
+        || loop_box::checkout::start_of(&bed.worktree, &home, Some(&config_home));
     // A file the attributes below may put in Git LFS.
     std::fs::write(bed.worktree.join("data.bin"), "data\n").unwrap();
     git(&bed.worktree, &["add", "data.bin"]);
@@ -984,6 +987,13 @@ fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
     )
     .unwrap();
     let e = start().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    std::fs::remove_file(home.join(".gitconfig")).unwrap();
+    // And by the attributes in the owner's own config folder, if it isn't the default.
+    std::fs::create_dir_all(config_home.join("git")).unwrap();
+    std::fs::write(config_home.join("git/attributes"), "*.bin filter=lfs\n").unwrap();
+    assert!(start().is_ok());
+    let e = start_with_config_home().unwrap_err();
     assert!(e.contains("Git LFS"), "{e}");
 }
 

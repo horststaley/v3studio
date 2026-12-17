@@ -22,14 +22,18 @@ pub struct Start {
 
 /// Reads `worktree`'s start with the owner's git, in the owner's own worktree, which no box
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
-/// point git elsewhere; `home` is the owner's home, whose git config and attributes git reads, as
-/// it does for the owner. A project the box's checkout can't carry whole is refused: a shallow
+/// point git elsewhere; `home` is the owner's home, and `config_home` the owner's
+/// `XDG_CONFIG_HOME`, if set, whose git config and attributes git reads, as it does for the owner. A project the box's checkout can't carry whole is refused: a shallow
 /// one, whose borrowed objects would end where its history is cut; a partial clone, or one that
 /// borrows objects itself, whose objects aren't all in its own `objects`; one with grafts, whose
 /// history the box wouldn't see; one with submodules, whose own objects and checkouts the box
 /// doesn't get; and one that keeps files in Git LFS, whose contents it doesn't get either.
-pub fn start_of(worktree: &Path, home: &Path) -> Result<Start, String> {
-    let git = OwnerGit { worktree, home };
+pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Result<Start, String> {
+    let git = OwnerGit {
+        worktree,
+        home,
+        config_home,
+    };
     let start = parse_start(&git.text(&[
         "rev-parse",
         "--path-format=absolute",
@@ -166,12 +170,13 @@ fn small_file(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The owner's git in `worktree`, with nothing of the caller's environment but the owner's home,
-/// and no replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must
+/// The owner's git in `worktree`, with nothing of the caller's environment but the owner's home and
+/// config folder, and no replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must
 /// see the commit the box gets.
 struct OwnerGit<'a> {
     worktree: &'a Path,
     home: &'a Path,
+    config_home: Option<&'a Path>,
 }
 
 impl OwnerGit<'_> {
@@ -191,10 +196,12 @@ impl OwnerGit<'_> {
     }
 
     fn run(&self, args: &[&str], input: Option<Vec<u8>>, none_ok: bool) -> Result<Vec<u8>, String> {
-        let mut child = Command::new("git")
-            .env_clear()
-            .env("PATH", PATH)
-            .env("HOME", self.home)
+        let mut command = Command::new("git");
+        command.env_clear().env("PATH", PATH).env("HOME", self.home);
+        if let Some(config_home) = self.config_home {
+            command.env("XDG_CONFIG_HOME", config_home);
+        }
+        let mut child = command
             .arg("--no-replace-objects")
             .arg("-C")
             .arg(self.worktree)

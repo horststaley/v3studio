@@ -74,11 +74,19 @@ run passwd --lock "$AGENT"
 # Its home, as its account names it: an account made before may have another than this one.
 agent_home=$(getent passwd "$AGENT" | cut -d: -f6 || true)
 [[ -n $agent_home ]] || agent_home=/var/lib/$AGENT
-# It must be its own: a shared folder named as its home would be closed to everyone else.
-if ((!dry)) && { [[ ! -d $agent_home || -L $agent_home || $agent_home == / ]] ||
-  [[ $(stat -c %U "$agent_home") != "$AGENT" ]]; }; then
-  echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own" >&2
-  exit 1
+# It must be its own: a shared folder named as its home would be closed to everyone else. Its
+# path must have no link in it, and its parent must be root's alone, so no one else can swap it
+# for another folder before the chmod below.
+if ((!dry)); then
+  agent_parent=$(dirname "$agent_home")
+  if [[ $(realpath -e "$agent_home" 2>/dev/null) != "$agent_home" || $agent_home == / ]] ||
+    [[ ! -d $agent_home || $(stat -c %U "$agent_home") != "$AGENT" ]] ||
+    [[ $(stat -c %U "$agent_parent") != root ]] ||
+    (((8#$(stat -c %a "$agent_parent") & 8#022) != 0)); then
+    echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own, with no link in its" \
+      "path, in a folder only root can change" >&2
+    exit 1
+  fi
 fi
 # Its containers' storage, every box's checkout among it, is its own: no one else reads it.
 run chmod 0700 "$agent_home"
@@ -151,16 +159,35 @@ elif ! delegated; then
   }
 fi
 
-# The disk and file quota, on the filesystem of loop-agent's home, where its containers' storage
-# keeps every box's checkout.
-agent_fs=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
-[[ -n $agent_fs ]] || agent_fs=/var/lib
-if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
-  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
+# The disk and file quota, on each filesystem where loop-agent's podman keeps its containers and
+# their volumes, every box's checkout among them: under its home unless podman's config says
+# otherwise, so podman itself is asked.
+if ((dry)); then
+  echo "+ ask podman as $AGENT where it keeps its containers and volumes (under $agent_home by default)"
+  agent_fss=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
+  [[ -n $agent_fss ]] || agent_fss=/var/lib
 else
-  echo "setup.sh: user quotas are off on $agent_fs, so loop-agent's disk isn't limited;" \
-    "README.md, \"Disk\", says how to turn them on" >&2
+  stores=$(cd / && runuser -u "$AGENT" -- env -i PATH=/usr/local/bin:/usr/bin:/bin \
+    HOME="$agent_home" XDG_RUNTIME_DIR="/run/user/$agent_uid" \
+    podman info --format '{{.Store.GraphRoot}}{{"\n"}}{{.Store.VolumePath}}') || {
+    echo "setup.sh: can't ask podman, as $AGENT, where it keeps its containers" >&2
+    exit 1
+  }
+  agent_fss=$(while read -r store; do
+    [[ -n $store ]] || continue
+    # Podman makes the volumes folder when it first needs it: its nearest folder counts.
+    while [[ ! -e $store ]]; do store=$(dirname "$store"); done
+    df --output=target "$store" | tail -1
+  done <<<"$stores" | sort -u)
 fi
+while read -r agent_fs; do
+  if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
+    run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
+  else
+    echo "setup.sh: user quotas are off on $agent_fs, so loop-agent's disk isn't limited;" \
+      "README.md, \"Disk\", says how to turn them on" >&2
+  fi
+done <<<"$agent_fss"
 
 # The launcher, its config and the sudoers line.
 run install -d -m 0755 -o root -g root "$LIBEXEC"
