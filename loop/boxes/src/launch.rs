@@ -21,7 +21,8 @@ pub const PASSED_ENV: [&str; 3] = [
 /// A box older than this is on the health check's list.
 pub const STALE_SECS: i64 = 24 * 60 * 60;
 
-const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+/// The only `PATH` the launcher's own programs (git, podman, sudo) get.
+pub(crate) const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Starts a session for `provider` with V3 Studio's `args`, boxed when it is a workflow step.
 /// Returns only on failure: on success this process becomes the provider, or sudo.
@@ -143,26 +144,8 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(uid) => uid,
         Err(e) => return e,
     };
-    let text = |i: usize| args.get(i).and_then(|a| a.to_str());
-    let (
-        Some(provider),
-        Some(run),
-        Some(step),
-        Some(role),
-        Some(worktree),
-        Some(commit),
-        Some(branch),
-        Some("--"),
-    ) = (
-        text(0),
-        text(1),
-        text(2),
-        text(3),
-        text(4),
-        text(5),
-        text(6),
-        text(7),
-    )
+    let fields: Option<Vec<&str>> = args.iter().take(8).map(|a| a.to_str()).collect();
+    let Some(&[provider, run, step, role, worktree, commit, branch, "--"]) = fields.as_deref()
     else {
         return "usage: inner run PROVIDER RUN STEP ROLE WORKTREE COMMIT BRANCH -- ARGS...".into();
     };

@@ -5,12 +5,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::launch::PATH;
 use crate::names;
 
 /// Where a box sees the project's objects, read-only.
 pub const BOX_OBJECTS: &str = "/run/loop-box/objects";
-
-const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Where a worktree starts: its repository's common folder, its commit, and its branch, if any.
 #[derive(Debug, PartialEq, Eq)]
