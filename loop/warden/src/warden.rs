@@ -76,17 +76,7 @@ pub struct Reply {
     pub holds: Option<Vec<Hold>>,
     /// The session a claimed proxy ticket was issued for, to the proxy that claimed it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub session: Option<TicketSession>,
-}
-
-/// What the egress proxy learns of a ticket it claims.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TicketSession {
-    pub run: String,
-    pub step: String,
-    pub repo: String,
-    /// Unix seconds.
-    pub expires_at: u64,
+    pub session: Option<ProxySession>,
 }
 
 impl Reply {
@@ -983,14 +973,7 @@ impl Warden {
             allowed
         });
         let mut reply = reply.expect("the claim records its answer");
-        if let Some(session) = claimed {
-            reply.session = Some(TicketSession {
-                run: session.run,
-                step: session.step,
-                repo: session.repo,
-                expires_at: session.expires_at,
-            });
-        }
+        reply.session = claimed;
         reply
     }
 

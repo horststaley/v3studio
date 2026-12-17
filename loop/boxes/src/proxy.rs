@@ -93,6 +93,7 @@ pub fn wipe_bytes(bytes: &mut [u8]) {
         // SAFETY: `b` is a valid, aligned byte of `bytes`.
         unsafe { std::ptr::write_volatile(b, 0) };
     }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// A box's socket is `box-<32 lowercase hex>.sock` beside the control socket.

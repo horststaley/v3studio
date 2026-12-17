@@ -37,7 +37,7 @@ pub struct Server {
     pub proxy: Proxy,
     pub warden: Box<dyn Warden>,
     pub log: Arc<dyn Log>,
-    boxes: AtomicUsize,
+    boxes: Arc<AtomicUsize>,
     connections: Arc<AtomicUsize>,
 }
 
@@ -72,7 +72,7 @@ impl Server {
             proxy,
             warden,
             log,
-            boxes: AtomicUsize::new(0),
+            boxes: Arc::new(AtomicUsize::new(0)),
             connections: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -139,7 +139,7 @@ impl Server {
         if open.op != "open" {
             return Err("the only request is open".into());
         }
-        let Some(slot) = Slot::take_arc(self, MAX_BOXES) else {
+        let Some(slot) = Slot::take(&self.boxes, MAX_BOXES) else {
             return Err(format!("{MAX_BOXES} boxes have sockets already"));
         };
         let ticket = self.warden.claim(&open.ticket)?;
@@ -246,29 +246,11 @@ impl Slot {
             .ok()
             .map(|_| Slot(Arc::clone(count)))
     }
-
-    fn take_arc(server: &Arc<Server>, max: usize) -> Option<BoxSlot> {
-        server
-            .boxes
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < max).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| BoxSlot(Arc::clone(server)))
-    }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-struct BoxSlot(Arc<Server>);
-
-impl Drop for BoxSlot {
-    fn drop(&mut self) {
-        self.0.boxes.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

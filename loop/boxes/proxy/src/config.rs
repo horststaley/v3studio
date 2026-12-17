@@ -82,7 +82,6 @@ pub struct Config {
 
 #[derive(Debug)]
 pub struct Allowlist {
-    pub name: String,
     pub hosts: Vec<HostRule>,
     pub routes: BTreeMap<String, Arc<Route>>,
     pub mcp: Option<Mcp>,
@@ -230,9 +229,8 @@ impl Config {
                 }
             };
             allowlists.insert(
-                name.clone(),
+                name,
                 Arc::new(Allowlist {
-                    name,
                     hosts,
                     routes: chosen,
                     mcp,

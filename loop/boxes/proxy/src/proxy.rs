@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::addr;
 use crate::config::{self, Allowlist, Credential, ROUTE_DOMAIN, Route, UpstreamHost};
 use crate::http::{self, Framing, HeadError, Input, Request};
-use crate::log::{Entry, Log};
+use crate::log::{Entry, Log, Unwritten};
 use crate::net::{self, Conn, DialError, Net, Upstream};
 use crate::secret::{Scanner, wipe};
 use crate::tls::{self, Hello};
@@ -174,8 +174,15 @@ impl Proxy {
 
     /// Writes the line for an allowed request first: a request whose line can't be written
     /// reaches nothing.
-    fn log_deny(&self, s: &Session, o: &Outcome<'_>, why: &str) {
-        let _ = self.log.write(&Entry {
+    /// Writes the log's line for a request of `s`'s box.
+    fn record(
+        &self,
+        s: &Session,
+        o: &Outcome<'_>,
+        decision: &str,
+        reason: &str,
+    ) -> Result<(), Unwritten> {
+        self.log.write(&Entry {
             run: &s.run,
             step: &s.step,
             repo: &s.repo,
@@ -183,23 +190,17 @@ impl Proxy {
             host: o.host,
             port: o.port,
             route: o.route,
-            decision: "deny",
-            reason: why,
-        });
+            decision,
+            reason,
+        })
+    }
+
+    fn log_deny(&self, s: &Session, o: &Outcome<'_>, why: &str) {
+        let _ = self.record(s, o, "deny", why);
     }
 
     fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>) -> bool {
-        let written = self.log.write(&Entry {
-            run: &s.run,
-            step: &s.step,
-            repo: &s.repo,
-            kind: o.kind,
-            host: o.host,
-            port: o.port,
-            route: o.route,
-            decision: "allow",
-            reason: "on the project's allowlist",
-        });
+        let written = self.record(s, o, "allow", "on the project's allowlist");
         if written.is_err() {
             let _ = out.write_all(&http::answer(
                 503,
@@ -325,7 +326,7 @@ impl Proxy {
         authority: &str,
         path: &str,
     ) {
-        if let Some(Ok((host, port))) = route_host(authority) {
+        if let Some((host, port)) = route_host(authority) {
             let o = Outcome {
                 kind: "route",
                 host: Some(&host),
@@ -511,17 +512,12 @@ impl Proxy {
             Auth::Route(route.credential.as_ref()),
             s.expires_at,
         ) {
-            let _ = self.log.write(&Entry {
-                run: &s.run,
-                step: &s.step,
-                repo: &s.repo,
-                kind: "route",
-                host: Some(&host_text),
-                port: Some(up.port),
-                route: Some(&route.name),
-                decision: "cut",
-                reason: "the answer quoted the route's credential, so the box got none of what followed",
-            });
+            let _ = self.record(
+                s,
+                &o,
+                "cut",
+                "the answer quoted the route's credential, so the box got none of what followed",
+            );
         }
     }
 }
@@ -545,16 +541,11 @@ fn host_header(up: &config::Upstream) -> String {
     }
 }
 
-/// `<route>.loop.internal[:port]`, the reserved names routes go by.
-fn route_host(authority: &str) -> Option<Result<(String, u16), &'static str>> {
-    let found = addr::authority(authority, 80);
-    match &found {
-        Ok((host, _)) if host.ends_with(ROUTE_DOMAIN) && host.len() > ROUTE_DOMAIN.len() => {
-            let name = &host[..host.len() - ROUTE_DOMAIN.len()];
-            (!name.contains('.')).then_some(found)
-        }
-        _ => None,
-    }
+/// `<route>.loop.internal[:port]`, the reserved names routes go by: the host and port.
+fn route_host(authority: &str) -> Option<(String, u16)> {
+    let (host, port) = addr::authority(authority, 80).ok()?;
+    let name = host.strip_suffix(ROUTE_DOMAIN)?;
+    (!name.is_empty() && !name.contains('.')).then_some((host, port))
 }
 
 /// `IP:port` or `[IPv6]:port`, as V3 Studio's MCP address is written.
@@ -954,7 +945,7 @@ mod tests {
     #[test]
     fn reads_route_and_mcp_addresses() {
         assert_eq!(
-            route_host("anthropic.loop.internal").unwrap().unwrap(),
+            route_host("anthropic.loop.internal").unwrap(),
             ("anthropic.loop.internal".into(), 80)
         );
         assert!(route_host("a.b.loop.internal").is_none());

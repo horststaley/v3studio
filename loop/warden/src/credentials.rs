@@ -33,8 +33,8 @@ pub struct SpendState {
     pub daily_floor: u64,
 }
 
-/// The session a proxy ticket was issued for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The session a proxy ticket was issued for, and what the egress proxy learns of one it claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProxySession {
     pub run: String,
     pub step: String,

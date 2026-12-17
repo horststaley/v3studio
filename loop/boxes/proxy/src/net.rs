@@ -125,8 +125,9 @@ pub fn tls_config(roots: rustls::RootCertStore) -> rustls::ClientConfig {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DialError {
-    /// The name resolved to an address off the public internet, or to none.
+    /// The name isn't a host name, or resolved to an address off the public internet.
     NotPublic,
+    /// The name resolved to no address.
     NoAddress,
     Failed,
 }

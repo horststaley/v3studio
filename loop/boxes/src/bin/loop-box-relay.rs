@@ -9,10 +9,10 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+use loop_box::proxy::BOX_SOCKET;
+
 /// Where the box's tools send their proxy requests.
 const LISTEN: &str = "127.0.0.1:3128";
-/// Where the launcher mounts the box's own socket of the proxy's.
-const SOCKET: &str = "/run/loop-box/proxy.sock";
 
 /// The signals passed on to the program.
 const FORWARDED: [libc::c_int; 7] = [
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     };
     // Another socket and address only for the relay's own tests; podman sets the box's
     // environment, and the image sets neither.
-    let socket = std::env::var_os("LOOP_BOX_PROXY_SOCKET").unwrap_or_else(|| SOCKET.into());
+    let socket = std::env::var_os("LOOP_BOX_PROXY_SOCKET").unwrap_or_else(|| BOX_SOCKET.into());
     let listen = std::env::var("LOOP_BOX_RELAY_LISTEN").unwrap_or_else(|_| LISTEN.into());
     let listener = match TcpListener::bind(&listen) {
         Ok(listener) => listener,
