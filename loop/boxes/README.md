@@ -215,7 +215,9 @@ private project or registry, stay on the machine.
   the box's own `authorization` on; `rewrite_urls` (see "Rewritten answers"); and
   `local_names`, names under `.localhost` the box may reach the route by too, for a tool that
   picks its host's name itself: gh speaks plain http only to a GitHub named `github.localhost`,
-  whose API it reaches at `api.github.localhost`.
+  whose API it reaches at `api.github.localhost`. Only the names listed answer, never a pattern
+  of them, and the proxy resolves and dials the route's own host for them, never the name. A
+  route's `upstream` can't be under `.localhost` or `.loop.internal`.
 - `allowlists`: each one's `routes`, by name, and `studio_mcp`, V3 Studio's MCP endpoint on this
   machine's loopback. A registry the images use gets a route of its own here.
 
@@ -503,7 +505,9 @@ config in a test folder:
   or a private address beside a public one refused before anything is dialled; a route's
   request gets the credential and loses the box's, with its body re-framed; GitHub's route
   passes the box's own token and no other credential; a route is reached by its local name, and
-  no other `.localhost` name is; a route over real TLS reaches its own host by name, in the TLS
+  no other `.localhost` name is, and a local name resolves and dials its route's real host
+  alone, never this machine; a redirect is never followed, and one to another host takes no
+  credential there; a route over real TLS reaches its own host by name, in the TLS
   hello and the `Host` header, whatever host the box names, and reaches nothing whose
   certificate is untrusted or for another name, nor a host that answers in plain http; a
   redirect, or a `Link`, to a route's host names the route, and to any other host is passed on

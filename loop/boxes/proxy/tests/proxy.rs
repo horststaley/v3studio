@@ -21,6 +21,8 @@ const KEY: &str = "sk-ant-real-0123456789abcdef";
 /// Resolves names from a table, and dials every address to one local server.
 struct FakeNet {
     names: BTreeMap<String, Vec<SocketAddr>>,
+    /// Every name the proxy asked to resolve.
+    resolved: Mutex<Vec<String>>,
     target: Mutex<Option<SocketAddr>>,
     dialled: Mutex<Vec<SocketAddr>>,
     /// This machine's own addresses, as the fake has it.
@@ -53,6 +55,7 @@ fn shrink(fd: std::os::fd::RawFd, option: libc::c_int) {
 
 impl Net for FakeNet {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        self.resolved.lock().unwrap().push(host.to_owned());
         self.names
             .get(host)
             .map(|addrs| {
@@ -155,6 +158,7 @@ fn rig_from(text: &str) -> Rig {
     ]);
     let net = Arc::new(FakeNet {
         names,
+        resolved: Mutex::new(Vec::new()),
         target: Mutex::new(None),
         dialled: Mutex::new(Vec::new()),
         own: Mutex::new(Vec::new()),
@@ -1105,6 +1109,102 @@ fn reaches_a_route_by_its_local_name() {
         assert!(answer.starts_with("HTTP/1.1 403"), "{target}: {answer}");
     }
     assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_local_name_reaches_its_route_s_real_host_and_nothing_on_this_machine() {
+    // A `.localhost` name is the box's name for a route: the proxy resolves and dials the
+    // route's own host, never the name, and no other name of that domain, nor this machine's
+    // addresses, reaches anything.
+    let r = rig(1, 1);
+    for target in [
+        "http://github.localhost/o/r.git/info/refs",
+        "http://api.github.localhost/repos/o/r",
+        "http://GitHub.localhost/o/r.git/info/refs",
+        "http://localhost/",
+        "http://other.localhost/",
+        "http://x.github.localhost/",
+        "http://github.localhost.evil.example/",
+        "http://127.0.0.1/",
+        "http://[::1]/",
+        "http://127.0.0.1:3773/api",
+        "http://0.0.0.0/",
+    ] {
+        let mut c = r.connect();
+        write!(c, "GET {target} HTTP/1.1\r\nhost: localhost\r\n\r\n").unwrap();
+        let _ = read_all(c);
+    }
+    let resolved = r.net.resolved.lock().unwrap().clone();
+    // github.com resolves to a public address here, api.github.com to a metadata one, which is
+    // refused before any dial.
+    assert_eq!(resolved, ["github.com", "api.github.com", "github.com"]);
+    let dialled = r.net.dialled.lock().unwrap().clone();
+    assert_eq!(dialled.len(), 2, "{dialled:?}");
+    assert!(
+        dialled
+            .iter()
+            .all(|a| *a == "140.82.112.3:443".parse::<SocketAddr>().unwrap()),
+        "{dialled:?}"
+    );
+}
+
+#[test]
+fn a_redirect_is_never_followed_and_takes_no_credential_elsewhere() {
+    // GitHub's route answers with a redirect to another host: the proxy passes it back and
+    // follows nothing; the box's next request there reaches nothing; and a redirect to another
+    // route's host brings the box to that route, which passes no box credential on.
+    let (port, seen) = upstream(
+        b"HTTP/1.1 302 Found\r\nlocation: https://evil.example/o/r.git\r\ncontent-length: 0\r\n\r\n",
+    );
+    let r = rig_route("github", port);
+    let mut c = r.connect();
+    c.write_all(
+        b"GET http://github.localhost/o/r.git/info/refs HTTP/1.1\r\nauthorization: Basic Ym94OnRva2Vu\r\n\r\n",
+    )
+    .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 302"), "{answer}");
+    assert!(
+        answer.contains("location: https://evil.example/o/r.git\r\n"),
+        "{answer}"
+    );
+    assert!(!answer.contains("Ym94OnRva2Vu"), "{answer}");
+    for next in [
+        "GET http://evil.example/o/r.git HTTP/1.1\r\nauthorization: Basic Ym94OnRva2Vu\r\n\r\n",
+        "CONNECT evil.example:443 HTTP/1.1\r\n\r\n",
+    ] {
+        let mut c = r.connect();
+        c.write_all(next.as_bytes()).unwrap();
+        assert!(read_all(c).starts_with("HTTP/1.1 403"), "{next}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(
+        r.net
+            .resolved
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|n| !n.contains("evil")),
+        "{:?}",
+        r.net.resolved
+    );
+    let lines = r.lines();
+    assert!(
+        lines.iter().all(|l| !l.contains("Ym94OnRva2Vu")),
+        "{lines:?}"
+    );
+
+    // To another route's host: the box is sent to that route, which drops its credential.
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig_route("npm", port);
+    let mut c = r.connect();
+    c.write_all(
+        b"GET http://npm.loop.internal/-/x.tgz HTTP/1.1\r\nauthorization: Basic Ym94OnRva2Vu\r\n\r\n",
+    )
+    .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 200"));
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
+    assert!(!sent.contains("Ym94OnRva2Vu"), "{sent}");
 }
 
 #[test]

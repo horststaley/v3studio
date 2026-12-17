@@ -443,6 +443,14 @@ fn upstream(url: &str) -> Result<Upstream, String> {
         return Err("http:// is only for this machine's loopback address".into());
     }
     let (host, port) = addr::authority(authority, 443)?;
+    // The box's own names for routes, never a host on the network.
+    if host == "localhost"
+        || host.ends_with(LOCAL_DOMAIN)
+        || host.ends_with(ROUTE_DOMAIN)
+        || host == ROUTE_DOMAIN[1..]
+    {
+        return Err(format!("{host} names no host on the network"));
+    }
     Ok(Upstream {
         tls,
         host: UpstreamHost::Name(host),
@@ -680,6 +688,13 @@ mod tests {
             (r#"["github.localhost"]"#, r#"["GitHub.localhost"]"#),
             (r#"["github.localhost"]"#, r#"["x.loop.internal"]"#),
             (r#"["github.localhost"]"#, r#"["api.github.localhost"]"#),
+            // Names, never a pattern of them.
+            (r#"["github.localhost"]"#, r#"["*.localhost"]"#),
+            (r#"["github.localhost"]"#, r#"["*.github.localhost"]"#),
+            // A route's host is a real one, never a name of the box's own.
+            (r#""https://github.com""#, r#""https://github.localhost""#),
+            (r#""https://github.com""#, r#""https://localhost""#),
+            (r#""https://github.com""#, r#""https://npm.loop.internal""#),
         ];
         for (from, to) in bad {
             assert!(text.contains(from), "{from}");
