@@ -2,6 +2,7 @@
 //! inner one runs as the agents' user, through the one sudoers line, and starts podman.
 
 use std::ffi::{CStr, CString, OsString};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -512,11 +513,10 @@ fn passwd(name: Option<&CStr>, uid: u32) -> Result<(u32, PathBuf), String> {
     if rc != 0 || found.is_null() {
         return Err("no such user".into());
     }
-    // SAFETY: getpw*_r filled `pw`, whose strings live in `buf`.
-    let home = unsafe { CStr::from_ptr(pw.pw_dir) }
-        .to_string_lossy()
-        .into_owned();
-    Ok((pw.pw_uid, PathBuf::from(home)))
+    // SAFETY: getpw*_r filled `pw`, whose strings live in `buf`. The home's bytes as they are:
+    // a path needn't be UTF-8.
+    let home = unsafe { CStr::from_ptr(pw.pw_dir) }.to_bytes().to_vec();
+    Ok((pw.pw_uid, PathBuf::from(OsString::from_vec(home))))
 }
 
 pub fn uid_of(user: &str) -> Result<u32, String> {
