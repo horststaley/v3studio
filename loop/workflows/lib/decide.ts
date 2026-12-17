@@ -157,7 +157,8 @@ export const gateStatusProblem = (
   },
 ): string | undefined => {
   const want = gateDescription(gated);
-  if (want.length > GATE_DESCRIPTION_MAX) {
+  // The warden counts characters, as Rust's `char_indices` does, not UTF-16 units.
+  if ([...want].length > GATE_DESCRIPTION_MAX) {
     return `the warden clips its ${GATE_CONTEXT} description past ${GATE_DESCRIPTION_MAX} characters, so it can't name this PR and run in full`;
   }
   const newest = statuses.find((status) => status.context === GATE_CONTEXT);

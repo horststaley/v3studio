@@ -203,4 +203,12 @@ describe("gateStatusProblem", () => {
       /clips/,
     );
   });
+  it("counts characters as the warden does, not UTF-16 units", () => {
+    // Within 120 characters, past 120 UTF-16 units: the warden posts it whole.
+    const wide = { ...gated, run: "r".repeat(36), base: "\u{1F680}".repeat(22) };
+    const want = gateDescription(wide);
+    expect(want.length).toBeGreaterThan(120);
+    expect([...want].length).toBeLessThanOrEqual(120);
+    expect(gateStatusProblem([status({ description: want })], wide)).toBeUndefined();
+  });
 });
