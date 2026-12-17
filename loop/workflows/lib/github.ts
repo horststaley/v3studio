@@ -147,6 +147,7 @@ interface PullJson {
   readonly merged?: boolean;
   readonly merged_at?: string | null;
   readonly merge_commit_sha?: string | null;
+  readonly mergeable_state?: string;
   readonly html_url: string;
   readonly head: {
     readonly sha: string;
@@ -244,9 +245,13 @@ const unready = (
 ): Landed | undefined => {
   const pull = pullOf(json);
   if (pull.state === "merged") {
-    return pull.head === gated.head
+    // The run's own merge, done before a crash, checked the base: a merge does not change it.
+    return pull.head === gated.head && pull.base === gated.base
       ? { outcome: "merged", sha: json.merge_commit_sha ?? null }
-      : { outcome: "refused", why: `${pr} was merged at ${pull.head}, not ${gated.head}` };
+      : {
+          outcome: "refused",
+          why: `${pr} was merged into ${pull.base} at ${pull.head}, not into ${gated.base} at ${gated.head}`,
+        };
   }
   if (pull.state === "closed") return { outcome: "closed" };
   if (pull.head !== gated.head) return { outcome: "moved", head: pull.head };
@@ -333,6 +338,9 @@ export const land = Effect.fn("land")(function* (
     ) satisfies Landed;
   }
   if (answer.status === 405 || answer.status === 422) {
+    // Conflicts with the base are the builder's to fix; any other reason is the owner's.
+    const now = yield* attempt(() => readPullWith(call, gated.number));
+    if (now.mergeable_state === "dirty") return { outcome: "conflict" } satisfies Landed;
     return { outcome: "refused", why: failed("PUT", path, answer).message } satisfies Landed;
   }
   return yield* Effect.fail(failed("PUT", path, answer));

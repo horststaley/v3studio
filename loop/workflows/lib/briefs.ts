@@ -84,6 +84,7 @@ export const builderBrief = (templates: Templates, ticket: Ticket, build: Build)
 
 export type SendBack =
   | { readonly kind: "ci"; readonly failing: ReadonlyArray<string> }
+  | { readonly kind: "conflict"; readonly base: string }
   | {
       readonly kind: "review";
       readonly findings: ReadonlyArray<Finding & { readonly reviewer: string }>;
@@ -92,14 +93,16 @@ export type SendBack =
 const sentBack = (why: SendBack) =>
   why.kind === "ci"
     ? `CI failed on the pull request's last push:\n\n${quoted(why.failing.join("\n"))}`
-    : `The reviewers asked for changes:\n\n${quoted(
-        why.findings
-          .map(
-            (finding) =>
-              `${finding.reviewer}: ${finding.file === undefined ? "" : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: `}${finding.summary}`,
-          )
-          .join("\n"),
-      )}`;
+    : why.kind === "conflict"
+      ? `The pull request no longer merges cleanly into \`${why.base}\`: merge \`origin/${why.base}\` into the branch and resolve the conflicts.\n`
+      : `The reviewers asked for changes:\n\n${quoted(
+          why.findings
+            .map(
+              (finding) =>
+                `${finding.reviewer}: ${finding.file === undefined ? "" : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: `}${finding.summary}`,
+            )
+            .join("\n"),
+        )}`;
 
 /** Sends work back to the builder, in a new thread: the whole brief again, then the reason. */
 export const fixBrief = (

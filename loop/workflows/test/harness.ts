@@ -67,6 +67,8 @@ export interface PullState {
   headRef: string;
   headRepo: string;
   base: string;
+  /** Conflicts with its base, until the next push. */
+  conflicted?: boolean;
 }
 
 interface StatusState {
@@ -93,7 +95,7 @@ export class GitHubState {
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
     const pull = this.pulls.get(number);
-    if (pull !== undefined) pull.head = head;
+    if (pull !== undefined) Object.assign(pull, { head, conflicted: false });
   }
 
   status(commit: string, status: StatusState) {
@@ -242,6 +244,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
+        mergeable_state: pull.conflicted === true ? "dirty" : "clean",
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },
@@ -252,7 +255,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       const pull = state.pulls.get(Number(match[1]));
       const asked = JSON.parse(body) as { sha: string; merge_method: string };
       if (pull === undefined) return send(404, { message: "Not Found" });
-      if (pull.merged || pull.state !== "open")
+      if (pull.merged || pull.state !== "open" || pull.conflicted === true)
         return send(405, { message: "Pull Request is not mergeable" });
       if (asked.sha !== pull.head) return send(409, { message: "Head branch was modified." });
       pull.merged = true;

@@ -134,6 +134,23 @@ describe("land", () => {
     }),
   );
 
+  it.live("doesn't count a merge at the gated head into another base as its own", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      Object.assign(github.state.pulls.get(7)!, { base: "release", merged: true, state: "closed" });
+      expect((yield* landed(github)).outcome).toBe("refused");
+    }),
+  );
+
+  it.live("hands a conflict with the base to the builder", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      expect(yield* landed(github)).toEqual({ outcome: "conflict" });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
   it.live("doesn't count a merge done at another head as its own", () =>
     Effect.gen(function* () {
       const github = yield* gated();

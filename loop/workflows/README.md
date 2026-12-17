@@ -21,7 +21,8 @@ head the warden gated.
 3. The run asks the warden whether a permit lets `loop-ticket` run on the repo
    (`run_workflow`). If none does, the owner gets the pickup question: build, build always,
    or decline. "Build always" then asks the permit question, with the policy in a cedar block
-   as its whole body.
+   as its whole body. If no permit question can show the policy, the run says so on the
+   ticket and builds.
 4. A builder agent builds in a worktree from the base, on the branch `loop/<ticket>`, and
    opens the PR. A PR from any other branch, fork or base stops the run.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
@@ -30,17 +31,26 @@ head the warden gated.
    to the builder. A push during review starts a new round. When the rounds run out, the
    owner is asked whether to give it more rounds or stop.
 6. When every reviewer approves the head, the run asks the warden to gate that PR at that
-   head. If the gate refuses, the owner gets the merge question
-   `Merge <owner/repo#n> into <base> at <head>` once for that head, then the run gates again.
+   head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
+   a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
+   gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
+   then the run gates again. After a refused merge, the owner decides whether to gate again.
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
-   record. Then it merges with GitHub's `sha` set to that head. Anything else gates again, or
+   record. It reads the holds and the PR once more, then merges with GitHub's `sha` set to
+   that head. A conflict with the base goes back to the builder. Anything else gates again, or
    asks the owner.
 8. The ticket moves to the project's done state. When the run ends, however it ends, its
    boxes are cleaned and the worktrees its agents reported are removed.
 
 The workflow never sets or clears a hold. Holds belong to the owner.
+
+GitHub's merge call names the head but not the base. The run reads the base just before the
+merge, but a retarget in the moment between the two can still land the head elsewhere. A
+required `loop/gate` check won't stop that, because the status belongs to the commit, not the
+branch. Only rules that keep the loop's App from merging into any branch but the project's
+base close the gap.
 
 ## Setting it up
 

@@ -208,12 +208,24 @@ export const ticket = workflow(
       });
       if (pickup === "decline") return yield* stop("the owner didn't pick it up");
       if (pickup === "always") {
-        const allowed = yield* cards.permit("permit/pickup", {
+        const permit = yield* cards.permit("permit/pickup", {
           title: `Let the loop pick up every ticket of ${p.repo} without asking?`,
           policy: cards.pickupPolicy(WORKFLOW, p.repo),
           timeout: span(p.timeouts.question),
         });
-        if (allowed) {
+        if (permit === "unaskable") {
+          yield* step(
+            "permit/pickup/unaskable",
+            { returns: Schema.Void },
+            commentOnce(
+              issue,
+              run.id,
+              "permit/pickup/unaskable",
+              `The loop can't ask for a standing permit for ${p.repo}: a permit question can't show its policy as written. It will ask to pick up each ticket.`,
+            ),
+          );
+        }
+        if (permit === "permit") {
           yield* step(
             "permit/pickup/add",
             {
@@ -303,7 +315,10 @@ export const ticket = workflow(
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
-    /** Gates `head` and merges it at exactly that head. Ends `merged` or `moved`, or stops. */
+    /**
+     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
+     * head) or `conflict` (the builder updates the branch), or stops.
+     */
     const gateAndLand = Effect.fn(function* (round: number, head: string) {
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
@@ -311,7 +326,7 @@ export const ticket = workflow(
           { returns: Gate, retry: { times: 5, schedule: Schedule.exponential("10 seconds") } },
           warden.gate(p.warden, { run: run.id, pr, head }),
         );
-        let why: string;
+        let why = gated.reasons.join("; ");
         if (gated.allow && gated.seq !== null) {
           const seq = gated.seq;
           const landed = yield* step(
@@ -333,9 +348,26 @@ export const ticket = workflow(
           );
           if (landed.outcome === "merged") return "merged" as const;
           if (landed.outcome === "moved") return "moved" as const;
+          if (landed.outcome === "conflict") return "conflict" as const;
           if (landed.outcome === "closed") return yield* stop(`${pr} was closed`);
           why = landed.why;
-        } else if (!askedHeads.has(head)) {
+        }
+        // A no from the gate or the merge: a PR changed since the round approved it is the
+        // round's to take up, and no answer or gate again can pass it.
+        const now = yield* step(
+          `recheck/${round}/${attempt}`,
+          { returns: Pull },
+          github.readPull(p.github, p.repo, number),
+        );
+        if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
+        if (now.head !== head) return "moved" as const;
+        if (now.base !== p.base) {
+          return yield* stopWith(
+            `${pr} now merges into ${now.base}, not ${p.base}`,
+            `recheck/${round}/${attempt}`,
+          );
+        }
+        if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
           askedHeads.add(head);
           const answer = yield* cards.merge({
@@ -355,8 +387,6 @@ export const ticket = workflow(
           if (answer === "hold")
             return yield* stopWith("the owner held the merge", `merge/${round}`);
           continue;
-        } else {
-          why = gated.reasons.join("; ");
         }
         const again = yield* cards.refused(`refused/${round}/${attempt}`, {
           ticket: facts.displayKey,
@@ -433,6 +463,11 @@ export const ticket = workflow(
       }
       const landed = yield* gateAndLand(round, head);
       if (landed === "moved") continue;
+      if (landed === "conflict") {
+        last = `${pr} conflicts with ${p.base}`;
+        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base });
+        continue;
+      }
       break;
     }
 

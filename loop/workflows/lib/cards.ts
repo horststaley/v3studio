@@ -86,13 +86,16 @@ export const pickup = (
     },
   );
 
-/** Asks the owner to approve `policy`, which the warden then adds. True for `Permit`. */
+/**
+ * Asks the owner to approve `policy`, which the warden then adds. `permit` for `Permit`,
+ * `decline` otherwise, `unaskable` when no body the warden takes can show the policy.
+ */
 export const permit = (
   name: string,
   asked: { readonly title: string; readonly policy: string; readonly timeout: Duration.Input },
 ) => {
   const body = permitBody(asked.policy);
-  if (body === undefined) return Effect.succeed(false);
+  if (body === undefined) return Effect.succeed("unaskable" as const);
   return Effect.map(
     T3.ask(name, {
       kind: "permit",
@@ -107,7 +110,7 @@ export const permit = (
       data: { policy: asked.policy, body },
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "Permit",
+    (answer) => (chosen(answer) === "Permit" ? ("permit" as const) : ("decline" as const)),
   );
 };
 

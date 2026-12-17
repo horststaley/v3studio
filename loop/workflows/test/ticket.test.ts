@@ -222,6 +222,46 @@ describe("the ticket run", () => {
     ]);
   });
 
+  it("reviews a head pushed while the merge question waited, and never gates the older one again", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          gate: (request) =>
+            request.head === H2
+              ? { allow: true, reasons: ["round 2's 2 reviews approve it"] }
+              : { allow: false, reasons: ["the owner answered no merge question for this head"] },
+        },
+        answer: (name, world) => {
+          if (name !== `merge/${H1}`) return undefined;
+          world.github.push(7, H2);
+          return "Merge";
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual([`merge/${H1}`]);
+    expect(steps(ended).filter((name) => name.startsWith("review/2/"))).toHaveLength(2);
+  });
+
+  it("sends a conflict with the base back to the builder, then merges the updated head", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") world.github.pulls.get(7)!.conflicted = true;
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    expect(fix.prompt).toContain("no longer merges cleanly into `main`");
+    expect(ended.world.answered).toEqual([]);
+  });
+
   it("stops when the gate refuses after the owner's Merge, and merges nothing", async () => {
     const ended = await runTicket(
       scenario({
