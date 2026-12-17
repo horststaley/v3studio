@@ -23,8 +23,9 @@ head the warden gated.
    or decline. "Build always" then asks the permit question, with the policy in a cedar block
    as its whole body. If no permit question can show the policy, the run says so on the
    ticket and builds.
-4. A builder agent builds in a worktree from the base, on the branch `loop/<ticket>`, and
-   opens the PR. A PR from any other branch, fork or base stops the run.
+4. A builder agent builds in a worktree from the base, on the branch `loop/<key>-<digest>`, and
+   opens the PR. The digest is of the whole ticket (tracker, host, scope and key), since two scopes
+   of one project can share a key. A PR from any other branch, fork or base stops the run.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
    reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
    different model. A verdict on any other head counts as asking for changes. Changes go back
@@ -79,8 +80,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   until someone removes it by hand. `boxes` is the box command. The cleanup runs
   `<boxes> clean <run>`.
 - A ticket belongs to the first entry whose project and labels it has. Intake and the sweep
-  both pick that entry. Each repo has one entry: a ticket's branch is named by its key
-  alone, and the keys of two trackers can be the same.
+  both pick that entry. Each repo has one entry, as the warden's gate config has one
+  for each repo.
 
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.

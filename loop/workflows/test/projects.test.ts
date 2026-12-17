@@ -29,7 +29,7 @@ const settingsWith = (entry: Record<string, unknown>, more: Record<string, unkno
 };
 
 describe("loadSettings", () => {
-  it("refuses two entries on one repo, whose tickets' branches could meet", () => {
+  it("refuses two entries on one repo", () => {
     settingsWith({}, { other: { ...example.projects.example, project: "another" } });
     expect(() => loadSettings()).toThrow("example and other share owner/example");
   });

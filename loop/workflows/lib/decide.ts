@@ -1,4 +1,6 @@
 // The ticket run's decisions, as plain functions of what its steps read.
+import * as NodeCrypto from "node:crypto";
+
 import type { Ci, Finding, Pull, Verdict } from "./schemas.ts";
 
 /** The status the warden posts, which only its GitHub App may post on a gated repo. */
@@ -6,12 +8,26 @@ export const GATE_CONTEXT = "loop/gate";
 // GitHub keeps a status's description to this length; the warden clips its own to it.
 const GATE_DESCRIPTION_MAX = 120;
 
-/** The branch a ticket's builder works on: the loop names it, never the agent. */
-export const branchOf = (ticketKey: string) =>
-  `loop/${ticketKey
+/**
+ * The branch a ticket's builder works on: the loop names it, never the agent. Its key to read,
+ * and a digest of the whole ticket, since two scopes of one project can share a key.
+ */
+export const branchOf = (ticket: {
+  readonly tracker: string;
+  readonly host: string;
+  readonly scope: string;
+  readonly key: string;
+}) => {
+  const readable = ticket.key
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")}`;
+    .replace(/^-+|-+$/g, "");
+  const digest = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([ticket.tracker, ticket.host, ticket.scope, ticket.key]))
+    .digest("hex")
+    .slice(0, 8);
+  return `loop/${readable}-${digest}`;
+};
 
 /** `owner/repo#n`, as the warden names a PR. */
 export const prName = (repo: string, number: number) => `${repo}#${number}`;

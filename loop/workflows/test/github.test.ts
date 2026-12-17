@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
 import { comment, land } from "../lib/github.ts";
-import { fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
+import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
 const RUN = "run-1";
@@ -21,7 +21,7 @@ const gated = Effect.fn("gated")(function* (
     state: "open",
     merged: false,
     head: HEAD,
-    headRef: "loop/gen-89",
+    headRef: BRANCH,
     headRepo: REPO,
     base: "main",
   });

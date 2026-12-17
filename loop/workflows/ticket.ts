@@ -93,9 +93,9 @@ const commentedOf = (runId: string) =>
   store.entry(keys.commented(runId), Schema.Array(Schema.String));
 
 /**
- * Posts `body` on the ticket once, however often the step runs. The tracker shows one page of
- * comments, so a marker posted before a crash could hide beyond it: the run notes the comment
- * before posting it, and takes the note back if the post fails.
+ * Posts `body` on the ticket at most once, however often the step runs. The tracker shows one
+ * page of comments, so a marker posted before a crash or a lost reply could hide beyond it: the
+ * run notes the comment before posting it, and a post that failed is not tried again.
  */
 const commentOnce = Effect.fn("commentOnce")(function* (
   issue: Issue,
@@ -110,14 +110,7 @@ const commentOnce = Effect.fn("commentOnce")(function* (
   const detail = yield* issues.read(issue);
   if (detail.comments.some((entry) => entry.body.includes(marker))) return;
   yield* noted.update((kept) => [...Option.getOrElse(kept, () => []), name]);
-  yield* Effect.onError(issues.comment(issue, `${body}\n\n${marker}`), () =>
-    Effect.ignore(
-      noted.update((kept) => {
-        const left = Option.getOrElse(kept, () => []).filter((entry) => entry !== name);
-        return left.length === 0 ? undefined : left;
-      }),
-    ),
-  );
+  yield* issues.comment(issue, `${body}\n\n${marker}`);
 });
 
 /**
@@ -166,9 +159,7 @@ const cleanup = Effect.fn("cleanup")(function* (
           // An agent that never returned left no path; the builder's checkout is on the run's
           // branch, so it is found by that.
           const onBranch = listedWorktrees
-            .filter(
-              (listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue.key)}`,
-            )
+            .filter((listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue)}`)
             .flatMap((listedTree) => (listedTree.path === undefined ? [] : [listedTree.path]));
           // Only a worktree of the project's checkout, directly in its worktrees folder: the
           // paths are the agents' word.
@@ -304,7 +295,7 @@ export const ticket = workflow(
       }
     }
 
-    const branch = branchOf(facts.key);
+    const branch = branchOf(issue);
     const build = { ...at, branch, plan: dispatch.value.plan };
     const built = yield* agent("build", {
       ...builderOf(p),

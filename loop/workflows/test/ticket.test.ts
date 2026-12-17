@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  BRANCH,
   builds,
   dispatches,
   GATE_APP,
@@ -82,7 +83,7 @@ describe("the ticket run", () => {
     expect(ended.world.turns.find((turn) => turn.step === "build")?.workspace).toEqual({
       type: "worktree",
       baseRef: "main",
-      branch: "loop/gen-89",
+      branch: BRANCH,
       startFromOrigin: true,
     });
     // What the warden's gate reads: round 1's reviews approve exactly the gated head.
@@ -129,7 +130,7 @@ describe("the ticket run", () => {
     expect(fix.threadId).not.toBe(build.threadId);
     expect(fix.workspace).toEqual({
       type: "worktree",
-      baseRef: "loop/gen-89",
+      baseRef: BRANCH,
       startFromOrigin: true,
     });
     expect(fix.prompt).toContain("CI failed on the pull request's last push:");
@@ -397,10 +398,10 @@ describe("the ticket run", () => {
     expect([fix.thread, fix.role, fix.environment]).toEqual([undefined, "builder", "env-1"]);
     expect(fix.workspace).toEqual({
       type: "worktree",
-      baseRef: "loop/gen-89",
+      baseRef: BRANCH,
       startFromOrigin: true,
     });
-    expect(fix.prompt).toContain("git push origin HEAD:loop/gen-89");
+    expect(fix.prompt).toContain(`git push origin HEAD:${BRANCH}`);
     expect(ended.world.turns.every((turn) => turn.thread === undefined)).toBe(true);
   });
 
@@ -431,7 +432,7 @@ describe("the ticket run", () => {
       }),
     );
     expect(ended.run.status).toBe("stopped");
-    expect(ended.run.detail).toContain("is from someone-elses, not loop/gen-89");
+    expect(ended.run.detail).toContain(`is from someone-elses, not ${BRANCH}`);
     expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch", "build"]);
   });
 
@@ -491,7 +492,7 @@ describe("the ticket run", () => {
             }
             if (turn.step === "build") {
               // As if the builder never said where it worked.
-              git("worktree", "add", "-q", "-b", "loop/gen-89", NodePath.join(worktrees, "build"));
+              git("worktree", "add", "-q", "-b", BRANCH, NodePath.join(worktrees, "build"));
               return { ...output, worktree: outside };
             }
             return output;

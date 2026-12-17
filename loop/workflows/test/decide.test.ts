@@ -32,8 +32,12 @@ const verdict = (over: Partial<Verdict> = {}): Verdict => ({
 
 describe("branchOf", () => {
   it("names the branch after the ticket, in letters, digits and dashes", () => {
-    expect(branchOf("GEN-89")).toBe("loop/gen-89");
-    expect(branchOf("A b/../C")).toBe("loop/a-b-c");
+    const ticket = { tracker: "linear", host: "linear.app", scope: "team", key: "GEN-89" };
+    expect(branchOf(ticket)).toMatch(/^loop\/gen-89-[0-9a-f]{8}$/);
+    expect(branchOf({ ...ticket, key: "A b/../C" })).toMatch(/^loop\/a-b-c-[0-9a-f]{8}$/);
+    expect(branchOf(ticket)).toBe(branchOf({ ...ticket }));
+    // Two scopes of one project can share a key; their branches can't.
+    expect(branchOf({ ...ticket, scope: "upstream" })).not.toBe(branchOf(ticket));
   });
 });
 

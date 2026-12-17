@@ -94,7 +94,7 @@ export const settingsPath = () =>
   NodeURL.fileURLToPath(new URL("../projects.json", import.meta.url));
 
 const problems = (settings: Settings): ReadonlyArray<string> => [
-  // A ticket's branch is named by its key alone, and keys of two trackers can meet.
+  // One entry for each repo, as the warden's gate config has one for each repo.
   ...Object.entries(
     Object.groupBy(Object.entries(settings.projects), ([, entry]) => entry.repo),
   ).flatMap(([repo, shared]) =>

@@ -35,6 +35,7 @@ import {
   WorkflowForge,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
 
@@ -175,6 +176,9 @@ export const issue: Issue = {
   projectId: "project-1",
   projectTitle: "Example",
 } as unknown as Issue;
+
+/** The branch the loop names for `issue`. */
+export const BRANCH = branchOf(issue);
 
 const MIGRATIONS = WorkflowsMigration.pipe(
   Effect.andThen(WorkflowSkippedRunsMigration),
@@ -643,7 +647,7 @@ export const builds = (world: World, turn: Turn, head: string) => {
       state: "open",
       merged: false,
       head,
-      headRef: "loop/gen-89",
+      headRef: BRANCH,
       headRepo: REPO,
       base: "main",
     });
