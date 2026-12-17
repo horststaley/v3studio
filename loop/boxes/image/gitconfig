@@ -5,3 +5,7 @@
 	helper = /usr/local/libexec/loop-box/git-credential-loop
 [safe]
 	directory = *
+# Who the box's commits are by: a box's own HOME is empty, and its work is the loop's.
+[user]
+	name = loop-box
+	email = loop-box@loop.invalid

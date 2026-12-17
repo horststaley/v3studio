@@ -418,10 +418,12 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
     let program_args: Vec<std::ffi::OsString> = [
         "-c",
         "set -e
+         id -u
          git symbolic-ref HEAD; git rev-parse HEAD; cat README
          echo made > made.txt; git add made.txt
-         git -c user.name=box -c user.email=box@example.invalid commit --quiet -m made
+         git commit --quiet -m made
          git rev-parse HEAD^
+         git log -1 --format=%an
          if touch /run/loop-box/objects/x 2>/dev/null; then echo wrote-objects; fi
          echo done",
     ]
@@ -439,6 +441,8 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
         proxy_socket: &socket,
         program: "sh",
         caller: 0,
+        // SAFETY: getuid and getgid can't fail.
+        user: unsafe { (libc::getuid(), libc::getgid()) },
         args: &program_args,
     });
     let out = run_within(
@@ -456,7 +460,11 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
     assert!(out.status.success(), "{role}: {}", text(&out));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("refs/heads/loop/image-test\n{commit}\nfrom the project\n{commit}\ndone\n"),
+        format!(
+            "{uid}\nrefs/heads/loop/image-test\n{commit}\nfrom the project\n{commit}\nloop-box\ndone\n",
+            // The test's own uid, not the image's user: the runner's is 1001, the image's 1000.
+            uid = unsafe { libc::getuid() }
+        ),
         "{role}: {}",
         text(&out)
     );

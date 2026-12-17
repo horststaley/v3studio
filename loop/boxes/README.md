@@ -61,8 +61,9 @@ the launcher's own exits 125, as podman's does.
   else, so it reaches no other box and nothing on the host directly. Its one way out is the
   socket the egress proxy made for its ticket, mounted at `/run/loop-box/proxy.sock`, nothing
   else of the proxy's folder. The config has no setting that changes either.
-- **Who it runs as:** `loop-agent`'s rootless podman, with `--userns=keep-id` (inside, the
-  program is `loop-agent`'s uid, not root), every capability dropped, and `no-new-privileges`.
+- **Who it runs as:** `loop-agent`'s rootless podman, with `--userns=keep-id` and `--user`
+  naming `loop-agent`'s uid and gid, whatever user the image names (inside, the program is
+  `loop-agent`'s uid, not root, and the files it makes count against its quota), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
   by default) after which podman's `--timeout` stops the container. Each is in the config.
 - **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of its
@@ -240,7 +241,8 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   reviewer's reads the repo and writes nothing on GitHub.
 - **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
   `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
-  nothing and erases nothing.
+  nothing and erases nothing; and it names `loop-box <loop-box@loop.invalid>` as the author of a
+  box's commits, since a box's `HOME` is empty.
 - **The model:** `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` name the proxy's routes, and the
   `*_API_KEY` variables hold a placeholder the proxy drops.
 
@@ -266,7 +268,8 @@ at, which it can write in full:
   or hooks.
 - **Made by:** the image's relay, in the box, as the box's user, before the provider starts:
   `git init`, the alternate, `origin` as `https://github.com/OWNER/NAME.git` (the project's
-  repo), the branch (or a detached HEAD) at the commit, with `origin` as its upstream, and a
+  repo), the branch (or a detached HEAD) at the commit, with `origin` as its upstream, in the
+  project's object format (SHA-1 or SHA-256, by the commit's length), and a
   hard reset. Only into an empty folder; if any step fails, the program doesn't start and the
   box exits 125. What the worktree holds but hasn't committed isn't in it.
 - **Its work comes back** only by push, through the egress proxy, to the project's repo on

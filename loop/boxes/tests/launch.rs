@@ -800,3 +800,19 @@ fn the_inner_half_lends_only_the_caller_s_own_objects() {
     refused(&bed.inner_run(&[]).output().unwrap(), "can't resolve");
     assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
 }
+
+#[test]
+fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
+    let bed = Bed::new("start");
+    let start = loop_box::checkout::start_of(&bed.worktree).unwrap();
+    assert_eq!(start.commit, bed.commit);
+    assert_eq!(start.branch.as_deref(), Some(BRANCH));
+    assert_eq!(
+        start.common_dir.canonicalize().unwrap(),
+        bed.repo.join(".git").canonicalize().unwrap()
+    );
+    git(&bed.worktree, &["checkout", "--quiet", "--detach"]);
+    let detached = loop_box::checkout::start_of(&bed.worktree).unwrap();
+    assert_eq!(detached.commit, bed.commit);
+    assert_eq!(detached.branch, None);
+}

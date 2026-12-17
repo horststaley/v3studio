@@ -237,6 +237,8 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         proxy_socket: &socket,
         program: &program.box_program,
         caller,
+        // SAFETY: getuid and getgid can't fail.
+        user: unsafe { (libc::getuid(), libc::getgid()) },
         args: &args[8..],
     });
     let mut podman = podman_command(config);

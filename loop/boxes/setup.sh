@@ -144,7 +144,8 @@ fi
 
 # The disk and file quota, on the filesystem of loop-agent's home, where its containers' storage
 # keeps every box's checkout.
-agent_fs=$(df --output=target "/var/lib/$AGENT" 2>/dev/null | tail -1 || echo /var/lib)
+agent_fs=$(df --output=target "/var/lib/$AGENT" 2>/dev/null | tail -1 || true)
+[[ -n $agent_fs ]] || agent_fs=/var/lib
 if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
   run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
 else

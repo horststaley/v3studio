@@ -48,6 +48,8 @@ pub struct Box<'a> {
     pub program: &'a str,
     /// Who asked for the box, by uid.
     pub caller: u32,
+    /// The uid and gid the box's program runs as: the agents' user's own.
+    pub user: (u32, u32),
     /// The provider's arguments, after the image and the program: podman reads none of them as
     /// its own.
     pub args: &'a [OsString],
@@ -74,6 +76,9 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         // which the image's relay serves on the box's loopback.
         "--network=none".into(),
         "--userns=keep-id".into(),
+        // As the agents' user itself, whatever user the image names: its uid is the one the
+        // objects' ACLs and the disk quota count, and keep-id maps it to itself.
+        format!("--user={}:{}", b.user.0, b.user.1),
         "--cap-drop=all".into(),
         "--security-opt=no-new-privileges".into(),
         "--read-only".into(),
@@ -200,6 +205,7 @@ mod tests {
         let args = run_args(&Box {
             name: "loop-box-0123",
             caller: 1000,
+            user: (1001, 1002),
             run: "run-41",
             step: "review/2/glm",
             checkout: "/w/p/gen-86",
@@ -225,6 +231,7 @@ mod tests {
             "--quiet",
             "--network=none",
             "--userns=keep-id",
+            "--user=1001:1002",
             "--cap-drop=all",
             "--security-opt=no-new-privileges",
             "--read-only",

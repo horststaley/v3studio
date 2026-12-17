@@ -163,6 +163,10 @@ struct Project {
 }
 
 fn project(name: &str) -> Project {
+    project_in(name, "sha1")
+}
+
+fn project_in(name: &str, format: &str) -> Project {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("relay-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -170,7 +174,10 @@ fn project(name: &str) -> Project {
     let checkout = root.join("box");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(&checkout).unwrap();
-    git(&repo, &["init", "--quiet"]);
+    git(
+        &repo,
+        &["init", "--quiet", &format!("--object-format={format}")],
+    );
     std::fs::write(repo.join("README"), "one\n").unwrap();
     git(&repo, &["add", "README"]);
     git(&repo, &["commit", "--quiet", "-m", "one"]);
@@ -272,6 +279,27 @@ fn makes_the_box_s_checkout_and_the_box_commits_only_in_it() {
     assert_eq!(
         alternates.trim(),
         p.repo.join(".git/objects").to_str().unwrap()
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+#[test]
+fn a_sha256_project_s_checkout_is_sha256_too() {
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project_in("sha256", "sha256");
+    assert_eq!(p.commit.len(), 64);
+    let out = in_checkout(&p, "main")
+        .args([
+            "sh",
+            "-c",
+            "git rev-parse --show-object-format; git rev-parse HEAD; cat src/lib.rs",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("sha256\n{}\ntwo\n", p.commit)
     );
     std::fs::remove_dir_all(&p.root).unwrap();
 }

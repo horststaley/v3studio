@@ -99,7 +99,12 @@ pub fn make(
     if names.next().is_some() {
         return Err(format!("{} isn't empty", dir.display()));
     }
-    git(dir, &["init", "--quiet"])?;
+    // The project's object format, which its commit's length tells: the alternate must match it.
+    let format = if commit.len() == 64 { "sha256" } else { "sha1" };
+    git(
+        dir,
+        &["init", "--quiet", &format!("--object-format={format}")],
+    )?;
     std::fs::write(
         dir.join(".git/objects/info/alternates"),
         format!("{objects}\n"),
