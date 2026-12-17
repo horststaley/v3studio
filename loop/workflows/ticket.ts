@@ -312,12 +312,11 @@ export const ticket = workflow(
       brief: builderBrief(p.templates, ticketText, build),
       returns: Built,
     });
+    yield* step("build/kept", { returns: Schema.Void }, remember(run.id, [built.value.worktree]));
     const opened = yield* step(
       "pr",
       { returns: Pull },
-      Effect.tap(github.readPull(p.github, p.repo, built.value.pr), () =>
-        remember(run.id, [built.value.worktree]),
-      ),
+      github.readPull(p.github, p.repo, built.value.pr),
     );
     const stranger = notOurs(opened, { ...at, branch });
     if (stranger !== undefined) return yield* stop(stranger);
@@ -485,8 +484,8 @@ export const ticket = workflow(
       const verdicts = yield* Effect.forEach(
         p.reviewers,
         (reviewer) =>
-          Effect.map(
-            agent(`review/${round}/${reviewer.name}`, {
+          Effect.gen(function* () {
+            const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
               role: "reviewer",
               project: p.project,
               ...(p.environment === undefined ? {} : { environment: p.environment }),
@@ -501,20 +500,22 @@ export const ticket = workflow(
               }),
               returns: Verdict,
               timeout: span(p.timeouts.review),
-            }),
-            (reviewed) => ({ reviewer: reviewer.name, verdict: reviewed.value }),
-          ),
+            });
+            // Kept as each review returns, so a sibling that fails can't lose it. Not under
+            // `review/`: the warden reads every step there as a review.
+            yield* step(
+              `kept/review/${round}/${reviewer.name}`,
+              { returns: Schema.Void },
+              remember(run.id, [reviewed.value.worktree]),
+            );
+            return { reviewer: reviewer.name, verdict: reviewed.value };
+          }),
         { concurrency: "unbounded" },
       );
       const now = yield* step(
         `head/${round}`,
         { returns: Pull },
-        Effect.tap(github.readPull(p.github, p.repo, number), () =>
-          remember(
-            run.id,
-            verdicts.map(({ verdict }) => verdict.worktree),
-          ),
-        ),
+        github.readPull(p.github, p.repo, number),
       );
       const next = afterReviews(head, now, verdicts);
       if (next.kind === "closed") return yield* stop(`${pr} was closed`);

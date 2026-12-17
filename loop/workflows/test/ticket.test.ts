@@ -62,6 +62,17 @@ describe("the ticket run", () => {
       ["review/1/first", "reviewer", undefined],
       ["review/1/second", "reviewer", undefined],
     ]);
+    // The warden reads every step under `review/` as a review: only the reviews are there, and
+    // each worktree is kept by a step of its own as its agent returns.
+    expect(steps(ended).filter((name) => name.startsWith("review/"))).toEqual([
+      "review/1/first",
+      "review/1/second",
+    ]);
+    expect(
+      steps(ended)
+        .filter((name) => name.includes("kept"))
+        .toSorted(),
+    ).toEqual(["build/kept", "dispatch/kept", "kept/review/1/first", "kept/review/1/second"]);
     // The reviewers are the project's two, on different models.
     expect(
       new Set(
