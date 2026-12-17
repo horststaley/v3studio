@@ -8,21 +8,31 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{TEST_LIMIT, git, show, skip, watch};
 
 /// A relay listening on a port of its own: the box's port may be taken outside a box.
 fn relay() -> (Command, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let listen = format!("127.0.0.1:{port}");
+    let listen = format!("127.0.0.1:{}", free_port());
     let mut command = Command::new(env!("CARGO_BIN_EXE_loop-box-relay"));
     command.env("LOOP_BOX_RELAY_LISTEN", &listen);
     (command, listen)
+}
+
+/// A free port below the range the kernel hands out for port 0, and one this process hasn't
+/// handed out before: the relays of tests running beside this one, which bind port 0 or another
+/// of these, can't take it between this and the relay's own bind.
+fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let base = std::process::id().wrapping_mul(64);
+    loop {
+        let port = 20000 + (base.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % 10000) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn wait_for_port(listen: &str) -> TcpStream {
