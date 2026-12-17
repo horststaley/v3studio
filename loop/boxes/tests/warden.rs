@@ -111,7 +111,7 @@ fn a_granted_step_runs_boxed_with_its_grant() {
 
     assert_eq!(
         request,
-        serde_json::json!({"op": "credentials", "run": RUN, "step": STEP, "repo": "o/r"})
+        serde_json::json!({"op": "credentials", "run": RUN, "step": STEP, "repo": "o/r", "role": ROLE})
     );
     let sudo = bed.recorded("sudo.args").unwrap();
     let mut wanted = vec!["-n".to_string(), "-u".into(), me(), "--".into()];

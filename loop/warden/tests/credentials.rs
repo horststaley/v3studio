@@ -14,7 +14,7 @@ use fakes::{
 use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::read_private;
 use loop_warden::credentials::Credentials;
-use loop_warden::github::{HttpGitHub, PERMISSIONS};
+use loop_warden::github::{BUILDER, HttpGitHub, Permissions, REVIEWER};
 use loop_warden::http::Base;
 use loop_warden::policy::Policies;
 use loop_warden::secret::Secret;
@@ -113,7 +113,23 @@ fn ask(warden: &Warden, request: Value, peer: Option<Peer>) -> Reply {
 }
 
 fn credentials(run: &str, step: &str, repo: &str) -> Value {
-    json!({"op": "credentials", "run": run, "step": step, "repo": repo})
+    credentials_as(run, step, repo, "builder")
+}
+
+fn credentials_as(run: &str, step: &str, repo: &str, role: &str) -> Value {
+    json!({"op": "credentials", "run": run, "step": step, "repo": repo, "role": role})
+}
+
+/// The permissions GitHub was asked for in its `n`th request.
+fn asked_permissions(github: &FakeGitHub, n: usize) -> BTreeMap<String, String> {
+    serde_json::from_value(github.state().seen[n].body["permissions"].clone()).unwrap()
+}
+
+fn as_map(permissions: Permissions) -> BTreeMap<String, String> {
+    permissions
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
 }
 
 #[test]
@@ -138,15 +154,9 @@ fn grants_a_token_for_the_runs_repo_alone() {
     assert_eq!(seen.path, "/app/installations/7/access_tokens");
     assert_eq!(seen.body["repositories"], json!(["r"]));
     assert_eq!(seen.body.as_object().unwrap().len(), 2, "{}", seen.body);
-    let permissions: BTreeMap<String, String> =
-        serde_json::from_value(seen.body["permissions"].clone()).unwrap();
-    let expected: BTreeMap<String, String> = PERMISSIONS
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    assert_eq!(permissions, expected);
     assert_eq!(state.bad_jwts, 0);
     drop(state);
+    assert_eq!(asked_permissions(&s.github, 0), as_map(BUILDER));
 
     // The proxy will find the session by its ticket.
     let session = w.proxy_session(ticket, unix_now()).unwrap();
@@ -160,7 +170,7 @@ fn grants_a_token_for_the_runs_repo_alone() {
     );
     assert!(w.proxy_session("wpt_unknown", unix_now()).is_none());
 
-    // The record keeps the repo and the expiry, and nothing of the token.
+    // The record keeps the repo, the role and the expiry, and nothing of the token.
     let records = s.records();
     let record = records.last().unwrap();
     assert_eq!(record["op"], "credentials");
@@ -168,8 +178,172 @@ fn grants_a_token_for_the_runs_repo_alone() {
     assert_eq!(record["run"], "run-1");
     assert_eq!(record["step"], "build");
     assert_eq!(record["grant"]["repo"], "o/r");
+    assert_eq!(record["grant"]["role"], "builder");
     assert!(record["grant"]["expires_at"].as_u64().unwrap() > unix_now());
-    assert_eq!(record["grant"].as_object().unwrap().len(), 2);
+    assert_eq!(record["grant"].as_object().unwrap().len(), 3);
+}
+
+#[test]
+fn a_reviewer_gets_a_token_that_cannot_push() {
+    let s = setup("reviewer");
+    s.studio.set(
+        "run-1",
+        "review/1/glm",
+        Ok(StepView {
+            role: Some("reviewer".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let w = s.warden();
+    let reply = ask(
+        &w,
+        credentials_as("run-1", "review/1/glm", "o/r", "reviewer"),
+        Some(LAUNCHER),
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    // GitHub was asked for read alone, and granted it: no contents or pull_requests write.
+    let asked = asked_permissions(&s.github, 0);
+    assert_eq!(asked, as_map(REVIEWER));
+    assert!(asked.values().all(|level| level == "read"), "{asked:?}");
+    let granted = reply.credentials.as_ref().unwrap();
+    assert_eq!(
+        granted.permissions.get("contents").map(String::as_str),
+        Some("read")
+    );
+    assert!(
+        granted.permissions.values().all(|level| level == "read"),
+        "{:?}",
+        granted.permissions
+    );
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("reviewer token and proxy ticket for o/r")),
+        "{:?}",
+        reply.reasons
+    );
+    let records = s.records();
+    let record = records.last().unwrap();
+    assert_eq!(record["grant"]["role"], "reviewer");
+    let token = granted.token.expose_str().unwrap();
+    assert!(!s.audit().contains(token));
+}
+
+#[test]
+fn a_step_with_no_role_or_one_the_warden_doesnt_name_gets_no_token() {
+    let s = setup("no-role");
+    let w = s.warden();
+    for (n, role) in [None, Some("owner"), Some("ghs_not_a_role"), Some("")]
+        .into_iter()
+        .enumerate()
+    {
+        let step = format!("step-{n}");
+        s.studio.set(
+            "run-1",
+            &step,
+            Ok(StepView {
+                role: role.map(str::to_owned),
+                ..live(Some("o/r"))
+            }),
+        );
+        let reply = ask(&w, credentials("run-1", &step, "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{role:?}");
+        assert!(reply.credentials.is_none());
+        let why = reply.reasons.join("; ");
+        assert!(
+            why.contains("no role") || why.contains("isn't one the warden mints tokens for"),
+            "{why}"
+        );
+        // V3 Studio's words the warden doesn't know aren't quoted.
+        assert!(!why.contains("owner") && !why.contains("ghs_"), "{why}");
+    }
+    // A request naming no role, or one the warden doesn't mint for, is refused as it's read.
+    for request in [
+        json!({"op": "credentials", "run": "run-1", "step": "build", "repo": "o/r"}),
+        credentials_as("run-1", "build", "o/r", "owner"),
+        credentials_as("run-1", "build", "o/r", "Builder"),
+    ] {
+        let reply = ask(&w, request.clone(), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{request}");
+    }
+    // GitHub was never asked.
+    assert!(s.github.state().seen.is_empty());
+}
+
+#[test]
+fn a_session_cant_claim_another_role_than_its_steps() {
+    let s = setup("claim");
+    s.studio.set(
+        "run-1",
+        "review/1/glm",
+        Ok(StepView {
+            role: Some("reviewer".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let w = s.warden();
+    // A reviewer's box asking as a builder, or a builder's as a dispatcher.
+    for (step, role) in [("review/1/glm", "builder"), ("build", "dispatch")] {
+        let reply = ask(
+            &w,
+            credentials_as("run-1", step, "o/r", role),
+            Some(LAUNCHER),
+        );
+        assert_eq!(reply.decision, Verdict::Deny, "{step} as {role}");
+        assert!(reply.credentials.is_none());
+        assert!(
+            reply.reasons[0].contains(&format!("not the {role} asked for")),
+            "{:?}",
+            reply.reasons
+        );
+    }
+    assert!(s.github.state().seen.is_empty());
+    // Each step still gets its own role's token.
+    let reply = ask(
+        &w,
+        credentials_as("run-1", "review/1/glm", "o/r", "reviewer"),
+        Some(LAUNCHER),
+    );
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert_eq!(asked_permissions(&s.github, 0), as_map(REVIEWER));
+}
+
+#[test]
+fn a_role_changed_while_github_answers_gets_nothing() {
+    let s = setup("role-changed");
+    let w = s.warden();
+    // Read once as the builder's, then V3 Studio names the step a reviewer's.
+    s.studio.then(
+        "run-1",
+        "build",
+        Ok(StepView {
+            role: Some("reviewer".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny, "{:?}", reply.reasons);
+    assert!(reply.credentials.is_none());
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 1);
+    assert_eq!(state.revoked, state.minted);
+    drop(state);
+    // And then the step gets no role at all.
+    s.studio.then(
+        "run-1",
+        "build",
+        Ok(StepView {
+            role: None,
+            ..live(Some("o/r"))
+        }),
+    );
+    s.studio.set("run-1", "build", Ok(live(Some("o/r"))));
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Deny, "{:?}", reply.reasons);
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 2);
+    assert_eq!(state.revoked, state.minted);
 }
 
 fn ticket(ticket: &str) -> Value {
@@ -969,7 +1143,7 @@ fn the_studio_client_takes_an_answer_only_for_what_it_asked() {
     elsewhere["step"]["environmentId"] = json!("env-2");
     let (_fake, client) = studio(elsewhere);
     let view = client.step("run-1", "build").unwrap();
-    assert_eq!((view.project, view.repo), (None, None));
+    assert_eq!((view.project, view.repo, view.role), (None, None, None));
     let mut threadless = studio_answer();
     threadless["step"]["threadId"] = Value::Null;
     let (_fake, client) = studio(threadless);

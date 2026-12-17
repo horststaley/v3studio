@@ -5,6 +5,7 @@ import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
+  EnvironmentId,
   ProjectId,
   type RepositoryIdentity,
   WorkflowRunStepNames,
@@ -94,7 +95,37 @@ const steps = [
   step("ask", { kind: "ask", threadId: null }),
   step("elsewhere", { environmentId: "env-2" }),
   step("gone", { threadId: "thread-gone" }),
+  step("review/1/kimi", { threadId: "thread-review" }),
+  // Continues the build's thread, whose origin names the build step.
+  step("continued", { threadId: "thread-1" }),
+  step("plain", { threadId: "thread-plain" }),
+  step("borrowed", { threadId: "thread-other-run" }),
 ];
+
+/** The workflow origin of a thread `step` of `runId` started, with `role`. */
+const origin = (runId: string, name: string, role?: "builder" | "reviewer") => ({
+  environmentId: EnvironmentId.make("env-1"),
+  runId,
+  workflow: "loop",
+  step: name,
+  ...(role === undefined ? {} : { role }),
+});
+
+const threads: Record<string, WorkflowHttp.WorkflowStepThread> = {
+  "thread-1": {
+    projectId: ProjectId.make("project-1"),
+    workflowRun: origin("run-1", "build", "builder"),
+  },
+  "thread-review": {
+    projectId: ProjectId.make("project-1"),
+    workflowRun: origin("run-1", "review/1/kimi", "reviewer"),
+  },
+  "thread-plain": { projectId: ProjectId.make("project-1") },
+  "thread-other-run": {
+    projectId: ProjectId.make("project-1"),
+    workflowRun: origin("run-2", "borrowed", "builder"),
+  },
+};
 
 describe("pushRepository", () => {
   it("reads a fork's origin, not the upstream the identity is named by", () => {
@@ -209,8 +240,7 @@ const list = WorkflowHttp.makeStepLister(runDetail);
 /** The reader over in-memory sources: one run, one project, a fork's checkout. */
 const read = WorkflowHttp.makeStepReader({
   run: runDetail,
-  threadProject: (threadId) =>
-    Effect.succeed(threadId === "thread-1" ? ProjectId.make("project-1") : null),
+  thread: (threadId) => Effect.succeed(threads[threadId] ?? null),
   projectRoot: (projectId) => Effect.succeed(projectId === "project-1" ? "/work/repo" : null),
   repositoryIdentity: () =>
     Effect.succeed(
@@ -229,6 +259,7 @@ describe("makeStepReader", () => {
       expect(yield* read("run-1", "build")).toEqual({
         run: { runId: "run-1", workflow: "loop", status: "running" },
         step: step("build"),
+        role: "builder",
         project: {
           id: "project-1",
           repository: {
@@ -246,7 +277,20 @@ describe("makeStepReader", () => {
   it.effect("names no project for a step with no thread here", () =>
     Effect.gen(function* () {
       for (const name of ["ask", "elsewhere", "gone"]) {
-        expect((yield* read("run-1", name)).project).toBeNull();
+        const found = yield* read("run-1", name);
+        expect([found.project, found.role]).toEqual([null, null]);
+      }
+    }),
+  );
+
+  it.effect("names the role only of a thread this step started", () =>
+    Effect.gen(function* () {
+      expect((yield* read("run-1", "review/1/kimi")).role).toBe("reviewer");
+      // Another step's thread, one with no role, and one another run's step started.
+      for (const name of ["continued", "plain", "borrowed"]) {
+        const found = yield* read("run-1", name);
+        expect(found.role).toBeNull();
+        expect(found.project?.id).toBe("project-1");
       }
     }),
   );
@@ -257,7 +301,7 @@ describe("makeStepReader", () => {
       expect((yield* Effect.flip(read("run-1", "missing"))).reason).toBe("workflow_step_not_found");
       const broken = WorkflowHttp.makeStepReader({
         run: () => Effect.succeed({ run, steps }),
-        threadProject: () => Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "x" })),
+        thread: () => Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId: "x" })),
         projectRoot: () => Effect.succeed(null),
         repositoryIdentity: () => Effect.succeed(null),
       });
@@ -267,12 +311,38 @@ describe("makeStepReader", () => {
   );
 });
 
+describe("stepThread", () => {
+  it("keeps a thread's origin only for a run on this server", () => {
+    const shell = { projectId: "project-1", workflowRun: origin("run-1", "build", "builder") };
+    expect(WorkflowHttp.stepThread(shell, EnvironmentId.make("env-1"))).toEqual({
+      projectId: "project-1",
+      workflowRun: shell.workflowRun,
+    });
+    expect(WorkflowHttp.stepThread(shell, EnvironmentId.make("env-2"))).toEqual({
+      projectId: "project-1",
+      workflowRun: undefined,
+    });
+    expect(WorkflowHttp.stepThread(null, EnvironmentId.make("env-1"))).toBeNull();
+  });
+});
+
 describe("makeStepLister", () => {
   it.effect("names every step of the run, and tells an unknown run from a failed read", () =>
     Effect.gen(function* () {
       expect(yield* list("run-1")).toEqual({
         runId: "run-1",
-        steps: ["build", "review done", "review/2/glm", "ask", "elsewhere", "gone"],
+        steps: [
+          "build",
+          "review done",
+          "review/2/glm",
+          "ask",
+          "elsewhere",
+          "gone",
+          "review/1/kimi",
+          "continued",
+          "plain",
+          "borrowed",
+        ],
       });
       expect((yield* Effect.flip(list("run-2"))).reason).toBe("workflow_run_not_found");
       const broken = WorkflowHttp.makeStepLister(() =>

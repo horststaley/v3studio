@@ -87,13 +87,15 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 ## Credentials
 
 ```json
-{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo"}
-{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","token and proxy ticket for owner/repo until 2026-12-14T13:00:00Z"],"policy_version":"9f2c…","seq":13,
+{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo","role":"builder"}
+{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","builder token and proxy ticket for owner/repo until 2026-12-14T13:00:00Z"],"policy_version":"9f2c…","seq":13,
  "credentials":{"repo":"owner/repo","token":"ghs_…","expires_at":"2026-12-14T13:00:00Z","permissions":{"contents":"write",…},"proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z"}}
 ```
 
-The warden hands them out only when every one of these holds, in this order, and asks GitHub for
-nothing until the first four do:
+`role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`): `builder`,
+`reviewer` or `dispatch`. A request naming no role, or another, is refused as it's read. The
+warden hands them out only when every one of these holds, in this order, and asks GitHub for
+nothing until the first five do:
 
 1. The caller's uid, from the socket, is one of the config's `callers`: the box launcher's.
 2. The policies permit `Loop::Agent::"<step>"` the action `credentials` on `Loop::Repo::"<repo>"`
@@ -108,32 +110,45 @@ nothing until the first four do:
    the step's thread pushes to, read from its checkout's `origin` remote (not `upstream`, which a
    fork's checkout fetches from), by the host an SSH host alias resolves to. A step with no thread
    on that server, or a project whose remote isn't on the host of `github.api`, gets nothing.
-5. GitHub mints an installation token for that one repo (the request names it alone) with these
-   permissions, each the least the session's work needs:
-   - `contents: write`, to push the session's branch;
-   - `pull_requests: write`, to open its PR and answer review comments on it;
-   - `checks: read` and `actions: read`, to read its PR's CI results and logs.
+5. V3 Studio names the step's role (the read's `role`), and it's the one asked. V3 Studio reads
+   it from the workflow origin of the step's own thread, which only its server writes, and names
+   none for a thread another step started, one a link started for another machine's run, or a
+   step with no thread on that server. A step with no role, or a role the table below doesn't
+   name, gets nothing; so does a session asking as another role than its step's.
+6. GitHub mints an installation token for that one repo (the request names it alone) with the
+   role's permissions, each the least that role's work needs:
+   - **builder:** `contents: write`, to push the session's branch; `pull_requests: write`, to
+     open its PR and answer review comments on it; `checks: read` and `actions: read`, to read
+     its PR's CI results and logs.
+   - **reviewer:** `contents: read`, to read the code at the head it reviews; `pull_requests:
+     read`, to read the PR and its discussion; `checks: read`, to read its CI results. Nothing it
+     can write: a review can't change what it reviews. Its verdict goes to V3 Studio as the
+     step's result, where the gate reads it, never to GitHub.
+   - **dispatch:** `contents: read`, to read the code it judges a ticket against.
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
-   session can't push a change to CI, nor `administration`, `issues` or `secrets`. GitHub's answer
-   is checked: a token that isn't limited to that one repo, lacks a permission asked for or has
-   one not asked for, or doesn't expire within the hour is revoked and refused, and so is a token
-   in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds anyway (the run, step or repo asked for, or the chain digest the line carries): handed out, it would be a live token the log spells out. The refusal's record still holds that text, as every record must, so such a token is only refused and revoked; it was never secret. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
-   again, and a run stopped while GitHub answered gets nothing: its token is revoked. A reason
+   session can't push a change to CI, nor `statuses` (the gate's), `administration` (branch
+   rules), `issues` (labels) or `secrets`. Holds live in the warden, out of any token's reach. The
+   table is a constant in the code, not config, so config can't widen it. GitHub's answer
+   is checked against the role's permissions: a token that isn't limited to that one repo, lacks
+   a permission asked for or has one not asked for, or doesn't expire within the hour is revoked
+   and refused, and so is a token in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds anyway (the run, step or repo asked for, or the chain digest the line carries): handed out, it would be a live token the log spells out. The refusal's record still holds that text, as every record must, so such a token is only refused and revoked; it was never secret. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
+   again, and a run stopped, or a step's role changed, while GitHub answered gets nothing: its
+   token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
    can't put anything else, a secret included, in the record.
 
-6. The warden issues a proxy ticket for the session, which the egress proxy claims once (the
+7. The warden issues a proxy ticket for the session, which the egress proxy claims once (the
    `ticket` request above). It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
    so a restart ends them; at most 10,000 live at once.
-7. The grant is recorded. The policies are checked again first, and held until the record is
+8. The grant is recorded, with the role the token was minted for. The policies are checked again first, and held until the record is
    written, so a forbid that landed while GitHub was asked still wins. If the record can't be
    written, the token is revoked and the ticket withdrawn.
 
 The token and the ticket are in that one reply alone, to the caller that asked, over the socket.
 Neither, nor the App's key, nor the JWT signed with it, is ever written to the audit log, a reply's
-reasons, an error, or stderr: the record keeps the repo and the token's expiry (`grant`), and the
+reasons, an error, or stderr: the record keeps the repo, the role and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
 `Secret(redacted)` and is wiped when dropped, and every reason is checked against them before it's
 recorded. GitHub's answer and the reply that carries the token are wiped too, and the token is
@@ -429,7 +444,7 @@ recorded after it. A hold doesn't take back a `loop/gate` already posted, as a f
 the status stays on that commit, so whatever merges must gate again when anything changed (see
 "The gate").
 
-**Why not a label.** The gate used to read a hold label on the PR. But sessions' tokens have
+**Why not a label.** The gate used to read a hold label on the PR. But builders' tokens have
 `pull_requests: write`, which can take a label off, and the loop's own GitHub sign-in can be the
 owner's account, so GitHub's record of who removed a label can't tell the owner from an agent.
 So the gate reads no label: a label on the PR holds nothing, and taking one off releases nothing.

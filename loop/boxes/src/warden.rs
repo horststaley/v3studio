@@ -42,7 +42,15 @@ struct Credentials {
     proxy_ticket: String,
 }
 
-pub fn credentials(socket: &Path, run: &str, step: &str, repo: &str) -> Result<Granted, String> {
+/// The step's credentials, asked as its `role`: the warden mints for the role V3 Studio names for
+/// the step, and refuses when it isn't this one.
+pub fn credentials(
+    socket: &Path,
+    run: &str,
+    step: &str,
+    repo: &str,
+    role: &str,
+) -> Result<Granted, String> {
     let stream = UnixStream::connect(socket)
         .map_err(|e| format!("can't reach the warden at {}: {e}", socket.display()))?;
     stream
@@ -58,6 +66,7 @@ pub fn credentials(socket: &Path, run: &str, step: &str, repo: &str) -> Result<G
         run,
         step,
         repo,
+        role,
     )
 }
 
@@ -104,12 +113,14 @@ pub fn ask(
     run: &str,
     step: &str,
     repo: &str,
+    role: &str,
 ) -> Result<Granted, String> {
     let mut line = serde_json::to_string(&serde_json::json!({
         "op": "credentials",
         "run": run,
         "step": step,
         "repo": repo,
+        "role": role,
     }))
     .map_err(|e| format!("can't write the request: {e}"))?;
     line.push('\n');
@@ -182,7 +193,7 @@ mod tests {
             Duration::from_millis(300),
             "the warden",
         );
-        let result = ask(std::io::sink(), reader, "run-41", "build", "o/r");
+        let result = ask(std::io::sink(), reader, "run-41", "build", "o/r", "builder");
         let took = started.elapsed();
         drop(ours);
         let Err(e) = result else {
@@ -195,7 +206,14 @@ mod tests {
 
     fn asked(reply: &str) -> (Result<Granted, String>, String) {
         let mut sent = Vec::new();
-        let result = ask(&mut sent, reply.as_bytes(), "run-41", "build", "o/r");
+        let result = ask(
+            &mut sent,
+            reply.as_bytes(),
+            "run-41",
+            "build",
+            "o/r",
+            "builder",
+        );
         (result, String::from_utf8(sent).unwrap())
     }
 
@@ -204,7 +222,7 @@ mod tests {
         let (_, sent) = asked("{}\n");
         assert_eq!(
             sent,
-            "{\"op\":\"credentials\",\"repo\":\"o/r\",\"run\":\"run-41\",\"step\":\"build\"}\n"
+            "{\"op\":\"credentials\",\"repo\":\"o/r\",\"role\":\"builder\",\"run\":\"run-41\",\"step\":\"build\"}\n"
         );
     }
 

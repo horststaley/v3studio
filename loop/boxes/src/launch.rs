@@ -87,10 +87,11 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     if let Err(e) = acl::share_worktree(&worktree, me, agent) {
         return e;
     }
-    let granted = match warden::credentials(&config.warden_socket, &run, &step, &project.repo) {
-        Ok(granted) => granted,
-        Err(e) => return e,
-    };
+    let granted =
+        match warden::credentials(&config.warden_socket, &run, &step, &project.repo, &role) {
+            Ok(granted) => granted,
+            Err(e) => return e,
+        };
     let mut sudo = Command::new(&config.sudo);
     sudo.env_clear()
         .env("PATH", PATH)

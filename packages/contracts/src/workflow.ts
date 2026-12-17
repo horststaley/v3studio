@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IssueRef } from "./issue.ts";
+import { WorkflowAgentRole } from "./orchestrationV2.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
@@ -137,6 +138,11 @@ export const WorkflowRunStepRead = Schema.Struct({
   }),
   /** The step as the run's detail has it. */
   step: WorkflowStep,
+  /**
+   * The role of the step's thread, from its workflow origin, which only the server writes. Null
+   * for a step with no thread here, or whose thread's origin names no role or another step.
+   */
+  role: Schema.NullOr(WorkflowAgentRole),
   /**
    * The project of the step's thread, with the repo its checkout pushes to. Null for a step with
    * no thread here, or a thread or project this server no longer has.

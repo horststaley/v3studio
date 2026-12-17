@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use crate::github::RepoName;
+use crate::github::{RepoName, permissions_for};
 
 /// Longest request line, in bytes, without its newline.
 pub const MAX_LINE: usize = 64 * 1024;
@@ -33,13 +33,15 @@ pub const MAX_NAME: usize = 256;
 pub const MAX_SPEND: u64 = 1_000_000_000_000;
 
 /// The box launcher's request as a session starts: a token for `repo`, and a proxy ticket, for
-/// the agent step `step` of run `run`.
+/// the agent step `step` of run `run`, whose role the launcher was told is `role`. The token is
+/// minted only if V3 Studio names the same role for the step.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialsRequest {
     pub run: String,
     pub step: String,
     pub repo: String,
+    pub role: String,
 }
 
 /// The egress proxy's request as a box's socket is opened: the session `ticket` was issued for.
@@ -356,6 +358,11 @@ fn validate(request: &Request) -> Result<(), ParseError> {
         Request::Credentials(c) => {
             run_or_step("run", &c.run)?;
             run_or_step("step", &c.step)?;
+            if permissions_for(&c.role).is_none() {
+                return Err(ParseError::Invalid(
+                    "role isn't one the warden mints tokens for".into(),
+                ));
+            }
             RepoName::parse(&c.repo)
                 .map(|_| ())
                 .map_err(|why| ParseError::Invalid(clip(&why, MAX_ERROR)))
@@ -495,9 +502,10 @@ mod tests {
         assert!(matches!(gate, Request::Gate(_)));
         let explain = parse_request(br#"{"op":"explain","pr":"o/r#1"}"#).unwrap();
         assert!(matches!(explain, Request::Explain(_)));
-        let credentials =
-            parse_request(br#"{"op":"credentials","run":"r","step":"build","repo":"o/r"}"#)
-                .unwrap();
+        let credentials = parse_request(
+            br#"{"op":"credentials","run":"r","step":"build","repo":"o/r","role":"builder"}"#,
+        )
+        .unwrap();
         assert!(matches!(credentials, Request::Credentials(_)));
         let spend =
             parse_request(br#"{"op":"spend","run":"r","step":"build","usd_micros":1500}"#).unwrap();
@@ -544,14 +552,19 @@ mod tests {
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Repo","id":"o/r","repo":"o/r"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Branch","id":"b"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Ticket","id":"b"}}"#,
-            br#"{"op":"credentials","run":"r","step":"s"}"#,
-            br#"{"op":"credentials","run":"","step":"s","repo":"o/r"}"#,
-            br#"{"op":"credentials","run":"r","step":"","repo":"o/r"}"#,
-            br#"{"op":"credentials","run":"r","step":"s\n","repo":"o/r"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r/x"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/.."}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":["o/r","o/q"]}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","token":"x"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","role":"builder"}"#,
+            br#"{"op":"credentials","run":"","step":"s","repo":"o/r","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"","repo":"o/r","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s\n","repo":"o/r","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r/x","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/..","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":["o/r","o/q"],"role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","token":"x"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":""}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"owner"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"Reviewer"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":null}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":0}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":-1}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
@@ -595,7 +608,7 @@ mod tests {
         }
         assert!(parse_request(check_line(r#","extra":true"#).as_bytes()).is_err());
         let long = format!(
-            r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r"}}"#,
+            r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r","role":"builder"}}"#,
             "r".repeat(MAX_NAME + 1)
         );
         assert!(parse_request(long.as_bytes()).is_err());
