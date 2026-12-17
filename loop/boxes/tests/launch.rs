@@ -951,6 +951,11 @@ fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
     let e = start().unwrap_err();
     assert!(e.contains("partial clone"), "{e}");
     git(&bed.repo, &["config", "--unset", "remote.origin.promisor"]);
+    // `extensions.partialClone` set at all, even to nothing, is one too.
+    git(&bed.repo, &["config", "extensions.partialClone", ""]);
+    let e = start().unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    git(&bed.repo, &["config", "--unset", "extensions.partialClone"]);
     // Grafts: the owner's git would see another history than the box's checkout.
     std::fs::write(info.join("grafts"), format!("{}\n", bed.commit)).unwrap();
     let e = start().unwrap_err();

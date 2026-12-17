@@ -176,10 +176,20 @@ else
     echo "setup.sh: can't ask podman, as $AGENT, where it keeps its containers" >&2
     exit 1
   }
+  home_device=$(stat -c %d "$agent_home")
   while read -r store; do
     [[ $(realpath -m "$store") == "$agent_home"/* ]] || {
       echo "setup.sh: $AGENT's podman keeps its storage at $store, outside its home," \
         "$agent_home; keep it there (README.md, \"Disk\")" >&2
+      exit 1
+    }
+    # On the home's own filesystem too, which the quota covers: podman makes the volumes folder
+    # when it first needs it, so its nearest folder counts.
+    folder=$store
+    while [[ ! -e $folder ]]; do folder=$(dirname "$folder"); done
+    [[ $(stat -c %d "$folder") == "$home_device" ]] || {
+      echo "setup.sh: $AGENT's podman keeps its storage at $store, on another filesystem than" \
+        "its home's, which the quota doesn't cover (README.md, \"Disk\")" >&2
       exit 1
     }
   done <<<"$stores"

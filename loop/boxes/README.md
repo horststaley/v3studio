@@ -408,7 +408,8 @@ project's objects aren't under, as `setfacl -x u:loop-agent <folder>`.
 The quota needs user quotas on the filesystem of `loop-agent`'s home, `/var/lib/loop-agent`,
 where its podman keeps its containers and volumes, every box's checkout among them. The setup
 asks podman where they are, and refuses a storage config that moves them out of the home, where
-others could read them and the quota wouldn't count them. An account made before the setup may
+others could read them, or onto another filesystem mounted inside it, which the quota wouldn't
+cover. An account made before the setup may
 have another home, but it must be a folder `loop-agent` owns, with no link in its path, under
 folders only root can change; the setup makes it 0700. For ext4 that is the `usrquota` mount
 option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the

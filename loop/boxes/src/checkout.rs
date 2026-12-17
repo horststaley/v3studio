@@ -47,22 +47,16 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
     // A partial clone's missing objects come from its promisor remote on demand, which a box's
     // checkout doesn't know; another repository's objects that the project borrows aren't in the
     // box at all.
-    // git marks one by `extensions.partialClone` or by a remote's `promisor` set true;
-    // `--get-regexp` exits 1 when nothing matches.
-    let extension = git.text(&[
-        "config",
-        "--default",
-        "",
-        "--get",
-        "extensions.partialClone",
-    ])?;
+    // git marks one by `extensions.partialClone`, set to anything, even nothing, or by a
+    // remote's `promisor` set true; `--get` and `--get-regexp` exit 1 when nothing matches.
+    let extension = git.text_or_none(&["config", "--get", "extensions.partialClone"])?;
     let promisors = git.text_or_none(&[
         "config",
         "--type=bool",
         "--get-regexp",
         r"^remote\..*\.promisor$",
     ])?;
-    if !extension.trim().is_empty() || promisors.lines().any(|l| l.ends_with(" true")) {
+    if !extension.is_empty() || promisors.lines().any(|l| l.ends_with(" true")) {
         return Err(format!(
             "the repository at {} is a partial clone: a box's checkout needs all its objects",
             start.common_dir.display()
