@@ -23,8 +23,9 @@ pub struct Start {
 /// Reads `worktree`'s start with the owner's git, in the owner's own worktree, which no box
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
 /// point git elsewhere; `home` is the owner's home, and `config_home` the owner's
-/// `XDG_CONFIG_HOME`, if set, whose git config and attributes git reads, as it does for the owner. A project the box's checkout can't carry whole is refused: a shallow
-/// one, whose borrowed objects would end where its history is cut; a partial clone, or one that
+/// `XDG_CONFIG_HOME`, if set, whose git config and attributes git reads, as it does for the
+/// owner. A project the box's checkout can't carry whole is refused: a shallow one, whose
+/// borrowed objects would end where its history is cut; a partial clone, or one that
 /// borrows objects itself, whose objects aren't all in its own `objects`; one with grafts, whose
 /// history the box wouldn't see; one with submodules, whose own objects and checkouts the box
 /// doesn't get; and one that keeps files in Git LFS, whose contents it doesn't get either.
@@ -68,7 +69,7 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
         ));
     }
     // Any byte of either file counts: git takes a line of spaces as a folder's name.
-    if !small_file(&start.common_dir.join("objects/info/alternates"))?.is_empty() {
+    if has_bytes(&start.common_dir.join("objects/info/alternates"))? {
         return Err(format!(
             "the repository at {} borrows objects from another (objects/info/alternates): \
              a box gets only its own",
@@ -76,7 +77,7 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
         ));
     }
     // Grafts change the history the owner's git sees, and the box's checkout has none.
-    if !small_file(&start.common_dir.join("info/grafts"))?.is_empty() {
+    if has_bytes(&start.common_dir.join("info/grafts"))? {
         return Err(format!(
             "the repository at {} has grafts (info/grafts): a box's checkout would see another \
              history",
@@ -147,24 +148,18 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
     Ok(start)
 }
 
-/// The most of a repository's own file (its alternates or grafts) the launcher reads.
-const SMALL_FILE_MAX: u64 = 1 << 20;
-
-/// A file of the owner's repository, none if it isn't there; one over `SMALL_FILE_MAX` is refused.
-fn small_file(path: &Path) -> Result<Vec<u8>, String> {
+/// Whether a file of the owner's repository is there with anything in it.
+fn has_bytes(path: &Path) -> Result<bool, String> {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > SMALL_FILE_MAX => {
-            Err(format!("{} is over {SMALL_FILE_MAX} bytes", path.display()))
-        }
-        Ok(_) => std::fs::read(path).map_err(|e| format!("can't read {}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(meta) => Ok(meta.len() > 0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("can't read {}: {e}", path.display())),
     }
 }
 
-/// The owner's git in `worktree`, with nothing of the caller's environment but the owner's home and
-/// config folder, and no replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must
-/// see the commit the box gets.
+/// The owner's git in `worktree`, with nothing of the caller's environment but the owner's home
+/// and config folder, and no replacement objects (`refs/replace`), which the box's checkout
+/// wouldn't have: it must see the commit the box gets.
 struct OwnerGit<'a> {
     worktree: &'a Path,
     home: &'a Path,
