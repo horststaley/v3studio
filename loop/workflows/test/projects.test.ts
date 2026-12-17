@@ -16,19 +16,23 @@ afterEach(() => {
   delete process.env["LOOP_PROJECTS"];
 });
 
-const settingsWith = (entry: Record<string, unknown>) => {
+const settingsWith = (entry: Record<string, unknown>, more: Record<string, unknown> = {}) => {
   const file = NodePath.join(folder, "projects.json");
   NodeFS.writeFileSync(
     file,
     JSON.stringify({
       ...example,
-      projects: { example: { ...example.projects.example, ...entry } },
+      projects: { example: { ...example.projects.example, ...entry }, ...more },
     }),
   );
   process.env["LOOP_PROJECTS"] = file;
 };
 
 describe("loadSettings", () => {
+  it("refuses two entries on one repo, whose tickets' branches could meet", () => {
+    settingsWith({}, { other: { ...example.projects.example, project: "another" } });
+    expect(() => loadSettings()).toThrow("example and other share owner/example");
+  });
   it("reads the example as it is", () => {
     settingsWith({});
     expect(loadSettings()?.projects["example"]?.repo).toBe("owner/example");

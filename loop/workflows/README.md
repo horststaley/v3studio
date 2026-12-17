@@ -79,7 +79,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   until someone removes it by hand. `boxes` is the box command. The cleanup runs
   `<boxes> clean <run>`.
 - A ticket belongs to the first entry whose project and labels it has. Intake and the sweep
-  both pick that entry.
+  both pick that entry. Each repo has one entry: a ticket's branch is named by its key
+  alone, and the keys of two trackers can be the same.
 
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.

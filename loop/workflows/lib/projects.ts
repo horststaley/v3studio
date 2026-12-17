@@ -93,8 +93,18 @@ export const settingsPath = () =>
   process.env["LOOP_PROJECTS"] ??
   NodeURL.fileURLToPath(new URL("../projects.json", import.meta.url));
 
-const problems = (settings: Settings): ReadonlyArray<string> =>
-  Object.entries(settings.projects).flatMap(([name, entry]) => {
+const problems = (settings: Settings): ReadonlyArray<string> => [
+  // A ticket's branch is named by its key alone, and keys of two trackers can meet.
+  ...Object.entries(
+    Object.groupBy(Object.entries(settings.projects), ([, entry]) => entry.repo),
+  ).flatMap(([repo, shared]) =>
+    (shared?.length ?? 0) > 1
+      ? [
+          `${(shared ?? []).map(([name]) => name).join(" and ")} share ${repo}: give each repo one entry`,
+        ]
+      : [],
+  ),
+  ...Object.entries(settings.projects).flatMap(([name, entry]) => {
     const models = entry.reviewers.map(
       (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
     );
@@ -109,7 +119,8 @@ const problems = (settings: Settings): ReadonlyArray<string> =>
         ? []
         : [`${name}: write repo in lowercase, ${entry.repo.toLowerCase()}`]),
     ];
-  });
+  }),
+];
 
 const decodeSettings = Schema.decodeUnknownSync(Settings);
 

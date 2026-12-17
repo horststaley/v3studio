@@ -437,7 +437,7 @@ describe("the ticket run", () => {
 
   it("starts a ticket under one project entry, however many entries it fits", async () => {
     const ended = await runTicket(
-      scenario({ sweep: true, listed: [issue], projects: { duplicate: {} } }),
+      scenario({ sweep: true, listed: [issue], projects: { duplicate: { repo: "owner/other" } } }),
     );
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toHaveLength(1);
