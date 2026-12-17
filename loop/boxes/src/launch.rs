@@ -80,7 +80,12 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
         return e;
     }
     // The box gets a checkout of its own of where the worktree starts, never the worktree.
-    let start = match checkout::start_of(&worktree) {
+    // SAFETY: getuid can't fail.
+    let home = match home_of(unsafe { libc::getuid() }) {
+        Ok(home) => home,
+        Err(e) => return format!("can't find the owner's home: {e}"),
+    };
+    let start = match checkout::start_of(&worktree, &home) {
         Ok(start) => start,
         Err(e) => return e,
     };

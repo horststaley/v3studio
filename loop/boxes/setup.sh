@@ -74,8 +74,10 @@ run passwd --lock "$AGENT"
 # Its home, as its account names it: an account made before may have another than this one.
 agent_home=$(getent passwd "$AGENT" | cut -d: -f6 || true)
 [[ -n $agent_home ]] || agent_home=/var/lib/$AGENT
-if ((!dry)) && [[ ! -d $agent_home ]]; then
-  echo "setup.sh: $AGENT's home, $agent_home, isn't a folder" >&2
+# It must be its own: a shared folder named as its home would be closed to everyone else.
+if ((!dry)) && { [[ ! -d $agent_home || -L $agent_home || $agent_home == / ]] ||
+  [[ $(stat -c %U "$agent_home") != "$AGENT" ]]; }; then
+  echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own" >&2
   exit 1
 fi
 # Its containers' storage, every box's checkout among it, is its own: no one else reads it.

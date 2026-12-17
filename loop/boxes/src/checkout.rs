@@ -22,48 +22,41 @@ pub struct Start {
 
 /// Reads `worktree`'s start with the owner's git, in the owner's own worktree, which no box
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
-/// point git elsewhere. A project the box's checkout can't carry whole is refused: a shallow one,
-/// whose borrowed objects would end where its history is cut; a partial clone, or one that
+/// point git elsewhere; `home` is the owner's home, whose git config and attributes git reads, as
+/// it does for the owner. A project the box's checkout can't carry whole is refused: a shallow
+/// one, whose borrowed objects would end where its history is cut; a partial clone, or one that
 /// borrows objects itself, whose objects aren't all in its own `objects`; one with grafts, whose
 /// history the box wouldn't see; one with submodules, whose own objects and checkouts the box
 /// doesn't get; and one that keeps files in Git LFS, whose contents it doesn't get either.
-pub fn start_of(worktree: &Path) -> Result<Start, String> {
-    let start = parse_start(&owner_git(
-        worktree,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-            "HEAD",
-            "--symbolic-full-name",
-            "HEAD",
-            "--is-shallow-repository",
-        ],
-    )?)?;
+pub fn start_of(worktree: &Path, home: &Path) -> Result<Start, String> {
+    let git = OwnerGit { worktree, home };
+    let start = parse_start(&git.text(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "HEAD",
+        "--symbolic-full-name",
+        "HEAD",
+        "--is-shallow-repository",
+    ])?)?;
     // A partial clone's missing objects come from its promisor remote on demand, which a box's
     // checkout doesn't know; another repository's objects that the project borrows aren't in the
     // box at all.
     // git marks one by `extensions.partialClone` or by a remote's `promisor` set true;
     // `--get-regexp` exits 1 when nothing matches.
-    let extension = owner_git(
-        worktree,
-        &[
-            "config",
-            "--default",
-            "",
-            "--get",
-            "extensions.partialClone",
-        ],
-    )?;
-    let promisors = owner_git_or_none(
-        worktree,
-        &[
-            "config",
-            "--type=bool",
-            "--get-regexp",
-            r"^remote\..*\.promisor$",
-        ],
-    )?;
+    let extension = git.text(&[
+        "config",
+        "--default",
+        "",
+        "--get",
+        "extensions.partialClone",
+    ])?;
+    let promisors = git.text_or_none(&[
+        "config",
+        "--type=bool",
+        "--get-regexp",
+        r"^remote\..*\.promisor$",
+    ])?;
     if !extension.trim().is_empty() || promisors.lines().any(|l| l.ends_with(" true")) {
         return Err(format!(
             "the repository at {} is a partial clone: a box's checkout needs all its objects",
@@ -94,8 +87,8 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
             start.common_dir.display()
         ));
     }
-    // Git LFS keeps the contents it checks out in the repository's `lfs` folder, whichever
-    // attributes asked for them, the owner's own config's among them; the box gets none of it.
+    // Git LFS keeps the contents it checks out in the repository's `lfs` folder by default; the
+    // box gets none of it. The attributes, below, are the rule; this is a second sign.
     let lfs_store = start.common_dir.join("lfs");
     match std::fs::symlink_metadata(&lfs_store) {
         Ok(_) => {
@@ -108,23 +101,10 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("can't read {}: {e}", lfs_store.display())),
     }
-    // The repository's own attributes, beside the commit's: the box's checkout has none of them.
-    if lfs(&small_file(&start.common_dir.join("info/attributes"))?) {
-        return Err(format!(
-            "the repository at {} keeps files in Git LFS (info/attributes), whose contents a \
-             box's checkout doesn't carry",
-            start.common_dir.display()
-        ));
-    }
     // The commit's own tree, which the box would check out, whatever the worktree holds: a
-    // `.gitmodules`, or a submodule's entry (a gitlink) with or without one; and files kept in
-    // Git LFS, whose contents a box's checkout doesn't have, so it would hold their pointers.
-    let tree = owner_bytes(
-        worktree,
-        &["ls-tree", "-r", "--full-tree", "-z", &start.commit],
-        false,
-    )?;
-    let mut attributes = Vec::new();
+    // `.gitmodules`, or a submodule's entry (a gitlink) with or without one.
+    let tree = git.bytes(&["ls-tree", "-r", "--full-tree", "-z", &start.commit], None)?;
+    let mut paths = Vec::new();
     for entry in tree.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
             return Err("git's tree listing is malformed".into());
@@ -136,54 +116,49 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
                 start.commit
             ));
         }
-        if path == b".gitattributes" || path.ends_with(b"/.gitattributes") {
-            let oid = meta.rsplit(|&b| b == b' ').next().unwrap_or_default();
-            attributes.push(String::from_utf8_lossy(oid).into_owned());
-        }
+        paths.extend_from_slice(path);
+        paths.push(0);
     }
-    for oid in attributes {
-        // Its size first: a `.gitattributes` is read whole, so a huge one is refused unread.
-        let size = owner_git(worktree, &["cat-file", "-s", &oid])?;
-        if size
-            .trim()
-            .parse::<u64>()
-            .map_or(true, |n| n > ATTRIBUTES_MAX)
-        {
-            return Err(format!(
-                "{} has a .gitattributes over {ATTRIBUTES_MAX} bytes",
-                start.commit
-            ));
-        }
-        let text = owner_bytes(worktree, &["cat-file", "blob", &oid], false)?;
-        if lfs(&text) {
-            return Err(format!(
-                "{} keeps files in Git LFS, whose contents a box's checkout doesn't carry",
-                start.commit
-            ));
-        }
+    // Files kept in Git LFS, whose contents a box's checkout doesn't have, so it would hold their
+    // pointers. git answers for each of the commit's files from every attributes file it reads:
+    // the commit's `.gitattributes`, the repository's `info/attributes`, and the owner's own.
+    let answer = git.bytes(
+        &[
+            "check-attr",
+            "--source",
+            &start.commit,
+            "-z",
+            "--stdin",
+            "filter",
+        ],
+        Some(paths),
+    )?;
+    let fields: Vec<&[u8]> = answer.split(|&b| b == 0).collect();
+    if fields.len() % 3 != 1 || fields.last().is_some_and(|last| !last.is_empty()) {
+        return Err("git's attributes answer is malformed".into());
+    }
+    if fields
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|[_, _, value]| *value == b"lfs")
+    {
+        return Err(format!(
+            "{} keeps files in Git LFS, whose contents a box's checkout doesn't carry",
+            start.commit
+        ));
     }
     Ok(start)
 }
 
-/// The most of a `.gitattributes` the launcher reads.
-const ATTRIBUTES_MAX: u64 = 1 << 20;
+/// The most of a repository's own file (its grafts) the launcher reads.
+const SMALL_FILE_MAX: u64 = 1 << 20;
 
-/// Whether an attributes file sets `filter=lfs` on any line, comments aside.
-fn lfs(attributes: &[u8]) -> bool {
-    attributes.split(|&b| b == b'\n').any(|line| {
-        let line = line.trim_ascii_start();
-        !line.starts_with(b"#")
-            && line
-                .split(u8::is_ascii_whitespace)
-                .any(|token| token == b"filter=lfs")
-    })
-}
-
-/// A file of the owner's repository, none if it isn't there; one over `ATTRIBUTES_MAX` is refused.
+/// A file of the owner's repository, none if it isn't there; one over `SMALL_FILE_MAX` is refused.
 fn small_file(path: &Path) -> Result<Vec<u8>, String> {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > ATTRIBUTES_MAX => {
-            Err(format!("{} is over {ATTRIBUTES_MAX} bytes", path.display()))
+        Ok(meta) if meta.len() > SMALL_FILE_MAX => {
+            Err(format!("{} is over {SMALL_FILE_MAX} bytes", path.display()))
         }
         Ok(_) => std::fs::read(path).map_err(|e| format!("can't read {}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -191,43 +166,74 @@ fn small_file(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Runs the owner's git in `worktree`, with nothing of the caller's environment and no
-/// replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must see the
-/// commit the box gets. Its output.
-fn owner_git(worktree: &Path, args: &[&str]) -> Result<String, String> {
-    String::from_utf8(owner_bytes(worktree, args, false)?)
-        .map_err(|_| "git's answer isn't UTF-8".into())
+/// The owner's git in `worktree`, with nothing of the caller's environment but the owner's home,
+/// and no replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must
+/// see the commit the box gets.
+struct OwnerGit<'a> {
+    worktree: &'a Path,
+    home: &'a Path,
 }
 
-/// As `owner_git`, but an exit of 1 with nothing said is an empty answer.
-fn owner_git_or_none(worktree: &Path, args: &[&str]) -> Result<String, String> {
-    String::from_utf8(owner_bytes(worktree, args, true)?)
-        .map_err(|_| "git's answer isn't UTF-8".into())
-}
+impl OwnerGit<'_> {
+    fn text(&self, args: &[&str]) -> Result<String, String> {
+        String::from_utf8(self.run(args, None, false)?)
+            .map_err(|_| "git's answer isn't UTF-8".into())
+    }
 
-fn owner_bytes(worktree: &Path, args: &[&str], none_ok: bool) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .env_clear()
-        .env("PATH", PATH)
-        .arg("--no-replace-objects")
-        .arg("-C")
-        .arg(worktree)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("can't start git: {e}"))?;
-    if none_ok && out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty() {
-        return Ok(Vec::new());
+    /// As `text`, but an exit of 1 with nothing said is an empty answer.
+    fn text_or_none(&self, args: &[&str]) -> Result<String, String> {
+        String::from_utf8(self.run(args, None, true)?)
+            .map_err(|_| "git's answer isn't UTF-8".into())
     }
-    if !out.status.success() {
-        return Err(format!(
-            "git can't read where {} starts: {}",
-            worktree.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+
+    fn bytes(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+        self.run(args, input, false)
     }
-    Ok(out.stdout)
+
+    fn run(&self, args: &[&str], input: Option<Vec<u8>>, none_ok: bool) -> Result<Vec<u8>, String> {
+        let mut child = Command::new("git")
+            .env_clear()
+            .env("PATH", PATH)
+            .env("HOME", self.home)
+            .arg("--no-replace-objects")
+            .arg("-C")
+            .arg(self.worktree)
+            .args(args)
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("can't start git: {e}"))?;
+        // Written beside the read, so neither side waits on a full pipe.
+        let writer = child.stdin.take().zip(input).map(|(mut stdin, input)| {
+            std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input))
+        });
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("can't read git's answer: {e}"))?;
+        if let Some(writer) = writer {
+            writer
+                .join()
+                .map_err(|_| "can't write to git".to_string())?
+                .map_err(|e| format!("can't write to git: {e}"))?;
+        }
+        if none_ok && out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        if !out.status.success() {
+            return Err(format!(
+                "git can't read where {} starts: {}",
+                self.worktree.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(out.stdout)
+    }
 }
 
 /// `git rev-parse --path-format=absolute --git-common-dir HEAD --symbolic-full-name HEAD
@@ -354,15 +360,6 @@ mod tests {
         assert_eq!(start.branch.as_deref(), Some("loop/gen-100"));
         let detached = parse_start(&format!("/r/.git\n{commit}\nHEAD\nfalse\n")).unwrap();
         assert_eq!(detached.branch, None);
-    }
-
-    #[test]
-    fn finds_lfs_only_where_an_attribute_sets_it() {
-        assert!(lfs(b"*.bin filter=lfs diff=lfs merge=lfs -text\n"));
-        assert!(lfs(b"# a comment\n  \"a b.bin\"\tfilter=lfs\r\n"));
-        assert!(!lfs(b"# filter=lfs isn't used here\n"));
-        assert!(!lfs(b"*.bin filter=lfs-off\n*.txt xfilter=lfs\n"));
-        assert!(!lfs(b""));
     }
 
     #[test]

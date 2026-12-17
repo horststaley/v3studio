@@ -285,7 +285,8 @@ at, which it can write in full:
   proxy's once the image's git config points GitHub's URL there.
 
 The launcher reads the worktree's start with the owner's git (`git rev-parse`), in the owner's
-worktree, with none of the caller's environment, and refuses a worktree of any repository but
+worktree, with none of the caller's environment but the owner's home from the user database
+(so git reads the owner's own config and attributes, as it does for the owner), and refuses a worktree of any repository but
 the project's `checkout`. It also refuses a project the box's checkout can't carry whole:
 
 - **a shallow one:** its objects end where the clone cut its history, which the box's checkout
@@ -296,12 +297,12 @@ the project's `checkout`. It also refuses a project the box's checkout can't car
 - **one with grafts** (`info/grafts`): its history isn't the one the box's checkout would see.
 - **one with submodules** (a `.gitmodules` or a submodule's entry in the worktree's commit): a
   submodule's objects and checkout are its own, and a box gets neither.
-- **one that keeps files in Git LFS** (`filter=lfs` set in a `.gitattributes` of the commit or
-  in the repository's `info/attributes`, or an `lfs` folder in its `.git`, which LFS fills
-  whichever attributes asked for it): the box's checkout would hold their pointers, not their
-  contents. A `.gitattributes` over 1 MiB is refused unread. Other filters aren't refused: with
-  none of the owner's filter drivers, the box's checkout holds the files as committed, as any
-  fresh clone does.
+- **one that keeps files in Git LFS** (any of the commit's files whose `filter` is `lfs`, as
+  `git check-attr` reads it from the commit's `.gitattributes`, the repository's
+  `info/attributes` and the owner's own attributes; or an `lfs` folder in its `.git`, LFS's
+  store): the box's checkout would hold their pointers, not their contents. Other filters aren't
+  refused: with none of the owner's filter drivers, the box's checkout holds the files as
+  committed, as any fresh clone does.
 
 It reads the commit's own tree, as the box will check it out: no replacement (`refs/replace`) of
 the owner's changes what it sees.
