@@ -69,11 +69,17 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `done` state, its `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
   `rounds`, `merge_method`, `timeouts` and CI polling.
-- `environment` runs the project's agents on a linked machine. There, work sent back starts
-  a new builder thread on the PR's branch, because a step there may continue no thread.
-- `checkout` and `worktrees` let the cleanup remove the agents' worktrees. It removes only
-  worktrees of that checkout directly inside that folder. `boxes` is the box command. The
-  cleanup runs `<boxes> clean <run>`.
+- `environment` runs the project's agents on a linked machine. Work sent back always starts
+  a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
+  keeps its record of worktrees, in the store under `loop/worktrees/<run>/`.
+- `checkout` and `worktrees` let the cleanup remove the agents' worktrees. It removes the
+  worktrees the agents reported, and any worktree on the run's branch. It removes only
+  worktrees of that checkout directly inside that folder. If a dispatch, fix or review agent
+  fails before reporting its worktree, the run never learns the path, so that worktree stays
+  until someone removes it by hand. `boxes` is the box command. The cleanup runs
+  `<boxes> clean <run>`.
+- A ticket belongs to the first entry whose project and labels it has. Intake and the sweep
+  both pick that entry.
 
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.
@@ -96,5 +102,6 @@ engine on a throwaway database, with stub agents and stand-ins for GitHub, the w
 the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
 review, rounds running out, a refused gate, the merge question, the owner's hold, a gate
 status for another PR on the same commit, the pickup and permit questions, a linked machine,
-a PR from the wrong branch, and the sweep starting a ticket once. The tests reach the warden
+a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
+and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.

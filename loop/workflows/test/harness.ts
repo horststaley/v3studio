@@ -14,6 +14,7 @@ import type { IssueDetail } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../../../apps/server/src/persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../../../apps/server/src/persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -135,6 +136,10 @@ export interface Scenario {
   readonly listed?: ReadonlyArray<Issue>;
   /** Started by two sweeps, not directly. */
   readonly sweep?: boolean;
+  /** More project entries beside `example`, each over the example's fields. */
+  readonly projects?: Record<string, Record<string, unknown>>;
+  /** Ticket run keys whose ended runs the engine has pruned. */
+  readonly pruned?: ReadonlyArray<string>;
 }
 
 export interface World {
@@ -488,6 +493,20 @@ export const runTicket = async (scenario: Scenario) => {
         worktrees: undefined,
         ...scenario.project,
       },
+      ...Object.fromEntries(
+        Object.entries(scenario.projects ?? {}).map(([name, entry]) => [
+          name,
+          {
+            ...example.projects.example,
+            project: "project-1",
+            repo: REPO,
+            briefs: NodePath.join(folder, "briefs"),
+            checkout: undefined,
+            worktrees: undefined,
+            ...entry,
+          },
+        ]),
+      ),
     },
   };
   NodeFS.writeFileSync(NodePath.join(folder, "projects.json"), JSON.stringify(settings));
@@ -540,6 +559,15 @@ export const runTicket = async (scenario: Scenario) => {
 
   const program = Effect.gen(function* () {
     yield* Effect.provide(MIGRATIONS, database);
+    yield* Effect.provide(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const key of scenario.pruned ?? []) {
+          yield* sql`INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key) VALUES ('loop-ticket', ${key})`;
+        }
+      }),
+      database,
+    );
     const loaded = yield* Effect.orDie(loadDefinitions(TICKET, ++lifetimes));
     const engine = WorkflowEngine.layer(loaded).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agents)),

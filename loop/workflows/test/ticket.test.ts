@@ -1,5 +1,10 @@
 // The ticket run end to end, on a test V3 Studio with stub agents and stand-ins for the warden,
 // GitHub and the tracker. Nothing here runs a real agent, box or podman.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -417,6 +422,80 @@ describe("the ticket run", () => {
     expect(ended.run.status).toBe("stopped");
     expect(ended.run.detail).toContain("is from someone-elses, not loop/gen-89");
     expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch", "build"]);
+  });
+
+  it("starts a ticket under one project entry, however many entries it fits", async () => {
+    const ended = await runTicket(
+      scenario({ sweep: true, listed: [issue], projects: { duplicate: {} } }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toHaveLength(1);
+  });
+
+  it("goes on sweeping past a ticket the engine won't start again", async () => {
+    const pruned = { ...issue, key: "GEN-88", displayKey: "GEN-88" };
+    const ended = await runTicket(
+      scenario({
+        sweep: true,
+        listed: [pruned, issue],
+        pruned: ["loop/ticket/example/team/GEN-88/"],
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toHaveLength(1);
+  });
+
+  it("removes the run's worktrees at its end, the builder's found by its branch", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-cleanup-"));
+    const checkout = NodePath.join(root, "checkout");
+    const worktrees = NodePath.join(root, "worktrees");
+    const git = (...args: Array<string>) =>
+      NodeChildProcess.execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
+    NodeFS.mkdirSync(worktrees);
+    NodeChildProcess.execFileSync("git", ["init", "-q", "-b", "main", checkout]);
+    git(
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "start",
+    );
+    const outside = NodePath.join(root, "outside");
+    git("worktree", "add", "-q", "--detach", outside);
+    const base = agents();
+    try {
+      const ended = await runTicket(
+        scenario({
+          project: { checkout, worktrees },
+          agent: (turn, world) => {
+            const output = base(turn, world) as Record<string, unknown>;
+            if (turn.step === "dispatch") {
+              const path = NodePath.join(worktrees, "dispatch");
+              git("worktree", "add", "-q", "--detach", path);
+              return { ...output, worktree: path };
+            }
+            if (turn.step === "build") {
+              // As if the builder never said where it worked.
+              git("worktree", "add", "-q", "-b", "loop/gen-89", NodePath.join(worktrees, "build"));
+              return { ...output, worktree: outside };
+            }
+            return output;
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      const left = git("worktree", "list", "--porcelain")
+        .split("\n")
+        .filter((line) => line.startsWith("worktree "))
+        .map((line) => NodePath.basename(line.slice("worktree ".length)));
+      expect(left).toEqual(["checkout", "outside"]);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("is started once per ticket, however often the sweep finds it", async () => {

@@ -22,6 +22,7 @@ import {
   type Project,
   Project as ProjectSchema,
   readProject,
+  type Settings,
   span,
 } from "./lib/projects.ts";
 import { Built, Ci, Dispatch, Gate, Landed, Pull, TicketFacts, Verdict } from "./lib/schemas.ts";
@@ -50,6 +51,18 @@ const settings = loadSettings();
 const entries = Object.entries(settings?.projects ?? {});
 
 const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
+
+/**
+ * The one project entry a ticket is for: the first whose V3 Studio project and labels it has.
+ * Intake and the sweep both pick by it, so no ticket gets a run under two entries.
+ */
+const entryFor = (projects: Settings["projects"], issue: Issue) => {
+  const labels = new Set(issue.labels.map((label) => label.name));
+  return Object.entries(projects).find(
+    ([, entry]) =>
+      entry.project === issue.projectId && entry.labels.every((label) => labels.has(label)),
+  )?.[0];
+};
 type Issue = typeof Issue.Type;
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -123,8 +136,8 @@ const cleanup = Effect.fn("cleanup")(function* (
   const project = settings?.projects[payload.project];
   // Settings that can't be read keep the record, for a cleanup by hand.
   if (settings === undefined || project === undefined) return;
-  // On a linked machine there is nothing here to clean.
-  if (project.environment !== undefined) return yield* kept.delete;
+  // On a linked machine nothing here can clean them: the record stays, for a cleanup there.
+  if (project.environment !== undefined) return;
   const boxes = settings.boxes;
   const boxed = yield* Effect.result(
     boxes === undefined
@@ -142,15 +155,24 @@ const cleanup = Effect.fn("cleanup")(function* (
             try: () => exec("git", ["-C", checkout, "worktree", "list", "--porcelain"]),
             catch: failure,
           });
-          const known = new Set(
-            listed.stdout
-              .split("\n")
-              .filter((line) => line.startsWith("worktree "))
-              .map((line) => line.slice("worktree ".length)),
-          );
+          // `git worktree list --porcelain`: one block per worktree, its path and its branch.
+          const listedWorktrees = listed.stdout.split("\n\n").map((block) => {
+            const lines = block.split("\n");
+            const field = (name: string) =>
+              lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1);
+            return { path: field("worktree"), branch: field("branch") };
+          });
+          const known = new Set(listedWorktrees.map((listedTree) => listedTree.path));
+          // An agent that never returned left no path; the builder's checkout is on the run's
+          // branch, so it is found by that.
+          const onBranch = listedWorktrees
+            .filter(
+              (listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue.key)}`,
+            )
+            .flatMap((listedTree) => (listedTree.path === undefined ? [] : [listedTree.path]));
           // Only a worktree of the project's checkout, directly in its worktrees folder: the
           // paths are the agents' word.
-          for (const path of paths) {
+          for (const path of new Set([...paths, ...onBranch])) {
             if (
               path !== NodePath.resolve(path) ||
               NodePath.dirname(path) !== folder ||
@@ -530,22 +552,23 @@ workflow(
   {
     version: 1,
     payload: Issue,
-    triggers: entries.map(([, entry]) =>
-      issues.opened({ project: entry.project, labels: entry.labels }),
-    ),
+    // One trigger for each project and labels, however many entries share them.
+    triggers: [
+      ...new Map(
+        entries.map(([, entry]) => {
+          const labels = [...new Set(entry.labels)].toSorted();
+          return [JSON.stringify([entry.project, labels]), { project: entry.project, labels }];
+        }),
+      ).values(),
+    ].map((watched) => issues.opened(watched)),
   },
   Effect.fn(function* (issue) {
     const started = yield* step(
       "start",
       { returns: Schema.NullOr(Schema.String) },
       Effect.gen(function* () {
-        const labels = new Set(issue.labels.map((label) => label.name));
-        const found = Object.entries(loadSettings()?.projects ?? {}).find(
-          ([, entry]) =>
-            entry.project === issue.projectId && entry.labels.every((label) => labels.has(label)),
-        );
-        if (found === undefined) return null;
-        const [name] = found;
+        const name = entryFor(loadSettings()?.projects ?? {}, issue);
+        if (name === undefined) return null;
         const { runId } = yield* start(
           ticket,
           { project: name, issue },
@@ -566,10 +589,12 @@ workflow(
   Effect.fn(function* () {
     return yield* step(
       "start",
-      { returns: Schema.Number },
+      { returns: Schema.Struct({ started: Schema.Number, refused: Schema.Array(Schema.String) }) },
       Effect.gen(function* () {
         let started = 0;
-        for (const [name, entry] of Object.entries(loadSettings()?.projects ?? {})) {
+        const refused: Array<string> = [];
+        const projects = loadSettings()?.projects ?? {};
+        for (const [name, entry] of Object.entries(projects)) {
           const open = yield* issues.list({
             project: entry.project,
             labels: entry.labels,
@@ -577,15 +602,21 @@ workflow(
             limit: 100,
           });
           for (const issue of open) {
-            yield* start(
-              ticket,
-              { project: name, issue },
-              { key: keys.ticketRun(name, issue), subject: issue },
+            if (entryFor(projects, issue) !== name) continue;
+            // One ticket the engine won't start, such as one whose ended run was pruned, leaves
+            // the rest of the sweep to go on.
+            const result = yield* Effect.result(
+              start(
+                ticket,
+                { project: name, issue },
+                { key: keys.ticketRun(name, issue), subject: issue },
+              ),
             );
-            started++;
+            if (result._tag === "Success") started++;
+            else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
           }
         }
-        return started;
+        return { started, refused };
       }),
     );
   }),
