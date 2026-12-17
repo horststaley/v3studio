@@ -23,6 +23,7 @@
   "projects": [
     {
       "worktrees": "/home/OWNER/.t3/worktrees/v3studio",
+      "checkout": "/home/OWNER/v3studio",
       "repo": "horststaley/v3studio",
       "images": {
         "builder": "ghcr.io/owner/v3studio-box-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000",

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use loop_box::checkout::BOX_OBJECTS;
+
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
@@ -19,6 +21,8 @@ pub const TOKEN: &str = "ghs_testtoken0123456789";
 pub const TICKET: &str = "wpt_testticket0123456789";
 /// The role the bed's project has an image for.
 pub const ROLE: &str = "builder";
+/// The bed's worktree's branch.
+pub const BRANCH: &str = "loop/bed-1";
 /// As V3 Studio makes them: `encodeURIComponent` leaves `%`, `!`, `'`, `(` and `)`.
 pub const THREAD: &str = "node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3A(it's)!";
 
@@ -40,7 +44,13 @@ pub struct Bed {
     pub root: PathBuf,
     pub libexec: PathBuf,
     pub bin: PathBuf,
+    /// The project's main checkout, a real repository with one commit.
+    pub repo: PathBuf,
+    /// A linked worktree of it, on [`BRANCH`] at [`Bed::commit`].
     pub worktree: PathBuf,
+    pub commit: String,
+    /// The stand-in provider, as the host sees it.
+    pub stub: PathBuf,
     pub record: PathBuf,
     /// The egress proxy's folder: its control socket and the boxes' sockets. Short, as a socket's
     /// path must be.
@@ -280,24 +290,35 @@ impl Bed {
         let fakes = root.join("fakes");
         let worktrees = root.join("worktrees/proj");
         let worktree = worktrees.join("wt-1");
-        // What the stand-ins record and the stub's orders, in the one folder a box sees.
-        let control = worktree.join(".bed");
-        let record = control.join("record");
-        for dir in [&libexec, &fakes, &record] {
+        let repo = root.join("repo");
+        for dir in [&libexec, &fakes, &worktrees, &repo] {
             fs::create_dir_all(dir).unwrap();
         }
         for dir in [&root, &libexec] {
             fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        // As `git worktree add` leaves it: a file naming the repository.
-        fs::write(
-            worktree.join(".git"),
-            format!(
-                "gitdir: {}\n",
-                root.join("repo/.git/worktrees/wt-1").display()
-            ),
-        )
-        .unwrap();
+        // The project's checkout, and a worktree of it as V3 Studio makes one.
+        fs::write(repo.join("README"), "from the owner's repo\n").unwrap();
+        git(&repo, &["init", "--quiet"]);
+        git(&repo, &["add", "README"]);
+        git(&repo, &["commit", "--quiet", "-m", "start"]);
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                BRANCH,
+                worktree.to_str().unwrap(),
+            ],
+        );
+        let commit = git(&repo, &["rev-parse", "HEAD"]);
+        // What the stand-ins record and the stub's orders, beside the objects: the one folder of
+        // the host a real box sees, read-only there. git ignores a folder of another name there.
+        let control = repo.join(".git/objects/bed");
+        let record = control.join("record");
+        fs::create_dir_all(&record).unwrap();
         let bin = libexec.join("loop-box");
         install_exec(Path::new(env!("CARGO_BIN_EXE_loop-box")), &bin);
         symlink(&bin, libexec.join("loop-box-claude")).unwrap();
@@ -356,27 +377,33 @@ cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$@"
                 image = options.image,
             ),
         );
-        // The provider: records its arguments, folder and environment, then does what the
-        // bed's `mode` file says.
-        let stub = format!(
-            r#"#!/bin/sh
-printf '%s\0' "$@" > {r}/provider.args
-pwd > {r}/provider.cwd
-env > {r}/provider.env
-mode=$(cat {control}/mode 2>/dev/null || echo cat)
+        // The provider: records its arguments, folder and environment, where it can (a real box
+        // sees the record read-only), then does what the bed's `mode` file says. It finds the
+        // bed's orders beside itself, on the host or in a box.
+        let stub = r#"#!/bin/sh
+control=$(dirname "$0")
+{
+  printf '%s\0' "$@" > "$control/record/provider.args"
+  pwd > "$control/record/provider.cwd"
+  env > "$control/record/provider.env"
+} 2>/dev/null
+mode=$(cat "$control/mode" 2>/dev/null || echo cat)
 case $mode in
-  cat) cat; echo "to stderr" >&2; exit "$(cat {control}/exit-code 2>/dev/null || echo 0)" ;;
+  cat) cat; echo "to stderr" >&2; exit "$(cat "$control/exit-code" 2>/dev/null || echo 0)" ;;
+  args) printf '%s\0' "$@"; cat; echo "to stderr" >&2; exit "$(cat "$control/exit-code" 2>/dev/null || echo 0)" ;;
   wait) trap 'echo got TERM >&2; exit 143' TERM; echo ready; while :; do sleep 0.1; done ;;
   sleep) echo ready; exec sleep 300 ;;
-  run) exec sh -c "$(cat {control}/script)" ;;
+  run) exec sh -c "$(cat "$control/script")" ;;
 esac
-"#,
-            control = control.display()
-        );
-        // The stub lives in the worktree, the one host folder a box sees.
-        let stub_path = worktree.join("stub.sh");
-        write_exec(&stub_path, &stub);
-        write_exec(&fakes.join("host-provider"), &stub);
+"#;
+        let stub_path = control.join("stub.sh");
+        write_exec(&stub_path, stub);
+        // A real box sees the stub where it sees the objects.
+        let box_stub = if options.podman.is_some() {
+            format!("{BOX_OBJECTS}/bed/stub.sh")
+        } else {
+            stub_path.display().to_string()
+        };
 
         let podman = options
             .podman
@@ -392,11 +419,16 @@ esac
             "limits": { "time_limit_secs": options.time_limit_secs },
             "providers": {
                 "claude": {
-                    "host_program": fakes.join("host-provider"),
-                    "box_program": options.box_program.unwrap_or_else(|| stub_path.display().to_string()),
+                    "host_program": stub_path,
+                    "box_program": options.box_program.unwrap_or(box_stub),
                 }
             },
-            "projects": [{ "worktrees": worktrees, "repo": "o/r", "images": { ROLE: options.image } }],
+            "projects": [{
+                "worktrees": worktrees,
+                "checkout": repo,
+                "repo": "o/r",
+                "images": { ROLE: options.image },
+            }],
         });
         let config_path = libexec.join("config.json");
         fs::write(&config_path, config.to_string()).unwrap();
@@ -407,7 +439,10 @@ esac
             root,
             libexec,
             bin,
+            repo,
             worktree,
+            commit,
+            stub: stub_path,
             record,
             proxy_dir,
             proxy,
@@ -431,8 +466,9 @@ esac
         fs::write(&path, config.to_string()).unwrap();
     }
 
+    /// The bed's orders to the stub, beside it.
     pub fn set(&self, file: &str, text: &str) {
-        fs::write(self.worktree.join(".bed").join(file), text).unwrap();
+        fs::write(self.stub.with_file_name(file), text).unwrap();
     }
 
     /// The binary as `loop-box-claude`, the name V3 Studio would start it by.
@@ -470,6 +506,7 @@ esac
             .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "claude", run, STEP, ROLE])
             .arg(&self.worktree)
+            .args([&self.commit, BRANCH])
             .arg("--")
             .args(args);
         c
@@ -596,6 +633,25 @@ pub fn run_within(command: &mut Command, input: &[u8], limit: Duration) -> Outpu
         std::thread::sleep(Duration::from_millis(20));
     }
     output(status)
+}
+
+/// Runs git in `dir` as the bed's owner, with a name to commit as and nothing of this machine's
+/// settings; its output, trimmed.
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "bed")
+        .env("GIT_AUTHOR_EMAIL", "bed@example.invalid")
+        .env("GIT_COMMITTER_NAME", "bed")
+        .env("GIT_COMMITTER_EMAIL", "bed@example.invalid")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", show(&out));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
 /// This test's own uid, which the stand-in sudo names as the caller.

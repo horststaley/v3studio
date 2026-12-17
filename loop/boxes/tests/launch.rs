@@ -46,15 +46,37 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
 
     let podman = bed.recorded("podman-run.args").unwrap();
     let image = podman.iter().position(|a| a == IMAGE).unwrap();
-    assert_eq!(
-        podman[image + 1],
-        bed.worktree.join("stub.sh").to_str().unwrap()
-    );
+    assert_eq!(podman[image + 1], bed.stub.to_str().unwrap());
     assert_eq!(&podman[image + 2..], AWKWARD);
-    assert!(podman[..image].contains(&format!(
-        "--mount=type=bind,source={0},destination={0}",
-        bed.worktree.display()
-    )));
+    // A checkout of its own where the worktree was, the project's objects to read, and its
+    // proxy socket: nothing of the worktree, and no other host folder.
+    let mounts: Vec<&String> = podman[..image]
+        .iter()
+        .filter(|a| a.starts_with("--mount"))
+        .collect();
+    assert_eq!(mounts.len(), 3, "{mounts:?}");
+    assert_eq!(
+        mounts[0],
+        &format!(
+            "--mount=type=volume,destination={},U=true",
+            bed.worktree.display()
+        )
+    );
+    assert_eq!(
+        mounts[1],
+        &format!(
+            "--mount=type=bind,source={},destination=/run/loop-box/objects,ro=true",
+            bed.repo.join(".git/objects").display()
+        )
+    );
+    assert!(mounts[2].ends_with(",destination=/run/loop-box/proxy.sock"));
+    // Which checkout to make: where the worktree starts, and the project's repo to push to.
+    assert_eq!(
+        bed.provider_env("LOOP_BOX_COMMIT").as_deref(),
+        Some(bed.commit.as_str())
+    );
+    assert_eq!(bed.provider_env("LOOP_BOX_BRANCH").as_deref(), Some(BRANCH));
+    assert_eq!(bed.provider_env("LOOP_BOX_REPO").as_deref(), Some("o/r"));
     // The grant reaches the box under its own names, and never podman's arguments.
     assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
     assert_eq!(
@@ -233,13 +255,10 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
     let bed = Bed::new("inner-refusals");
     let outside = bed.root.join("outside");
     fs::create_dir(&outside).unwrap();
-    let link = bed.worktree.parent().unwrap().join("link");
-    symlink(&outside, &link).unwrap();
     let dotted = format!("{}/../proj/wt-1", bed.worktree.parent().unwrap().display());
 
     for (worktree, why) in [
         (outside.to_str().unwrap(), "isn't a worktree of a project"),
-        (link.to_str().unwrap(), "isn't its own canonical path"),
         (dotted.as_str(), "must be an absolute path"),
         ("/w/a,b", "must be an absolute path"),
         (
@@ -251,28 +270,59 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree])
+            .args([&bed.commit, BRANCH, "--"])
             .output()
             .unwrap();
         refused(&out, why);
     }
     let wt = bed.worktree.to_str().unwrap();
+    let c = bed.commit.as_str();
     for (args, why) in [
         (
-            vec!["inner", "run", "other", RUN, STEP, ROLE, wt, "--"],
+            vec![
+                "inner", "run", "other", RUN, STEP, ROLE, wt, c, BRANCH, "--",
+            ],
             "no provider",
         ),
         (
-            vec!["inner", "run", "claude", "", STEP, ROLE, wt, "--"],
+            vec![
+                "inner", "run", "claude", "", STEP, ROLE, wt, c, BRANCH, "--",
+            ],
             "run must be",
         ),
         (
-            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, "x"],
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, BRANCH, "x",
+            ],
             "usage",
         ),
-        (vec!["inner", "run", "claude", RUN, STEP, ROLE, wt], "usage"),
-        // The form before roles: the worktree where the role goes.
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, c, BRANCH],
+            "usage",
+        ),
+        // The forms before checkouts and before roles.
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, "--"],
+            "usage",
+        ),
         (vec!["inner", "run", "claude", RUN, STEP, wt, "--"], "usage"),
+        (
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, "HEAD", BRANCH, "--",
+            ],
+            "isn't a commit's id",
+        ),
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, c, "-b", "--"],
+            "isn't a branch's name",
+        ),
+        (
+            vec![
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, "a..b", "--",
+            ],
+            "isn't a branch's name",
+        ),
     ] {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
@@ -299,10 +349,10 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
 }
 
 #[test]
-fn the_inner_half_boxes_only_its_caller_s_worktree() {
+fn the_inner_half_lends_a_box_only_its_caller_s_objects() {
     // Asked for directly through sudo, the inner half skips the outer half's checks, so it takes
-    // its caller from sudo's SUDO_UID, serves only the owner the config names, and boxes only a
-    // worktree that caller owns.
+    // its caller from sudo's SUDO_UID, serves only the owner the config names, and lends a box
+    // only project objects that caller owns.
     let bed = Bed::new("inner-caller");
     let out = bed.inner_run(&[]).env_remove("SUDO_UID").output().unwrap();
     refused(&out, "runs only through sudo");
@@ -320,7 +370,7 @@ fn the_inner_half_boxes_only_its_caller_s_worktree() {
             .unwrap();
         refused(&out, "isn't the owner");
     }
-    // The owner's caller check stays: a worktree that isn't the caller's isn't boxed.
+    // The owner's caller check stays: objects that aren't the caller's aren't lent to a box.
     bed.edit_config(|config| {
         config.insert("owner_uid".into(), (me_uid() + 1).into());
     });
@@ -360,8 +410,6 @@ fn a_worktree_without_its_own_git_file_starts_nothing() {
     ];
     for (case, make) in cases {
         make();
-        let out = bed.inner_run(&[]).output().unwrap();
-        refused(&out, "must be a git worktree's .git file");
         let out = run_with(&mut bed.step(), b"");
         refused(&out, "must be a git worktree's .git file");
         assert!(
@@ -438,7 +486,16 @@ fn clean_removes_exactly_a_run_s_boxes_through_sudo() {
     assert_eq!(bed.recorded_text("sudo.env").unwrap(), "PATH\n");
     assert_eq!(
         bed.recorded("podman-rm.args").unwrap(),
-        ["rm", "--force", "--time", "10", "--", "aa11", "cc33"]
+        [
+            "rm",
+            "--force",
+            "--volumes",
+            "--time",
+            "10",
+            "--",
+            "aa11",
+            "cc33"
+        ]
     );
 }
 
@@ -539,7 +596,8 @@ fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", RUN, STEP, role, wt, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, role, wt])
+            .args([&bed.commit, BRANCH, "--"])
             .output()
             .unwrap();
         refused(&out, why);
@@ -692,25 +750,267 @@ fn an_image_podman_can_t_get_spends_no_ticket() {
 }
 
 #[test]
-fn a_reviewer_s_box_can_t_change_the_worktree() {
-    let bed = Bed::new("reviewer");
+fn a_step_gets_a_checkout_only_of_the_project_s_own_repository() {
+    let bed = Bed::new("other-repo");
+    // A worktree in the project's folder, but of another repository.
+    let other = bed.root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("f"), "other").unwrap();
+    git(&other, &["init", "--quiet"]);
+    git(&other, &["add", "f"]);
+    git(&other, &["commit", "--quiet", "-m", "other"]);
+    let elsewhere = bed.worktree.with_file_name("wt-2");
+    git(
+        &other,
+        &["worktree", "add", "--quiet", elsewhere.to_str().unwrap()],
+    );
+    let out = run_with(bed.step().current_dir(&elsewhere), b"");
+    refused(&out, "not the project's checkout");
+    assert!(!show(&out).contains("warden"), "{}", show(&out));
+    // The caller's git settings can't point the launcher at another repository: it reads the
+    // project's worktree as it is, and goes on to ask the warden.
+    let out = run_with(
+        bed.step()
+            .env("GIT_DIR", other.join(".git"))
+            .env("GIT_COMMON_DIR", other.join(".git"))
+            .env("GIT_CONFIG_PARAMETERS", "'core.bare'='true'"),
+        b"",
+    );
+    refused(&out, "can't reach the warden");
+    assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
+}
+
+#[test]
+fn the_inner_half_lends_only_the_caller_s_own_objects() {
+    let bed = Bed::new("objects");
+    // Through a link: the checkout named by a path that isn't its own.
+    let link = bed.root.join("repo-link");
+    symlink(&bed.repo, &link).unwrap();
     bed.edit_config(|config| {
-        config["projects"][0]["images"]["reviewer"] = IMAGE.into();
+        config["projects"][0]["checkout"] = link.to_str().unwrap().into();
     });
-    let Some(_proxy) = bed.proxy() else { return };
-    let wt = bed.worktree.to_str().unwrap();
-    let out = Command::new(&bed.bin)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
-        .env("LOOP_BOX_PROXY_TICKET", TICKET)
-        .env("SUDO_UID", me_uid().to_string())
-        .args(["inner", "run", "claude", RUN, STEP, "reviewer", wt, "--"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", show(&out));
-    let podman = bed.recorded("podman-run.args").unwrap();
-    assert!(podman.contains(&format!(
-        "--mount=type=bind,source={wt},destination={wt},ro=true"
-    )));
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "isn't its own canonical path",
+    );
+    // A checkout that isn't a repository.
+    bed.edit_config(|config| {
+        config["projects"][0]["checkout"] = bed.root.join("libexec").to_str().unwrap().into();
+    });
+    refused(&bed.inner_run(&[]).output().unwrap(), "can't resolve");
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+}
+
+#[test]
+fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
+    let bed = Bed::new("start");
+    let home = owner_home(&bed);
+    let start = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap();
+    assert_eq!(start.commit, bed.commit);
+    assert_eq!(start.branch.as_deref(), Some(BRANCH));
+    assert_eq!(
+        start.common_dir.canonicalize().unwrap(),
+        bed.repo.join(".git").canonicalize().unwrap()
+    );
+    git(&bed.worktree, &["checkout", "--quiet", "--detach"]);
+    let detached = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap();
+    assert_eq!(detached.commit, bed.commit);
+    assert_eq!(detached.branch, None);
+}
+
+#[test]
+fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
+    let bed = Bed::new("whole");
+    let home = owner_home(&bed);
+    // Submodules: their objects and checkouts aren't the project's own. The commit's
+    // `.gitmodules` counts, not the worktree's.
+    let modules = bed.worktree.join(".gitmodules");
+    std::fs::write(&modules, "").unwrap();
+    assert!(loop_box::checkout::start_of(&bed.worktree, &home, None).is_ok());
+    git(&bed.worktree, &["add", ".gitmodules"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "modules"]);
+    std::fs::remove_file(&modules).unwrap();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
+    // A submodule's entry with no `.gitmodules` is one too.
+    git(&bed.worktree, &["rm", "--quiet", "--cached", ".gitmodules"]);
+    let gitlink = format!("160000,{},sub", bed.commit);
+    git(
+        &bed.worktree,
+        &["update-index", "--add", "--cacheinfo", &gitlink],
+    );
+    git(&bed.worktree, &["commit", "--quiet", "-m", "gitlink"]);
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
+    // A replacement (`refs/replace`) the box wouldn't have hides nothing: the launcher reads the
+    // commit itself, as the box will.
+    let tree = git(
+        &bed.worktree,
+        &["rev-parse", &format!("{}^{{tree}}", bed.commit)],
+    );
+    let plain = git(&bed.worktree, &["commit-tree", &tree, "-m", "plain"]);
+    git(&bed.worktree, &["replace", "HEAD", &plain]);
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
+    git(
+        &bed.worktree,
+        &["replace", "-d", &git(&bed.worktree, &["rev-parse", "HEAD"])],
+    );
+    git(&bed.worktree, &["rm", "--quiet", "--cached", "sub"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "no gitlink"]);
+    assert!(loop_box::checkout::start_of(&bed.worktree, &home, None).is_ok());
+    // Files kept in Git LFS: the box would hold only their pointers.
+    std::fs::create_dir(bed.worktree.join("assets")).unwrap();
+    std::fs::write(
+        bed.worktree.join("assets/.gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    std::fs::write(bed.worktree.join("assets/a.bin"), "a\n").unwrap();
+    git(&bed.worktree, &["add", "assets"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "lfs"]);
+    // The commit's attributes count, not the worktree's.
+    std::fs::remove_file(bed.worktree.join("assets/.gitattributes")).unwrap();
+    let e = loop_box::checkout::start_of(&bed.worktree, &home, None).unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    // A shallow clone: its history ends where the clone cut it.
+    git(
+        &bed.repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "two"],
+    );
+    let shallow = bed.repo.with_file_name("shallow");
+    let from = format!("file://{}", bed.repo.display());
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            &from,
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&shallow, &home, None).unwrap_err();
+    assert!(e.contains("shallow"), "{e}");
+    // A partial clone: its missing objects would come from its promisor remote on demand.
+    git(&bed.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let partial = bed.repo.with_file_name("partial");
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            &from,
+            partial.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&partial, &home, None).unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    // A repository that borrows another's objects: the box would see only its own.
+    let shared = bed.repo.with_file_name("shared");
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--shared",
+            &bed.repo.display().to_string(),
+            shared.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&shared, &home, None).unwrap_err();
+    assert!(e.contains("borrows objects"), "{e}");
+    // An alternate named with spaces alone is one too: git doesn't trim the name, and reads the
+    // store of that name beside its own.
+    std::fs::create_dir(shared.join(".git/objects/ ")).unwrap();
+    std::fs::write(shared.join(".git/objects/info/alternates"), " \n").unwrap();
+    let e = loop_box::checkout::start_of(&shared, &home, None).unwrap_err();
+    assert!(e.contains("borrows objects"), "{e}");
+}
+
+#[test]
+fn the_launcher_reads_the_repository_s_own_promisors_grafts_and_attributes() {
+    let bed = Bed::new("repo-state");
+    let home = owner_home(&bed);
+    let config_home = bed.root.join("owner-config");
+    let start = || loop_box::checkout::start_of(&bed.worktree, &home, None);
+    let start_with_config_home =
+        || loop_box::checkout::start_of(&bed.worktree, &home, Some(&config_home));
+    // A file the attributes below may put in Git LFS.
+    std::fs::write(bed.worktree.join("data.bin"), "data\n").unwrap();
+    git(&bed.worktree, &["add", "data.bin"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "data"]);
+    let info = bed.repo.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    // A promisor set false is no partial clone; set true, it is.
+    git(&bed.repo, &["config", "remote.origin.promisor", "false"]);
+    assert!(start().is_ok());
+    git(&bed.repo, &["config", "remote.origin.promisor", "true"]);
+    let e = start().unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    git(&bed.repo, &["config", "--unset", "remote.origin.promisor"]);
+    // `extensions.partialClone` set at all, even to nothing, is one too.
+    git(&bed.repo, &["config", "extensions.partialClone", ""]);
+    let e = start().unwrap_err();
+    assert!(e.contains("partial clone"), "{e}");
+    git(&bed.repo, &["config", "--unset", "extensions.partialClone"]);
+    // Grafts: the owner's git would see another history than the box's checkout.
+    std::fs::write(info.join("grafts"), format!("{}\n", bed.commit)).unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("grafts"), "{e}");
+    std::fs::remove_file(info.join("grafts")).unwrap();
+    // Git LFS by the repository's own attributes, which the box's checkout doesn't have.
+    std::fs::write(info.join("attributes"), "*.bin filter=lfs\n").unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    std::fs::remove_file(info.join("attributes")).unwrap();
+    // Git LFS's own store, whichever attributes filled it.
+    std::fs::create_dir_all(bed.repo.join(".git/lfs/objects")).unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("lfs folder"), "{e}");
+    std::fs::remove_dir_all(bed.repo.join(".git/lfs")).unwrap();
+    // Only a set attribute counts, not a comment or another filter's name.
+    std::fs::write(
+        info.join("attributes"),
+        "# filter=lfs isn't used here\n*.bin filter=lfs-off\n",
+    )
+    .unwrap();
+    assert!(start().is_ok());
+    std::fs::remove_file(info.join("attributes")).unwrap();
+    assert!(start().is_ok());
+    // Git LFS by the owner's own attributes, which the box's checkout doesn't have either: the
+    // default file in the owner's home, and one the owner's git config names.
+    let own = home.join(".config/git/attributes");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, "*.bin filter=lfs\n").unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    std::fs::rename(&own, home.join("elsewhere")).unwrap();
+    assert!(start().is_ok());
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[core]\n\tattributesFile = {}\n",
+            home.join("elsewhere").display()
+        ),
+    )
+    .unwrap();
+    let e = start().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+    std::fs::remove_file(home.join(".gitconfig")).unwrap();
+    // And by the attributes in the owner's own config folder, if it isn't the default.
+    std::fs::create_dir_all(config_home.join("git")).unwrap();
+    std::fs::write(config_home.join("git/attributes"), "*.bin filter=lfs\n").unwrap();
+    assert!(start().is_ok());
+    let e = start_with_config_home().unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
+}
+
+/// An empty home for the owner's git, whose config and attributes a test may fill.
+fn owner_home(bed: &Bed) -> std::path::PathBuf {
+    let home = bed.root.join("owner-home");
+    std::fs::create_dir_all(&home).unwrap();
+    home
 }

@@ -1,8 +1,8 @@
-//! Gives the agents' user the one worktree, by POSIX ACL, as the worktree's owner.
+//! Lets the agents' user read a project's objects, by POSIX ACL, as their owner, so a box's
+//! checkout can borrow them. It may read them and nothing else.
 //!
-//! A box may already have written to the worktree, so the walk never follows a symlink and never
-//! names a path twice: each entry is opened relative to its parent's descriptor with
-//! `O_NOFOLLOW`, and its ACL is set through that descriptor.
+//! The walk never follows a symlink and never names a path twice: each entry is opened relative
+//! to its parent's descriptor with `O_NOFOLLOW`, and its ACL is set through that descriptor.
 
 use std::ffi::{CStr, CString};
 use std::io;
@@ -26,12 +26,12 @@ const R: u16 = 4;
 const W: u16 = 2;
 const X: u16 = 1;
 
-/// More names than any worktree holds. The walk looks at each at every launch, and a box can make
-/// names that cost no file of its quota (hard links), so past this it starts no box.
+/// More names than any project's objects hold. The walk looks at each at every launch, so past
+/// this it starts no box.
 const MAX_NAMES: u64 = 2_000_000;
 
-/// Deeper than any worktree; a bound so a crafted tree can't exhaust descriptors: the walk holds
-/// one open folder for each level.
+/// Deeper than any objects folder; a bound so a crafted tree can't exhaust descriptors: the walk
+/// holds one open folder for each level.
 const MAX_DEPTH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -175,12 +175,11 @@ pub struct Walked {
     pub skipped_not_owned: u64,
 }
 
-/// Lets `agent` search each folder above `worktree` that `owner` owns and it can't search,
-/// and read, write and enter everything in it that `owner` owns; new files there take the same,
-/// and keep `owner`'s.
-pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked, String> {
+/// Lets `agent` search each folder above `objects` that `owner` owns and it can't search, and
+/// read and enter everything in it that `owner` owns; new files there take the same.
+pub fn share_objects(objects: &Path, owner: u32, agent: u32) -> Result<Walked, String> {
     let mut walked = Walked::default();
-    for ancestor in worktree.ancestors().skip(1) {
+    for ancestor in objects.ancestors().skip(1) {
         let meta = std::fs::symlink_metadata(ancestor)
             .map_err(|e| format!("can't read {}: {e}", ancestor.display()))?;
         if meta.uid() != owner {
@@ -204,10 +203,10 @@ pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked,
             walked.changed += 1;
         }
     }
-    let root = open_dir(None, &cstring(worktree)?)
-        .map_err(|e| format!("can't open {}: {e}", worktree.display()))?;
+    let root = open_dir(None, &cstring(objects)?)
+        .map_err(|e| format!("can't open {}: {e}", objects.display()))?;
     let device = stat(&root)
-        .map_err(|e| format!("can't read {}: {e}", worktree.display()))?
+        .map_err(|e| format!("can't read {}: {e}", objects.display()))?
         .st_dev;
     let mut walk = Walk {
         owner,
@@ -219,7 +218,7 @@ pub fn share_worktree(worktree: &Path, owner: u32, agent: u32) -> Result<Walked,
         max_names: MAX_NAMES,
     };
     walk.dir(root, 0)
-        .map_err(|e| format!("can't share {}: {e}", worktree.display()))?;
+        .map_err(|e| format!("can't share {}: {e}", objects.display()))?;
     Ok(walk.walked)
 }
 
@@ -237,14 +236,14 @@ struct Walk {
 impl Walk {
     fn dir(&mut self, fd: OwnedFd, depth: usize) -> io::Result<()> {
         if depth > MAX_DEPTH {
-            return Err(io::Error::other("the worktree is nested too deep"));
+            return Err(io::Error::other("the folder is nested too deep"));
         }
         let st = stat(&fd)?;
         if st.st_dev != self.device {
             return Ok(());
         }
         if st.st_uid == self.owner {
-            self.share(&fd, None, &st, true, false)?;
+            self.share(&fd, None, &st, true)?;
         } else {
             self.walked.skipped_not_owned += 1;
         }
@@ -254,15 +253,9 @@ impl Walk {
             self.names += 1;
             if self.names > self.max_names {
                 return Err(io::Error::other(format!(
-                    "the worktree holds more than {} names",
+                    "the folder holds more than {} names",
                     self.max_names
                 )));
-            }
-            // The worktree's `.git` names the owner's repository: the agent may read it, and
-            // loses any write it had; the box sees it read-only.
-            if depth == 0 && name.as_bytes() == b".git" {
-                self.other(names.fd(), &name, true)?;
-                continue;
             }
             self.entry(names.fd(), &name, kind, depth)?;
         }
@@ -282,23 +275,22 @@ impl Walk {
             libc::DT_DIR | libc::DT_UNKNOWN => match open_dir(Some(parent), name) {
                 Ok(child) => self.dir(child, depth + 1),
                 // Not a folder after all (or no longer one): look at it as a file.
-                Err(e) if is_not_dir(&e) => self.other(parent, name, false),
-                // A folder a box made and closed to the owner keeps only what the box gave it.
+                Err(e) if is_not_dir(&e) => self.other(parent, name),
+                // A folder someone else made and closed to the owner is left as it is.
                 Err(e) if gone(&e) || e.raw_os_error() == Some(libc::EACCES) => {
                     self.walked.skipped_not_owned += 1;
                     Ok(())
                 }
                 Err(e) => Err(e),
             },
-            libc::DT_REG => self.other(parent, name, false),
+            libc::DT_REG => self.other(parent, name),
             _ => Ok(()),
         }
     }
 
     /// A regular file, opened as a path so nothing is read and a FIFO can't block. With
-    /// `O_NOFOLLOW`, a link opens as itself, and is left alone. A file with another name too
-    /// (a hard link, as from pnpm's store) may be outside the worktree, so the agent only reads it.
-    fn other(&mut self, parent: BorrowedFd<'_>, name: &CStr, read_only: bool) -> io::Result<()> {
+    /// `O_NOFOLLOW`, a link opens as itself, and is left alone.
+    fn other(&mut self, parent: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
         let fd = match openat(
             Some(parent),
             name,
@@ -317,19 +309,18 @@ impl Walk {
             return Ok(());
         }
         let path = proc_path(&fd);
-        self.share(&fd, Some(&path), &st, false, read_only || st.st_nlink > 1)
+        self.share(&fd, Some(&path), &st, false)
     }
 
+    /// Read, and search on a folder; any write the agent had is taken away.
     fn share(
         &mut self,
         fd: &OwnedFd,
         path: Option<&CStr>,
         st: &libc::stat,
         is_dir: bool,
-        read_only: bool,
     ) -> io::Result<()> {
-        let executable = is_dir || st.st_mode & 0o111 != 0;
-        let perm = R | if read_only { 0 } else { W } | if executable { X } else { 0 };
+        let perm = R | if is_dir { X } else { 0 };
         let now = get_at(fd, path, ACCESS)?;
         let access = now.clone().unwrap_or_else(|| from_mode(st.st_mode));
         let wanted = grant(&access, &[(self.agent, perm)]);
@@ -342,8 +333,7 @@ impl Walk {
             let entries = now
                 .clone()
                 .unwrap_or_else(|| from_mode(base_mode(&access) & !self.umask));
-            let all = R | W | X;
-            let wanted = grant(&entries, &[(self.agent, all), (self.owner, all)]);
+            let wanted = grant(&entries, &[(self.agent, R | X)]);
             changed |= set_at(fd, None, DEFAULT, now.as_deref(), &wanted)?;
         }
         if changed {
@@ -475,7 +465,7 @@ impl Drop for Dir {
 
 /// Reads an ACL from `fd`, or from `path` (an `O_PATH` descriptor's `/proc` name) when given.
 fn get_at(fd: &OwnedFd, path: Option<&CStr>, name: &CStr) -> io::Result<Option<Vec<Entry>>> {
-    // On the stack: the walk reads one or two ACLs for every name in the worktree.
+    // On the stack: the walk reads one or two ACLs for every name it walks.
     let mut buf = [0u8; 4 + 8 * 1024];
     // SAFETY: `buf` is valid for its length; `name` and `path` are NUL-terminated.
     let len = unsafe {
@@ -782,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_of_too_many_names_starts_no_box() {
+    fn objects_of_too_many_names_start_no_box() {
         use std::os::unix::fs::MetadataExt;
         let wt = std::env::temp_dir().join(format!("loop-box-acl-names-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&wt);

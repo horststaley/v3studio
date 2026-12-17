@@ -11,7 +11,7 @@ const USAGE: &str = "usage:
   loop-box stale              list boxes made over a day ago, one JSON line each
 
 As the agents' user, through sudo only:
-  loop-box inner run PROVIDER RUN STEP ROLE WORKTREE -- ARGS...
+  loop-box inner run PROVIDER RUN STEP ROLE WORKTREE COMMIT BRANCH -- ARGS...
   loop-box inner clean RUN
   loop-box inner stale";
 

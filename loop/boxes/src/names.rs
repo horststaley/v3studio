@@ -119,6 +119,45 @@ pub fn repo(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A commit's id, as git names it: 40 hex digits, or 64 in a SHA-256 repository.
+pub fn commit(value: &str) -> Result<(), String> {
+    let ok = matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !ok {
+        return Err(format!("{value:?} isn't a commit's id"));
+    }
+    Ok(())
+}
+
+/// A branch's name without `refs/heads/`, as `git check-ref-format --branch` takes it: no
+/// ASCII control character, space or `~ ^ : ? * [ \`, no `..` or `@{`, no empty component or one
+/// starting with `.` or ending in `.lock`, no `.` at the end, and not `HEAD` or a leading `-`.
+/// Stricter than git only in refusing a `.` at the end of any component, and over 255 bytes.
+/// It goes to git and sudo as an argument of its own and to the box by name, never into a shell.
+pub fn branch(value: &str) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value.len() <= 255
+        && value != "HEAD"
+        && !value.starts_with('-')
+        && !value
+            .chars()
+            .any(|c| c < ' ' || c == '\u{7f}' || " ~^:?*[\\".contains(c))
+        && !value.contains("..")
+        && !value.contains("@{")
+        && value.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with('.')
+                && !part.ends_with(".lock")
+        });
+    if !ok {
+        return Err(format!("{value:?} isn't a branch's name git takes"));
+    }
+    Ok(())
+}
+
 /// An image pinned by digest, `registry/path@sha256:<64 hex>`, with no tag.
 pub fn image(value: &str) -> Result<(), String> {
     let refuse = || Err("must be an image pinned by digest, name@sha256:<64 hex>".into());
@@ -193,5 +232,63 @@ mod tests {
         assert!(user_name("loop-agent").is_ok());
         assert!(user_name("root").is_err());
         assert!(user_name("-x").is_err());
+    }
+
+    #[test]
+    fn commits_and_branches_are_git_s_own() {
+        assert!(commit(&"0a".repeat(20)).is_ok());
+        assert!(commit(&"f".repeat(64)).is_ok());
+        for bad in [
+            "",
+            "HEAD",
+            &"0".repeat(39),
+            &"0".repeat(41),
+            &"A".repeat(40),
+            &format!("{}g", "0".repeat(39)),
+        ] {
+            assert!(commit(bad).is_err(), "{bad}");
+        }
+        for good in [
+            "main",
+            "loop/gen-100-0a1b2c",
+            "horststaley/gen-100-box-checkouts",
+            "v1.2_x",
+            "feature/review@1",
+            "a,b=c+d",
+            "fix/ünïcode",
+            "@",
+            "a\u{85}b",
+        ] {
+            assert!(branch(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "HEAD",
+            "-x",
+            "/a",
+            "a/",
+            "a//b",
+            "a..b",
+            ".a",
+            "a/.b",
+            "a.",
+            "a.lock",
+            "a.lock/b",
+            "a b",
+            "a:b",
+            "a\\b",
+            "a\nb",
+            "a\tb",
+            "a\u{7f}",
+            "a@{1}",
+            "a~1",
+            "a^",
+            "a*",
+            "a?",
+            "a[b",
+            &"b".repeat(256),
+        ] {
+            assert!(branch(bad).is_err(), "{bad:?}");
+        }
     }
 }

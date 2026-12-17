@@ -71,11 +71,22 @@ describe("the briefs", () => {
     );
     expect(review).toContain("first: a.ts:3: off by one");
     expect(review).toContain("git push origin HEAD:loop/gen-1");
+    // A boxed step's checkout has only its own branch: the base comes by fetch.
+    const conflict = fixBrief(
+      templates,
+      ticket,
+      { ...build, pr: 7 },
+      { kind: "conflict", base: "main" },
+    );
+    expect(conflict).toContain("`git fetch origin main`), merge `origin/main`");
   });
   it("name the exact head a reviewer reviews", () => {
     const brief = reviewerBrief(templates, ticket, { ...build, pr: 7, head: HEAD, round: 2 });
     expect(brief).toContain(`Review #7 at ${HEAD}, round 2.`);
     expect(brief).toContain(`Review owner/repo#7 at exactly ${HEAD}`);
     expect(brief).toContain("Change nothing");
+    expect(brief).toContain("Fetch the base first (`git fetch origin main`)");
+    expect(brief).toContain(`git fetch origin ${HEAD}`);
+    expect(brief).toContain(`git diff origin/main...${HEAD}`);
   });
 });

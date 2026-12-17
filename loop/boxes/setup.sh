@@ -14,7 +14,7 @@ WARDEN=loop-warden
 PROXY=loop-proxy
 CALLERS=loop-callers
 DISK_QUOTA_GIB=20
-# Files as well as bytes. (The launcher bounds its own walk of a worktree by the names in it.)
+# Files as well as bytes. (The launcher bounds its own walk of the objects by the names in them.)
 FILE_QUOTA=2000000
 LIBEXEC=/usr/local/libexec/loop-box
 SUDOERS=/etc/sudoers.d/loop-box
@@ -71,6 +71,30 @@ if ! have_user "$AGENT"; then
   run useradd --create-home --home-dir "/var/lib/$AGENT" --shell /usr/sbin/nologin "$AGENT"
 fi
 run passwd --lock "$AGENT"
+# Its home, as its account names it: an account made before may have another than this one.
+agent_home=$(getent passwd "$AGENT" | cut -d: -f6 || true)
+[[ -n $agent_home ]] || agent_home=/var/lib/$AGENT
+# It must be its own: a shared folder named as its home would be closed to everyone else. Its
+# path must have no link in it, and every folder above it must be root's alone, so no one else
+# can swap it, or any folder on its way, for another before the chmod below.
+root_only() { [[ $(stat -c %u "$1") == 0 ]] && (((8#$(stat -c %a "$1") & 8#022) == 0)); }
+if ((!dry)); then
+  if [[ $(realpath -e "$agent_home" 2>/dev/null) != "$agent_home" || $agent_home == / ]] ||
+    [[ ! -d $agent_home || $(stat -c %U "$agent_home") != "$AGENT" ]]; then
+    echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own with no link in its path" >&2
+    exit 1
+  fi
+  folder=$agent_home
+  while [[ $folder != / ]]; do
+    folder=$(dirname "$folder")
+    root_only "$folder" || {
+      echo "setup.sh: $folder, above $AGENT's home, isn't root's alone" >&2
+      exit 1
+    }
+  done
+fi
+# Its containers' storage, every box's checkout among it, is its own: no one else reads it.
+run chmod 0700 "$agent_home"
 if ((!dry)) && ! grep -q "^$AGENT:" /etc/subuid; then
   echo "setup.sh: $AGENT has no range in /etc/subuid, which rootless podman needs" >&2
   exit 1
@@ -92,7 +116,8 @@ if ((!dry)); then
     exit 1
   fi
 fi
-# The box sees only its worktree; nothing else of the owner's home is open to others.
+# The launcher opens only the projects' objects in it to loop-agent, to read; nothing else of the
+# owner's home is open to others.
 run chmod 0750 "$(getent passwd "$owner" | cut -d: -f6 || echo "/home/$owner")"
 
 # Rootless podman for loop-agent: its own systemd user instance, so its runtime folder exists
@@ -139,13 +164,52 @@ elif ! delegated; then
   }
 fi
 
-# The disk and file quota, on the filesystem of the owner's home, where the worktrees are.
-home_fs=$(df --output=target "$(getent passwd "$owner" | cut -d: -f6 || echo /home)" 2>/dev/null |
-  tail -1 || echo /home)
-if ((dry)) || quotaon -pu "$home_fs" 2>/dev/null | grep -q ' is on'; then
-  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$home_fs"
+# The mount loop-agent's home is on, whose filesystem gets the quota below.
+if ((dry)); then
+  agent_fs=$(df --output=target "$agent_home" 2>/dev/null | tail -1 || true)
+  [[ -n $agent_fs ]] || agent_fs=/var/lib
 else
-  echo "setup.sh: user quotas are off on $home_fs, so loop-agent's disk isn't limited;" \
+  agent_fs=$(df --output=target "$agent_home" | tail -1) || {
+    echo "setup.sh: can't find the filesystem of $AGENT's home, $agent_home" >&2
+    exit 1
+  }
+fi
+
+# Where loop-agent's podman keeps its containers and their volumes, every box's checkout among
+# them, must be under its 0700 home and on the home's own mount: no one else reads them there,
+# and the quota covers them. Another filesystem, or a bind mount of a folder from elsewhere,
+# is refused. A storage config can move them, so podman itself is asked.
+if ((dry)); then
+  echo "+ ask podman as $AGENT where it keeps its containers and volumes; refuse any not under $agent_home on $agent_fs"
+else
+  stores=$(cd / && runuser -u "$AGENT" -- env -i PATH=/usr/local/bin:/usr/bin:/bin \
+    HOME="$agent_home" XDG_RUNTIME_DIR="/run/user/$agent_uid" \
+    podman info --format '{{.Store.GraphRoot}}{{"\n"}}{{.Store.VolumePath}}') || {
+    echo "setup.sh: can't ask podman, as $AGENT, where it keeps its containers" >&2
+    exit 1
+  }
+  while IFS= read -r store; do
+    [[ $(realpath -m "$store") == "$agent_home"/* ]] || {
+      echo "setup.sh: $AGENT's podman keeps its storage at '$store', outside its home," \
+        "$agent_home; keep it there (README.md, \"Disk\")" >&2
+      exit 1
+    }
+    # Podman makes the volumes folder when it first needs it: its nearest folder counts.
+    folder=$store
+    while [[ ! -e $folder ]]; do folder=$(dirname "$folder"); done
+    [[ $(df --output=target "$folder" | tail -1) == "$agent_fs" ]] || {
+      echo "setup.sh: $AGENT's podman keeps its storage at '$store', on another mount than" \
+        "its home's, $agent_fs (README.md, \"Disk\")" >&2
+      exit 1
+    }
+  done <<<"$stores"
+fi
+
+# The disk and file quota, on the filesystem of loop-agent's home.
+if ((dry)) || quotaon -pu "$agent_fs" 2>/dev/null | grep -q ' is on'; then
+  run setquota -u "$AGENT" 0 $((DISK_QUOTA_GIB * 1024 * 1024)) 0 "$FILE_QUOTA" "$agent_fs"
+else
+  echo "setup.sh: user quotas are off on $agent_fs, so loop-agent's disk isn't limited;" \
     "README.md, \"Disk\", says how to turn them on" >&2
 fi
 
@@ -200,8 +264,8 @@ if ((dry)); then proxy_uid=PROXY_UID; else proxy_uid=$(id -u "$PROXY"); fi
 
 cat >&2 <<EOF
 setup.sh: done. Still to do by hand (README.md, "Setup"):
-  - edit $LIBEXEC/config.json: the owner's paths, each project's repo and its pinned image for
-    each role;
+  - edit $LIBEXEC/config.json: the owner's paths, each project's main checkout, repo and its
+    pinned image for each role;
   - put the warden's policies, config, App key and V3 Studio token in /var/lib/loop-warden, with
     the owner's uid in its config's "callers" and $PROXY's, $proxy_uid, in its "proxies", then:
     systemctl start loop-warden;

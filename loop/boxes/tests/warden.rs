@@ -118,7 +118,8 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     wanted.push(bed.bin.canonicalize().unwrap().display().to_string());
     wanted.extend(["inner", "run", "claude", RUN, STEP, ROLE].map(String::from));
     wanted.push(bed.worktree.canonicalize().unwrap().display().to_string());
-    wanted.extend(["--", "-p", "two words"].map(String::from));
+    // Where the worktree starts: its commit and branch, which the box's checkout is made at.
+    wanted.extend([bed.commit.as_str(), BRANCH, "--", "-p", "two words"].map(String::from));
     assert_eq!(sudo, wanted);
     // sudo gets the grant in its environment and nothing else of the caller's.
     assert_eq!(
