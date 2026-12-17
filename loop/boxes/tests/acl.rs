@@ -179,6 +179,32 @@ fn the_agent_reads_the_objects_and_changes_nothing() {
     // An object the owner's git writes after the walk, in a folder it makes then.
     fs::create_dir(t.objects.join("cd")).unwrap();
     fs::write(t.objects.join("cd/0123"), "new").unwrap();
+    // And a loose object and a pack real git writes there under a closed umask: the default ACL,
+    // not the umask, sets what the agent may read.
+    let real = t.root.join("real");
+    let git = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-c", &format!("umask 077 && {script}")])
+            .env("GIT_DIR", real.join(".git"))
+            .env("GIT_OBJECT_DIRECTORY", &t.objects)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let status = Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(&real)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let loose = git("echo loose | git hash-object -w --stdin");
+    let pack = git(&format!(
+        "echo {loose} | git pack-objects --quiet {}/pack/pack",
+        t.objects.display()
+    ));
     let as_nobody = |script: &str| {
         Command::new("sudo")
             .args(["-n", "-u", "nobody", "sh", "-c", script])
@@ -191,6 +217,14 @@ fn the_agent_reads_the_objects_and_changes_nothing() {
     assert!(as_nobody(&format!("cat {objects}/ab/cdef")));
     assert!(as_nobody(&format!("ls {objects}/pack")));
     assert!(as_nobody(&format!("cat {objects}/cd/0123")));
+    assert!(as_nobody(&format!(
+        "cat {objects}/{}/{}",
+        &loose[..2],
+        &loose[2..]
+    )));
+    assert!(as_nobody(&format!(
+        "cat {objects}/pack/pack-{pack}.pack {objects}/pack/pack-{pack}.idx"
+    )));
     for refused in [
         format!("echo x >> {objects}/ab/cdef"),
         format!("echo x > {objects}/ab/new"),
