@@ -76,55 +76,96 @@ const ticketFacts = (issue: Issue) =>
     closed: detail.state.category === "closed",
   }));
 
-/** Posts `body` on the ticket once, however often the step runs. */
-const commentOnce = (issue: Issue, runId: string, name: string, body: string) => {
-  const marker = keys.commentMarker(runId, name);
-  return Effect.flatMap(issues.read(issue), (detail) =>
-    detail.comments.some((entry) => entry.body.includes(marker))
-      ? Effect.void
-      : issues.comment(issue, `${body}\n\n${marker}`),
-  );
-};
+const commentedOf = (runId: string) =>
+  store.entry(keys.commented(runId), Schema.Array(Schema.String));
 
-/** Removes the run's boxes and the checkouts its agents worked in, once it ends. */
+/**
+ * Posts `body` on the ticket once, however often the step runs. The tracker shows one page of
+ * comments, so a marker posted before a crash could hide beyond it: the run notes the comment
+ * before posting it, and takes the note back if the post fails.
+ */
+const commentOnce = Effect.fn("commentOnce")(function* (
+  issue: Issue,
+  runId: string,
+  name: string,
+  body: string,
+) {
+  const noted = commentedOf(runId);
+  const posted: ReadonlyArray<string> = Option.getOrElse(yield* noted.get, () => []);
+  if (posted.includes(name)) return;
+  const marker = keys.commentMarker(runId, name);
+  const detail = yield* issues.read(issue);
+  if (detail.comments.some((entry) => entry.body.includes(marker))) return;
+  yield* noted.update((kept) => [...Option.getOrElse(kept, () => []), name]);
+  yield* Effect.onError(issues.comment(issue, `${body}\n\n${marker}`), () =>
+    Effect.ignore(
+      noted.update((kept) => {
+        const left = Option.getOrElse(kept, () => []).filter((entry) => entry !== name);
+        return left.length === 0 ? undefined : left;
+      }),
+    ),
+  );
+});
+
+/**
+ * Removes the run's boxes and the checkouts its agents worked in, once it ends. It reads only the
+ * settings it needs, and forgets the checkouts only once they are cleaned.
+ */
 const cleanup = Effect.fn("cleanup")(function* (
   payload: typeof TicketRun.Type,
   end: { readonly id: string },
 ) {
+  yield* commentedOf(end.id).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
-  const read = yield* Effect.result(readProject(payload.project));
-  // A project gone from the settings, or on a linked machine, has nothing here to clean.
-  if (read._tag === "Failure" || read.success.environment !== undefined) return yield* kept.delete;
-  const project = read.success;
-  if (project.boxes !== undefined) {
-    const boxes = project.boxes;
-    yield* Effect.tryPromise({ try: () => exec(boxes, ["clean", end.id]), catch: failure });
-  }
-  if (project.checkout !== undefined && project.worktrees !== undefined) {
-    const checkout = project.checkout;
-    const folder = NodePath.resolve(project.worktrees);
-    const listed = yield* Effect.tryPromise({
-      try: () => exec("git", ["-C", checkout, "worktree", "list", "--porcelain"]),
-      catch: failure,
-    });
-    const known = new Set(
-      listed.stdout
-        .split("\n")
-        .filter((line) => line.startsWith("worktree "))
-        .map((line) => line.slice("worktree ".length)),
-    );
-    // Only a worktree of the project's checkout, directly in its worktrees folder: the paths
-    // are the agents' word.
-    for (const path of paths) {
-      if (path !== NodePath.resolve(path) || NodePath.dirname(path) !== folder || !known.has(path))
-        continue;
-      yield* Effect.tryPromise({
-        try: () => exec("git", ["-C", checkout, "worktree", "remove", "--force", path]),
-        catch: failure,
-      });
-    }
-  }
+  const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
+  const settings = read._tag === "Success" ? read.success : undefined;
+  const project = settings?.projects[payload.project];
+  // Settings that can't be read keep the record, for a cleanup by hand.
+  if (settings === undefined || project === undefined) return;
+  // On a linked machine there is nothing here to clean.
+  if (project.environment !== undefined) return yield* kept.delete;
+  const boxes = settings.boxes;
+  const boxed = yield* Effect.result(
+    boxes === undefined
+      ? Effect.void
+      : Effect.tryPromise({ try: () => exec(boxes, ["clean", end.id]), catch: failure }),
+  );
+  const checkout = project.checkout;
+  const worktrees = project.worktrees;
+  const removed = yield* Effect.result(
+    checkout === undefined || worktrees === undefined
+      ? Effect.void
+      : Effect.gen(function* () {
+          const folder = NodePath.resolve(worktrees);
+          const listed = yield* Effect.tryPromise({
+            try: () => exec("git", ["-C", checkout, "worktree", "list", "--porcelain"]),
+            catch: failure,
+          });
+          const known = new Set(
+            listed.stdout
+              .split("\n")
+              .filter((line) => line.startsWith("worktree "))
+              .map((line) => line.slice("worktree ".length)),
+          );
+          // Only a worktree of the project's checkout, directly in its worktrees folder: the
+          // paths are the agents' word.
+          for (const path of paths) {
+            if (
+              path !== NodePath.resolve(path) ||
+              NodePath.dirname(path) !== folder ||
+              !known.has(path)
+            )
+              continue;
+            yield* Effect.tryPromise({
+              try: () => exec("git", ["-C", checkout, "worktree", "remove", "--force", path]),
+              catch: failure,
+            });
+          }
+        }),
+  );
+  if (boxed._tag === "Failure") return yield* Effect.fail(boxed.failure);
+  if (removed._tag === "Failure") return yield* Effect.fail(removed.failure);
   yield* kept.delete;
 });
 

@@ -38,9 +38,20 @@ export const fill = (template: string, values: Readonly<Record<string, string>>)
     return value;
   });
 
+/**
+ * The ticket's title on one line, as inline code no title can close: its author's words are
+ * data, never a line of the brief.
+ */
+export const inline = (text: string) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  const longest = Math.max(0, ...[...line.matchAll(/`+/g)].map((run) => run[0].length));
+  const ticks = "`".repeat(longest + 1);
+  return `${ticks} ${line} ${ticks}`;
+};
+
 const ticketValues = (ticket: Ticket, repo: string, base: string) => ({
   "ticket.key": ticket.displayKey,
-  "ticket.title": ticket.title,
+  "ticket.title": inline(ticket.title),
   "ticket.url": ticket.url,
   "ticket.body": quoted(ticket.body),
   repo,

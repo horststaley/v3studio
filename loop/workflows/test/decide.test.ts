@@ -90,6 +90,14 @@ describe("ciOf", () => {
       failing: ["Lint: failure", "Test: timed_out", "ci: error"],
     });
   });
+  it("counts a stale run, or any conclusion it doesn't know, as failing", () => {
+    expect(ciOf(A, [done("Lint", "success"), done("Old", "stale")], [])).toEqual({
+      head: A,
+      state: "failing",
+      failing: ["Old: stale"],
+    });
+    expect(ciOf(A, [done("New", "something_new")], []).state).toBe("failing");
+  });
   it("leaves the warden's loop/gate out of CI", () => {
     expect(
       ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,

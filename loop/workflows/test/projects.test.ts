@@ -1,0 +1,40 @@
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import "./globals.ts";
+import { loadSettings } from "../lib/projects.ts";
+
+const example = JSON.parse(
+  NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), "utf8"),
+) as { projects: { example: Record<string, unknown> } };
+
+const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-projects-"));
+afterEach(() => {
+  delete process.env["LOOP_PROJECTS"];
+});
+
+const settingsWith = (entry: Record<string, unknown>) => {
+  const file = NodePath.join(folder, "projects.json");
+  NodeFS.writeFileSync(
+    file,
+    JSON.stringify({
+      ...example,
+      projects: { example: { ...example.projects.example, ...entry } },
+    }),
+  );
+  process.env["LOOP_PROJECTS"] = file;
+};
+
+describe("loadSettings", () => {
+  it("reads the example as it is", () => {
+    settingsWith({});
+    expect(loadSettings()?.projects["example"]?.repo).toBe("owner/example");
+  });
+  it("refuses a repo not written in lowercase, as the warden names it", () => {
+    settingsWith({ repo: "Owner/Example" });
+    expect(() => loadSettings()).toThrow("example: write repo in lowercase, owner/example");
+  });
+});

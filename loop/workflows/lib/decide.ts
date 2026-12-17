@@ -46,7 +46,8 @@ export interface CommitStatus {
   readonly state: string;
 }
 
-const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
+// Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
+const PASSED = new Set(["success", "neutral", "skipped"]);
 
 /**
  * Where CI stands from a head's check runs and the latest status of each context. Anything still
@@ -64,7 +65,7 @@ export const ciOf = (
     counted.some((status) => status.state === "pending");
   const failing = [
     ...runs
-      .filter((run) => run.status === "completed" && FAILED.has(run.conclusion ?? ""))
+      .filter((run) => run.status === "completed" && !PASSED.has(run.conclusion ?? ""))
       .map((run) => `${run.name}: ${run.conclusion}`),
     ...counted
       .filter((status) => status.state === "failure" || status.state === "error")
