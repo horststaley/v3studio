@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 
 use crate::digest::sha256_hex;
-use crate::github::{GitHub, RepoName};
+use crate::github::{GitHub, Permissions, RepoName, permissions_for};
 use crate::secret::Secret;
 use crate::studio::{LookupError, StepView, Studio};
 
@@ -141,6 +141,30 @@ impl Credentials {
                 asked.full()
             )),
         }
+    }
+
+    /// The permissions of the step's token: those of the role V3 Studio names for the step, if
+    /// the warden mints for it and it's the role `asked`. A step with no role gets none, and a
+    /// session can't claim another role than its step's. A role the warden doesn't know isn't
+    /// quoted: it's V3 Studio's text.
+    pub fn step_role(view: &StepView, asked: &str) -> Result<Permissions, String> {
+        let theirs = view
+            .role
+            .as_deref()
+            .ok_or("V3 Studio names no role for the step, so it gets no token")?;
+        let permissions = permissions_for(theirs)
+            .ok_or("the step's role in V3 Studio isn't one the warden mints tokens for")?;
+        if theirs != asked {
+            return Err(format!(
+                "the step's role in V3 Studio is {theirs}, not the {} asked for",
+                if permissions_for(asked).is_some() {
+                    asked
+                } else {
+                    "role"
+                }
+            ));
+        }
+        Ok(permissions)
     }
 
     /// Issues a proxy ticket for `session`.

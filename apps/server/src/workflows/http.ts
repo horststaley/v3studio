@@ -1,6 +1,8 @@
 import {
   AuthOrchestrationReadScope,
+  type EnvironmentId,
   EnvironmentHttpApi,
+  type OrchestrationV2WorkflowOrigin,
   ProjectId,
   type RepositoryIdentity,
   ThreadId,
@@ -21,6 +23,7 @@ import {
   failEnvironmentNotFound,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -62,6 +65,30 @@ export class WorkflowStepReadError extends Schema.TaggedError<WorkflowStepReadEr
   },
 ) {}
 
+/** A step's thread as a read needs it: its project, and the workflow step it runs as. */
+export interface WorkflowStepThread {
+  readonly projectId: ProjectId;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
+}
+
+/**
+ * A thread shell as a step read needs it. Its origin counts only for a run on this server, `here`:
+ * a thread a link started for another machine's run names that run, not one of this server's.
+ */
+export const stepThread = (
+  shell: {
+    readonly projectId: string;
+    readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
+  } | null,
+  here: EnvironmentId,
+): WorkflowStepThread | null =>
+  shell === null
+    ? null
+    : {
+        projectId: ProjectId.make(shell.projectId),
+        workflowRun: shell.workflowRun?.environmentId === here ? shell.workflowRun : undefined,
+      };
+
 /** Where a step read looks: the run, the step's thread, its project, and the project's remote. */
 export interface WorkflowStepSources<E> {
   readonly run: (runId: string) => Effect.Effect<
@@ -71,7 +98,7 @@ export interface WorkflowStepSources<E> {
     },
     E
   >;
-  readonly threadProject: (threadId: ThreadId) => Effect.Effect<ProjectId | null, E>;
+  readonly thread: (threadId: ThreadId) => Effect.Effect<WorkflowStepThread | null, E>;
   readonly projectRoot: (projectId: ProjectId) => Effect.Effect<string | null, E>;
   readonly repositoryIdentity: (
     workspaceRoot: string,
@@ -100,18 +127,27 @@ export const makeStepReader =
         return yield* new WorkflowStepReadError({ reason: "workflow_step_not_found" });
       }
       // A step with no thread here, or whose thread or project is gone, has no project to name.
-      const project = yield* Effect.gen(function* () {
-        if (step.threadId === null || step.environmentId !== null) return null;
-        const projectId = yield* sources.threadProject(ThreadId.make(step.threadId));
-        if (projectId === null) return null;
-        const root = yield* sources.projectRoot(projectId);
-        if (root === null) return null;
+      const { project, role } = yield* Effect.gen(function* () {
+        const none = { project: null, role: null };
+        if (step.threadId === null || step.environmentId !== null) return none;
+        const thread = yield* sources.thread(ThreadId.make(step.threadId));
+        if (thread === null) return none;
+        // The thread's own origin, and only for this run's step: a thread another step started
+        // and this one continues keeps that step's role, which isn't this step's to claim.
+        const origin = thread.workflowRun;
+        const role =
+          origin !== undefined && origin.runId === runId && origin.step === stepName
+            ? (origin.role ?? null)
+            : null;
+        const root = yield* sources.projectRoot(thread.projectId);
+        if (root === null) return { project: null, role };
         const identity = yield* sources.repositoryIdentity(root);
-        return { id: projectId, repository: pushRepository(identity) };
+        return { project: { id: thread.projectId, repository: pushRepository(identity) }, role };
       }).pipe(Effect.mapError(failed));
       return {
         run: { runId: detail.run.runId, workflow: detail.run.workflow, status: detail.run.status },
         step,
+        role,
         project,
       } satisfies WorkflowRunStepRead;
     });
@@ -150,6 +186,9 @@ export const layerStepReader = Layer.effect(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const here = yield* ServerEnvironment.ServerEnvironment.pipe(
+      Effect.flatMap((environment) => environment.getEnvironmentId),
+    );
     return WorkflowStepReader.of({
       list: makeStepLister(workflows.get),
       read: makeStepReader<
@@ -159,10 +198,8 @@ export const layerStepReader = Layer.effect(
         | ProjectService.ProjectOperationError
       >({
         run: workflows.get,
-        threadProject: (threadId) =>
-          threads
-            .getThreadShell(threadId)
-            .pipe(Effect.map((shell) => (shell === null ? null : ProjectId.make(shell.projectId)))),
+        thread: (threadId) =>
+          threads.getThreadShell(threadId).pipe(Effect.map((shell) => stepThread(shell, here))),
         projectRoot: (projectId) =>
           projects
             .getById(projectId)

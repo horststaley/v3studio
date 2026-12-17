@@ -20,19 +20,49 @@ use crate::request::{PrRef, clip, is_commit_id};
 use crate::secret::{Secret, wipe};
 use crate::studio::quotes;
 
-/// What each session's token may do, and nothing more:
+/// A permission and its level, as GitHub names them.
+pub type Permissions = &'static [(&'static str, &'static str)];
+
+/// What a builder's token may do, and nothing more:
 /// - `contents: write` pushes the session's branch (and reads the code);
 /// - `pull_requests: write` opens its PR and answers review comments there;
 /// - `checks: read` and `actions: read` read its PR's CI results and logs, to fix a failure.
 ///
 /// GitHub adds `metadata: read` to every token. Left out: `workflows` (so no push can change
 /// CI), `administration`, `issues`, `statuses: write`, `secrets` and the rest.
-pub const PERMISSIONS: &[(&str, &str)] = &[
+pub const BUILDER: Permissions = &[
     ("actions", "read"),
     ("checks", "read"),
     ("contents", "write"),
     ("pull_requests", "write"),
 ];
+
+/// A reviewer's: it reads the code, the PR and its checks, and writes nothing. Its verdict goes
+/// to V3 Studio as the step's result, never to GitHub.
+pub const REVIEWER: Permissions = &[
+    ("checks", "read"),
+    ("contents", "read"),
+    ("pull_requests", "read"),
+];
+
+/// A dispatcher's: it reads the code to judge a ticket, and writes nothing.
+pub const DISPATCH: Permissions = &[("contents", "read")];
+
+/// Each role a workflow step may have, and its token's permissions. A role not named here, or
+/// no role, gets no token.
+pub const ROLES: &[(&str, Permissions)] = &[
+    ("builder", BUILDER),
+    ("dispatch", DISPATCH),
+    ("reviewer", REVIEWER),
+];
+
+/// The permissions of `role`'s token, if the warden mints one for it.
+pub fn permissions_for(role: &str) -> Option<Permissions> {
+    ROLES
+        .iter()
+        .find(|(name, _)| *name == role)
+        .map(|(_, permissions)| *permissions)
+}
 
 /// What the gate's own token may do: read a PR, read check runs, and read and write commit
 /// statuses, for the `loop/gate` it posts. Never handed to anyone.
@@ -91,7 +121,8 @@ impl RepoName {
     }
 }
 
-/// A token GitHub minted, checked: for one repo, within `PERMISSIONS`, expiring within the hour.
+/// A token GitHub minted, checked: for one repo, with the permissions asked, expiring within the
+/// hour.
 #[derive(Debug)]
 pub struct Minted {
     pub token: Secret,
@@ -102,9 +133,9 @@ pub struct Minted {
 
 /// Mints and revokes installation tokens.
 pub trait GitHub: Send + Sync {
-    /// A token for `repo` alone, with `PERMISSIONS`, or why not. Never returns a token wider than
-    /// that: one GitHub answers wider is revoked first.
-    fn mint(&self, repo: &RepoName, now: u64) -> Result<Minted, String>;
+    /// A token for `repo` alone, with exactly `permissions`, or why not. Never returns a token
+    /// wider than that: one GitHub answers wider is revoked first.
+    fn mint(&self, repo: &RepoName, permissions: Permissions, now: u64) -> Result<Minted, String>;
     /// Takes back a token minted here, as when its grant couldn't be recorded.
     fn revoke(&self, token: &Secret) -> Result<(), String>;
 }
@@ -184,8 +215,8 @@ impl HttpGitHub {
 }
 
 impl GitHub for HttpGitHub {
-    fn mint(&self, repo: &RepoName, now: u64) -> Result<Minted, String> {
-        self.mint_with(repo, PERMISSIONS, now)
+    fn mint(&self, repo: &RepoName, permissions: Permissions, now: u64) -> Result<Minted, String> {
+        self.mint_with(repo, permissions, now)
     }
 
     fn revoke(&self, token: &Secret) -> Result<(), String> {
@@ -506,11 +537,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The body that asks for a session's token: exactly one repo, by name, and `PERMISSIONS`.
-pub fn token_request(repo: &RepoName) -> Value {
-    token_request_for(repo, PERMISSIONS)
-}
-
 /// The body that asks for a token for exactly one repo, by name, with `permissions`.
 pub fn token_request_for(repo: &RepoName, permissions: &[(&str, &str)]) -> Value {
     let permissions: serde_json::Map<String, Value> = permissions
@@ -559,17 +585,8 @@ fn take_token(answer: &mut Value) -> Option<Secret> {
         .then_some(token)
 }
 
-/// GitHub's answer to a session's token request, checked. On a failure after a token was found,
-/// returns the token too, so the caller can revoke it. No error quotes the answer.
-pub fn check_token(
-    body: &[u8],
-    repo: &RepoName,
-    now: u64,
-) -> Result<Minted, (String, Option<Secret>)> {
-    check_token_for(body, repo, PERMISSIONS, now)
-}
-
-/// GitHub's answer to a request for a token with `asked`, checked as `check_token` does.
+/// GitHub's answer to a request for a token with `asked`, checked. On a failure after a token
+/// was found, returns the token too, so the caller can revoke it. No error quotes the answer.
 pub fn check_token_for(
     body: &[u8],
     repo: &RepoName,
@@ -775,9 +792,10 @@ mod tests {
 
     #[test]
     fn the_request_names_one_repo_and_the_fewest_permissions() {
-        let body = token_request(&RepoName::parse("o/r").unwrap());
+        let repo = RepoName::parse("o/r").unwrap();
+        let asked = |role| token_request_for(&repo, permissions_for(role).unwrap());
         assert_eq!(
-            body,
+            asked("builder"),
             json!({
                 "repositories": ["r"],
                 "permissions": {
@@ -788,6 +806,42 @@ mod tests {
                 },
             })
         );
+        assert_eq!(
+            asked("reviewer"),
+            json!({
+                "repositories": ["r"],
+                "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
+            })
+        );
+        assert_eq!(
+            asked("dispatch"),
+            json!({"repositories": ["r"], "permissions": {"contents": "read"}})
+        );
+    }
+
+    #[test]
+    fn only_a_builder_writes_and_no_role_touches_what_the_owner_keeps() {
+        for (role, permissions) in ROLES {
+            for (name, level) in *permissions {
+                assert!(matches!(*level, "read" | "write"), "{role}: {name}");
+                assert!(
+                    *level == "read" || *role == "builder",
+                    "{role} may write {name}"
+                );
+                // Commit statuses (the gate's), the repo's settings and rules, issues and labels,
+                // CI files and secrets are no session's.
+                assert!(
+                    !matches!(
+                        *name,
+                        "statuses" | "administration" | "issues" | "workflows" | "secrets"
+                    ),
+                    "{role}: {name}"
+                );
+            }
+        }
+        for role in ["", "Builder", "owner", "admin", "reviewer "] {
+            assert_eq!(permissions_for(role), None, "{role:?}");
+        }
     }
 
     fn answer(extra: Value) -> Vec<u8> {
@@ -809,6 +863,8 @@ mod tests {
     fn checks_the_token_answer() {
         let repo = RepoName::parse("O/R").unwrap();
         let now = parse_utc("2026-12-14T12:00:00Z").unwrap();
+        let check_token =
+            |body: &[u8], repo: &RepoName, now| check_token_for(body, repo, BUILDER, now);
         let minted = check_token(&answer(json!({})), &repo, now).unwrap();
         assert_eq!(minted.token.expose(), b"ghs_test0123456789");
         assert_eq!(minted.expires_at, now + 3600);
@@ -843,6 +899,42 @@ mod tests {
             let (why, token) = check_token(&body, &repo, now).unwrap_err();
             assert!(token.is_none());
             assert!(!why.contains("ghs_test"));
+        }
+    }
+
+    #[test]
+    fn a_reviewers_token_with_contents_write_is_refused() {
+        let repo = RepoName::parse("o/r").unwrap();
+        let now = parse_utc("2026-12-14T12:00:00Z").unwrap();
+        let reviewer = |permissions: Value| {
+            check_token_for(
+                &answer(json!({ "permissions": permissions })),
+                &repo,
+                REVIEWER,
+                now,
+            )
+        };
+        let minted = reviewer(
+            json!({"checks": "read", "contents": "read", "metadata": "read",
+                                     "pull_requests": "read"}),
+        )
+        .unwrap();
+        assert_eq!(
+            minted.permissions.get("contents").map(String::as_str),
+            Some("read")
+        );
+        for wider in [
+            json!({"checks": "read", "contents": "write", "metadata": "read", "pull_requests": "read"}),
+            json!({"checks": "read", "contents": "read", "metadata": "read", "pull_requests": "write"}),
+            // The builder's whole grant, as a reviewer's.
+            json!({"actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+                   "pull_requests": "write"}),
+        ] {
+            let (_, token) = reviewer(wider.clone()).unwrap_err();
+            assert!(
+                token.is_some(),
+                "{wider}: the token should come back to revoke"
+            );
         }
     }
 

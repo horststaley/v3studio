@@ -378,7 +378,7 @@ impl FakeStudioHttp {
     }
 }
 
-/// What V3 Studio answers for a running agent step whose project pushes to `o/r`.
+/// What V3 Studio answers for a running builder step whose project pushes to `o/r`.
 pub fn studio_answer() -> Value {
     json!({
         "run": {"runId": "run-1", "workflow": "loop", "status": "running"},
@@ -386,6 +386,7 @@ pub fn studio_answer() -> Value {
                  "detail": null, "threadId": "thread-1", "environmentId": null,
                  "result": null, "said": null,
                  "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null},
+        "role": "builder",
         "project": {"id": "p", "repository":
             {"provider": "github", "host": "github.com", "owner": "o", "name": "r",
              "remote": "origin"}},
@@ -491,7 +492,7 @@ impl Studio for FakeStudio {
     }
 }
 
-/// A running agent step of a running run, in project `p` whose repo is `repo`.
+/// A running builder step of a running run, in project `p` whose repo is `repo`.
 pub fn live(repo: Option<&str>) -> StepView {
     StepView {
         run_status: "running".into(),
@@ -499,5 +500,6 @@ pub fn live(repo: Option<&str>) -> StepView {
         step_status: "running".into(),
         project: Some("p".into()),
         repo: repo.map(str::to_owned),
+        role: Some("builder".into()),
     }
 }

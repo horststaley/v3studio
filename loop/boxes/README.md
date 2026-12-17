@@ -24,9 +24,11 @@ nothing under another name.
    name an image for the role. A step with no role, or whose role has no image, starts no box,
    and nothing runs unboxed in its place. The launcher gives `loop-agent` that worktree by ACL
    (below).
-3. It asks the warden for the session's credentials: `{"op":"credentials","run","step","repo"}`,
-   the repo being the project's. A refusal, or no warden, ends the launch with the warden's
-   reasons; nothing has started.
+3. It asks the warden for the session's credentials:
+   `{"op":"credentials","run","step","repo","role"}`, the repo being the project's. The warden
+   mints by the role V3 Studio names for the step, and refuses one asked as another role, so the
+   box's token is its role's: a reviewer's reads and can't push. A refusal, or no warden, ends
+   the launch with the warden's reasons; nothing has started.
 4. It runs `sudo -n -u loop-agent -- /usr/local/libexec/loop-box/loop-box inner run …`, with only
    the token, the proxy ticket and the thread id in sudo's environment. That inner half checks its
    arguments again (the role and its image among them), as `loop-agent`, against the root-owned
@@ -241,7 +243,8 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   folder: root's, read-only to everyone else, under a root that is read-only in a box anyway.
   These are Claude Code's rules, matched on the command's text, a guard for the agent rather
   than a wall; Codex reads none of them. What holds
-  whichever provider runs is the launcher's: a reviewer's worktree is mounted read-only.
+  whichever provider runs is the launcher's, a reviewer's worktree mounted read-only, and the
+  warden's: a reviewer's token reads the repo and writes nothing on GitHub.
 - **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
   `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
   nothing and erases nothing.

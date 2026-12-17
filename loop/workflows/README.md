@@ -93,7 +93,6 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 
 - No real boxes run until GEN-100. The agent steps pass their role (`builder`, `reviewer`,
   `dispatch`) and the server decides what runs them.
-- A reviewer step's token can still push until GEN-103.
 - Box egress moves to proxy routes in GEN-104. Nothing here depends on CONNECT tunnels.
 
 ## Tests

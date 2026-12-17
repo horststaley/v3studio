@@ -491,7 +491,8 @@ fn hands_out_credentials_and_logs_no_secret() {
     });
 
     let mut reader = BufReader::new(UnixStream::connect(dir.join("run/sock")).unwrap());
-    let asked = json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r"});
+    let asked =
+        json!({"op":"credentials","run":"run-1","step":"build","repo":"o/r","role":"builder"});
     let granted = ask(&mut reader, &asked);
     assert_eq!(granted["decision"], "allow", "{granted}");
     let ticket = granted["credentials"]["proxy_ticket"]

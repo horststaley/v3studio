@@ -799,7 +799,7 @@ impl Warden {
                 return self.record(record);
             }
         };
-        let check = credentials_check(asked, &repo);
+        let check = credentials_check(&asked.run, &asked.step, &repo);
         let outcome = {
             let policies = self.read_policies();
             record.policy_version = policies.version().to_owned();
@@ -816,21 +816,27 @@ impl Warden {
                 return self.record(record);
             }
         };
-        if let Err(why) = Credentials::project_repo(&view, &repo) {
-            record.reasons = vec![clip(&why, MAX_REASON)];
-            return self.record(record);
-        }
-        let minted = match service.github().mint(&repo, now) {
+        let permissions = match Credentials::project_repo(&view, &repo)
+            .and_then(|()| Credentials::step_role(&view, &asked.role))
+        {
+            Ok(permissions) => permissions,
+            Err(why) => {
+                record.reasons = vec![clip(&why, MAX_REASON)];
+                return self.record(record);
+            }
+        };
+        let minted = match service.github().mint(&repo, permissions, now) {
             Ok(minted) => minted,
             Err(why) => {
                 record.reasons = vec![clip(&why, MAX_REASON)];
                 return self.record(record);
             }
         };
-        // Asked again, so a run stopped while GitHub answered gets nothing.
-        let still = service
-            .live_step(&asked.run, &asked.step)
-            .and_then(|view| Credentials::project_repo(&view, &repo));
+        // Asked again, so a run stopped, or a role changed, while GitHub answered gets nothing.
+        let still = service.live_step(&asked.run, &asked.step).and_then(|view| {
+            Credentials::project_repo(&view, &repo)?;
+            Credentials::step_role(&view, &asked.role).map(|_| ())
+        });
         if let Err(why) = still {
             record.reasons = vec![clip(&why, MAX_REASON)];
             revoke_into(service, &minted.token, &mut record.reasons);
@@ -863,10 +869,12 @@ impl Warden {
             record.decision = Verdict::Allow;
             record.grant = Some(Grant {
                 repo: repo.full(),
+                role: asked.role.clone(),
                 expires_at: minted.expires_at,
             });
             record.reasons.push(format!(
-                "token and proxy ticket for {} until {}",
+                "{} token and proxy ticket for {} until {}",
+                asked.role,
                 repo.full(),
                 format_utc(minted.expires_at)
             ));
@@ -938,14 +946,7 @@ impl Warden {
             record.run = Some(session.run.clone());
             record.step = Some(session.step.clone());
             let check = match RepoName::parse(&session.repo) {
-                Ok(repo) => credentials_check(
-                    &CredentialsRequest {
-                        run: session.run.clone(),
-                        step: session.step.clone(),
-                        repo: session.repo.clone(),
-                    },
-                    &repo,
-                ),
+                Ok(repo) => credentials_check(&session.run, &session.step, &repo),
                 Err(why) => {
                     record.reasons = vec![clip(&why, MAX_REASON)];
                     reply = Some(self.record(record));
@@ -1339,7 +1340,7 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
             if let Ok(repo) = RepoName::parse(&asked.repo) {
-                record.subject = Some(subject(&credentials_check(asked, &repo)));
+                record.subject = Some(subject(&credentials_check(&asked.run, &asked.step, &repo)));
             }
         }
         Request::Spend(asked) => {
@@ -1380,11 +1381,11 @@ fn describe(request: &Request, record: &mut Record) {
 
 /// The Cedar question a credentials request asks: may the step have credentials for the repo,
 /// named in lowercase as GitHub names are the same in any case.
-fn credentials_check(asked: &CredentialsRequest, repo: &RepoName) -> Check {
+fn credentials_check(run: &str, step: &str, repo: &RepoName) -> Check {
     Check {
-        run: asked.run.clone(),
+        run: run.to_owned(),
         pr: None,
-        principal: asked.step.clone(),
+        principal: step.to_owned(),
         action: "credentials".into(),
         resource: Resource {
             kind: ResourceKind::Repo,
@@ -1496,7 +1497,12 @@ mod tests {
     }
 
     impl crate::github::GitHub for OneRepo {
-        fn mint(&self, _: &RepoName, now: u64) -> Result<crate::github::Minted, String> {
+        fn mint(
+            &self,
+            _: &RepoName,
+            _: crate::github::Permissions,
+            now: u64,
+        ) -> Result<crate::github::Minted, String> {
             Ok(crate::github::Minted {
                 token: crate::secret::Secret::from_string("ghs_unit".into()),
                 expires_at: now + 3600,
@@ -1523,6 +1529,7 @@ mod tests {
                 step_status: "running".into(),
                 project: Some("p".into()),
                 repo: Some("o/r".into()),
+                role: Some("builder".into()),
             })
         }
     }
@@ -1557,7 +1564,7 @@ mod tests {
             pid: 1,
         });
         let reply = warden.handle(
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder"}"#,
             peer,
             1,
         );

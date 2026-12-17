@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use loop_warden::github::{RepoName, token_request};
+use loop_warden::github::{RepoName, permissions_for, token_request_for};
 use loop_warden::http::encode_segment;
 use loop_warden::request::{MAX_NAME, MAX_SPEND, Request, parse_request};
 
@@ -21,8 +21,13 @@ fuzz_target!(|line: &[u8]| {
             let repo = RepoName::parse(&asked.repo).expect("a parsed request's repo parses");
             assert_eq!(repo.full(), asked.repo);
             assert_eq!(repo.full().matches('/').count(), 1);
+            // Only a role the warden mints for parses, and only a builder's token writes.
+            let permissions = permissions_for(&asked.role).expect("a parsed request's role mints");
+            assert!(
+                asked.role == "builder" || permissions.iter().all(|(_, level)| *level == "read")
+            );
             // The token request names this one repo, and nothing else.
-            let body = token_request(&repo);
+            let body = token_request_for(&repo, permissions);
             let repos = body["repositories"].as_array().unwrap();
             assert_eq!(repos.len(), 1);
             assert_eq!(repos[0], repo.name.as_str());

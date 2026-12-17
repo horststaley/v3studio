@@ -20,6 +20,9 @@ pub struct StepView {
     pub project: Option<String>,
     /// That project's GitHub repo as `owner/name`, if it has one.
     pub repo: Option<String>,
+    /// The step's role, from its thread's workflow origin as V3 Studio holds it; None for a step
+    /// with no thread on that server, or none V3 Studio names.
+    pub role: Option<String>,
 }
 
 impl StepView {
@@ -96,6 +99,10 @@ pub trait Studio: Send + Sync {
 pub struct StepRead {
     pub run: RunRead,
     pub step: StepState,
+    /// The role of the step's own thread, which only V3 Studio's server writes. An answer
+    /// without it names none.
+    #[serde(default)]
+    pub role: Option<String>,
     pub project: Option<ProjectRead>,
 }
 
@@ -168,6 +175,7 @@ impl StepRead {
             .as_deref()
             .is_some_and(|id| !id.trim().is_empty())
             && self.step.environment_id.is_none();
+        let role = self.role.filter(|_| here);
         let (project, repo) = match self.project.filter(|_| here) {
             Some(project) => {
                 let repo = project
@@ -187,6 +195,7 @@ impl StepRead {
             step_status: self.step.status,
             project,
             repo,
+            role,
         }
     }
 }
@@ -338,6 +347,7 @@ mod tests {
             step_status: step.into(),
             project: Some("p".into()),
             repo: Some("o/r".into()),
+            role: Some("builder".into()),
         }
     }
 
@@ -401,6 +411,7 @@ mod tests {
                      "detail": null, "threadId": "t", "environmentId": null,
                      "result": {"any": "json"}, "said": null,
                      "startedAt": "2026-12-14T00:00:00.000Z", "endedAt": null, "later": 1},
+            "role": "builder",
             "project": {"id": "p", "repository":
                 {"provider": "github", "host": "github.com", "owner": "o",
                  "name": "r", "remote": "origin"}},
@@ -427,13 +438,25 @@ mod tests {
             .unwrap()
             .provider = Some("gitlab".into());
         assert_eq!(other.view("github.com").repo, None);
-        // A blank thread id is no thread: the project doesn't count.
+        // A blank thread id is no thread: neither the project nor the role counts.
         for blank in ["", "  "] {
             let mut blank_thread = read.clone();
             blank_thread.step.thread_id = Some(blank.into());
             let blank_thread = blank_thread.view("github.com");
-            assert_eq!((blank_thread.project, blank_thread.repo), (None, None));
+            assert_eq!(
+                (blank_thread.project, blank_thread.repo, blank_thread.role),
+                (None, None, None)
+            );
         }
+        // Nor for a thread on a linked machine, whose role this server doesn't hold.
+        let mut elsewhere = read.clone();
+        elsewhere.step.environment_id = Some("env-2".into());
+        assert_eq!(elsewhere.view("github.com").role, None);
+        // An answer that names no role, as an older server's, gives none.
+        let mut unnamed: serde_json::Value = serde_json::from_str(answer).unwrap();
+        unnamed.as_object_mut().unwrap().remove("role");
+        let unnamed: StepRead = serde_json::from_value(unnamed).unwrap();
+        assert_eq!(unnamed.view("github.com").role, None);
         let mut none = read;
         none.project = None;
         let none = none.view("github.com");
