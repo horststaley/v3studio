@@ -325,6 +325,30 @@ fn a_detached_head_s_checkout_is_detached() {
 }
 
 #[test]
+fn a_branch_named_as_git_allows_is_the_checkout_s_branch() {
+    let _watch = watch(TEST_LIMIT, None);
+    let p = project("odd-branch");
+    let branch = "feature/review@1,a=b+ü";
+    let out = in_checkout(&p, branch)
+        .args([
+            "sh",
+            "-c",
+            "git symbolic-ref HEAD; git rev-parse HEAD; git for-each-ref --format='%(upstream:remotename) %(upstream:remoteref)' refs/heads",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "refs/heads/{branch}\n{}\norigin refs/heads/{branch}\n",
+            p.commit
+        )
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+#[test]
 fn a_checkout_that_can_t_be_made_runs_no_program() {
     let _watch = watch(TEST_LIMIT, None);
     let p = project("refused");

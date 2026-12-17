@@ -22,8 +22,16 @@ pub struct Start {
 
 /// Reads `worktree`'s start with the owner's git, in the owner's own worktree, which no box
 /// mounts. Nothing of the caller's environment reaches git, so no `GIT_DIR` or config of it can
-/// point git elsewhere.
+/// point git elsewhere. A project the box's checkout can't carry whole is refused: a shallow one,
+/// whose borrowed objects would end where its history is cut, and one with submodules, whose
+/// own objects and checkouts the box doesn't get.
 pub fn start_of(worktree: &Path) -> Result<Start, String> {
+    if std::fs::symlink_metadata(worktree.join(".gitmodules")).is_ok() {
+        return Err(format!(
+            "{} has submodules, which a box's checkout doesn't carry",
+            worktree.display()
+        ));
+    }
     let out = Command::new("git")
         .env_clear()
         .env("PATH", PATH)
@@ -36,6 +44,7 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
             "HEAD",
             "--symbolic-full-name",
             "HEAD",
+            "--is-shallow-repository",
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
@@ -52,13 +61,19 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
     parse_start(&text)
 }
 
-/// `git rev-parse --path-format=absolute --git-common-dir HEAD --symbolic-full-name HEAD`'s
-/// three lines.
+/// `git rev-parse --path-format=absolute --git-common-dir HEAD --symbolic-full-name HEAD
+/// --is-shallow-repository`'s four lines.
 pub fn parse_start(text: &str) -> Result<Start, String> {
     let lines: Vec<&str> = text.lines().collect();
-    let [common_dir, commit, head] = lines[..] else {
-        return Err(format!("git's answer isn't three lines: {text:?}"));
+    let [common_dir, commit, head, shallow] = lines[..] else {
+        return Err(format!("git's answer isn't four lines: {text:?}"));
     };
+    if shallow != "false" {
+        return Err(format!(
+            "the repository at {common_dir} is shallow, or git can't say: a box's checkout \
+             needs its whole history"
+        ));
+    }
     names::absolute_path(Path::new(common_dir)).map_err(|e| format!("the common folder {e}"))?;
     names::commit(commit)?;
     let branch = match head {
@@ -162,13 +177,13 @@ mod tests {
     fn reads_a_branch_or_a_detached_head() {
         let commit = "0a".repeat(20);
         let start = parse_start(&format!(
-            "/home/o/repo/.git\n{commit}\nrefs/heads/loop/gen-100\n"
+            "/home/o/repo/.git\n{commit}\nrefs/heads/loop/gen-100\nfalse\n"
         ))
         .unwrap();
         assert_eq!(start.common_dir, Path::new("/home/o/repo/.git"));
         assert_eq!(start.commit, commit);
         assert_eq!(start.branch.as_deref(), Some("loop/gen-100"));
-        let detached = parse_start(&format!("/r/.git\n{commit}\nHEAD\n")).unwrap();
+        let detached = parse_start(&format!("/r/.git\n{commit}\nHEAD\nfalse\n")).unwrap();
         assert_eq!(detached.branch, None);
     }
 
@@ -177,14 +192,16 @@ mod tests {
         let commit = "0a".repeat(20);
         for bad in [
             String::new(),
-            format!("/r/.git\n{commit}\n"),
-            format!("/r/.git\n{commit}\nrefs/heads/main\nextra\n"),
-            format!("relative/.git\n{commit}\nHEAD\n"),
-            "/r/.git\nHEAD\nHEAD\n".to_string(),
-            format!("/r/.git\n{commit}\nrefs/tags/v1\n"),
-            format!("/r/.git\n{commit}\nrefs/heads/-x\n"),
-            format!("/r/.git\n{commit}\nrefs/heads/a,b\n"),
-            format!("/r/.git\n{commit}\nmain\n"),
+            format!("/r/.git\n{commit}\nHEAD\n"),
+            format!("/r/.git\n{commit}\nHEAD\ntrue\n"),
+            format!("/r/.git\n{commit}\nHEAD\n--is-shallow-repository\n"),
+            format!("/r/.git\n{commit}\nrefs/heads/main\nfalse\nextra\n"),
+            format!("relative/.git\n{commit}\nHEAD\nfalse\n"),
+            "/r/.git\nHEAD\nHEAD\nfalse\n".to_string(),
+            format!("/r/.git\n{commit}\nrefs/tags/v1\nfalse\n"),
+            format!("/r/.git\n{commit}\nrefs/heads/-x\nfalse\n"),
+            format!("/r/.git\n{commit}\nrefs/heads/a b\nfalse\n"),
+            format!("/r/.git\n{commit}\nmain\nfalse\n"),
         ] {
             assert!(parse_start(&bad).is_err(), "{bad:?}");
         }

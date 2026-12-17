@@ -319,7 +319,7 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         ),
         (
             vec![
-                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, "a,b", "--",
+                "inner", "run", "claude", RUN, STEP, ROLE, wt, c, "a..b", "--",
             ],
             "isn't a branch's name",
         ),
@@ -815,4 +815,36 @@ fn the_launcher_reads_a_branch_or_a_detached_head_from_the_worktree() {
     let detached = loop_box::checkout::start_of(&bed.worktree).unwrap();
     assert_eq!(detached.commit, bed.commit);
     assert_eq!(detached.branch, None);
+}
+
+#[test]
+fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
+    let bed = Bed::new("whole");
+    // Submodules: their objects and checkouts aren't the project's own.
+    let modules = bed.worktree.join(".gitmodules");
+    std::fs::write(&modules, "").unwrap();
+    let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
+    std::fs::remove_file(&modules).unwrap();
+    assert!(loop_box::checkout::start_of(&bed.worktree).is_ok());
+    // A shallow clone: its history ends where the clone cut it.
+    git(
+        &bed.repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "two"],
+    );
+    let shallow = bed.repo.with_file_name("shallow");
+    let from = format!("file://{}", bed.repo.display());
+    git(
+        bed.repo.parent().unwrap(),
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            &from,
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let e = loop_box::checkout::start_of(&shallow).unwrap_err();
+    assert!(e.contains("shallow"), "{e}");
 }

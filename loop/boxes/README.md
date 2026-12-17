@@ -271,7 +271,12 @@ at, which it can write in full:
   repo), the branch (or a detached HEAD) at the commit, with `origin` as its upstream, in the
   project's object format (SHA-1 or SHA-256, by the commit's length), and a
   hard reset. Only into an empty folder; if any step fails, the program doesn't start and the
-  box exits 125. What the worktree holds but hasn't committed isn't in it.
+  box exits 125. What the worktree holds but hasn't committed isn't in it. So the image must
+  have nothing at the worktree's path: podman would copy it into the volume, and the relay
+  would refuse the folder as not empty.
+- **Only its own branch:** the checkout has no other branch and no `origin/…` refs. A step that
+  needs one fetches it through the proxy (`git fetch origin main`), as the workflow's briefs
+  say; the borrowed objects make that fetch small.
 - **Its work comes back** only by push, through the egress proxy, to the project's repo on
   GitHub, with the box's token. Nothing of the owner's reads the box's checkout: the owner's
   tools and V3 Studio's server never run git, or anything that reads a folder's own settings,
@@ -282,7 +287,16 @@ at, which it can write in full:
 
 The launcher reads the worktree's start with the owner's git (`git rev-parse`), in the owner's
 worktree, with none of the caller's environment, and refuses a worktree of any repository but
-the project's `checkout`.
+the project's `checkout`. It also refuses a project the box's checkout can't carry whole:
+
+- **a shallow one:** its objects end where the clone cut its history, which the box's checkout
+  wouldn't know, so history past the cut would read as missing objects. Deepen it
+  (`git fetch --unshallow`) to box its steps.
+- **one with submodules** (a `.gitmodules` in the worktree): a submodule's objects and checkout
+  are its own, and a box gets neither.
+
+The branch may be any name `git check-ref-format --branch` takes, except one with a component
+ending in `.`. It passes to git and sudo only as an argument of its own, and to the box by name.
 
 ## Objects access: ACLs
 

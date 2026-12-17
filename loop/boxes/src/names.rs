@@ -131,17 +131,21 @@ pub fn commit(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A branch's name without `refs/heads/`, as `git check-ref-format --branch` takes it, held to
-/// letters, digits and `/ . _ -`.
+/// A branch's name without `refs/heads/`, as `git check-ref-format --branch` takes it: no
+/// control character, space or `~ ^ : ? * [ \`, no `..` or `@{`, no empty component or one
+/// starting with `.` or ending in `.` or `.lock`, and not `HEAD`, `@` or a leading `-`. It goes
+/// to git and sudo as an argument of its own and to the box by name, never into a shell.
 pub fn branch(value: &str) -> Result<(), String> {
     let ok = !value.is_empty()
         && value.len() <= 255
         && value != "HEAD"
+        && value != "@"
         && !value.starts_with('-')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c == ' ' || "~^:?*[\\".contains(c))
         && !value.contains("..")
+        && !value.contains("@{")
         && value.split('/').all(|part| {
             !part.is_empty()
                 && !part.starts_with('.')
@@ -149,7 +153,7 @@ pub fn branch(value: &str) -> Result<(), String> {
                 && !part.ends_with(".lock")
         });
     if !ok {
-        return Err(format!("{value:?} isn't a branch's name the box takes"));
+        return Err(format!("{value:?} isn't a branch's name git takes"));
     }
     Ok(())
 }
@@ -231,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn commits_and_branches_are_git_s_own_and_plain() {
+    fn commits_and_branches_are_git_s_own() {
         assert!(commit(&"0a".repeat(20)).is_ok());
         assert!(commit(&"f".repeat(64)).is_ok());
         for bad in [
@@ -249,6 +253,9 @@ mod tests {
             "loop/gen-100-0a1b2c",
             "horststaley/gen-100-box-checkouts",
             "v1.2_x",
+            "feature/review@1",
+            "a,b=c+d",
+            "fix/ünïcode",
         ] {
             assert!(branch(good).is_ok(), "{good}");
         }
@@ -266,10 +273,12 @@ mod tests {
             "a.lock",
             "a.lock/b",
             "a b",
-            "a,b",
             "a:b",
-            "a=b",
+            "a\\b",
             "a\nb",
+            "a\tb",
+            "a\u{7f}",
+            "@",
             "a@{1}",
             "a~1",
             "a^",
