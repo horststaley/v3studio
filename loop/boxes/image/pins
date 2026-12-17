@@ -1,0 +1,21 @@
+# The pinned versions in the box image, each with the digest of what is downloaded. Bumping
+# Claude Code or Codex is a change to its two lines here, nothing else. Sourced by the
+# Containerfile; the base image's digest is the Containerfile's BASE.
+
+# Claude Code's Linux x64 build from npm, and its tarball's SHA-512 (npm's integrity, as hex).
+CLAUDE_CODE_VERSION=2.1.345
+CLAUDE_CODE_SHA512=1dc7c95eff44ee9ab573ebd3e7f81e4e4113afcccefaa73106e4716c9cb8a9df85a28fae34f3ecf8a528ca7df5b9bcbdc5626ef7e63c32b110383fc07e7cde06
+
+# Codex's Linux x64 build from npm, and its tarball's SHA-512 (npm's integrity, as hex).
+CODEX_VERSION=0.178.0
+CODEX_SHA512=07ffab9d71aa0bae5324edbd3c4dfc4765bfabe7dd51ede5ffe10cb52b4c2f9976fb444758efbef14da7398333dba09821e5cee1bfe6e9e425b866e2f54a5bfa
+
+# The dev container's tools: Node (the repo's engines version), GitHub's CLI, and Rust.
+NODE_VERSION=26.14.0
+NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
+GH_VERSION=2.107.0
+GH_SHA256=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+# Rust's standalone installer, the whole toolchain in one download, so nothing is fetched later
+# that this file doesn't pin.
+RUST_VERSION=1.100.1
+RUST_SHA256=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea

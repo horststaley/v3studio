@@ -33,8 +33,8 @@ pub struct SpendState {
     pub daily_floor: u64,
 }
 
-/// The session a proxy ticket was issued for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The session a proxy ticket was issued for, and what the egress proxy learns of one it claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProxySession {
     pub run: String,
     pub step: String,
@@ -49,6 +49,8 @@ pub struct Credentials {
     studio: Box<dyn Studio>,
     /// The uids that may ask for credentials or spend: the box launcher's.
     callers: BTreeSet<u32>,
+    /// The uids that may claim a proxy ticket: the egress proxy's.
+    proxies: BTreeSet<u32>,
     /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar.
     floors: BTreeMap<String, u64>,
     tickets: Mutex<Tickets>,
@@ -66,6 +68,7 @@ impl Credentials {
             github,
             studio,
             callers,
+            proxies: BTreeSet::new(),
             floors,
             tickets: Mutex::new(Tickets::default()),
             ledger: Mutex::new(Ledger::default()),
@@ -74,6 +77,35 @@ impl Credentials {
 
     pub fn github(&self) -> &dyn GitHub {
         self.github.as_ref()
+    }
+
+    /// The egress proxy's uids, which may claim proxy tickets.
+    pub fn with_proxies(mut self, proxies: BTreeSet<u32>) -> Self {
+        self.proxies = proxies;
+        self
+    }
+
+    pub fn is_proxy(&self, uid: Option<u32>) -> bool {
+        uid.is_some_and(|uid| self.proxies.contains(&uid))
+    }
+
+    /// The session of the live ticket `ticket`, claimed if `record` says so: a claimed ticket
+    /// is gone, so a second claim finds nothing. The ticket store is held throughout, so two
+    /// claims of one ticket can't both be granted.
+    pub fn claim_ticket(
+        &self,
+        ticket: &str,
+        now: u64,
+        record: impl FnOnce(Option<&ProxySession>) -> bool,
+    ) -> Option<ProxySession> {
+        let mut tickets = lock(&self.tickets);
+        let found = tickets.resolve(ticket.as_bytes(), now);
+        if record(found.as_ref()) && found.is_some() {
+            tickets.live.remove(&sha256_hex(ticket.as_bytes()));
+            found
+        } else {
+            None
+        }
     }
 
     pub fn may_ask(&self, uid: Option<u32>) -> bool {

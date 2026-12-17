@@ -24,6 +24,9 @@ const AWKWARD: [&str; 8] = [
 #[test]
 fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     let bed = Bed::new("pass");
+    if bed.proxy().is_none() {
+        return;
+    }
     bed.set("exit-code", "42");
     let input: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
     let out = run_with(&mut bed.inner_run(&AWKWARD), &input);
@@ -43,17 +46,17 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
 
     let podman = bed.recorded("podman-run.args").unwrap();
     let image = podman.iter().position(|a| a == IMAGE).unwrap();
-    assert_eq!(&podman[image + 1..], AWKWARD);
+    assert_eq!(
+        podman[image + 1],
+        bed.worktree.join("stub.sh").to_str().unwrap()
+    );
+    assert_eq!(&podman[image + 2..], AWKWARD);
     assert!(podman[..image].contains(&format!(
         "--mount=type=bind,source={0},destination={0}",
         bed.worktree.display()
     )));
     // The grant reaches the box under its own names, and never podman's arguments.
     assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
-    assert_eq!(
-        bed.provider_env("LOOP_PROXY_TICKET").as_deref(),
-        Some(TICKET)
-    );
     assert_eq!(
         bed.provider_env("T3CODE_WORKFLOW_RUN_ID").as_deref(),
         Some(RUN)
@@ -77,6 +80,9 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
 #[test]
 fn a_signal_reaches_the_provider_and_its_exit_comes_back() {
     let bed = Bed::new("signal");
+    if bed.proxy().is_none() {
+        return;
+    }
     bed.set("mode", "wait");
     let mut child = bed
         .inner_run(&[])
@@ -128,12 +134,7 @@ fn refused(out: &std::process::Output, why: &str) {
 #[test]
 fn a_step_with_no_warden_starts_nothing() {
     let bed = Bed::new("no-warden");
-    let out = run_with(
-        bed.provider()
-            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
-            .env("T3CODE_WORKFLOW_STEP", STEP),
-        b"",
-    );
+    let out = run_with(&mut bed.step(), b"");
     refused(&out, "can't reach the warden");
     assert!(bed.recorded("sudo.args").is_none());
     assert!(bed.recorded("provider.args").is_none());
@@ -201,26 +202,14 @@ fn a_run_that_is_set_but_unusable_starts_nothing() {
         assert!(bed.recorded("provider.args").is_none(), "ran unboxed");
         assert!(bed.recorded("sudo.args").is_none());
     }
-    let out = run_with(
-        bed.provider()
-            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
-            .env("T3CODE_WORKFLOW_STEP", STEP)
-            .env("T3CODE_THREAD_ID", not_utf8),
-        b"",
-    );
+    let out = run_with(bed.step().env("T3CODE_THREAD_ID", not_utf8), b"");
     refused(&out, "T3CODE_THREAD_ID isn't UTF-8");
 }
 
 #[test]
 fn a_step_outside_a_project_s_worktrees_starts_nothing() {
     let bed = Bed::new("elsewhere");
-    let out = run_with(
-        bed.provider()
-            .current_dir(&bed.root)
-            .env("T3CODE_WORKFLOW_RUN_ID", RUN)
-            .env("T3CODE_WORKFLOW_STEP", STEP),
-        b"",
-    );
+    let out = run_with(bed.step().current_dir(&bed.root), b"");
     refused(&out, "isn't a worktree of a project");
     let out = run_with(
         bed.provider()
@@ -262,7 +251,7 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", RUN, STEP, worktree, "--"])
+            .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree, "--"])
             .output()
             .unwrap();
         refused(&out, why);
@@ -270,15 +259,20 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
     let wt = bed.worktree.to_str().unwrap();
     for (args, why) in [
         (
-            vec!["inner", "run", "other", RUN, STEP, wt, "--"],
+            vec!["inner", "run", "other", RUN, STEP, ROLE, wt, "--"],
             "no provider",
         ),
         (
-            vec!["inner", "run", "claude", "", STEP, wt, "--"],
+            vec!["inner", "run", "claude", "", STEP, ROLE, wt, "--"],
             "run must be",
         ),
-        (vec!["inner", "run", "claude", RUN, STEP, wt, "x"], "usage"),
-        (vec!["inner", "run", "claude", RUN, STEP, wt], "usage"),
+        (
+            vec!["inner", "run", "claude", RUN, STEP, ROLE, wt, "x"],
+            "usage",
+        ),
+        (vec!["inner", "run", "claude", RUN, STEP, ROLE, wt], "usage"),
+        // The form before roles: the worktree where the role goes.
+        (vec!["inner", "run", "claude", RUN, STEP, wt, "--"], "usage"),
     ] {
         let out = Command::new(&bed.bin)
             .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
@@ -337,6 +331,9 @@ fn the_inner_half_boxes_only_its_caller_s_worktree() {
         config.insert("owner_uid".into(), me_uid().into());
     });
     // Its own worktree, it boxes, and the box says whose it is.
+    if bed.proxy().is_none() {
+        return;
+    }
     let out = bed.inner_run(&[]).output().unwrap();
     assert!(out.status.success(), "{}", show(&out));
     assert!(
@@ -365,12 +362,7 @@ fn a_worktree_without_its_own_git_file_starts_nothing() {
         make();
         let out = bed.inner_run(&[]).output().unwrap();
         refused(&out, "must be a git worktree's .git file");
-        let out = run_with(
-            bed.provider()
-                .env("T3CODE_WORKFLOW_RUN_ID", RUN)
-                .env("T3CODE_WORKFLOW_STEP", STEP),
-            b"",
-        );
+        let out = run_with(&mut bed.step(), b"");
         refused(&out, "must be a git worktree's .git file");
         assert!(
             bed.recorded("podman-run.args").is_none(),
@@ -486,6 +478,9 @@ fn stale_lists_boxes_over_a_day_old() {
 fn the_launcher_waits_for_no_one() {
     // A box that never reads its stdin still exits when its program does.
     let bed = Bed::new("no-stdin");
+    if bed.proxy().is_none() {
+        return;
+    }
     bed.set("mode", "run");
     bed.set("script", "exit 7");
     let mut child = bed
@@ -510,4 +505,212 @@ fn the_launcher_waits_for_no_one() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(status.code(), Some(7), "stderr: {}", stderr());
+}
+
+#[test]
+fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
+    let bed = Bed::new("roles");
+    // The outer half refuses before it asks the warden: no credentials for a box that can't start.
+    for (role, why) in [
+        (None, "with no role (T3CODE_WORKFLOW_ROLE) starts no box"),
+        (Some("reviewer"), "names no image for the role \"reviewer\""),
+        (Some("dispatch"), "names no image for the role \"dispatch\""),
+        (Some("root"), "\"root\" isn't a role"),
+        (Some(""), "\"\" isn't a role"),
+    ] {
+        let mut step = bed.step();
+        match role {
+            Some(role) => step.env("T3CODE_WORKFLOW_ROLE", role),
+            None => step.env_remove("T3CODE_WORKFLOW_ROLE"),
+        };
+        let out = run_with(&mut step, b"");
+        refused(&out, why);
+        assert!(!show(&out).contains("warden"), "{}", show(&out));
+    }
+    assert!(bed.recorded("sudo.args").is_none(), "sudo ran");
+    assert!(bed.recorded("provider.args").is_none(), "ran unboxed");
+    // The inner half, asked directly, refuses the same, before the proxy sees the ticket.
+    let wt = bed.worktree.to_str().unwrap();
+    for (role, why) in [
+        ("reviewer", "names no image for the role \"reviewer\""),
+        ("root", "\"root\" isn't a role"),
+    ] {
+        let out = Command::new(&bed.bin)
+            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+            .env("LOOP_BOX_PROXY_TICKET", TICKET)
+            .env("SUDO_UID", me_uid().to_string())
+            .args(["inner", "run", "claude", RUN, STEP, role, wt, "--"])
+            .output()
+            .unwrap();
+        refused(&out, why);
+    }
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    if let Some(proxy) = &bed.proxy {
+        assert!(
+            proxy.tickets.lock().unwrap().is_empty(),
+            "the proxy was asked"
+        );
+    }
+}
+
+#[test]
+fn a_box_reaches_the_proxy_only_through_its_own_socket() {
+    let bed = Bed::new("own-socket");
+    let Some(proxy) = bed.proxy() else { return };
+    let out = bed.inner_run(&[]).output().unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    // The proxy was handed the ticket once and made one socket; that socket, and nothing else of
+    // the proxy's, is the box's, where the image's relay looks for it.
+    assert_eq!(*proxy.tickets.lock().unwrap(), [TICKET]);
+    let made = proxy.made.lock().unwrap().clone();
+    assert_eq!(made.len(), 1);
+    let podman = bed.recorded("podman-run.args").unwrap();
+    let image = podman.iter().position(|a| a == IMAGE).unwrap();
+    let options = &podman[..image];
+    let proxy_dir = bed.proxy_dir.to_str().unwrap();
+    let touching: Vec<&String> = options.iter().filter(|o| o.contains(proxy_dir)).collect();
+    assert_eq!(
+        touching,
+        [&format!(
+            "--mount=type=bind,source={},destination=/run/loop-box/proxy.sock",
+            made[0].display()
+        )]
+    );
+    assert!(options.contains(&"--network=none".to_string()));
+
+    // The ticket is single-use: the same ticket again gets no socket, so no box.
+    std::fs::remove_file(bed.record.join("podman-run.args")).unwrap();
+    let again = bed.inner_run(&[]).output().unwrap();
+    refused(
+        &again,
+        "the egress proxy refused the box a socket: no such ticket",
+    );
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    // No proxy, no box: a box never starts without its socket.
+    proxy.answer(Answer::Deny);
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "the egress proxy refused the box a socket",
+    );
+    std::fs::remove_file(bed.proxy_dir.join("control.sock")).unwrap();
+    refused(
+        &bed.inner_run(&[]).output().unwrap(),
+        "can't reach the egress proxy",
+    );
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+}
+
+#[test]
+fn another_box_s_socket_is_never_mounted() {
+    use std::os::unix::net::UnixListener;
+    let bed = Bed::new("other-socket");
+    let Some(proxy) = bed.proxy() else { return };
+    // Another box's socket, a socket elsewhere, and things that aren't a box's socket.
+    let name = |n: u32| format!("box-{n:032x}.sock");
+    let other = bed.proxy_dir.join(name(7));
+    let _other = UnixListener::bind(&other).unwrap();
+    let elsewhere = bed.proxy_dir.join("sub");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let _elsewhere = UnixListener::bind(elsewhere.join(name(8))).unwrap();
+    symlink(&other, bed.proxy_dir.join(name(9))).unwrap();
+    std::fs::write(bed.proxy_dir.join(name(10)), "").unwrap();
+    let dir = bed.proxy_dir.display();
+    for (socket, why) in [
+        (
+            format!("{dir}/sub/{}", name(8)),
+            "beside the proxy's control socket",
+        ),
+        (
+            format!("{dir}/./{}", name(7)),
+            "beside the proxy's control socket",
+        ),
+        (
+            format!("{dir}/control.sock"),
+            "beside the proxy's control socket",
+        ),
+        (format!("{dir}/{}", name(9)), "isn't a socket"),
+        (format!("{dir}/{}", name(10)), "isn't a socket"),
+        (format!("{dir}/{}", name(11)), "No such file"),
+        ("relative.sock".into(), "beside the proxy's control socket"),
+    ] {
+        proxy.answer(Answer::Socket(socket.clone()));
+        let out = bed.inner_run(&[]).output().unwrap();
+        refused(&out, why);
+        assert!(
+            bed.recorded("podman-run.args").is_none(),
+            "{socket}: podman ran"
+        );
+    }
+    // The proxy's own: what the bed's proxy makes for a ticket is the only socket mounted.
+    proxy.answer(Answer::Open);
+    let out = bed.inner_run(&[]).output().unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    let podman = bed.recorded("podman-run.args").unwrap();
+    assert!(!podman.iter().any(|a| a.contains(&name(7))));
+}
+
+#[test]
+fn the_ticket_never_enters_the_box() {
+    let bed = Bed::new("no-ticket");
+    let Some(proxy) = bed.proxy() else { return };
+    let out = run_with(&mut bed.inner_run(&[]), b"");
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(*proxy.tickets.lock().unwrap(), [TICKET]);
+    // Not in the box's environment, nor podman's, nor podman's arguments.
+    let box_env = bed.recorded_text("provider.env").unwrap();
+    assert!(!box_env.contains(TICKET), "the box has the ticket");
+    assert!(!box_env.contains("TICKET="), "{box_env}");
+    let podman_env = bed.recorded_text("podman-run.env").unwrap();
+    assert!(!podman_env.contains(TICKET), "podman has the ticket");
+    let podman = bed.recorded("podman-run.args").unwrap();
+    assert!(
+        !podman
+            .iter()
+            .any(|a| a.contains(TICKET) || a.contains("TICKET"))
+    );
+    // The token the box does need is there, by its own name.
+    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+}
+
+#[test]
+fn an_image_podman_can_t_get_spends_no_ticket() {
+    let bed = Bed::new("no-image");
+    bed.set("no-image", "");
+    let out = bed.inner_run(&[]).output().unwrap();
+    refused(&out, "can't get the image");
+    assert_eq!(
+        bed.recorded("podman-pull.args").unwrap(),
+        ["pull", "--quiet", IMAGE]
+    );
+    assert!(bed.recorded("podman-run.args").is_none(), "podman ran");
+    if let Some(proxy) = &bed.proxy {
+        assert!(
+            proxy.tickets.lock().unwrap().is_empty(),
+            "the ticket was spent"
+        );
+    }
+}
+
+#[test]
+fn a_reviewer_s_box_can_t_change_the_worktree() {
+    let bed = Bed::new("reviewer");
+    bed.edit_config(|config| {
+        config["projects"][0]["images"]["reviewer"] = IMAGE.into();
+    });
+    let Some(_proxy) = bed.proxy() else { return };
+    let wt = bed.worktree.to_str().unwrap();
+    let out = Command::new(&bed.bin)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
+        .env("LOOP_BOX_PROXY_TICKET", TICKET)
+        .env("SUDO_UID", me_uid().to_string())
+        .args(["inner", "run", "claude", RUN, STEP, "reviewer", wt, "--"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", show(&out));
+    let podman = bed.recorded("podman-run.args").unwrap();
+    assert!(podman.contains(&format!(
+        "--mount=type=bind,source={wt},destination={wt},ro=true"
+    )));
 }

@@ -18,16 +18,25 @@ nothing under another name.
 1. V3 Studio starts `loop-box-claude` in the session's worktree. A session that isn't a workflow
    step (no `T3CODE_WORKFLOW_RUN_ID`: a version probe, Claude's compaction, an ordinary thread)
    runs the provider's `host_program` unboxed, as it would without the launcher.
-2. The worktree must be a direct child of a project's `worktrees` folder in the config. The
-   launcher gives `loop-agent` that worktree by ACL (below).
+2. The step must have a role, `T3CODE_WORKFLOW_ROLE` (`builder`, `reviewer` or `dispatch`),
+   which V3 Studio sets from the thread's workflow origin, held by the server alone. The worktree
+   must be a direct child of a project's `worktrees` folder in the config, and that project must
+   name an image for the role. A step with no role, or whose role has no image, starts no box,
+   and nothing runs unboxed in its place. The launcher gives `loop-agent` that worktree by ACL
+   (below).
 3. It asks the warden for the session's credentials: `{"op":"credentials","run","step","repo"}`,
    the repo being the project's. A refusal, or no warden, ends the launch with the warden's
    reasons; nothing has started.
 4. It runs `sudo -n -u loop-agent -- /usr/local/libexec/loop-box/loop-box inner run …`, with only
    the token, the proxy ticket and the thread id in sudo's environment. That inner half checks its
-   arguments again, as `loop-agent`, against the root-owned config, and becomes
-   `podman run` with options it builds itself. The provider's arguments come after the image,
-   where podman reads none of them as its own.
+   arguments again (the role and its image among them), as `loop-agent`, against the root-owned
+   config.
+5. It pulls the role's image unless podman has it, so a box that can't start doesn't spend its
+   ticket. Last, the inner half hands the proxy ticket to the egress proxy's control socket and
+   gets the box's own socket back (see "How a box reaches it"), then becomes `podman run` with options it
+   builds itself. The image's entrypoint, the relay, starts the provider's program, which is the
+   first argument after the image; the provider's arguments follow it, where podman reads none
+   of them as its own.
 
 Each step `exec`s the next (the launcher becomes sudo, the inner half becomes podman), so V3
 Studio's signals reach sudo, which relays them, and podman's `--sig-proxy` passes them to the
@@ -37,15 +46,16 @@ the launcher's own exits 125, as podman's does.
 
 ## What the box enforces
 
-- **Mounts:** the worktree, read-write, at its own path, and nothing else of the host. Its `.git`
+- **Mounts:** the worktree, read-write, at its own path (read-only for a reviewer, whichever
+  provider runs it), and nothing else of the host. Its `.git`
   file, which names the owner's repository, is mounted read-only over itself, so the box can't
   change, rename or remove it, and a worktree whose `.git` isn't such a file of the worktree's
   owner starts no box. The image's root is read-only; `/home/box` (its `HOME`) and podman's `/tmp`, `/run` and `/dev/shm` are
   tmpfs, counted in its memory.
 - **Network:** none. Every box runs with `--network=none`: a loopback interface and nothing
-  else, so it reaches no other box, nothing on the host and nothing outside, the provider's own
-  API included. The config has no setting that changes it. The egress proxy's ticket decides how
-  each box reaches the proxy.
+  else, so it reaches no other box and nothing on the host directly. Its one way out is the
+  socket the egress proxy made for its ticket, mounted at `/run/loop-box/proxy.sock`, nothing
+  else of the proxy's folder. The config has no setting that changes either.
 - **Who it runs as:** `loop-agent`'s rootless podman, with `--userns=keep-id` (inside, the
   program is `loop-agent`'s uid, not root), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
@@ -56,9 +66,9 @@ the launcher's own exits 125, as podman's does.
   of the owner's it was given, which counts against the owner. The launcher looks at every name
   in the worktree at each launch, one at a time, and starts no box for a worktree of more than
   2,000,000 names. See "Disk".
-- **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `LOOP_PROXY_TICKET`,
-  `T3CODE_THREAD_ID`, `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP` and `HOME`, beside the
-  image's own. Values reach podman by name from its environment, never in its arguments. Nothing
+- **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `T3CODE_THREAD_ID`,
+  `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP` and `HOME`, beside the image's own. The proxy
+  ticket isn't there: the inner half spends it on the box's socket before podman starts. Values reach podman by name from its environment, never in its arguments. Nothing
   else of V3 Studio's environment, the owner's API keys among it, gets in.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
   `/usr/local/libexec/loop-box/loop-box` as `loop-agent` with no password, and nothing else. sudo
@@ -79,9 +89,6 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 
 ## What waits on later tickets
 
-- **The egress proxy.** Until it exists a box has no network at all, so a provider in it can't
-  reach its API or GitHub. The proxy will take the warden's proxy ticket, and its ticket decides
-  how each box reaches it.
 - **Git in a linked worktree.** V3 Studio's worktrees are `git worktree`s, whose `.git` names a
   folder in the project's checkout. The box mounts only the worktree, so git in it can't commit.
   Mounting the shared `.git` would let a box change hooks and config the owner's own git runs.
@@ -90,17 +97,156 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   run in, at a boxed worktree's root only, never in a folder below it. M1 runs no boxes until
   GEN-100 lands.
 - **Host paths in the provider's arguments** (an attachments folder, a settings file) don't exist
-  in the box, and V3 Studio's MCP server, on the host's loopback, isn't reachable from it.
-- **Credentials past the hour.** The warden's token lasts GitHub's hour; a box that runs longer
-  keeps it, dead, until the proxy hands out fresh ones.
+  in the box. V3 Studio's MCP server is reachable only through the proxy, at the one endpoint the
+  project's allowlist names; wiring the box's MCP config to it waits on GEN-100.
+- **Credentials past the hour.** The warden's token lasts GitHub's hour, and the proxy ticket
+  with it. A box's network ends with its ticket's hour: its socket is removed and every
+  connection through it closed. A box that runs longer keeps a dead token and has no way out,
+  until a later ticket adds a refresh.
 - **A step continued on a linked machine.** On this machine, a step that continues another step's
   thread gives it its own run and step, and a step can't continue a thread no step started. A
   linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
   continue a thread there is refused before anything is sent, and fails. Starting a new thread on
   a linked machine is unchanged, and so is asking that thread again for the result its step owes.
+- **A reviewer's token.** The warden gives every step the same one-hour token for the
+  project's repo, which can push. A reviewer's box can't change its worktree, but a reviewer
+  that clones the repo into its home could push with that token. GEN-103 gives reviewer steps a
+  repo token that can't push.
 - **A per-box disk limit.** Rootless podman can't give a bind mount a quota, and its own
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
+
+## The egress proxy
+
+`loop-proxy` (in `proxy/`) is each box's only way out to the network, and the one place the
+model's and registries' credentials are: a service of its own user, `loop-proxy`, outside every
+box. It takes a box's connections on a Unix socket made for that box alone (see "How a box
+reaches it"), and for each request does one of three things, or refuses it:
+
+- **A tunnel** (`CONNECT host:port`) to a host on the project's allowlist, for https: GitHub, and
+  registries that need no credential. It carries only TLS for the host it named: the box's
+  ClientHello, whose server name is sent in the clear, must name that host and hide no other
+  (an Encrypted Client Hello is refused), or the tunnel ends
+  before anything reaches the host, with a deny line in the log. Past the hello nothing in it is
+  read or changed; a side that ends its sending is passed on as just that, so the other's answer
+  still comes back.
+- **A route** (`http://<route>.loop.internal/…`, plain http to the proxy): the proxy sends the
+  request on over https to the route's host, with the route's credential in its header. The
+  box's own `authorization` and `x-api-key` headers, and the route's header, are dropped first,
+  on every route, one with no credential of its own included,
+  so the box's placeholder never reaches the host, and the box never holds the real key. The
+  image points Claude Code at `anthropic` and Codex at `openai`.
+- **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
+  path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
+
+Anything else is refused with a `403` that says why: a host or route off the list, plain http to
+anywhere else, an IP address in place of a name, any port but the entry's.
+
+What it holds to:
+
+- **DNS:** an allowed name is resolved by the proxy, and refused if any address it resolves to is
+  off the public internet: this machine, private, shared (Tailscale's among it) or link-local
+  networks, cloud metadata addresses, multicast, reserved ranges, IPv6 outside global unicast,
+  and IPv6 forms that carry or tunnel to an IPv4 address (IPv4-mapped, -compatible and
+  -translated, NAT64's well-known prefixes, 6to4, Teredo, ISATAP). A name that leads there,
+  beside public addresses or not, reaches nothing. It connects to the address it checked, so a
+  second lookup can't change it. One form no address check can see: a NAT64 prefix of the
+  network's own, taken from ordinary global space, looks public. The proxy's host must not
+  route such a prefix (nor any IPv6 to IPv4 translation or tunnel of its own); where it does,
+  turn off the proxy's IPv6 rather than trust the check.
+- **Redirects:** never followed. A route passes a redirect back to the box, whose next request is
+  judged afresh; a tunnel's are inside TLS, between the box and the host.
+- **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
+  with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
+  (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
+  each checked before the host is dialled. The proxy frames the body itself, so nothing the box
+  sends after it reaches the host, and answers the box's `Expect: 100-continue` itself.
+- **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
+  wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
+  body is decoded and passed on to the connection's close, so no chunk's framing comes between
+  two pieces of it, and a route's answer in any content coding but identity (the host is asked
+  for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
+  the credential is cut: the box gets none of the quote or what follows, and the log says so.
+  (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
+  is withheld whole.) They never reach a log line or an error: the log
+  names hosts and routes, never a path, a header or a body.
+- **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
+  of the box's ticket, the host, port and route, and why. The line is written before anything is
+  reached, and a request whose line can't be written reaches nothing.
+- **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
+  closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
+  drops its connection, not the proxy; and everything ends when the ticket does: no read or
+  write, of the box or the host, in a tunnel, a request or an answer, waits past the ticket's
+  end, none starts after it; a connection or TLS handshake that completes after it carries nothing;
+  and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
+
+### How a box reaches it
+
+Every box keeps `--network=none` and gets a socket of its own. Before podman starts, the
+launcher's inner half sends the box's ticket to the proxy's control socket (`proxy_socket` in the
+launcher's config, `/run/loop-proxy/control.sock`). The proxy has the warden claim it (the
+warden's `ticket` request, which answers each ticket once), makes a socket for that session alone,
+`/run/loop-proxy/box-<32 hex>.sock`, and names it in its answer. The inner half mounts it only if
+it is a socket, not a link, named so, directly beside the control socket and owned by the control
+socket's owner; then podman mounts just that socket at `/run/loop-box/proxy.sock`. A refusal, or
+no proxy, starts no box. Inside, the image's entrypoint, `relay`, listens on the box's loopback
+at `127.0.0.1:3128` (the image's `HTTPS_PROXY`) and carries each connection to the socket; then
+it runs the provider's program as its child, passing on signals and the exit code.
+
+The ticket never enters the box, and the socket, which only that box mounts, is what ties the
+session to it: the folder is the proxy's, with the agents' group allowed to pass through but not
+list it, so a box's socket is found only by its random name, and no box sees the folder. Every
+socket is the agents' group's to connect to and no one else's, and the proxy checks each
+connection's uid against its `callers` too. A box's socket goes, with every connection through
+it, when its ticket expires (see "Credentials past the hour").
+
+Model credentials are added on the proxy's own plain-http routes, so the proxy never intercepts
+TLS and the image holds no certificate authority of the proxy's: a tunnel's TLS runs from the box
+to the host, unread.
+
+### The proxy's config
+
+`/var/lib/loop-proxy/config.json`, owned by `loop-proxy`, mode 0600; `proxy/config.example.json`
+shows every field with a generic example allowlist. Real allowlists, and anything naming a
+private project or registry, stay on the machine.
+
+- `callers`: the agents' uid, `loop-agent`'s, which alone may open a box's socket or use one.
+- `warden_socket`, `run_dir`, `log`: as installed.
+- `projects`: each project's allowlist, by the repo the warden's tickets name.
+- `routes`: each route's `upstream` (`https://host[/path]`) and its `credential`: the `header`
+  to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
+  `loop-proxy`, mode 0600, one line of printable characters.
+- `allowlists`: each one's `hosts` (`name`, `name:port`, or `*.name` for any name under it, on
+  443 unless given), the `routes` it may use, and `studio_mcp`, V3 Studio's MCP endpoint on this
+  machine's loopback.
+
+## The image
+
+`image/Containerfile` builds the box image from the dev container's base, pinned by digest, with
+its tools: Node (the repo's version), GitHub's CLI and Rust; Claude Code and Codex; the relay;
+git's credential helper; and the role's Claude Code managed settings, instructions and skills.
+`image/pins` names every version and the digest of each download, checked before anything of it
+is unpacked: bumping Claude Code or Codex is a change to its two lines there, nothing else.
+
+```sh
+cd loop/boxes
+podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder .
+podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:reviewer .
+```
+
+- **Roles:** `image/roles/<role>/` holds `managed-settings.json` (deny rules: a reviewer edits,
+  commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes, by
+  `--force`, `--force-with-lease`, `-f` or a `+` refspec, wherever on the line),
+  `CLAUDE.md` and `skills/`, which the image puts in `/etc/claude-code`, Claude Code's managed
+  folder: root's, read-only to everyone else, under a root that is read-only in a box anyway.
+  These are Claude Code's rules, matched on the command's text, a guard for the agent rather
+  than a wall; Codex reads none of them. What holds
+  whichever provider runs is the launcher's: a reviewer's worktree is mounted read-only.
+- **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
+  `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
+  nothing and erases nothing.
+- **The model:** `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` name the proxy's routes, and the
+  `*_API_KEY` variables hold a placeholder the proxy drops.
 
 ## Worktree access: ACLs
 
@@ -137,26 +283,28 @@ can't: it sees only its mount. To close even that, keep boxed projects' worktree
 file owned by root and writable by no one else, in a folder that is the same. Either half refuses
 to start otherwise. `config.example.json` shows every field.
 
-- `agent_user`, `warden_socket`, `sudo`, `podman`: as installed.
+- `agent_user`, `warden_socket`, `proxy_socket`, `sudo`, `podman`: as installed.
 - `owner_uid`: the owner's uid, the one caller boxes serve. A config without it refuses
   everything; `setup.sh` writes it into the config it installs.
 - `limits`: `memory_mib`, `pids` and `time_limit_secs`.
 - `providers`: `claude`, `codex` or both, each with `host_program` (unboxed sessions) and
   `box_program` (its path in the image).
 - `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `repo`
-  (`owner/name`, as the warden's policies name it) and `image`, pinned by digest
-  (`name@sha256:…`). Podman pulls a missing image as `loop-agent`.
+  (`owner/name`, as the warden's policies name it) and `images`, the image for each role
+  (`builder`, `reviewer`, `dispatch`), pinned by digest (`name@sha256:…`). A role with no image
+  starts no box. Podman pulls a missing image as `loop-agent`.
 
 Paths that reach podman's options hold only letters, digits and `/ . _ + @ -`, so none can split
 an option.
 
 ## Setup
 
-Once, by the owner. As the owner, build both binaries:
+Once, by the owner. As the owner, build the binaries:
 
 ```sh
 cd loop/boxes && cargo build --release --locked
-cd ../warden && cargo build --release --locked
+cd proxy && cargo build --release --locked
+cd ../../warden && cargo build --release --locked
 ```
 
 Then, from `loop/boxes`, as root (`--dry-run` prints the commands instead, without root):
@@ -218,7 +366,12 @@ config in a test folder:
   but the agent's, a config others can write, no `SUDO_UID`, a caller who isn't the config's
   owner (in `run`, `clean` and `stale`), and a caller who doesn't own the worktree; `clean` and
   `stale` leave another caller's boxes alone; a config that names no owner starts nothing; a
-  provider other than Claude or Codex starts nothing, step or not.
+  provider other than Claude or Codex starts nothing, step or not. With a stand-in proxy on a
+  Unix socket: a step with no role, or a role with no image, starts no box and asks neither the
+  warden nor the proxy; a box gets the one socket the proxy made for its ticket and nothing else
+  of the proxy's, and with the ticket spent, refused or no proxy, no box starts; a socket in
+  another folder, a link, a file, the control socket, or another name is never mounted; and the
+  ticket is in neither the box's environment nor podman's, nor any argument.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else; refused or hung up, nothing
   starts.
@@ -227,10 +380,50 @@ config in a test folder:
 - `sudoers`: `cvtsudoers` reads the file as one rule for `loop-callers`, as `loop-agent`, with no
   password, for the launcher alone, and `visudo` takes it.
 - `podman`: real boxes: a first run's stderr, pass-through, the walls (the worktree alone, its
-  `.git` read-only, read-only root, only loopback, the limits, no capabilities), a signal, the
+  `.git` read-only, read-only root, only loopback, the limits, no capabilities, its own proxy
+  socket and not the proxy's folder, no ticket in its environment or its init's), a signal, the
   time limit, `clean`, and an image podman can't get.
+- `relay`: the image's entrypoint passes the program's exit code, output and signals through,
+  answers `502` when the box has no proxy socket, and carries a connection to the socket and back.
+- `image`: the credential helper answers `https://github.com` alone, with a token that can't add
+  a line; the pins name a version and digest for each download and the dev container's Node; each
+  role's settings deny what its role may not do. With `LOOP_BOX_IMAGE` set, it builds each role's
+  image and checks the pinned versions, that the role's files and the tools are root's and the
+  agent's user can't change them, git's credentials, and the relay as the entrypoint.
+
+`proxy/`'s `cargo test` runs the proxy's unit tests, and these:
+
+- `proxy`: a box's requests over loopback TCP, with a fake resolver and fake hosts. A tunnel to
+  an allowed host, and a host off the list, another port, an IP address, or plain http elsewhere
+  refused and logged; an allowed name that resolves to this machine, a metadata address, or a
+  private address beside a public one refused before anything is dialled; a route's request gets
+  the credential and loses the box's, with its body re-framed; an answer that quotes the
+  credential, whole, split, split across chunks or across two reads, is cut and the box gets
+  none of it; a
+  chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
+  two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
+  a route with no credential of its own still drops the box's; a tunnel whose TLS hello names
+  another server, or none, or hides the one it is for, or that carries no TLS, or whose hello never comes, ends before the
+  host gets anything; a tunnel carries an answer after
+  the box ends its sending; a box that stops reading an answer, and a host that stops reading a
+  tunnel's first bytes, keep nothing open past the ticket; a host that stops reading
+  until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
+  path alone is reached; nothing after the ticket expires, or when the log can't be written (not
+  even a connection); a request body still coming when the ticket ends goes no further; and a
+  dial or a TLS handshake that completes after the ticket ends sends nothing, the credential
+  included. A route over real TLS, to a host with a test certificate, gets the credential.
+- `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
+  the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
+  for a repo no allowlist names opens nothing; a caller other than the agents' user is refused
+  before the ticket is claimed; the log never holds the ticket; two boxes' sockets are two, each
+  logged as its own ticket's run and step; and a socket goes when its ticket ends.
 
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and
 say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub's Ubuntu runner,
 as the runner's user, and sets `LOOP_BOX_CI=1`, which makes a skip fail. That shows the box works
-on a stock runner; the owner runs the tests on their own machine once after the setup.
+on a stock runner; the owner runs the tests on their own machine once after the setup. No test
+can hang a run. Every test ends the run if it is still going after five minutes (a real box's,
+its image's first pull included, after fifteen; the image test after 35), naming itself and
+what its stand-ins were given; and a command a test starts through the bed is killed after four
+minutes, with everything it started, and the test fails with what it printed. Building a role's
+image may take twelve minutes and each look into it two.

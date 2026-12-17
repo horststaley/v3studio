@@ -1,0 +1,87 @@
+# The loop boxes' agent image: the repo's dev container's base and tools, Claude Code and Codex
+# at the versions `pins` names, checked against their digests, and the role's managed settings
+# and skills, root's and read-only to the agent. Build it from `loop/boxes`, once for each role:
+#
+#   podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder .
+#   podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:reviewer .
+#
+# and name each image in the launcher's config by the digest podman prints.
+
+# The dev container's base (.devcontainer/devcontainer.json), pinned by its index's digest.
+ARG BASE=mcr.microsoft.com/devcontainers/base:ubuntu-24.04@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae
+
+FROM ${BASE} AS tools
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+COPY image/pins /usr/local/share/loop-box/pins
+# Each download is checked against its pinned digest before anything of it is unpacked or run.
+RUN . /usr/local/share/loop-box/pins; \
+    fetch() { curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$2"; }; \
+    cd /tmp; \
+    fetch node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  node.tar.xz" | sha256sum -c -; \
+    tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'; \
+    fetch gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+    echo "${GH_SHA256}  gh.tar.gz" | sha256sum -c -; \
+    tar -xzf gh.tar.gz --strip-components=2 --no-same-owner -C /usr/local/bin "gh_${GH_VERSION}_linux_amd64/bin/gh"; \
+    fetch rust.tar.xz "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-x86_64-unknown-linux-gnu.tar.xz"; \
+    echo "${RUST_SHA256}  rust.tar.xz" | sha256sum -c -; \
+    mkdir rust; \
+    tar -xJf rust.tar.xz -C rust --strip-components=1 --no-same-owner; \
+    rust/install.sh --prefix=/usr/local --disable-ldconfig \
+      --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview; \
+    fetch claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-${CLAUDE_CODE_VERSION}.tgz"; \
+    echo "${CLAUDE_CODE_SHA512}  claude.tgz" | sha512sum -c -; \
+    tar -xzf claude.tgz --strip-components=1 --no-same-owner -C /usr/local/bin package/claude; \
+    fetch codex.tgz "https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz"; \
+    echo "${CODEX_SHA512}  codex.tgz" | sha512sum -c -; \
+    mkdir -p /usr/local/lib/codex; \
+    tar -xzf codex.tgz --strip-components=3 --no-same-owner -C /usr/local/lib/codex \
+      package/vendor/x86_64-unknown-linux-musl; \
+    ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex; \
+    rm -rf node.tar.xz gh.tar.gz rust.tar.xz rust claude.tgz codex.tgz; \
+    chmod -R a+rX,go-w /usr/local; \
+    claude --version; codex --version; node --version; gh --version; \
+    cargo --version; cargo clippy --version; cargo fmt --version
+
+# The relay that carries the box's proxy connections to its socket, built with the image's Rust.
+FROM tools AS relay
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN CARGO_HOME=/tmp/cargo cargo build --release --locked --bin loop-box-relay
+
+FROM tools
+ARG ROLE
+RUN case "${ROLE:-}" in builder|reviewer) ;; *) echo "ROLE must be builder or reviewer" >&2; exit 1 ;; esac
+COPY --from=relay --chown=root:root --chmod=0755 /src/target/release/loop-box-relay /usr/local/libexec/loop-box/relay
+COPY --chown=root:root --chmod=0755 image/git-credential-loop /usr/local/libexec/loop-box/git-credential-loop
+COPY --chown=root:root --chmod=0644 image/gitconfig /etc/gitconfig
+# Claude Code's managed settings, instructions and skills: root's, read by everyone, written by
+# no one else, under a root that is read-only in a box anyway.
+COPY --chown=root:root --chmod=0644 image/roles/${ROLE}/managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chown=root:root --chmod=0644 image/roles/${ROLE}/CLAUDE.md /etc/claude-code/CLAUDE.md
+COPY --chown=root:root image/roles/${ROLE}/skills /etc/claude-code/.claude/skills
+RUN chmod -R a+rX,go-w /etc/claude-code /usr/local/libexec/loop-box \
+    && echo "${ROLE}" > /etc/loop-box-role
+
+LABEL org.opencontainers.image.source="https://github.com/horststaley/v3studio" \
+      org.opencontainers.image.description="The loop boxes' agent image"
+
+# Every way out is the proxy, through the relay on the box's loopback. Routes add the model's
+# credentials outside the box: what the box holds in their place is no key at all.
+ENV PATH=/usr/local/bin:/usr/bin:/bin \
+    HTTPS_PROXY=http://127.0.0.1:3128 \
+    HTTP_PROXY=http://127.0.0.1:3128 \
+    https_proxy=http://127.0.0.1:3128 \
+    http_proxy=http://127.0.0.1:3128 \
+    NO_PROXY= \
+    no_proxy= \
+    ANTHROPIC_BASE_URL=http://anthropic.loop.internal \
+    ANTHROPIC_API_KEY=added-by-the-loop-proxy \
+    OPENAI_BASE_URL=http://openai.loop.internal/v1 \
+    OPENAI_API_KEY=added-by-the-loop-proxy \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+ENTRYPOINT ["/usr/local/libexec/loop-box/relay"]

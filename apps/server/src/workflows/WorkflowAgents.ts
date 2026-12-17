@@ -70,15 +70,34 @@ export const launchOnContinue = new WorkflowAgentError({
 
 /**
  * Added to the environment of the program a workflow agent step's thread starts, so a launcher
- * named as the provider's binary can tell which run and step it serves.
+ * named as the provider's binary can tell which run and step it serves, and in which role. The
+ * role comes from the thread's workflow origin, which only the server sets; a step with no role
+ * gets no `T3CODE_WORKFLOW_ROLE`.
  */
 export const workflowStepEnvironment = (origin: {
   readonly runId: string;
   readonly step: string;
+  readonly role?: WorkflowAgentRole | undefined;
 }): Readonly<Record<string, string>> => ({
   T3CODE_WORKFLOW_RUN_ID: origin.runId,
   T3CODE_WORKFLOW_STEP: origin.step,
+  ...(origin.role === undefined ? {} : { T3CODE_WORKFLOW_ROLE: origin.role }),
 });
+
+/**
+ * `environment` without the step's variables. A program gets them from its thread's step alone,
+ * never from the environment it would inherit: an inherited role would give a step with none a
+ * box, and an inherited run would box a thread that isn't a step.
+ */
+export const withoutWorkflowStep = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const {
+    T3CODE_WORKFLOW_RUN_ID: _run,
+    T3CODE_WORKFLOW_STEP: _step,
+    T3CODE_WORKFLOW_ROLE: _role,
+    ...rest
+  } = environment;
+  return rest;
+};
 
 /**
  * Whether a thread's turns run in a provider session of its own rather than its instance's

@@ -32,6 +32,9 @@ const MAX_FILE: u64 = 64 * 1024;
 pub struct Config {
     /// The uids that may ask for credentials or spend: the box launcher's.
     pub callers: BTreeSet<u32>,
+    /// The uids that may ask whose a proxy ticket is: the egress proxy's.
+    #[serde(default)]
+    pub proxies: BTreeSet<u32>,
     pub github: GitHubConfig,
     pub studio: StudioConfig,
     /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar,
@@ -163,7 +166,8 @@ impl Config {
             Box::new(studio),
             self.callers.clone(),
             self.daily_floors.clone(),
-        ))
+        )
+        .with_proxies(self.proxies.clone()))
     }
 
     /// What the gate reads and writes, through the same App and V3 Studio token, if the config
@@ -200,6 +204,9 @@ impl Config {
     pub fn check(&self) -> Result<(), String> {
         if self.callers.is_empty() {
             return Err("callers names no uid".into());
+        }
+        if self.proxies.contains(&0) || !self.proxies.is_disjoint(&self.callers) {
+            return Err("proxies must name the proxy's own uid, not root's or a caller's".into());
         }
         self.github.host()?;
         Base::parse(&self.studio.url).map_err(|why| format!("studio.url: {why}"))?;
@@ -424,6 +431,24 @@ mod tests {
         let why = Config::load(&path).unwrap_err();
         assert!(why.contains("line"), "{why}");
         assert!(!why.contains("pastedsecret"), "{why}");
+    }
+
+    #[test]
+    fn the_proxy_is_neither_root_nor_a_caller() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        for (proxies, ok) in [
+            (serde_json::json!([4321]), true),
+            (serde_json::json!([0]), false),
+        ] {
+            let mut config = good.clone();
+            config["proxies"] = proxies;
+            let parsed: Config = serde_json::from_value(config).unwrap();
+            assert_eq!(parsed.check().is_ok(), ok);
+        }
+        let mut config = good.clone();
+        config["proxies"] = config["callers"].clone();
+        let parsed: Config = serde_json::from_value(config).unwrap();
+        assert!(parsed.check().is_err());
     }
 
     #[test]

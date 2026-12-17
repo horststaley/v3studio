@@ -50,6 +50,12 @@ One JSON object per line, answered by one JSON object per line:
 
 - `credentials` is the box launcher's, as an agent session starts; see "Credentials" below.
 - `spend` asks whether a session may spend an amount; see "Spending" below.
+- `ticket` is the egress proxy's, as it opens a box's socket: `{"op":"ticket","ticket":"wpt_…"}`
+  answers with the session the ticket was issued for, `"session":{"run","step","repo","expires_at"}`
+  (Unix seconds). Only a uid in the config's `proxies` may ask. The answer takes the ticket: each
+  ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The
+  policies are asked again first, as for the credentials, so a forbid for the run since stops
+  the box's way out too. The record names the run and step, never the ticket.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -118,8 +124,8 @@ nothing until the first four do:
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
    can't put anything else, a secret included, in the record.
 
-6. The warden issues a proxy ticket for the session, which the egress proxy (a later piece) will
-   take. It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
+6. The warden issues a proxy ticket for the session, which the egress proxy claims once (the
+   `ticket` request above). It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
    so a restart ends them; at most 10,000 live at once.
 7. The grant is recorded. The policies are checked again first, and held until the record is
    written, so a forbid that landed while GitHub was asked still wins. If the record can't be
@@ -164,6 +170,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 ```json
 {
   "callers": [1001],
+  "proxies": [998],
   "github": {
     "api": "https://api.github.com",
     "client_id": "Iv23…",
@@ -186,6 +193,8 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
+- `proxies`: the uids that may claim a proxy ticket, the egress proxy's (`loop-proxy`). Neither
+  root nor a caller; empty unless given, so no one may.
 - `github.api`: GitHub's REST API, `https://api.github.com` unless given; for GHE.com,
   `https://api.NAME.ghe.com`, and for a GitHub Enterprise Server, `https://HOST/api/v3`. The
   host its repos are on is read from it (`github.com`, `NAME.ghe.com` or `HOST`), never set

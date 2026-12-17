@@ -89,6 +89,17 @@ pub fn box_path(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A workflow step's role, as V3 Studio names it.
+pub fn role(value: &str) -> Result<(), String> {
+    if !crate::config::ROLES.contains(&value) {
+        return Err(format!(
+            "{value:?} isn't a role: {}",
+            crate::config::ROLES.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 pub fn repo(value: &str) -> Result<(), String> {
     let mut parts = value.split('/');
     let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {

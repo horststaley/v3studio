@@ -664,11 +664,39 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       return [
         environment.T3CODE_WORKFLOW_RUN_ID,
         environment.T3CODE_WORKFLOW_STEP,
+        environment.T3CODE_WORKFLOW_ROLE,
         environment.PATH,
       ];
     };
-    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", "/bin"]);
-    assert.deepEqual(launched({ lineage }), [undefined, undefined, "/bin"]);
+    assert.deepEqual(launched({ lineage, workflowRun }), ["run-1", "write", undefined, "/bin"]);
+    assert.deepEqual(launched({ lineage, workflowRun: { ...workflowRun, role: "builder" } }), [
+      "run-1",
+      "write",
+      "builder",
+      "/bin",
+    ]);
+    assert.deepEqual(launched({ lineage }), [undefined, undefined, undefined, "/bin"]);
+    // What the server's own environment holds of a step never reaches the program: a step with
+    // no role gets none, and a thread that isn't a step gets no run.
+    const inherited = (appThread: Parameters<typeof ClaudeAdapterV2.claudeQueryEnvironment>[1]) => {
+      const environment = ClaudeAdapterV2.claudeQueryEnvironment(
+        {
+          PATH: "/bin",
+          T3CODE_WORKFLOW_RUN_ID: "run-other",
+          T3CODE_WORKFLOW_STEP: "other",
+          T3CODE_WORKFLOW_ROLE: "builder",
+        },
+        appThread,
+        undefined,
+      );
+      return [
+        environment.T3CODE_WORKFLOW_RUN_ID,
+        environment.T3CODE_WORKFLOW_STEP,
+        environment.T3CODE_WORKFLOW_ROLE,
+      ];
+    };
+    assert.deepEqual(inherited({ lineage, workflowRun }), ["run-1", "write", undefined]);
+    assert.deepEqual(inherited({ lineage }), [undefined, undefined, undefined]);
   });
 
   it.each([

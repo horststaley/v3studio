@@ -1,0 +1,393 @@
+//! The box image: its git credential helper here, and the image itself built and looked into
+//! with podman. Building it downloads Claude Code, Codex, Node and Rust, so it runs only where
+//! LOOP_BOX_IMAGE is set (Fork CI's Loop Box job sets it), and skips otherwise.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use common::{TEST_LIMIT, run_within, skip, watch};
+
+/// The longest one image's build may take, and one look into it.
+const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
+const RUN_LIMIT: Duration = Duration::from_secs(120);
+/// The longest the whole image test may take: both roles' builds and their looks, inside the
+/// Loop Box job's 50 minutes.
+const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(35 * 60);
+
+const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/image/git-credential-loop");
+
+fn helper(arg: &str, input: &str, token: Option<&str>) -> Output {
+    let mut command = Command::new("sh");
+    command
+        .arg(HELPER)
+        .arg(arg)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(token) = token {
+        command.env("GH_TOKEN", token);
+    }
+    let mut child = command.spawn().unwrap();
+    // `store` and `erase` exit without reading what git sends, so the pipe may close first.
+    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
+    if let Err(e) = written {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn the_credential_helper_gives_the_session_s_token_to_github_alone() {
+    let _watch = watch(TEST_LIMIT, None);
+    let asked = "protocol=https\nhost=github.com\npath=o/r.git\n\n";
+    let out = helper("get", asked, Some("ghs_0123456789abcdef"));
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "username=x-access-token\npassword=ghs_0123456789abcdef\n"
+    );
+    for (input, token) in [
+        // Another host, another protocol, or a host that only starts like GitHub's.
+        (
+            "protocol=https\nhost=evil.example\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        ("protocol=http\nhost=github.com\n\n", "ghs_0123456789abcdef"),
+        (
+            "protocol=https\nhost=github.com.evil.example\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        (
+            "protocol=https\nhost=api.github.com\n\n",
+            "ghs_0123456789abcdef",
+        ),
+        // A token that would add a line to the answer, or none.
+        (asked, "ghs_x\npassword=other"),
+        (asked, ""),
+    ] {
+        let out = helper("get", input, Some(token));
+        assert!(out.status.success());
+        assert!(
+            out.stdout.is_empty(),
+            "{input:?}: {:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    assert!(helper("get", asked, None).stdout.is_empty());
+    // It stores and erases nothing.
+    for op in ["store", "erase"] {
+        let out = helper(
+            op,
+            "protocol=https\nhost=github.com\npassword=x\n\n",
+            Some("ghs_y"),
+        );
+        assert!(out.status.success() && out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn the_pins_name_a_version_and_a_digest_for_each_download() {
+    let _watch = watch(TEST_LIMIT, None);
+    let pins = pins();
+    for (version, digest, len) in [
+        ("CLAUDE_CODE_VERSION", "CLAUDE_CODE_SHA512", 128),
+        ("CODEX_VERSION", "CODEX_SHA512", 128),
+        ("NODE_VERSION", "NODE_SHA256", 64),
+        ("GH_VERSION", "GH_SHA256", 64),
+        ("RUST_VERSION", "RUST_SHA256", 64),
+    ] {
+        let v = &pins[version];
+        assert!(
+            !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+            "{version}"
+        );
+        let d = &pins[digest];
+        assert_eq!(d.len(), len, "{digest}");
+        assert!(
+            d.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{digest}"
+        );
+    }
+    let containerfile = std::fs::read_to_string(image_dir().join("Containerfile")).unwrap();
+    // Every download is checked against a pinned digest, on the next line, before it is used;
+    // and nothing that would download more on its own (rustup, an npm install) runs.
+    let lines: Vec<&str> = containerfile.lines().map(str::trim).collect();
+    let mut fetched = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("fetch ") else {
+            continue;
+        };
+        fetched += 1;
+        let file = rest.split_whitespace().next().unwrap();
+        let next = lines[i + 1];
+        assert!(
+            next.starts_with("echo \"${")
+                && next.contains(&format!("}}  {file}\""))
+                && (next.contains("| sha256sum -c -") || next.contains("| sha512sum -c -")),
+            "{file} isn't checked: {next}"
+        );
+    }
+    assert_eq!(fetched, 5);
+    for never in ["rustup", "npm install", "npm i ", "curl ", "wget ", "pip "] {
+        let uses = lines
+            .iter()
+            .filter(|l| !l.starts_with('#') && l.contains(never))
+            .count();
+        let allowed = usize::from(never == "curl ");
+        assert_eq!(uses, allowed, "{never}");
+    }
+    let base = containerfile
+        .lines()
+        .find_map(|l| l.strip_prefix("ARG BASE="))
+        .unwrap();
+    let digest = base.split_once("@sha256:").unwrap().1;
+    assert_eq!(digest.len(), 64, "the base image is pinned by digest");
+    // The Node the image carries is the one the repo asks for.
+    let package =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../package.json"));
+    if let Ok(package) = package {
+        let engines: serde_json::Value = serde_json::from_str(&package).unwrap();
+        assert_eq!(engines["engines"]["node"], pins["NODE_VERSION"]);
+    }
+}
+
+#[test]
+fn each_role_s_settings_are_claude_code_settings() {
+    let _watch = watch(TEST_LIMIT, None);
+    for role in ["builder", "reviewer"] {
+        let dir = image_dir().join("roles").join(role);
+        let settings: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("managed-settings.json")).unwrap(),
+        )
+        .unwrap();
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.iter().any(|d| d == "Bash(gh pr merge:*)"), "{role}");
+        let skills: Vec<_> = std::fs::read_dir(dir.join("skills"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(!skills.is_empty(), "{role} has no skill");
+        for skill in skills {
+            let text = std::fs::read_to_string(skill.path().join("SKILL.md")).unwrap();
+            let name = skill.file_name();
+            assert!(
+                text.starts_with(&format!("---\nname: {}\n", name.to_str().unwrap())),
+                "{role}: {name:?}"
+            );
+        }
+    }
+    // A builder pushes its own branch, never with force in any of git's forms, wherever on the
+    // line they come.
+    let builder =
+        std::fs::read_to_string(image_dir().join("roles/builder/managed-settings.json")).unwrap();
+    for denied in [
+        "Bash(git push --force:*)",
+        "Bash(git push --force-with-lease:*)",
+        "Bash(git push --force-if-includes:*)",
+        "Bash(git push -f:*)",
+        "Bash(git push * --force*)",
+        "Bash(git push * -f*)",
+        "Bash(git push * +*)",
+    ] {
+        assert!(builder.contains(denied), "the builder may {denied}");
+    }
+    let reviewer =
+        std::fs::read_to_string(image_dir().join("roles/reviewer/managed-settings.json")).unwrap();
+    for denied in ["\"Edit\"", "\"Write\"", "\"Bash(git push:*)\""] {
+        assert!(reviewer.contains(denied), "the reviewer may {denied}");
+    }
+}
+
+fn image_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("image")
+}
+
+fn pins() -> BTreeMap<String, String> {
+    std::fs::read_to_string(image_dir().join("pins"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let (k, v) = l.split_once('=').unwrap();
+            (k.to_owned(), v.to_owned())
+        })
+        .collect()
+}
+
+fn podman() -> Option<PathBuf> {
+    if std::env::var_os("LOOP_BOX_IMAGE").is_none() {
+        skip("LOOP_BOX_IMAGE isn't set, so the image isn't built here");
+        return None;
+    }
+    // Missing altogether: a skip, not a failure to start it.
+    if Command::new("podman").arg("--version").output().is_err() {
+        skip("there's no podman here");
+        return None;
+    }
+    let out = run_within(
+        Command::new("podman").args(["info", "--format", "{{.Host.Security.Rootless}}"]),
+        b"",
+        RUN_LIMIT,
+    );
+    let works = out.status.success() && out.stdout.starts_with(b"true");
+    if !works {
+        skip("rootless podman can't run here");
+        return None;
+    }
+    Some(PathBuf::from("podman"))
+}
+
+fn sh(podman: &Path, image: &str, extra: &[&str], script: &str) -> Output {
+    let mut command = Command::new(podman);
+    command
+        .args([
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "--user=1000:1000",
+        ])
+        .args(["--cap-drop=all", "--security-opt=no-new-privileges"])
+        .args(extra)
+        .args(["--entrypoint=/bin/sh", image, "-c", script]);
+    run_within(&mut command, b"", RUN_LIMIT)
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+#[test]
+fn builds_each_role_s_image_with_its_pins_and_walls() {
+    let _watch = watch(IMAGE_TEST_LIMIT, None);
+    let Some(podman) = podman() else { return };
+    let pins = pins();
+    for role in ["builder", "reviewer"] {
+        let tag = format!("localhost/loop-box-test:{role}-{}", std::process::id());
+        let built = run_within(
+            Command::new(&podman)
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args(["build", "--pull=missing", "--build-arg"])
+                .arg(format!("ROLE={role}"))
+                .args(["-f", "image/Containerfile", "-t", &tag, "."]),
+            b"",
+            BUILD_LIMIT,
+        );
+        assert!(
+            built.status.success(),
+            "building the {role} image failed: {}",
+            common::show(&built)
+        );
+
+        // The pinned versions, and the role's files, root's and closed to the agent.
+        let out = sh(
+            &podman,
+            &tag,
+            &[],
+            "claude --version; codex --version; node --version; \
+             cat /etc/loop-box-role; cat /etc/claude-code/managed-settings.json; \
+             stat -c '%u %a %n' /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
+               /etc/claude-code/.claude/skills /usr/local/bin/claude /usr/local/lib/codex/bin/codex \
+               /usr/local/libexec/loop-box/relay /usr/local/libexec/loop-box/git-credential-loop /etc/gitconfig; \
+             echo \"proxy=$HTTPS_PROXY\"",
+        );
+        let said = text(&out);
+        assert!(out.status.success(), "{said}");
+        assert!(said.contains(&pins["CLAUDE_CODE_VERSION"]), "{said}");
+        assert!(said.contains(&pins["CODEX_VERSION"]), "{said}");
+        assert!(
+            said.contains(&format!("v{}", pins["NODE_VERSION"])),
+            "{said}"
+        );
+        assert!(said.contains(&format!("{role}\n")), "{said}");
+        let settings = std::fs::read_to_string(
+            image_dir()
+                .join("roles")
+                .join(role)
+                .join("managed-settings.json"),
+        )
+        .unwrap();
+        assert!(said.contains(settings.trim()), "{said}");
+        for line in said.lines().filter(|l| l.contains(" /")) {
+            let mut parts = line.split(' ');
+            let (uid, mode) = (parts.next().unwrap(), parts.next().unwrap());
+            assert_eq!(uid, "0", "{line}");
+            let bits = u32::from_str_radix(mode, 8).unwrap();
+            assert_eq!(bits & 0o022, 0, "{line}");
+        }
+        assert!(said.contains("proxy=http://127.0.0.1:3128"), "{said}");
+
+        // Even with the root writable, the agent's user can't change the role's rules or tools.
+        let mut out = Command::new(&podman);
+        out.args([
+            "run",
+            "--rm",
+            "--network=none",
+            "--user=1000:1000",
+            "--entrypoint=/bin/sh",
+            &tag,
+            "-c",
+        ])
+        .arg(
+            "for f in /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md \
+                   /etc/claude-code/.claude/skills/new /usr/local/bin/claude /etc/gitconfig \
+                   /usr/local/libexec/loop-box/relay; do \
+                   if (echo x >> \"$f\") 2>/dev/null; then echo \"wrote $f\"; fi; done; \
+                 if mkdir /etc/claude-code/managed-settings.d 2>/dev/null; then echo made; fi",
+        );
+        let out = run_within(&mut out, b"", RUN_LIMIT);
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(out.stdout.is_empty(), "{}", text(&out));
+
+        // git asks the helper, and the helper gives the session's token to GitHub alone.
+        let out = sh(
+            &podman,
+            &tag,
+            &[
+                "--env=GH_TOKEN=ghs_imagetest0123",
+                "--tmpfs=/home/box:rw,mode=1777",
+                "--env=HOME=/home/box",
+            ],
+            "printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill; \
+             printf 'protocol=https\\nhost=gitlab.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; echo end",
+        );
+        let said = text(&out);
+        assert!(said.contains("password=ghs_imagetest0123\n"), "{said}");
+        assert_eq!(said.matches("password=").count(), 1, "{said}");
+
+        // The relay is the entrypoint: the program's exit code comes through it.
+        let out = run_within(
+            Command::new(&podman)
+                .args([
+                    "run",
+                    "--rm",
+                    "--network=none",
+                    "--read-only",
+                    "--user=1000:1000",
+                    &tag,
+                ])
+                .args(["sh", "-c", "exit 3"]),
+            b"",
+            RUN_LIMIT,
+        );
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+
+        run_within(
+            Command::new(&podman).args(["rmi", "--force", &tag]),
+            b"",
+            RUN_LIMIT,
+        );
+    }
+}

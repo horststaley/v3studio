@@ -1,0 +1,242 @@
+//! Streams in and out: a box's connection, and the proxy's own to the hosts it allows.
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use rustls::pki_types::ServerName;
+
+use crate::addr;
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A two-way stream that can be read and written from two threads at once.
+pub trait Conn: Read + Write + Send {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>>;
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()>;
+    fn shutdown(&self, how: Shutdown);
+}
+
+impl Conn for TcpStream {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+    fn shutdown(&self, how: Shutdown) {
+        let _ = TcpStream::shutdown(self, how);
+    }
+}
+
+impl Conn for UnixStream {
+    fn clone_conn(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+    fn shutdown(&self, how: Shutdown) {
+        let _ = UnixStream::shutdown(self, how);
+    }
+}
+
+/// Where the proxy's own connections go: names resolved, addresses dialled.
+pub trait Net: Send + Sync {
+    fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>>;
+    fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream>;
+    fn tls(&self) -> Arc<rustls::ClientConfig>;
+    /// This machine's own addresses, public ones among them, which no allowed name may lead to.
+    fn own(&self) -> io::Result<Vec<IpAddr>> {
+        own_addresses()
+    }
+}
+
+/// Every address on this machine's interfaces, as they are now.
+pub fn own_addresses() -> io::Result<Vec<IpAddr>> {
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `list`, freed below.
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut found = Vec::new();
+    let mut at = list;
+    while !at.is_null() {
+        // SAFETY: `at` is a node of the list getifaddrs made, not yet freed.
+        let node = unsafe { &*at };
+        if !node.ifa_addr.is_null() {
+            // SAFETY: ifa_addr points at a sockaddr whose family says which kind it is.
+            match i32::from(unsafe { (*node.ifa_addr).sa_family }) {
+                libc::AF_INET => {
+                    // SAFETY: an AF_INET address is a sockaddr_in.
+                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in>() };
+                    found.push(IpAddr::from(u32::from_be(a.sin_addr.s_addr).to_be_bytes()));
+                }
+                libc::AF_INET6 => {
+                    // SAFETY: an AF_INET6 address is a sockaddr_in6.
+                    let a = unsafe { &*node.ifa_addr.cast::<libc::sockaddr_in6>() };
+                    found.push(IpAddr::from(a.sin6_addr.s6_addr));
+                }
+                _ => {}
+            }
+        }
+        at = node.ifa_next;
+    }
+    // SAFETY: `list` came from getifaddrs and is freed once.
+    unsafe { libc::freeifaddrs(list) };
+    Ok(found)
+}
+
+/// The machine's resolver and network, and Mozilla's roots.
+pub struct RealNet;
+
+impl Net for RealNet {
+    fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        Ok((host, port).to_socket_addrs()?.collect())
+    }
+    fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
+        TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+    }
+    fn tls(&self) -> Arc<rustls::ClientConfig> {
+        static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+        Arc::clone(CONFIG.get_or_init(|| {
+            let roots =
+                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            Arc::new(tls_config(roots))
+        }))
+    }
+}
+
+/// TLS 1.2 or 1.3 on `ring`, verifying the server against `roots`.
+pub fn tls_config(roots: rustls::RootCertStore) -> rustls::ClientConfig {
+    // `ring` rather than aws-lc-rs, as the warden: no second crypto library in C.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("ring supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DialError {
+    /// The name isn't a host name, or resolved to an address off the public internet.
+    NotPublic,
+    /// The name resolved to no address.
+    NoAddress,
+    Failed,
+}
+
+/// Resolves `host`, but only if every address it resolves to is public and none is this
+/// machine's own: a name that leads anywhere else, even beside public addresses, is refused, so
+/// DNS can't point an allowed name at this machine, the local network or a metadata service.
+/// Nothing is connected to: `connect` does that, with the addresses checked here.
+pub fn resolve_public(net: &dyn Net, host: &str, port: u16) -> Result<Vec<SocketAddr>, DialError> {
+    if addr::host_name(host).is_err() {
+        return Err(DialError::NotPublic);
+    }
+    let addrs = net.resolve(host, port).map_err(|_| DialError::NoAddress)?;
+    if addrs.is_empty() {
+        return Err(DialError::NoAddress);
+    }
+    if addrs.iter().any(|a| !addr::is_public(a.ip())) {
+        return Err(DialError::NotPublic);
+    }
+    // Its loopback addresses aren't public anyway; its public ones are refused here. A machine
+    // whose own addresses can't be read reaches nothing.
+    let own = net.own().map_err(|_| DialError::Failed)?;
+    if addrs.iter().any(|a| own.contains(&a.ip().to_canonical())) {
+        return Err(DialError::NotPublic);
+    }
+    Ok(addrs)
+}
+
+/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most.
+pub fn connect(net: &dyn Net, addrs: &[SocketAddr], port: u16) -> Result<TcpStream, DialError> {
+    for a in addrs.iter().take(4) {
+        if let Ok(stream) = net.dial(SocketAddr::new(a.ip(), port)) {
+            return Ok(stream);
+        }
+    }
+    Err(DialError::Failed)
+}
+
+/// Connects to an address of this machine the config names.
+pub fn dial_loopback(net: &dyn Net, ip: IpAddr, port: u16) -> Result<TcpStream, DialError> {
+    if !ip.is_loopback() {
+        return Err(DialError::NotPublic);
+    }
+    net.dial(SocketAddr::new(ip, port))
+        .map_err(|_| DialError::Failed)
+}
+
+/// An upstream stream, plain or TLS.
+pub enum Upstream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Upstream {
+    /// Starts TLS and finishes the handshake, calling `each_step` before each step of it (to
+    /// set `tcp`'s timeouts, or give up). Done here, and not in the first write as rustls would,
+    /// so the caller can check the ticket after it and before anything of the request goes out.
+    pub fn tls(
+        net: &dyn Net,
+        host: &str,
+        mut tcp: TcpStream,
+        each_step: impl Fn(&TcpStream) -> io::Result<()>,
+    ) -> io::Result<Upstream> {
+        let name = ServerName::try_from(host.to_owned())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a server name"))?;
+        let mut conn = rustls::ClientConnection::new(net.tls(), name)
+            .map_err(|_| io::Error::other("TLS failed"))?;
+        while conn.is_handshaking() {
+            each_step(&tcp)?;
+            if conn.complete_io(&mut tcp)? == (0, 0) {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+        Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
+    }
+
+    pub fn tcp(&self) -> &TcpStream {
+        match self {
+            Upstream::Plain(s) => s,
+            Upstream::Tls(s) => &s.sock,
+        }
+    }
+}
+
+impl Read for Upstream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Upstream::Plain(s) => s.read(buf),
+            Upstream::Tls(s) => match s.read(buf) {
+                // A server that closes without TLS's close_notify ends the body all the same:
+                // the response's own framing, which the box reads, says if it was whole.
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(0),
+                other => other,
+            },
+        }
+    }
+}
+
+impl Write for Upstream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Upstream::Plain(s) => s.write(buf),
+            Upstream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Upstream::Plain(s) => s.flush(),
+            Upstream::Tls(s) => s.flush(),
+        }
+    }
+}

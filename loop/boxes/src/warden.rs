@@ -54,7 +54,7 @@ pub fn credentials(socket: &Path, run: &str, step: &str, repo: &str) -> Result<G
         .map_err(|e| format!("can't read the warden's socket: {e}"))?;
     ask(
         stream,
-        Deadline::new(reader, REPLY_TIMEOUT),
+        Deadline::new(reader, REPLY_TIMEOUT, "the warden"),
         run,
         step,
         repo,
@@ -62,24 +62,28 @@ pub fn credentials(socket: &Path, run: &str, step: &str, repo: &str) -> Result<G
 }
 
 /// A socket read only until a fixed time: each read waits at most what is left of it.
-struct Deadline {
+pub(crate) struct Deadline {
     stream: UnixStream,
     until: Instant,
+    /// Who answers, for the error.
+    who: &'static str,
 }
 
 impl Deadline {
-    fn new(stream: UnixStream, within: Duration) -> Deadline {
+    pub(crate) fn new(stream: UnixStream, within: Duration, who: &'static str) -> Deadline {
         Deadline {
             stream,
             until: Instant::now() + within,
+            who,
         }
     }
 }
 
 impl Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let who = self.who;
         let too_long =
-            || std::io::Error::new(std::io::ErrorKind::TimedOut, "the warden took too long");
+            || std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{who} took too long"));
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(too_long());
@@ -114,15 +118,19 @@ pub fn ask(
         .and_then(|()| writer.flush())
         .map_err(|e| format!("can't send the warden the request: {e}"))?;
 
-    let mut reply = Vec::new();
-    BufReader::new(reader.take(MAX_REPLY))
-        .read_until(b'\n', &mut reply)
-        .map_err(|e| format!("no answer from the warden: {e}"))?;
-    if reply.last() != Some(&b'\n') {
-        return Err("the warden's answer ended early or was too long".into());
-    }
-    let reply: Reply = serde_json::from_slice(&reply)
-        .map_err(|_| "the warden's answer doesn't parse".to_string())?;
+    let mut raw = Vec::new();
+    let read = BufReader::new(reader.take(MAX_REPLY)).read_until(b'\n', &mut raw);
+    // The answer's text holds the token and the ticket: it is wiped once read, whatever it held.
+    let parsed = match read {
+        Err(e) => Err(format!("no answer from the warden: {e}")),
+        Ok(_) if raw.last() != Some(&b'\n') => {
+            Err("the warden's answer ended early or was too long".into())
+        }
+        Ok(_) => serde_json::from_slice::<Reply>(&raw)
+            .map_err(|_| "the warden's answer doesn't parse".to_string()),
+    };
+    crate::proxy::wipe_bytes(&mut raw);
+    let reply = parsed?;
     let because = || {
         if reply.reasons.is_empty() {
             String::new()
@@ -169,7 +177,11 @@ mod tests {
             }
         });
         let started = Instant::now();
-        let reader = Deadline::new(ours.try_clone().unwrap(), Duration::from_millis(300));
+        let reader = Deadline::new(
+            ours.try_clone().unwrap(),
+            Duration::from_millis(300),
+            "the warden",
+        );
         let result = ask(std::io::sink(), reader, "run-41", "build", "o/r");
         let took = started.elapsed();
         drop(ours);

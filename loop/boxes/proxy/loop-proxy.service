@@ -1,0 +1,69 @@
+# The loop boxes' egress proxy. See loop/boxes/README.md, "The egress proxy".
+[Unit]
+Description=Loop egress proxy: each box's only way out, by its project's allowlist
+After=loop-warden.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/loop-proxy --config /var/lib/loop-proxy/config.json
+Restart=on-failure
+RestartSec=2s
+
+User=loop-proxy
+Group=loop-proxy
+# The warden's socket, to claim each box's ticket.
+SupplementaryGroups=loop-warden
+UMask=0077
+# /run/loop-proxy is made at boot by tmpfiles (setup.sh writes the rule): the proxy's, with the
+# agents' group and its set-group-id bit, so each socket made there is the agents' to connect to.
+ReadWritePaths=/run/loop-proxy
+# /var/lib/loop-proxy: the config, the credentials the proxy adds, and the host log, for this
+# user alone.
+StateDirectory=loop-proxy
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+# The sockets, and the allowed hosts and V3 Studio's MCP endpoint on this machine's loopback.
+# AF_NETLINK is how getifaddrs reads this machine's own addresses, which the proxy refuses to
+# dial; without it every named host is refused.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+# The proxy refuses any host that resolves off the public internet itself; this keeps even a
+# mistake in that away from link-local addresses (where the IPv4 cloud metadata services are)
+# and AWS's IPv6 one, which isn't link-local.
+IPAddressDeny=link-local multicast fd00:ec2::254
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap @clock @module
+SystemCallErrorNumber=EPERM
+
+# Two threads for each open connection: 256 boxes of 64 connections at most, by the proxy's
+# own limits, which this caps first.
+TasksMax=4096
+MemoryMax=1G
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

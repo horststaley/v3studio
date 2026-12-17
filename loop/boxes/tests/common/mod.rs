@@ -3,16 +3,22 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
 pub const TOKEN: &str = "ghs_testtoken0123456789";
 pub const TICKET: &str = "wpt_testticket0123456789";
+/// The role the bed's project has an image for.
+pub const ROLE: &str = "builder";
 /// As V3 Studio makes them: `encodeURIComponent` leaves `%`, `!`, `'`, `(` and `)`.
 pub const THREAD: &str = "node:delegated-task:command%3Amcp%3Af3c8%3Adelegate-task%3A(it's)!";
 
@@ -36,6 +42,158 @@ pub struct Bed {
     pub bin: PathBuf,
     pub worktree: PathBuf,
     pub record: PathBuf,
+    /// The egress proxy's folder: its control socket and the boxes' sockets. Short, as a socket's
+    /// path must be.
+    pub proxy_dir: PathBuf,
+    /// The stand-in proxy, where Unix sockets can be made.
+    pub proxy: Option<FakeProxy>,
+    /// Ends the whole test binary, saying which test and what it ran, if this test outlives
+    /// [`TEST_LIMIT`].
+    watch: Watch,
+}
+
+/// The longest a test with a bed may run, real podman's first pull included. The test harness has
+/// no timeout of its own, and a hung test would otherwise hold CI until its job's limit.
+pub const TEST_LIMIT: Duration = Duration::from_secs(300);
+/// The longest one command a test starts through [`run_with`] may run before it is killed.
+pub const RUN_LIMIT: Duration = Duration::from_secs(240);
+
+/// Ends the whole test binary, naming the test that made it, if it isn't dropped within its
+/// limit. The test harness has no timeout of its own: without this a hung test holds the run.
+pub struct Watch(Arc<AtomicBool>);
+
+/// Starts a [`Watch`] on the calling test, which shows `record` (what its stand-ins were given)
+/// if it fires.
+pub fn watch(limit: Duration, record: Option<PathBuf>) -> Watch {
+    let done = Arc::new(AtomicBool::new(false));
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("a test")
+        .to_string();
+    let watching = done.clone();
+    std::thread::spawn(move || {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            if watching.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if watching.load(Ordering::SeqCst) {
+            return;
+        }
+        eprintln!("{test} still running after {limit:?}, so the tests end here");
+        if let Some(record) = record {
+            show_record(&record);
+        }
+        std::process::exit(124);
+    });
+    Watch(done)
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What the stand-ins were given (not the environments they recorded, which may hold the
+/// runner's own).
+fn show_record(record: &Path) {
+    let mut names: Vec<_> = fs::read_dir(record)
+        .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    names.sort();
+    eprintln!("  recorded {names:?}");
+    for name in names {
+        let name = name.to_string_lossy();
+        if name.ends_with(".args") {
+            let bytes = fs::read(record.join(&*name)).unwrap_or_default();
+            let args: Vec<_> = bytes
+                .split(|b| *b == 0)
+                .filter(|a| !a.is_empty())
+                .map(String::from_utf8_lossy)
+                .collect();
+            eprintln!("  {name}: {args:?}");
+        }
+    }
+}
+
+/// What the stand-in proxy answers an `open`.
+#[derive(Clone)]
+pub enum Answer {
+    /// As the proxy does: a new socket for the bed's ticket, once.
+    Open,
+    /// Allows, naming this socket.
+    Socket(String),
+    Deny,
+}
+
+/// The egress proxy's control socket, answering as `answer` says and recording what it is sent
+/// and the sockets it makes.
+pub struct FakeProxy {
+    pub answer: Arc<Mutex<Answer>>,
+    pub tickets: Arc<Mutex<Vec<String>>>,
+    pub made: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl FakeProxy {
+    fn start(dir: &Path) -> Result<FakeProxy, String> {
+        let listener = UnixListener::bind(dir.join("control.sock")).map_err(|e| e.to_string())?;
+        let proxy = FakeProxy {
+            answer: Arc::new(Mutex::new(Answer::Open)),
+            tickets: Arc::default(),
+            made: Arc::default(),
+        };
+        let (answer, tickets, made) = (
+            proxy.answer.clone(),
+            proxy.tickets.clone(),
+            proxy.made.clone(),
+        );
+        let dir = dir.to_path_buf();
+        // The tickets it has made a socket for: each opens one, once.
+        let mut claimed: Vec<String> = Vec::new();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let asked: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                let ticket = asked["ticket"].as_str().unwrap_or_default().to_string();
+                let first = !claimed.contains(&ticket);
+                tickets.lock().unwrap().push(ticket.clone());
+                let answer = answer.lock().unwrap().clone();
+                let reply = match answer {
+                    Answer::Open if asked["op"] == "open" && ticket == TICKET && first => {
+                        let n = made.lock().unwrap().len();
+                        let path = dir.join(format!("box-{:032x}.sock", n + 1));
+                        let box_socket = UnixListener::bind(&path).unwrap();
+                        // Like the proxy, a box's socket answers; this one says so, and nothing more.
+                        std::thread::spawn(move || {
+                            for conn in box_socket.incoming().flatten() {
+                                let _ = (&conn).write_all(b"proxied\n");
+                            }
+                        });
+                        made.lock().unwrap().push(path.clone());
+                        claimed.push(ticket);
+                        serde_json::json!({"decision": "allow", "reasons": [], "socket": path})
+                    }
+                    Answer::Socket(path) => {
+                        serde_json::json!({"decision": "allow", "reasons": [], "socket": path})
+                    }
+                    _ => serde_json::json!({"decision": "deny", "reasons": ["no such ticket"]}),
+                };
+                let _ = writeln!(stream, "{reply}");
+            }
+        });
+        Ok(proxy)
+    }
+
+    pub fn answer(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
+    }
 }
 
 pub struct Options {
@@ -110,6 +268,14 @@ impl Bed {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = fs::remove_dir_all(&root);
+        let proxy_dir = std::env::temp_dir().join(format!(
+            "lbp-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&proxy_dir);
+        fs::create_dir_all(&proxy_dir).unwrap();
+        let proxy = FakeProxy::start(&proxy_dir).ok();
         let libexec = root.join("libexec");
         let fakes = root.join("fakes");
         let worktrees = root.join("worktrees/proj");
@@ -162,25 +328,29 @@ exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
             &format!(
                 r#"#!/bin/bash
 printf '%s\0' "$@" > {r}/podman-$1.args
+env > {r}/podman-$1.env
 case $1 in
   ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
   rm) exit 0 ;;
+  image) [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
+  pull) [[ -e {control}/no-image ]] && {{ echo "fake podman: no such image" >&2; exit 125; }}; exit 0 ;;
   run) ;;
   *) exit 125 ;;
 esac
 shift
-envs=() entry= dir=
+envs=() dir=
 while [[ $# -gt 0 && $1 != {image} ]]; do
   case $1 in
     --env=*=*) envs+=("${{1#--env=}}") ;;
     --env=*) n=${{1#--env=}}; envs+=("$n=${{!n}}") ;;
-    --entrypoint=*) entry=${{1#--entrypoint=}} ;;
+    --entrypoint=*) echo "fake podman: the image's entrypoint is the box's" >&2; exit 125 ;;
     --workdir=*) dir=${{1#--workdir=}} ;;
   esac
   shift
 done
+# The image, then the program, which the image's entrypoint (the relay) starts.
 shift
-cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$entry" "$@"
+cd "$dir" && exec env -i PATH=/usr/bin:/bin "${{envs[@]}}" "$@"
 "#,
                 control = control.display(),
                 image = options.image,
@@ -216,6 +386,7 @@ esac
             "agent_user": me(),
             "owner_uid": me_uid(),
             "warden_socket": root.join("warden.sock"),
+            "proxy_socket": proxy_dir.join("control.sock"),
             "sudo": fakes.join("sudo"),
             "podman": podman,
             "limits": { "time_limit_secs": options.time_limit_secs },
@@ -225,18 +396,30 @@ esac
                     "box_program": options.box_program.unwrap_or_else(|| stub_path.display().to_string()),
                 }
             },
-            "projects": [{ "worktrees": worktrees, "repo": "o/r", "image": options.image }],
+            "projects": [{ "worktrees": worktrees, "repo": "o/r", "images": { ROLE: options.image } }],
         });
         let config_path = libexec.join("config.json");
         fs::write(&config_path, config.to_string()).unwrap();
         fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+        let watch = watch(TEST_LIMIT, Some(record.clone()));
         Bed {
+            watch,
             root,
             libexec,
             bin,
             worktree,
             record,
+            proxy_dir,
+            proxy,
         }
+    }
+
+    /// The stand-in proxy, for a test that starts a box; none, and a skip, where it can't run.
+    pub fn proxy(&self) -> Option<&FakeProxy> {
+        if self.proxy.is_none() {
+            skip("can't make a Unix socket here, so no box can have its proxy socket");
+        }
+        self.proxy.as_ref()
     }
 
     /// Changes the bed's config.json.
@@ -258,7 +441,17 @@ esac
         c.current_dir(&self.worktree)
             .env_remove("T3CODE_WORKFLOW_RUN_ID")
             .env_remove("T3CODE_WORKFLOW_STEP")
+            .env_remove("T3CODE_WORKFLOW_ROLE")
             .env_remove("T3CODE_THREAD_ID");
+        c
+    }
+
+    /// The binary as V3 Studio starts it for a workflow step with the bed's role.
+    pub fn step(&self) -> Command {
+        let mut c = self.provider();
+        c.env("T3CODE_WORKFLOW_RUN_ID", RUN)
+            .env("T3CODE_WORKFLOW_STEP", STEP)
+            .env("T3CODE_WORKFLOW_ROLE", ROLE);
         c
     }
 
@@ -275,7 +468,7 @@ esac
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())
-            .args(["inner", "run", "claude", run, STEP])
+            .args(["inner", "run", "claude", run, STEP, ROLE])
             .arg(&self.worktree)
             .arg("--")
             .args(args);
@@ -315,29 +508,29 @@ esac
 
 impl Drop for Bed {
     fn drop(&mut self) {
-        // A failed test shows what the stand-ins were given (not the environments they recorded,
-        // which may hold the runner's own).
+        // A failed test shows what the stand-ins were given.
         if std::thread::panicking() {
-            let mut names: Vec<_> = fs::read_dir(&self.record)
-                .map(|dir| dir.flatten().map(|e| e.file_name()).collect())
-                .unwrap_or_default();
-            names.sort();
-            eprintln!("bed {}: recorded {names:?}", self.root.display());
-            for name in names {
-                let name = name.to_string_lossy();
-                if name.ends_with(".args") {
-                    eprintln!("  {name}: {:?}", self.recorded(&name).unwrap_or_default());
-                }
-            }
+            eprintln!("bed {}:", self.root.display());
+            show_record(&self.record);
         }
         let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.proxy_dir);
     }
 }
 
-/// Runs `command` with `input` on its stdin.
+/// Runs `command` with `input` on its stdin, killing it, and failing with what it printed, if it
+/// runs past [`RUN_LIMIT`].
 pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
-    use std::io::Write;
+    run_within(command, input, RUN_LIMIT)
+}
+
+/// As [`run_with`], within `limit`. The command leads a process group of its own, so killing it
+/// kills what it started too (a box's provider under sudo and the inner half, say).
+pub fn run_within(command: &mut Command, input: &[u8], limit: Duration) -> Output {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -345,12 +538,64 @@ pub fn run_with(command: &mut Command, input: &[u8]) -> Output {
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let input = input.to_vec();
-    let writer = std::thread::spawn(move || {
+    // Not waited for: a stdin nobody reads ends with the last process holding it.
+    std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap();
-    out
+    // Read as it comes, so a command killed for running too long still shows what it printed.
+    fn collect(
+        mut from: impl Read + Send + 'static,
+    ) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let into = got.clone();
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                into.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        (got, reader)
+    }
+    let (stdout, out_reader) = collect(child.stdout.take().unwrap());
+    let (stderr, err_reader) = collect(child.stderr.take().unwrap());
+    let output = |status| Output {
+        status,
+        stdout: stdout.lock().unwrap().clone(),
+        stderr: stderr.lock().unwrap().clone(),
+    };
+    let end = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= end {
+            // SAFETY: the group is the child's, which hasn't been waited for.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let status = child.wait().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            panic!(
+                "{:?} still running after {limit:?}, so killed: {}",
+                command.get_program(),
+                show(&output(status))
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Its output ends when the last process holding it closes it; one it left behind may not.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !(out_reader.is_finished() && err_reader.is_finished()) {
+        if Instant::now() >= end {
+            // SAFETY: the group the child led; its pid isn't reused while the group lives.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            panic!(
+                "{:?} ended, but something it started still holds its output: {}",
+                command.get_program(),
+                show(&output(status))
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    output(status)
 }
 
 /// This test's own uid, which the stand-in sudo names as the caller.

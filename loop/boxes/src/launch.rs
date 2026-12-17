@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::config::Config;
 use crate::podman::{self, LABEL_RUN, LABEL_STEP};
-use crate::{acl, names, warden};
+use crate::{acl, names, proxy, warden};
 
 /// What the outer half hands the inner half through sudo's `env_keep`, and nothing else.
 pub const PASSED_ENV: [&str; 3] = [
@@ -48,6 +48,15 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     if let Err(e) = names::run_or_step("run", &run).and(names::run_or_step("step", &step)) {
         return e;
     }
+    // The step's role picks its image. V3 Studio sets it from the thread's workflow origin, which
+    // only the server writes; a step with none starts no box, and runs nothing unboxed either.
+    let role = match optional_env("T3CODE_WORKFLOW_ROLE") {
+        Ok(Some(role)) => role,
+        Ok(None) => {
+            return "a workflow step with no role (T3CODE_WORKFLOW_ROLE) starts no box".into();
+        }
+        Err(e) => return e,
+    };
     let thread = match thread_from_env() {
         Ok(thread) => thread,
         Err(e) => return e,
@@ -63,6 +72,10 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
         );
     };
     if let Err(e) = git_file(&worktree) {
+        return e;
+    }
+    // Before the warden is asked, so a step that can't have a box gets no credentials.
+    if let Err(e) = project.image_for(&role) {
         return e;
     }
     let agent = match uid_of(&config.agent_user) {
@@ -88,7 +101,7 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     }
     sudo.args(["-n", "-u", &config.agent_user, "--"])
         .arg(exe)
-        .args(["inner", "run", provider, &run, &step])
+        .args(["inner", "run", provider, &run, &step, &role])
         .arg(&worktree)
         .arg("--")
         .args(&args);
@@ -109,7 +122,7 @@ pub fn outer_admin(config: &Config, exe: &Path, args: &[String]) -> String {
     format!("can't start {}: {e}", config.sudo.display())
 }
 
-/// `inner run PROVIDER RUN STEP WORKTREE -- ARGS...`, as the agents' user.
+/// `inner run PROVIDER RUN STEP ROLE WORKTREE -- ARGS...`, as the agents' user.
 pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     if let Err(e) = as_agent(config) {
         return e;
@@ -120,10 +133,10 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Err(e) => return e,
     };
     let text = |i: usize| args.get(i).and_then(|a| a.to_str());
-    let (Some(provider), Some(run), Some(step), Some(worktree), Some("--")) =
-        (text(0), text(1), text(2), text(3), text(4))
+    let (Some(provider), Some(run), Some(step), Some(role), Some(worktree), Some("--")) =
+        (text(0), text(1), text(2), text(3), text(4), text(5))
     else {
-        return "usage: inner run PROVIDER RUN STEP WORKTREE -- ARGS...".into();
+        return "usage: inner run PROVIDER RUN STEP ROLE WORKTREE -- ARGS...".into();
     };
     let Some(program) = config.providers.get(provider) else {
         return format!("no provider {provider:?} in the config");
@@ -137,6 +150,10 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     };
     let Some(project) = config.project_of(Path::new(&worktree)) else {
         return format!("{worktree} isn't a worktree of a project the config names");
+    };
+    let image = match project.image_for(role) {
+        Ok(image) => image,
+        Err(e) => return e,
     };
     if let Err(e) = git_file(Path::new(&worktree)) {
         return e;
@@ -169,21 +186,35 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(name) => name,
         Err(e) => return e,
     };
+    // The image first: a box that can't be had shouldn't spend its ticket.
+    if let Err(e) = have_image(config, image) {
+        return e;
+    }
+    // Last, once nothing else can refuse the box: the proxy claims the ticket, once, and makes
+    // the box's own socket. The ticket goes no further; the box gets the socket.
+    let socket = proxy::open(&config.proxy_socket, &ticket);
+    proxy::wipe(ticket);
+    let socket = match socket {
+        Ok(socket) => socket,
+        Err(e) => return e,
+    };
     let podman_args = podman::run_args(&podman::Box {
         name: &name,
         run,
         step,
         worktree: &worktree,
         limits: &config.limits,
-        project,
+        image,
+        // A reviewer edits nothing, whichever provider runs it.
+        read_only: role == "reviewer",
+        proxy_socket: &socket,
         program: &program.box_program,
         caller,
-        args: &args[5..],
+        args: &args[6..],
     });
     let mut podman = podman_command(config);
     podman
         .env("GH_TOKEN", token)
-        .env("LOOP_PROXY_TICKET", ticket)
         .env("T3CODE_WORKFLOW_RUN_ID", run)
         .env("T3CODE_WORKFLOW_STEP", step)
         .args(podman_args);
@@ -192,6 +223,31 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     }
     let e = podman.exec();
     format!("can't start {}: {e}", config.podman.display())
+}
+
+/// Pulls `image` unless podman has it. Its output is podman's, on stderr; nothing on stdout,
+/// which is the program's.
+fn have_image(config: &Config, image: &str) -> Result<(), String> {
+    let exists = podman_command(config)
+        .args(["image", "exists", image])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if exists.success() {
+        return Ok(());
+    }
+    let pulled = podman_command(config)
+        .args(["pull", "--quiet", image])
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
+    if !pulled.success() {
+        return Err(format!(
+            "can't get the image {image}: podman pull failed: {pulled}"
+        ));
+    }
+    Ok(())
 }
 
 /// `inner clean RUN`: removes every box of the run, running or not.

@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use common::skip;
+use common::{TEST_LIMIT, skip, watch};
 use loop_box::launch::PASSED_ENV;
 use serde_json::{Value, json};
 
@@ -34,6 +34,7 @@ fn parsed() -> Option<Value> {
 
 #[test]
 fn allows_loop_callers_the_launcher_as_loop_agent_and_nothing_else() {
+    let _watch = watch(TEST_LIMIT, None);
     let Some(parsed) = parsed() else {
         return;
     };
@@ -79,6 +80,7 @@ fn allows_loop_callers_the_launcher_as_loop_agent_and_nothing_else() {
 
 #[test]
 fn the_command_is_where_the_setup_installs_it() {
+    let _watch = watch(TEST_LIMIT, None);
     let setup =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("setup.sh")).unwrap();
     assert!(setup.contains("LIBEXEC=/usr/local/libexec/loop-box\n"));
@@ -88,6 +90,7 @@ fn the_command_is_where_the_setup_installs_it() {
 
 #[test]
 fn visudo_takes_it() {
+    let _watch = watch(TEST_LIMIT, None);
     let out = match Command::new("visudo")
         .args(["--check", "--file", FILE])
         .output()

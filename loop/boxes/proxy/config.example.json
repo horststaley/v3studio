@@ -1,0 +1,41 @@
+{
+  "callers": [990],
+  "warden_socket": "/run/loop-warden/sock",
+  "run_dir": "/run/loop-proxy",
+  "log": "/var/lib/loop-proxy/log/hosts.log",
+  "projects": {
+    "owner/repo": "example"
+  },
+  "routes": {
+    "anthropic": {
+      "upstream": "https://api.anthropic.com",
+      "credential": {
+        "header": "x-api-key",
+        "file": "/var/lib/loop-proxy/credentials/anthropic"
+      }
+    },
+    "openai": {
+      "upstream": "https://api.openai.com",
+      "credential": {
+        "header": "authorization",
+        "prefix": "Bearer ",
+        "file": "/var/lib/loop-proxy/credentials/openai"
+      }
+    }
+  },
+  "allowlists": {
+    "example": {
+      "hosts": [
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "index.crates.io",
+        "static.crates.io"
+      ],
+      "routes": ["anthropic", "openai"],
+      "studio_mcp": "http://127.0.0.1:3773/mcp"
+    }
+  }
+}

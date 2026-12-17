@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 
 use common::*;
 
+/// The longest a real box's test may take, its wait for the shared image and that image's
+/// first pull included.
+const PODMAN_TEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 fn podman() -> Option<PathBuf> {
     let found = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
@@ -85,6 +89,7 @@ fn started(command: &mut Command) -> Child {
 
 #[test]
 fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("pass", podman.clone(), 600);
@@ -110,6 +115,7 @@ fn a_real_box_passes_arguments_stdio_and_the_exit_code_through() {
 
 #[test]
 fn a_first_run_s_stderr_is_the_program_s_alone() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = image_alone();
     // No image yet, so this run pulls it. Removing one that isn't there fails, which is fine.
@@ -137,12 +143,14 @@ fn a_first_run_s_stderr_is_the_program_s_alone() {
 
 #[test]
 fn a_real_box_sees_its_worktree_and_nothing_else() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("walls", podman, 600);
     std::fs::write(bed.root.join("outside.txt"), "host").unwrap();
     let wt = bed.worktree.display();
     let root = bed.root.display();
+    let proxy_dir = bed.proxy_dir.display();
     bed.set("mode", "run");
     bed.set(
         "script",
@@ -167,6 +175,10 @@ say git_writable "echo 'gitdir: .' > {wt}/.git"
 say git_movable "mv {wt}/.git {wt}/moved-git"
 say git_removable "rm -f {wt}/.git"
 echo "interfaces=$(ls /sys/class/net | tr '\n' ' ')"
+say proxy_socket "test -S /run/loop-box/proxy.sock"
+say proxy_folder "test -e {proxy_dir}"
+say ticket_in_env "env | grep -q -e TICKET -e {TICKET}"
+say ticket_in_init "grep -q {TICKET} /proc/1/environ"
 say ip "timeout 5 wget -q -T 3 -O /dev/null http://1.1.1.1/"
 say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 "#
@@ -199,6 +211,11 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
         "git_movable=no".into(),
         "git_removable=no".into(),
         "interfaces=lo ".into(),
+        // Its own proxy socket, and nothing else of the proxy's; no ticket anywhere.
+        "proxy_socket=yes".into(),
+        "proxy_folder=no".into(),
+        "ticket_in_env=no".into(),
+        "ticket_in_init=no".into(),
         "ip=no".into(),
         "dns=no".into(),
     ] {
@@ -219,6 +236,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
 
 #[test]
 fn a_signal_reaches_the_program_in_a_real_box() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("signal", podman, 600);
@@ -233,6 +251,7 @@ fn a_signal_reaches_the_program_in_a_real_box() {
 
 #[test]
 fn the_time_limit_stops_a_real_box() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("time-limit", podman.clone(), 3);
@@ -252,6 +271,7 @@ fn the_time_limit_stops_a_real_box() {
 
 #[test]
 fn clean_stops_and_removes_a_run_s_boxes() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = bed("clean", podman.clone(), 600);
@@ -289,6 +309,7 @@ fn clean_stops_and_removes_a_run_s_boxes() {
 
 #[test]
 fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let _image = shared_image();
     let bed = Bed::with(
@@ -302,6 +323,11 @@ fn an_image_podman_can_t_get_fails_the_launch_and_leaves_nothing() {
     let run = run_id("no-image");
     let out = run_with(&mut bed.inner_run_as(&run, &[]), b"");
     assert_eq!(out.status.code(), Some(125), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't get the image"));
     assert!(bed.recorded("provider.args").is_none());
     assert_eq!(boxes_of(&podman, &run), "");
+    // The pull failed before the proxy was asked, so the ticket isn't spent.
+    if let Some(proxy) = &bed.proxy {
+        assert!(proxy.tickets.lock().unwrap().is_empty());
+    }
 }

@@ -24,6 +24,7 @@ pub enum Request {
     Hold(HoldRequest),
     Release(ReleaseRequest),
     Holds(HoldsRequest),
+    Ticket(TicketRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -39,6 +40,29 @@ pub struct CredentialsRequest {
     pub run: String,
     pub step: String,
     pub repo: String,
+}
+
+/// The egress proxy's request as a box's socket is opened: the session `ticket` was issued for.
+/// The warden answers it once for each ticket.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketRequest {
+    pub ticket: String,
+}
+
+impl std::fmt::Debug for TicketRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TicketRequest(redacted)")
+    }
+}
+
+/// A proxy ticket as the warden makes them: `wpt_` and 64 lowercase hex digits.
+pub fn is_ticket(text: &str) -> bool {
+    text.len() == 68
+        && text.starts_with("wpt_")
+        && text[4..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// May the agent step `step` of run `run` spend `usd_micros` (millionths of a US dollar)?
@@ -371,6 +395,13 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             Some(pr) => PrRef::parse(pr).map(|_| ()),
             None => Ok(()),
         },
+        Request::Ticket(t) => {
+            if is_ticket(&t.ticket) {
+                Ok(())
+            } else {
+                Err(ParseError::Invalid("ticket isn't a proxy ticket".into()))
+            }
+        }
         Request::Spend(s) => {
             run_or_step("run", &s.run)?;
             run_or_step("step", &s.step)?;
@@ -486,6 +517,13 @@ mod tests {
         for line in [&br#"{"op":"holds"}"#[..], br#"{"op":"holds","pr":"o/r#7"}"#] {
             assert!(matches!(parse_request(line), Ok(Request::Holds(_))));
         }
+        let ticket = parse_request(
+            format!(r#"{{"op":"ticket","ticket":"wpt_{}"}}"#, "0a".repeat(32)).as_bytes(),
+        )
+        .unwrap();
+        assert!(matches!(ticket, Request::Ticket(_)));
+        // A ticket in a Debug, as a failed assertion prints, shows nothing of it.
+        assert!(!format!("{ticket:?}").contains("0a0a"));
     }
 
     #[test]
@@ -519,6 +557,9 @@ mod tests {
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1000000000001}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"project":"p"}"#,
+            br#"{"op":"ticket","ticket":"ghs_0123"}"#,
+            br#"{"op":"ticket","ticket":"wpt_0123"}"#,
+            br#"{"op":"ticket"}"#,
             br#"{"op":"permit","policy":"permit(principal,action,resource);","reason":"go"}"#,
             br#"{"op":"permit","run":"r","question":""}"#,
             br#"{"op":"permit","run":"r","question":"q","policy":"p"}"#,

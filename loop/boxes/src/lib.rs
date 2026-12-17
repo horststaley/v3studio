@@ -5,4 +5,5 @@ pub mod config;
 pub mod launch;
 pub mod names;
 pub mod podman;
+pub mod proxy;
 pub mod warden;

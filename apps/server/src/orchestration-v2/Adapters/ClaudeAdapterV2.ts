@@ -218,7 +218,7 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
-import { workflowStepEnvironment } from "../../workflows/WorkflowAgents.ts";
+import { withoutWorkflowStep, workflowStepEnvironment } from "../../workflows/WorkflowAgents.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -2680,8 +2680,8 @@ export function claudeQueryEnvironment(
 ): NodeJS.ProcessEnv {
   const base =
     appThread.workflowRun === undefined
-      ? environment
-      : { ...environment, ...workflowStepEnvironment(appThread.workflowRun) };
+      ? withoutWorkflowStep(environment)
+      : { ...withoutWorkflowStep(environment), ...workflowStepEnvironment(appThread.workflowRun) };
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
     subagentPromptCacheTtl !== undefined &&

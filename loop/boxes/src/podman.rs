@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::config::{Limits, Project};
+use crate::config::Limits;
+use crate::proxy::BOX_SOCKET;
 
 pub const LABEL_RUN: &str = "loop-box.run";
 pub const LABEL_STEP: &str = "loop-box.step";
@@ -13,10 +15,9 @@ pub const LABEL_STEP: &str = "loop-box.step";
 pub const LABEL_CALLER: &str = "loop-box.caller";
 
 /// The variables a box's program gets, by name, from podman's own environment, so no value is
-/// in podman's arguments.
-pub const BOX_ENV: [&str; 5] = [
+/// in podman's arguments. The proxy ticket is not one: the box has its socket instead.
+pub const BOX_ENV: [&str; 4] = [
     "GH_TOKEN",
-    "LOOP_PROXY_TICKET",
     "T3CODE_THREAD_ID",
     "T3CODE_WORKFLOW_RUN_ID",
     "T3CODE_WORKFLOW_STEP",
@@ -31,11 +32,17 @@ pub struct Box<'a> {
     pub step: &'a str,
     pub worktree: &'a str,
     pub limits: &'a Limits,
-    pub project: &'a Project,
+    /// The image for the step's role, pinned by digest.
+    pub image: &'a str,
+    /// The worktree mounted read-only: a reviewer's.
+    pub read_only: bool,
+    /// The box's own socket, which the egress proxy made for its ticket.
+    pub proxy_socket: &'a Path,
     pub program: &'a str,
     /// Who asked for the box, by uid.
     pub caller: u32,
-    /// The provider's arguments, after the image: podman reads none of them as its own.
+    /// The provider's arguments, after the image and the program: podman reads none of them as
+    /// its own.
     pub args: &'a [OsString],
 }
 
@@ -56,7 +63,8 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--pull=missing".into(),
         // A pull's progress would land on the program's stderr; its errors still do.
         "--quiet".into(),
-        // Loopback only, until the egress proxy's ticket decides how a box reaches it.
+        // Loopback only. The box reaches the egress proxy through its own socket, mounted below,
+        // which the image's relay serves on the box's loopback.
         "--network=none".into(),
         "--userns=keep-id".into(),
         "--cap-drop=all".into(),
@@ -64,22 +72,31 @@ pub fn run_args(b: &Box<'_>) -> Vec<OsString> {
         "--read-only".into(),
         format!("--tmpfs={BOX_HOME}:rw,nosuid,nodev,mode=1777"),
         format!("--env=HOME={BOX_HOME}"),
-        format!("--mount=type=bind,source={0},destination={0}", b.worktree),
+        format!(
+            "--mount=type=bind,source={0},destination={0}{1}",
+            b.worktree,
+            if b.read_only { ",ro=true" } else { "" }
+        ),
         // Its `.git` names the owner's repository, whose hooks and config the owner's git runs:
         // read-only, and, as a mountpoint, not to be renamed or removed.
         format!(
             "--mount=type=bind,source={0}/.git,destination={0}/.git,ro=true",
             b.worktree
         ),
+        format!(
+            "--mount=type=bind,source={},destination={BOX_SOCKET}",
+            b.proxy_socket.display()
+        ),
         format!("--workdir={}", b.worktree),
         format!("--memory={}m", limits.memory_mib),
         format!("--memory-swap={}m", limits.memory_mib),
         format!("--pids-limit={}", limits.pids),
         format!("--timeout={}", limits.time_limit_secs),
-        format!("--entrypoint={}", b.program),
     ];
     args.extend(BOX_ENV.iter().map(|name| format!("--env={name}")));
-    args.push(b.project.image.clone());
+    // The image's entrypoint, the relay, starts the program: the first argument after the image.
+    args.push(b.image.to_string());
+    args.push(b.program.to_string());
     let mut args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
     args.extend(b.args.iter().cloned());
     args
@@ -168,18 +185,11 @@ pub fn older_than(listed: &[Listed], now: i64, max_age_secs: i64) -> Vec<&Listed
 mod tests {
     use super::*;
 
-    fn project() -> Project {
-        Project {
-            worktrees: "/w/p".into(),
-            repo: "o/r".into(),
-            image: format!("mirror.gcr.io/library/alpine@sha256:{}", "a".repeat(64)),
-        }
-    }
-
     #[test]
     fn a_box_s_options_come_before_its_image_and_its_program_s_after() {
         let limits = Limits::default();
-        let project = project();
+        let image = format!("mirror.gcr.io/library/alpine@sha256:{}", "a".repeat(64));
+        let socket = format!("/run/loop-proxy/box-{}.sock", "0a".repeat(16));
         let provider_args: Vec<OsString> = ["--privileged", "-v", "/:/host", "", "a b"]
             .into_iter()
             .map(OsString::from)
@@ -191,12 +201,16 @@ mod tests {
             step: "review/2/glm",
             worktree: "/w/p/gen-86",
             limits: &limits,
-            project: &project,
+            image: &image,
+            read_only: false,
+            proxy_socket: Path::new(&socket),
             program: "/usr/local/bin/claude",
             args: &provider_args,
         });
-        let image = args.iter().position(|a| *a == *project.image).unwrap();
-        assert_eq!(&args[image + 1..], &provider_args[..]);
+        let at = args.iter().position(|a| *a == *image).unwrap();
+        assert_eq!(args[at + 1], "/usr/local/bin/claude");
+        assert_eq!(&args[at + 2..], &provider_args[..]);
+        let image = at;
         let options: Vec<&str> = args[..image].iter().map(|a| a.to_str().unwrap()).collect();
         for wanted in [
             "run",
@@ -216,7 +230,6 @@ mod tests {
             "--memory-swap=16384m",
             "--pids-limit=4096",
             "--timeout=14400",
-            "--entrypoint=/usr/local/bin/claude",
             "--label=loop-box.run=run-41",
             "--label=loop-box.step=review/2/glm",
             "--label=loop-box.caller=1000",
@@ -227,8 +240,8 @@ mod tests {
                 "{wanted} missing from {options:?}"
             );
         }
-        // The worktree and its `.git` read-only, one network, and no option that would widen
-        // the box.
+        // The worktree, its `.git` read-only and the box's own proxy socket; one network; and no
+        // option that would widen the box, or choose its entrypoint over the image's relay.
         let mounts: Vec<&&str> = options
             .iter()
             .filter(|o| o.starts_with("--mount"))
@@ -238,6 +251,9 @@ mod tests {
             [
                 &"--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86",
                 &"--mount=type=bind,source=/w/p/gen-86/.git,destination=/w/p/gen-86/.git,ro=true",
+                &&*format!(
+                    "--mount=type=bind,source={socket},destination=/run/loop-box/proxy.sock"
+                ),
             ]
         );
         assert_eq!(options.iter().filter(|o| o.starts_with("--net")).count(), 1);
@@ -248,6 +264,7 @@ mod tests {
             "--env-host",
             "--group-add",
             "--device",
+            "--entrypoint",
         ] {
             assert!(!options.iter().any(|o| o.starts_with(never)), "{never}");
         }
@@ -258,6 +275,30 @@ mod tests {
                 .filter(|o| o.starts_with("--env="))
                 .all(|o| { !o.contains("TOKEN=") && !o.contains("TICKET=") })
         );
+        // Nor is the ticket passed by name.
+        assert!(!options.iter().any(|o| o.contains("TICKET")));
+    }
+
+    #[test]
+    fn a_reviewer_s_worktree_is_read_only() {
+        let limits = Limits::default();
+        let image = format!("mirror.gcr.io/library/alpine@sha256:{}", "a".repeat(64));
+        let args = run_args(&Box {
+            name: "loop-box-0123",
+            caller: 1000,
+            run: "run-41",
+            step: "review",
+            worktree: "/w/p/gen-86",
+            limits: &limits,
+            image: &image,
+            read_only: true,
+            proxy_socket: Path::new("/run/loop-proxy/box-0.sock"),
+            program: "/usr/local/bin/codex",
+            args: &[],
+        });
+        assert!(args.contains(&OsString::from(
+            "--mount=type=bind,source=/w/p/gen-86,destination=/w/p/gen-86,ro=true"
+        )));
     }
 
     #[test]

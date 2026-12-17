@@ -5,12 +5,18 @@ mod common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
+use std::process::Output;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use common::*;
 
-/// Answers one request with `reply`, and hands back the request.
-fn warden(bed: &Bed, reply: Option<String>) -> Option<JoinHandle<String>> {
+/// How long the stand-in warden waits to be asked, and then for the request's line.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// Answers one request with `reply`, and hands back the request, or why there was none: it waits
+/// at most [`WAIT`], so a launcher that never asks fails its test rather than hanging it.
+fn warden(bed: &Bed, reply: Option<String>) -> Option<JoinHandle<Result<String, String>>> {
     let path = bed.root.join("warden.sock");
     let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
@@ -19,15 +25,45 @@ fn warden(bed: &Bed, reply: Option<String>) -> Option<JoinHandle<String>> {
             return None;
         }
     };
+    listener.set_nonblocking(true).unwrap();
     Some(std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let end = Instant::now() + WAIT;
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= end {
+                        return Err(format!("nothing asked the warden within {WAIT:?}"));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => return Err(format!("the warden's accept failed: {e}")),
+            }
+        };
+        stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+        stream
+            .set_read_timeout(Some(WAIT))
+            .map_err(|e| e.to_string())?;
         let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).unwrap();
+        BufReader::new(&stream)
+            .read_line(&mut line)
+            .map_err(|e| format!("reading the request: {e}"))?;
         if let Some(reply) = reply {
-            (&stream).write_all(reply.as_bytes()).unwrap();
+            (&stream)
+                .write_all(reply.as_bytes())
+                .map_err(|e| format!("answering: {e}"))?;
         }
-        line
+        Ok(line)
     }))
+}
+
+/// The request the stand-in warden was sent, failing with the launcher's output if there was none.
+fn asked(warden: JoinHandle<Result<String, String>>, out: &Output) -> String {
+    match warden.join() {
+        Ok(Ok(line)) => line,
+        Ok(Err(why)) => panic!("{why}: {}", show(out)),
+        Err(_) => panic!("the stand-in warden panicked: {}", show(out)),
+    }
 }
 
 fn grant() -> String {
@@ -51,10 +87,8 @@ fn grant() -> String {
 }
 
 fn step(bed: &Bed, args: &[&str]) -> std::process::Command {
-    let mut c = bed.provider();
-    c.env("T3CODE_WORKFLOW_RUN_ID", RUN)
-        .env("T3CODE_WORKFLOW_STEP", STEP)
-        .env("T3CODE_THREAD_ID", THREAD)
+    let mut c = bed.step();
+    c.env("T3CODE_THREAD_ID", THREAD)
         .env("ANTHROPIC_API_KEY", "the owner's own")
         .args(args);
     c
@@ -63,15 +97,18 @@ fn step(bed: &Bed, args: &[&str]) -> std::process::Command {
 #[test]
 fn a_granted_step_runs_boxed_with_its_grant() {
     let bed = Bed::new("granted");
+    if bed.proxy().is_none() {
+        return;
+    }
     let Some(warden) = warden(&bed, Some(grant())) else {
         return;
     };
     bed.set("exit-code", "9");
     let out = run_with(&mut step(&bed, &["-p", "two words"]), b"in");
+    let request: serde_json::Value = serde_json::from_str(&asked(warden, &out)).unwrap();
     assert_eq!(out.status.code(), Some(9), "{}", show(&out));
     assert_eq!(out.stdout, b"in");
 
-    let request: serde_json::Value = serde_json::from_str(&warden.join().unwrap()).unwrap();
     assert_eq!(
         request,
         serde_json::json!({"op": "credentials", "run": RUN, "step": STEP, "repo": "o/r"})
@@ -79,7 +116,7 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     let sudo = bed.recorded("sudo.args").unwrap();
     let mut wanted = vec!["-n".to_string(), "-u".into(), me(), "--".into()];
     wanted.push(bed.bin.canonicalize().unwrap().display().to_string());
-    wanted.extend(["inner", "run", "claude", RUN, STEP].map(String::from));
+    wanted.extend(["inner", "run", "claude", RUN, STEP, ROLE].map(String::from));
     wanted.push(bed.worktree.canonicalize().unwrap().display().to_string());
     wanted.extend(["--", "-p", "two words"].map(String::from));
     assert_eq!(sudo, wanted);
@@ -106,7 +143,7 @@ fn a_refused_step_starts_nothing_and_says_why() {
         return;
     };
     let out = run_with(&mut step(&bed, &[]), b"");
-    warden.join().unwrap();
+    asked(warden, &out);
     assert_eq!(out.status.code(), Some(125), "{}", show(&out));
     assert!(
         String::from_utf8_lossy(&out.stderr)
@@ -125,7 +162,7 @@ fn a_warden_that_hangs_up_starts_nothing() {
         return;
     };
     let out = run_with(&mut step(&bed, &[]), b"");
-    warden.join().unwrap();
+    asked(warden, &out);
     assert_eq!(out.status.code(), Some(125), "{}", show(&out));
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("ended early"),

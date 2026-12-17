@@ -2,6 +2,7 @@
   "agent_user": "loop-agent",
   "owner_uid": 1000,
   "warden_socket": "/run/loop-warden/sock",
+  "proxy_socket": "/run/loop-proxy/control.sock",
   "sudo": "/usr/bin/sudo",
   "podman": "/usr/bin/podman",
   "limits": {
@@ -23,7 +24,10 @@
     {
       "worktrees": "/home/OWNER/.t3/worktrees/v3studio",
       "repo": "horststaley/v3studio",
-      "image": "ghcr.io/owner/v3studio-box@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      "images": {
+        "builder": "ghcr.io/owner/v3studio-box-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "reviewer": "ghcr.io/owner/v3studio-box-reviewer@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
     }
   ]
 }

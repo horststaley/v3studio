@@ -650,6 +650,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
     readonly ensureThread?: boolean;
     readonly environment?: Readonly<Record<string, string>>;
+    readonly baseEnvironment?: Readonly<Record<string, string>>;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -668,7 +669,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
     instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: { PATH: "/usr/bin" },
+    environment: options.baseEnvironment ?? { PATH: "/usr/bin" },
     clientFactory: {
       open: (input) =>
         Effect.sync(() => {
@@ -747,6 +748,29 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
           ensureThread: false,
         });
         assert.deepEqual(shared.appServerEnvironments, [{ PATH: "/usr/bin" }]);
+        // What the server's own environment holds of a step never reaches a program: a step
+        // with no role gets none, and a session that isn't a step gets no run.
+        const inherited = {
+          PATH: "/usr/bin",
+          T3CODE_WORKFLOW_RUN_ID: "run-other",
+          T3CODE_WORKFLOW_STEP: "other",
+          T3CODE_WORKFLOW_ROLE: "builder",
+        };
+        const roleless = yield* openCodexHarness({
+          scenario: "workflow-step-inherited",
+          ensureThread: false,
+          baseEnvironment: inherited,
+          environment: { T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" },
+        });
+        assert.deepEqual(roleless.appServerEnvironments, [
+          { PATH: "/usr/bin", T3CODE_WORKFLOW_RUN_ID: "run-7", T3CODE_WORKFLOW_STEP: "write" },
+        ]);
+        const notAStep = yield* openCodexHarness({
+          scenario: "shared-inherited",
+          ensureThread: false,
+          baseEnvironment: inherited,
+        });
+        assert.deepEqual(notAStep.appServerEnvironments, [{ PATH: "/usr/bin" }]);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

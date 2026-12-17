@@ -676,13 +676,14 @@ jobs:
           systemd-analyze verify "$unit"
           systemd-analyze security --offline=yes --threshold=25 "$unit"
 
-  # The loop's box launcher, with real rootless podman as the runner's user. This shows the box
-  # works on a stock runner, not on the owner's machine. LOOP_BOX_CI makes every test that would
-  # skip (no podman, no Unix socket, no ACLs, no `sudo -n`, no cvtsudoers) fail instead.
+  # The loop's box launcher, its egress proxy and its agent image, with real rootless podman as
+  # the runner's user. This shows the box works on a stock runner, not on the owner's machine.
+  # LOOP_BOX_CI makes every test that would skip (no podman, no Unix socket, no ACLs, no
+  # `sudo -n`, no cvtsudoers, no image build) fail instead; LOOP_BOX_IMAGE builds the image.
   loop_box:
     name: Loop Box
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -690,6 +691,7 @@ jobs:
           sparse-checkout: |
             /.github/
             /loop/
+            /package.json
           sparse-checkout-cone-mode: false
 
       - name: Drop checkout credentials
@@ -717,8 +719,8 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           podman --version
 
-      - name: Build, lint and test the box launcher
-        working-directory: loop/boxes
+      - name: Build, lint and test the egress proxy
+        working-directory: loop/boxes/proxy
         env:
           LOOP_BOX_CI: "1"
         run: |
@@ -726,7 +728,27 @@ jobs:
           cargo build --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --no-fail-fast
-          shellcheck setup.sh
+
+      - name: Check the egress proxy's systemd unit
+        run: |
+          unit="$RUNNER_TEMP/loop-proxy.service"
+          sed "s#/usr/local/bin/loop-proxy#$PWD/loop/boxes/proxy/target/debug/loop-proxy#" \
+            loop/boxes/proxy/loop-proxy.service > "$unit"
+          systemd-analyze verify "$unit"
+          systemd-analyze security --offline=yes --threshold=25 "$unit"
+
+      # The image tests build the agent image for each role, downloading its pinned tools.
+      - name: Build, lint and test the box launcher and the agent image
+        working-directory: loop/boxes
+        env:
+          LOOP_BOX_CI: "1"
+          LOOP_BOX_IMAGE: "1"
+        run: |
+          cargo fmt -- --check
+          cargo build --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --no-fail-fast
+          shellcheck setup.sh image/git-credential-loop
           bash setup.sh --dry-run "$USER" > /dev/null
 
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners

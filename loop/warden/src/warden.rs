@@ -25,7 +25,7 @@ use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
     Check, CredentialsRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef, ReleaseRequest,
-    Request, Resource, ResourceKind, SpendRequest, clip, parse_request,
+    Request, Resource, ResourceKind, SpendRequest, TicketRequest, clip, parse_request,
 };
 use crate::runs::{Runs, Step, read_run};
 
@@ -74,6 +74,9 @@ pub struct Reply {
     /// The holds in force, for a `holds` request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holds: Option<Vec<Hold>>,
+    /// The session a claimed proxy ticket was issued for, to the proxy that claimed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<ProxySession>,
 }
 
 impl Reply {
@@ -88,6 +91,7 @@ impl Reply {
             credentials: None,
             spend: None,
             holds: None,
+            session: None,
         }
     }
 }
@@ -207,6 +211,7 @@ impl Warden {
             }
             Request::Credentials(asked) => return self.credentials(record, asked, peer, now),
             Request::Spend(asked) => return self.spend(record, asked, peer, now),
+            Request::Ticket(asked) => return self.ticket(record, asked, peer, now),
             Request::Permit(permit) => return self.permit(record, permit),
             Request::Gate(gate) => return self.gate(record, gate),
             Request::Hold(asked) => return self.hold(record, asked, peer),
@@ -899,6 +904,79 @@ impl Warden {
         reply
     }
 
+    /// Hands the egress proxy the session a live ticket was issued for, once: the claim takes
+    /// the ticket, so it opens one box's socket. The policies are asked again, as for the
+    /// credentials, so a forbid for the run since stops the box's way out too.
+    fn ticket(
+        &self,
+        mut record: Record,
+        asked: &TicketRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![match peer {
+                Some(peer) => format!("uid {} may not claim proxy tickets", peer.uid),
+                None => "a caller the socket can't name may not claim proxy tickets".into(),
+            }];
+            return self.record(record);
+        }
+        let mut reply = None;
+        let claimed = service.claim_ticket(&asked.ticket, now, |found| {
+            let Some(session) = found else {
+                record.reasons = vec![
+                    "no live proxy ticket matches: unknown, expired or claimed already".to_owned(),
+                ];
+                reply = Some(self.record(record));
+                return false;
+            };
+            record.run = Some(session.run.clone());
+            record.step = Some(session.step.clone());
+            let check = match RepoName::parse(&session.repo) {
+                Ok(repo) => credentials_check(
+                    &CredentialsRequest {
+                        run: session.run.clone(),
+                        step: session.step.clone(),
+                        repo: session.repo.clone(),
+                    },
+                    &repo,
+                ),
+                Err(why) => {
+                    record.reasons = vec![clip(&why, MAX_REASON)];
+                    reply = Some(self.record(record));
+                    return false;
+                }
+            };
+            record.subject = Some(subject(&check));
+            // Held until the claim is recorded, so a forbid can't land between the two.
+            let policies = self.read_policies();
+            let outcome = policies.check(&check);
+            record.policy_version = policies.version().to_owned();
+            record.reasons = outcome.reasons;
+            if outcome.allow {
+                record.decision = Verdict::Allow;
+                record.reasons.push(format!(
+                    "proxy ticket for {} claimed, until {}",
+                    session.repo,
+                    format_utc(session.expires_at)
+                ));
+            }
+            let written = self.record(record);
+            drop(policies);
+            let allowed = written.decision == Verdict::Allow;
+            reply = Some(written);
+            allowed
+        });
+        let mut reply = reply.expect("the claim records its answer");
+        reply.session = claimed;
+        reply
+    }
+
     /// Allows a spend that keeps the step's project within its daily floor, and counts it once
     /// its record is written.
     fn spend(
@@ -1295,6 +1373,8 @@ fn describe(request: &Request, record: &mut Record) {
             record.subject = hold.map(|hold| format!("hold {hold}"));
         }
         Request::Holds(asked) => record.pr = asked.pr.clone(),
+        // Named once the ticket is found: the request holds only the ticket itself.
+        Request::Ticket(_) => {}
     }
 }
 
@@ -1373,6 +1453,7 @@ fn op_name(request: &Request) -> &'static str {
         Request::Hold(_) => "hold",
         Request::Release(_) => "release",
         Request::Holds(_) => "holds",
+        Request::Ticket(_) => "ticket",
     }
 }
 
