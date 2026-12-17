@@ -296,6 +296,11 @@ the project's `checkout`. It also refuses a project the box's checkout can't car
   its objects aren't in its own `objects`, the only ones a box gets.
 - **one with submodules** (a `.gitmodules` or a submodule's entry in the worktree's commit): a
   submodule's objects and checkout are its own, and a box gets neither.
+- **one that keeps files in Git LFS** (`filter=lfs` in a `.gitattributes` of the commit): the
+  box's checkout would hold their pointers, not their contents.
+
+It reads the commit's own tree, as the box will check it out: no replacement (`refs/replace`) of
+the owner's changes what it sees.
 
 The branch may be any name `git check-ref-format --branch` takes, up to 255 bytes, except one
 with a component ending in `.`. It passes to git and sudo only as an argument of its own, and to the box by name.

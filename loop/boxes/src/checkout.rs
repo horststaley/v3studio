@@ -72,38 +72,61 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         Err(e) => return Err(format!("can't read {}: {e}", alternates.display())),
     }
     // The commit's own tree, which the box would check out, whatever the worktree holds: a
-    // `.gitmodules`, or a submodule's entry (a gitlink) with or without one.
-    let tree = owner_git(
+    // `.gitmodules`, or a submodule's entry (a gitlink) with or without one; and files kept in
+    // Git LFS, whose contents a box's checkout doesn't have, so it would hold their pointers.
+    let tree = owner_bytes(
         worktree,
         &["ls-tree", "-r", "--full-tree", "-z", &start.commit],
+        false,
     )?;
-    let modules = tree.split('\0').any(|entry| {
-        entry.starts_with("160000 ")
-            || entry.split_once('\t').map(|(_, path)| path) == Some(".gitmodules")
-    });
-    if modules {
-        return Err(format!(
-            "{} has submodules, which a box's checkout doesn't carry",
-            start.commit
-        ));
+    let mut attributes = Vec::new();
+    for entry in tree.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+        let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+            return Err("git's tree listing is malformed".into());
+        };
+        let (meta, path) = (&entry[..tab], &entry[tab + 1..]);
+        if meta.starts_with(b"160000 ") || path == b".gitmodules" {
+            return Err(format!(
+                "{} has submodules, which a box's checkout doesn't carry",
+                start.commit
+            ));
+        }
+        if path == b".gitattributes" || path.ends_with(b"/.gitattributes") {
+            let oid = meta.rsplit(|&b| b == b' ').next().unwrap_or_default();
+            attributes.push(String::from_utf8_lossy(oid).into_owned());
+        }
+    }
+    for oid in attributes {
+        let text = owner_bytes(worktree, &["cat-file", "blob", &oid], false)?;
+        if text.windows(10).any(|w| w == b"filter=lfs") {
+            return Err(format!(
+                "{} keeps files in Git LFS, whose contents a box's checkout doesn't carry",
+                start.commit
+            ));
+        }
     }
     Ok(start)
 }
 
-/// Runs the owner's git in `worktree`, with nothing of the caller's environment; its output.
+/// Runs the owner's git in `worktree`, with nothing of the caller's environment and no
+/// replacement objects (`refs/replace`), which the box's checkout wouldn't have: it must see the
+/// commit the box gets. Its output.
 fn owner_git(worktree: &Path, args: &[&str]) -> Result<String, String> {
-    run_owner_git(worktree, args, false)
+    String::from_utf8(owner_bytes(worktree, args, false)?)
+        .map_err(|_| "git's answer isn't UTF-8".into())
 }
 
 /// As `owner_git`, but an exit of 1 with nothing said is an empty answer.
 fn owner_git_or_none(worktree: &Path, args: &[&str]) -> Result<String, String> {
-    run_owner_git(worktree, args, true)
+    String::from_utf8(owner_bytes(worktree, args, true)?)
+        .map_err(|_| "git's answer isn't UTF-8".into())
 }
 
-fn run_owner_git(worktree: &Path, args: &[&str], none_ok: bool) -> Result<String, String> {
+fn owner_bytes(worktree: &Path, args: &[&str], none_ok: bool) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
         .env_clear()
         .env("PATH", PATH)
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(worktree)
         .args(args)
@@ -112,7 +135,7 @@ fn run_owner_git(worktree: &Path, args: &[&str], none_ok: bool) -> Result<String
         .output()
         .map_err(|e| format!("can't start git: {e}"))?;
     if none_ok && out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty() {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
     if !out.status.success() {
         return Err(format!(
@@ -121,7 +144,7 @@ fn run_owner_git(worktree: &Path, args: &[&str], none_ok: bool) -> Result<String
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    String::from_utf8(out.stdout).map_err(|_| "git's answer isn't UTF-8".into())
+    Ok(out.stdout)
 }
 
 /// `git rev-parse --path-format=absolute --git-common-dir HEAD --symbolic-full-name HEAD

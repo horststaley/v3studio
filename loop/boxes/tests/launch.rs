@@ -349,10 +349,10 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
 }
 
 #[test]
-fn the_inner_half_boxes_only_its_caller_s_worktree() {
+fn the_inner_half_lends_a_box_only_its_caller_s_objects() {
     // Asked for directly through sudo, the inner half skips the outer half's checks, so it takes
-    // its caller from sudo's SUDO_UID, serves only the owner the config names, and boxes only a
-    // worktree that caller owns.
+    // its caller from sudo's SUDO_UID, serves only the owner the config names, and lends a box
+    // only project objects that caller owns.
     let bed = Bed::new("inner-caller");
     let out = bed.inner_run(&[]).env_remove("SUDO_UID").output().unwrap();
     refused(&out, "runs only through sudo");
@@ -370,7 +370,7 @@ fn the_inner_half_boxes_only_its_caller_s_worktree() {
             .unwrap();
         refused(&out, "isn't the owner");
     }
-    // The owner's caller check stays: a worktree that isn't the caller's isn't boxed.
+    // The owner's caller check stays: objects that aren't the caller's aren't lent to a box.
     bed.edit_config(|config| {
         config.insert("owner_uid".into(), (me_uid() + 1).into());
     });
@@ -840,6 +840,34 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     git(&bed.worktree, &["commit", "--quiet", "-m", "gitlink"]);
     let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
+    // A replacement (`refs/replace`) the box wouldn't have hides nothing: the launcher reads the
+    // commit itself, as the box will.
+    let tree = git(
+        &bed.worktree,
+        &["rev-parse", &format!("{}^{{tree}}", bed.commit)],
+    );
+    let plain = git(&bed.worktree, &["commit-tree", &tree, "-m", "plain"]);
+    git(&bed.worktree, &["replace", "HEAD", &plain]);
+    let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
+    git(
+        &bed.worktree,
+        &["replace", "-d", &git(&bed.worktree, &["rev-parse", "HEAD"])],
+    );
+    git(&bed.worktree, &["rm", "--quiet", "--cached", "sub"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "no gitlink"]);
+    assert!(loop_box::checkout::start_of(&bed.worktree).is_ok());
+    // Files kept in Git LFS: the box would hold only their pointers.
+    std::fs::create_dir(bed.worktree.join("assets")).unwrap();
+    std::fs::write(
+        bed.worktree.join("assets/.gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    git(&bed.worktree, &["add", "assets/.gitattributes"]);
+    git(&bed.worktree, &["commit", "--quiet", "-m", "lfs"]);
+    let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
+    assert!(e.contains("Git LFS"), "{e}");
     // A shallow clone: its history ends where the clone cut it.
     git(
         &bed.repo,
