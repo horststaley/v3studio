@@ -150,7 +150,8 @@ export const reviewerBrief = (templates: Templates, ticket: Ticket, review: Revi
   }) +
   section([
     `Review ${review.repo}#${review.pr} at exactly ${review.head}, against \`${review.base}\`.`,
-    `Check that this checkout is at that commit (\`git rev-parse HEAD\`). If it isn't, fetch both (\`git fetch origin ${review.base} ${review.head}\`) and read that commit's changes (\`git diff origin/${review.base}...${review.head}\`) without changing the checkout.`,
+    `Fetch the base first (\`git fetch origin ${review.base}\`): this checkout may hold no other branch. Compare against \`origin/${review.base}\`.`,
+    `Check that this checkout is at that commit (\`git rev-parse HEAD\`). If it isn't, fetch it too (\`git fetch origin ${review.head}\`) and read its changes (\`git diff origin/${review.base}...${review.head}\`) without changing the checkout.`,
     "Change nothing, commit nothing, push nothing and comment nothing.",
     "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
     "Submit `head`, the full commit id you reviewed, and `worktree` (`pwd`).",

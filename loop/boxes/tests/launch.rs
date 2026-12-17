@@ -830,6 +830,16 @@ fn the_launcher_refuses_a_project_its_box_s_checkout_can_t_carry_whole() {
     std::fs::remove_file(&modules).unwrap();
     let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
     assert!(e.contains("submodules"), "{e}");
+    // A submodule's entry with no `.gitmodules` is one too.
+    git(&bed.worktree, &["rm", "--quiet", "--cached", ".gitmodules"]);
+    let gitlink = format!("160000,{},sub", bed.commit);
+    git(
+        &bed.worktree,
+        &["update-index", "--add", "--cacheinfo", &gitlink],
+    );
+    git(&bed.worktree, &["commit", "--quiet", "-m", "gitlink"]);
+    let e = loop_box::checkout::start_of(&bed.worktree).unwrap_err();
+    assert!(e.contains("submodules"), "{e}");
     // A shallow clone: its history ends where the clone cut it.
     git(
         &bed.repo,

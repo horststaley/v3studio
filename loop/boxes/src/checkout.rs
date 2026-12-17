@@ -71,19 +71,17 @@ pub fn start_of(worktree: &Path) -> Result<Start, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("can't read {}: {e}", alternates.display())),
     }
-    // The commit's own `.gitmodules`, which the box would check out, whatever the worktree holds.
-    let modules = owner_git(
+    // The commit's own tree, which the box would check out, whatever the worktree holds: a
+    // `.gitmodules`, or a submodule's entry (a gitlink) with or without one.
+    let tree = owner_git(
         worktree,
-        &[
-            "ls-tree",
-            "--full-tree",
-            "--name-only",
-            &start.commit,
-            "--",
-            ".gitmodules",
-        ],
+        &["ls-tree", "-r", "--full-tree", "-z", &start.commit],
     )?;
-    if !modules.is_empty() {
+    let modules = tree.split('\0').any(|entry| {
+        entry.starts_with("160000 ")
+            || entry.split_once('\t').map(|(_, path)| path) == Some(".gitmodules")
+    });
+    if modules {
         return Err(format!(
             "{} has submodules, which a box's checkout doesn't carry",
             start.commit

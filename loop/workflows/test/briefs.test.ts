@@ -85,7 +85,8 @@ describe("the briefs", () => {
     expect(brief).toContain(`Review #7 at ${HEAD}, round 2.`);
     expect(brief).toContain(`Review owner/repo#7 at exactly ${HEAD}`);
     expect(brief).toContain("Change nothing");
-    expect(brief).toContain(`git fetch origin main ${HEAD}`);
+    expect(brief).toContain("Fetch the base first (`git fetch origin main`)");
+    expect(brief).toContain(`git fetch origin ${HEAD}`);
     expect(brief).toContain(`git diff origin/main...${HEAD}`);
   });
 });
