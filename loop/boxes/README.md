@@ -66,9 +66,9 @@ the launcher's own exits 125, as podman's does.
   `loop-agent`'s uid, not root, and the files it makes count against its quota), every capability dropped, and `no-new-privileges`.
 - **Limits:** 16 GiB of memory and no swap beyond it, 4,096 processes, and a time limit (4 hours
   by default) after which podman's `--timeout` stops the container. Each is in the config.
-- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on each filesystem where
-  its containers' storage keeps every box's checkout (its home, by default), when that filesystem
-  has user quotas on. It counts all boxes together. See "Disk".
+- **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of its
+  home, where its containers' storage keeps every box's checkout, when that filesystem has user
+  quotas on. It counts all boxes together. See "Disk".
 - **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `T3CODE_THREAD_ID`,
   `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP`, `HOME`, and `LOOP_BOX_COMMIT`,
   `LOOP_BOX_BRANCH` and `LOOP_BOX_REPO` for its checkout, beside the image's own. The proxy
@@ -273,9 +273,10 @@ at, which it can write in full:
   box exits 125. What the worktree holds but hasn't committed isn't in it. So the image must
   have nothing at the worktree's path: podman would copy it into the volume, and the relay
   would refuse the folder as not empty.
-- **Only its own branch:** the checkout has no other branch and no `origin/…` refs. A step that
-  needs one fetches it through the proxy (`git fetch origin main`), as the workflow's briefs
-  say; the borrowed objects make that fetch small.
+- **Only its own branch:** the checkout has no other branch, no tags and no `origin/…` refs. A
+  step that needs them fetches them through the proxy (`git fetch origin main`, or
+  `git fetch origin --tags`), as the workflow's briefs say for the base; the borrowed objects
+  make that fetch small.
 - **Its work comes back** only by push, through the egress proxy, to the project's repo on
   GitHub, with the box's token. Nothing of the owner's reads the box's checkout: the owner's
   tools and V3 Studio's server never run git, or anything that reads a folder's own settings,
@@ -404,11 +405,12 @@ project's objects aren't under, as `setfacl -x u:loop-agent <folder>`.
 
 ### Disk
 
-The quota needs user quotas on each filesystem where `loop-agent`'s podman keeps its containers
-and volumes, every box's checkout among them: by default under its home, `/var/lib/loop-agent`.
-The setup asks podman where they are, so a storage config that moves them is followed. An account
-made before the setup may have another home, but it must be a folder `loop-agent` owns, with no
-link in its path, in a folder only root can change; the setup makes it 0700. For ext4 that is the `usrquota` mount
+The quota needs user quotas on the filesystem of `loop-agent`'s home, `/var/lib/loop-agent`,
+where its podman keeps its containers and volumes, every box's checkout among them. The setup
+asks podman where they are, and refuses a storage config that moves them out of the home, where
+others could read them and the quota wouldn't count them. An account made before the setup may
+have another home, but it must be a folder `loop-agent` owns, with no link in its path, under
+folders only root can change; the setup makes it 0700. For ext4 that is the `usrquota` mount
 option and `quotacheck -cum` and `quotaon` once (or `tune2fs -O quota` while unmounted); the
 setup only sets the limit, and says so when quotas are off. A box writes nothing of the
 owner's.
