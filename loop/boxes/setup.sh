@@ -75,18 +75,23 @@ run passwd --lock "$AGENT"
 agent_home=$(getent passwd "$AGENT" | cut -d: -f6 || true)
 [[ -n $agent_home ]] || agent_home=/var/lib/$AGENT
 # It must be its own: a shared folder named as its home would be closed to everyone else. Its
-# path must have no link in it, and its parent must be root's alone, so no one else can swap it
-# for another folder before the chmod below.
+# path must have no link in it, and every folder above it must be root's alone, so no one else
+# can swap it, or any folder on its way, for another before the chmod below.
+root_only() { [[ $(stat -c %u "$1") == 0 ]] && (((8#$(stat -c %a "$1") & 8#022) == 0)); }
 if ((!dry)); then
-  agent_parent=$(dirname "$agent_home")
   if [[ $(realpath -e "$agent_home" 2>/dev/null) != "$agent_home" || $agent_home == / ]] ||
-    [[ ! -d $agent_home || $(stat -c %U "$agent_home") != "$AGENT" ]] ||
-    [[ $(stat -c %U "$agent_parent") != root ]] ||
-    (((8#$(stat -c %a "$agent_parent") & 8#022) != 0)); then
-    echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own, with no link in its" \
-      "path, in a folder only root can change" >&2
+    [[ ! -d $agent_home || $(stat -c %U "$agent_home") != "$AGENT" ]]; then
+    echo "setup.sh: $AGENT's home, $agent_home, isn't a folder of its own with no link in its path" >&2
     exit 1
   fi
+  folder=$agent_home
+  while [[ $folder != / ]]; do
+    folder=$(dirname "$folder")
+    root_only "$folder" || {
+      echo "setup.sh: $folder, above $AGENT's home, isn't root's alone" >&2
+      exit 1
+    }
+  done
 fi
 # Its containers' storage, every box's checkout among it, is its own: no one else reads it.
 run chmod 0700 "$agent_home"

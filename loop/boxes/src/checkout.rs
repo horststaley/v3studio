@@ -67,24 +67,16 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
             start.common_dir.display()
         ));
     }
-    let alternates = start.common_dir.join("objects/info/alternates");
-    match std::fs::read_to_string(&alternates) {
-        Ok(text) if !text.trim().is_empty() => {
-            return Err(format!(
-                "the repository at {} borrows objects from another (objects/info/alternates): \
-                 a box gets only its own",
-                start.common_dir.display()
-            ));
-        }
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("can't read {}: {e}", alternates.display())),
+    // Any byte of either file counts: git takes a line of spaces as a folder's name.
+    if !small_file(&start.common_dir.join("objects/info/alternates"))?.is_empty() {
+        return Err(format!(
+            "the repository at {} borrows objects from another (objects/info/alternates): \
+             a box gets only its own",
+            start.common_dir.display()
+        ));
     }
     // Grafts change the history the owner's git sees, and the box's checkout has none.
-    if !small_file(&start.common_dir.join("info/grafts"))?
-        .trim_ascii()
-        .is_empty()
-    {
+    if !small_file(&start.common_dir.join("info/grafts"))?.is_empty() {
         return Err(format!(
             "the repository at {} has grafts (info/grafts): a box's checkout would see another \
              history",
@@ -155,7 +147,7 @@ pub fn start_of(worktree: &Path, home: &Path, config_home: Option<&Path>) -> Res
     Ok(start)
 }
 
-/// The most of a repository's own file (its grafts) the launcher reads.
+/// The most of a repository's own file (its alternates or grafts) the launcher reads.
 const SMALL_FILE_MAX: u64 = 1 << 20;
 
 /// A file of the owner's repository, none if it isn't there; one over `SMALL_FILE_MAX` is refused.
