@@ -50,8 +50,9 @@ The workflow never sets or clears a hold. Holds belong to the owner.
 GitHub's merge call names the head but not the base. The run reads the base just before the
 merge, but a retarget in the moment between the two can still land the head elsewhere. A
 required `loop/gate` check won't stop that, because the status belongs to the commit, not the
-branch. Only rules that keep the loop's App from merging into any branch but the project's
-base close the gap.
+branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
+rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
+require `loop/gate` from its App.
 
 ## Setting it up
 

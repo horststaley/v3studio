@@ -306,10 +306,12 @@ warden itself, never taken from the request:
    check run and status of a required name must pass: GitHub's latest check run from each check
    suite and the latest status of that context. That can refuse a head where an older suite's run
    of a name failed; re-run it or leave the name out of what's required. A check a rule requires
-   from one GitHub App counts only when that App ran it. `loop/gate` itself never counts, and
-   if the rules require it from any source (even beside a rule that requires it from the
-   warden's App), or from an App other than the warden's own, the gate refuses: then something
-   else could post it with no gate at all. With nothing
+   from one GitHub App counts only when that App ran it. `loop/gate` itself never counts, but a
+   ruleset on the base must require it from the warden's own App, or the gate refuses: unrequired,
+   a merge needn't wait for it. The older protection settings may require it too, but the App
+   can't read them, so they alone hold every gate. If the rules require it from any source (even
+   beside a rule that requires it from the warden's App), or from an App other than the warden's
+   own, the gate refuses too: then something else could post it with no gate at all. With nothing
    required, the gate refuses: nothing could say the head is green. No hold is set: the warden
    has none of the owner's holds in force on the PR (see "Holds"), whatever the PR's labels say.
 3. **The reviews.** Every review step of the run's latest round approved `head`, as V3 Studio
@@ -370,12 +372,27 @@ gated on, and gate again first when anything changed.
 
 A head can still move after the post. The status names a commit, never a branch, so it stays on
 the old commit, and the new head has no `loop/gate`. That's why the loop merges with the exact
-head it gated (GitHub's expected head SHA), and why the base branch should require `loop/gate`
+head it gated (GitHub's expected head SHA), and why the base branch must require `loop/gate`
 from the warden's GitHub App alone: in the ruleset's required status checks, set its source to
 that App. Required from any source, a status from any other writer, a CI integration or a token
 with `statuses: write`, would satisfy it. A rule the gate can read that requires it from any
-source, or from another App, refuses every gate; one in the older protection settings it can't
-read, so set it there with the App as its source too.
+source, or from another App, refuses every gate, and so does a base no ruleset requires it on.
+
+### The rules the owner sets on GitHub
+
+GitHub's merge names the head it merges but not the base, and a status belongs to the commit, so
+a `loop/gate` on a head would satisfy the same requirement on any branch. Sessions' tokens come
+from the warden's App and can push and open PRs. So only the branch rules close the rest, and the
+owner sets them, in rulesets, on each repo the gate serves:
+
+- **Every protected branch** (the project's base, `main`, and any other): merges and pushes only
+  by the loop's own App (the one the ticket workflow merges with) and the owner, never by the
+  warden's App. In a ruleset, restrict updates, with only those two as bypass actors.
+- **The project's base:** `loop/gate` required as a status check, with the warden's App as its
+  source, in a ruleset of its own that the loop's App can't bypass. A bypass actor skips every
+  rule of its ruleset, so in the same ruleset as the first rule the loop's App would skip this one.
+- **The loop's App:** a bypass actor of the first rule on the project's base alone, so it can't
+  merge into any other branch.
 
 ## Holds
 
