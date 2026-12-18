@@ -33,10 +33,12 @@ import {
   BUILDER_TOOLS,
   callerRunHolds,
   credentialStep,
+  readOnlyStep,
   ROLE_TOOLS,
   roleAllows,
   roleReaches,
   sameStep,
+  unreadStep,
 } from "./workflowRoles.ts";
 
 const declared: Record<string, Tool.Any> = {
@@ -129,6 +131,19 @@ it("lets a role reach only threads that do no more, and keeps a credential its s
   assert.isFalse(callerRunHolds({ workflowRole: "builder" }, mine));
   assert.isTrue(callerRunHolds({}, Option.none()));
   assert.isTrue(callerRunHolds(undefined, Option.some(undefined)));
+
+  // A thread whose role can't be read keeps only a read-only credential, never a wider one.
+  const reviewer = credentialStep({ ...step, role: "reviewer" });
+  assert.deepEqual(unreadStep(Option.some(reviewer)), reviewer);
+  assert.deepEqual(unreadStep(Option.some({ workflowRole: "dispatch" })), {
+    workflowRole: "dispatch",
+  });
+  for (const last of [Option.none(), Option.some({}), Option.some(builder)]) {
+    assert.deepEqual(unreadStep(last), { workflowRole: "reviewer" });
+  }
+  assert.isTrue(readOnlyStep(reviewer));
+  assert.isFalse(readOnlyStep(builder));
+  assert.isFalse(readOnlyStep({}));
 });
 
 // Under their real names: a tool every role has, one only a builder has, one that acts with the

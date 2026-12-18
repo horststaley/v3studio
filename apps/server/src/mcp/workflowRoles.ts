@@ -118,6 +118,22 @@ export const callerRunHolds = (
   );
 };
 
+/** Whether a credential carrying `held` may do no more than a reviewer's. */
+export const readOnlyStep = (held: McpInvocationContext.McpThreadStep): boolean =>
+  held.workflowRole === "reviewer" || held.workflowRole === "dispatch";
+
+/**
+ * The step a credential carries when its thread's can't be read: the thread may have taken a
+ * role, or a wider one, since `last` was issued, so `last` only if it was read-only, else a
+ * reviewer's. Never wider.
+ */
+export const unreadStep = (
+  last: Option.Option<McpInvocationContext.McpThreadStep>,
+): McpInvocationContext.McpThreadStep =>
+  Option.getOrElse(Option.filter(last, readOnlyStep), () => ({
+    workflowRole: "reviewer" as const,
+  }));
+
 /** Whether a credential carrying `held` already carries `wanted`. */
 export const sameStep = (
   held: McpInvocationContext.McpThreadStep,
