@@ -152,8 +152,11 @@ What it holds to:
   naming any other host is passed on as it is, and reaches nothing.
 - **Rewritten answers:** a route with `rewrite_urls` does the same to the body of its answers, for
   an index that names its download host (crates.io's names `static.crates.io` in its
-  `config.json`). The body then ends at the close, with no `Content-Length`. An answer in a
-  content coding is passed on as it came.
+  `config.json`). The body then goes to the box chunked, with no `Content-Length`. An answer in
+  a content coding is passed on as it came.
+- **Answers' length:** a body whose length the box can't be told (one chunked at the host, or
+  one the proxy rewrites) goes to it chunked, and gets its last chunk only if the host's body
+  ended whole, so the box can tell an answer cut short from a whole one.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
   (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
@@ -161,8 +164,8 @@ What it holds to:
   sends after it reaches the host, and answers the box's `Expect: 100-continue` itself.
 - **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
   wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
-  body is decoded and passed on to the connection's close, so no chunk's framing comes between
-  two pieces of it, and a route's answer in any content coding but identity (the host is asked
+  body is decoded and chunked afresh for the box, so no chunk's framing comes between two
+  pieces of it, and a route's answer in any content coding but identity (the host is asked
   for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
   the credential is cut: the box gets none of the quote or what follows, and the log says so.
   (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
@@ -517,7 +520,8 @@ config in a test folder:
   answer that quotes the
   credential, whole, split, split across chunks or across two reads, is cut and the box gets
   none of it; a
-  chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
+  chunked answer reaches the box chunked afresh, and one the host cuts short, or a rewritten one,
+  reaches it with no last chunk, as a cut answer; a compressed one on a route is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
   a route with no credential of its own still drops the box's; a box that stops reading an
   answer keeps nothing open past the ticket; a host that stops reading

@@ -696,6 +696,32 @@ fn body_of(answer: &str) -> &str {
     answer.split_once("\r\n\r\n").map_or("", |(_, body)| body)
 }
 
+/// A chunked answer's body, decoded; `None` if it has no last chunk, as one cut short hasn't.
+fn chunked_body_of(answer: &str) -> Option<String> {
+    assert!(
+        answer
+            .to_ascii_lowercase()
+            .contains("\r\ntransfer-encoding: chunked\r\n"),
+        "{answer}"
+    );
+    assert!(
+        !answer.to_ascii_lowercase().contains("content-length"),
+        "{answer}"
+    );
+    let mut rest = body_of(answer);
+    let mut body = String::new();
+    loop {
+        let (size, after) = rest.split_once("\r\n")?;
+        let size = usize::from_str_radix(size, 16).unwrap();
+        if size == 0 {
+            assert_eq!(after, "\r\n", "{answer}");
+            return Some(body);
+        }
+        body.push_str(after.get(..size)?);
+        rest = after[size..].strip_prefix("\r\n")?;
+    }
+}
+
 #[test]
 fn reads_a_chunked_answer_as_the_box_will() {
     // A chunked answer goes on decoded, so no chunk's framing hides the credential between two
@@ -715,15 +741,11 @@ fn reads_a_chunked_answer_as_the_box_will() {
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
-    assert!(
-        !answer.to_ascii_lowercase().contains("transfer-encoding"),
-        "{answer}"
-    );
-    assert!(!body_of(&answer).contains(&KEY[..16]), "{answer}");
+    assert!(!answer.contains(&KEY[..16]), "{answer}");
     let lines = r.lines();
     assert!(lines[1].contains(r#""decision":"cut""#), "{lines:?}");
 
-    // An ordinary chunked answer reaches the box whole, decoded.
+    // An ordinary chunked answer reaches the box whole, chunked afresh.
     let (port, _) = upstream(
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\ntrailer: 1\r\n\r\n",
     );
@@ -733,7 +755,63 @@ fn reads_a_chunked_answer_as_the_box_will() {
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    assert_eq!(body_of(&answer), "hello world");
+    assert_eq!(chunked_body_of(&answer).as_deref(), Some("hello world"));
+    assert!(!answer.contains("trailer"), "{answer}");
+}
+
+#[test]
+fn an_answer_cut_short_reaches_the_box_cut_short() {
+    // A body the box gets chunked ends with the last chunk only when the host's ended whole, so
+    // the box can tell one the host cut short from a whole one.
+    for (route, target, answer, whole) in [
+        // Chunked at the host: whole, and cut short.
+        (
+            "npm",
+            "http://npm.loop.internal/x",
+            &b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"[..],
+            Some("hello"),
+        ),
+        (
+            "npm",
+            "http://npm.loop.internal/x",
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n9\r\nwor",
+            None,
+        ),
+        // A length the proxy rewrites, and so can't pass on: whole, and cut short.
+        (
+            "crates-index",
+            "http://crates-index.loop.internal/config.json",
+            b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"ok\":true}",
+            Some("{\"ok\":true}"),
+        ),
+        (
+            "crates-index",
+            "http://crates-index.loop.internal/config.json",
+            b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n{\"ok\":true}",
+            None,
+        ),
+    ] {
+        let (port, _) = upstream(answer);
+        let r = rig_route(route, port);
+        let mut c = r.connect();
+        c.write_all(format!("GET {target} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        let got = read_all(c);
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        assert_eq!(chunked_body_of(&got).as_deref(), whole, "{got}");
+    }
+    // A length the proxy passes on stays the box's measure of a whole body.
+    let (port, _) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\nshort");
+    let r = rig_route("npm", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://npm.loop.internal/x HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let got = read_all(c);
+    assert!(got.contains("\r\ncontent-length: 1000\r\n"), "{got}");
+    assert!(
+        !got.to_ascii_lowercase().contains("transfer-encoding"),
+        "{got}"
+    );
 }
 
 #[test]
@@ -1279,14 +1357,12 @@ fn rewrites_an_index_s_download_url_to_its_route() {
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    // Its length changed: it ends at the close.
-    assert!(
-        !answer.to_ascii_lowercase().contains("content-length"),
-        "{answer}"
-    );
+    // Its length changed: it goes to the box chunked.
     assert_eq!(
-        body_of(&answer),
-        "{\n  \"dl\": \"http://crates.loop.internal/crates\",\n  \"api\": \"https://crates.io\"\n}\n"
+        chunked_body_of(&answer).as_deref(),
+        Some(
+            "{\n  \"dl\": \"http://crates.loop.internal/crates\",\n  \"api\": \"https://crates.io\"\n}\n"
+        )
     );
     // A route that doesn't rewrite its answers passes the same body on as it is.
     let (port, _) = upstream(

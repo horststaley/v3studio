@@ -720,13 +720,28 @@ fn forward(
     let mut rewriter = answer_as
         .filter(|a| a.rewrite_body && response.body != Body::None && !response.encoded)
         .map(|a| a.links.rewriter());
-    let head = match answer_as {
+    // A body whose length the box can't be told goes to it chunked, so one the host cuts short
+    // doesn't end as a whole one does: only a whole body gets the last chunk.
+    let chunked = match response.body {
+        Body::Chunked => true,
+        Body::Length(_) => rewriter.is_some(),
+        Body::None | Body::Close => false,
+    };
+    let mut head = match answer_as {
         Some(a) => edit_head(&response.head, a.links, rewriter.is_some()),
         None => response.head,
     };
+    if chunked {
+        head.truncate(head.len() - 2);
+        head.extend_from_slice(b"transfer-encoding: chunked\r\n\r\n");
+    }
     if to_box.write_all(&head).is_err() {
         return Err(Cut::Failed);
     }
+    let mut to_box = Chunks {
+        inner: &mut to_box,
+        on: chunked,
+    };
     // The last bytes of each piece wait for the next: a quote of the credential that starts in
     // one piece and ends in the next is withheld whole, its start included.
     let mut quoted = false;
@@ -764,6 +779,10 @@ fn forward(
                 to_box.write_all(&rewritten)
             }
             None => Ok(()),
+        })
+        .and_then(|()| match chunked {
+            true => to_box.inner.write_all(b"0\r\n\r\n"),
+            false => Ok(()),
         });
     wipe(&mut held);
     sent.map_err(|_| Cut::Failed)
@@ -789,7 +808,7 @@ fn send(
 }
 
 /// An answer's head as the box gets it: a `Location` or `Link` that names a route's upstream
-/// names the route, and a body the proxy rewrites has no `Content-Length`, ending at the close.
+/// names the route, and a body the proxy rewrites has no `Content-Length`.
 fn edit_head(head: &[u8], links: &Links, body_rewritten: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(head.len() + 64);
     let text = head.strip_suffix(b"\r\n\r\n").unwrap_or(head);
@@ -821,6 +840,27 @@ fn edit_head(head: &[u8], links: &Links, body_rewritten: bool) -> Vec<u8> {
     }
     out.extend_from_slice(b"\r\n");
     out
+}
+
+/// Writes each piece of a body as a chunk, when `on`.
+struct Chunks<W> {
+    inner: W,
+    on: bool,
+}
+
+impl<W: Write> Write for Chunks<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.on || buf.is_empty() {
+            return self.inner.write(buf);
+        }
+        write!(self.inner, "{:x}\r\n", buf.len())?;
+        self.inner.write_all(buf)?;
+        self.inner.write_all(b"\r\n")?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// A stream whose every read or write waits no longer than the idle limit or what is left of the
