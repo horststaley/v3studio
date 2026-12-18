@@ -1155,12 +1155,7 @@ impl Warden {
         )];
         let mut reply = self.record(record);
         if reply.decision == Verdict::Allow {
-            ledger.settle(asked.reservation);
-            // A report stamped on a day the ledger has left is counted on that day, as its
-            // record is.
-            if !ledger.behind(now) {
-                ledger.add(&project, asked.usd_micros, now);
-            }
+            ledger.settle(asked.reservation, asked.usd_micros);
             reply.spend = Some(SpendState {
                 spent_today: ledger.spent(&project, now),
                 daily_floor: service.daily_floor(&project).unwrap_or(0),

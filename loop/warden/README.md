@@ -191,17 +191,18 @@ routes and spending"), in two steps:
   two hours, past the end of any request's ticket, is forgotten and stays charged in full.
 - **`usage`**, from a uid in `proxies` alone, settles an open reservation of the same run and step,
   once: its record (`spend.settles`) charges `usd_micros` to the reservation's project in its
-  place, past the floor if need be, as the cost has happened, and takes the reservation off the
-  day it was charged to. A report for a reservation that isn't open (unknown, settled, forgotten,
+  place, past the floor if need be, as the cost has happened, on the day the reservation was
+  made. A request reserved before UTC midnight is that day's however late it ends, so it never
+  adds to the next day's total on top of what that day reserves. A report for a reservation that isn't open (unknown, settled, forgotten,
   or another step's) is refused, and the reservation stays as it was. It asks V3 Studio nothing,
   so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
   (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
   digits, `.`, `_`, `:` and `-` alone; both go in the record's reason, and nothing else of the
   request does.
 
-At start the warden adds up the day from the log: allowed spends, reservations no `usage` record
-settles, and `usage` records, each on its own record's day, and opens again the reservations of
-the last two hours, so a report after a restart still settles.
+At start the warden adds up the day from the log: allowed spends and reservations made that day,
+each settled reservation's `usage` counted in its place, and opens again the reservations of the
+last two hours, so a report after a restart still settles.
 
 ## The config
 

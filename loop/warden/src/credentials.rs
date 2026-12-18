@@ -277,14 +277,17 @@ impl Ledger {
             .filter(|r| r.run == run && r.step == step)
     }
 
-    /// Closes the reservation `seq` and takes its amount back off the day it was charged to, if
-    /// the ledger is still on that day.
-    pub fn settle(&mut self, seq: u64) -> Option<Reservation> {
+    /// Closes the reservation `seq`, charging `usd_micros` in its place on the day it was made:
+    /// a request reserved before midnight is counted against that day, whenever it ends, so it
+    /// never adds to the next day's total on top of what that day reserves. A day the ledger has
+    /// left is no longer counted.
+    pub fn settle(&mut self, seq: u64, usd_micros: u64) -> Option<Reservation> {
         let reserved = self.reserved.remove(&seq)?;
-        if utc_day(reserved.time) == self.day
-            && let Some(total) = self.spent.get_mut(&reserved.project)
-        {
-            *total = total.saturating_sub(reserved.usd_micros);
+        if utc_day(reserved.time) == self.day {
+            let total = self.spent.entry(reserved.project.clone()).or_insert(0);
+            *total = total
+                .saturating_sub(reserved.usd_micros)
+                .saturating_add(usd_micros);
         }
         Some(reserved)
     }
@@ -445,14 +448,21 @@ mod tests {
         assert!(ledger.reservation(7, "other", "s").is_none());
         assert!(ledger.reservation(8, "r", "s").is_none());
         assert!(ledger.reservation(7, "r", "s").is_some());
-        assert_eq!(ledger.settle(7).unwrap().usd_micros, 100);
-        assert_eq!(ledger.spent("p", DAY + 4), 5);
-        assert!(ledger.settle(7).is_none());
-        assert_eq!(ledger.spent("p", DAY + 4), 5);
-        // Yesterday's reservation, settled today, takes nothing off today.
+        assert_eq!(ledger.settle(7, 30).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", DAY + 4), 35);
+        assert!(ledger.settle(7, 30).is_none());
+        assert_eq!(ledger.spent("p", DAY + 4), 35);
+        // Yesterday's reservation, settled today, is yesterday's: today's total doesn't move.
         ledger.reserve(9, reservation(DAY - 1));
-        assert_eq!(ledger.settle(9).unwrap().usd_micros, 100);
-        assert_eq!(ledger.spent("p", DAY + 5), 5);
+        assert_eq!(ledger.settle(9, 1000).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", DAY + 5), 35);
+        // Nor does one made before midnight and settled after it, past the floor or not.
+        ledger.add("p", 100, 2 * DAY - 1);
+        ledger.reserve(11, reservation(2 * DAY - 1));
+        assert_eq!(ledger.spent("p", 2 * DAY - 1), 135);
+        ledger.add("p", 100, 2 * DAY + 1);
+        assert_eq!(ledger.settle(11, 1000).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", 2 * DAY + 2), 100);
         // A reservation past its life is forgotten, and room comes back.
         ledger.reserve(10, reservation(DAY + 6));
         assert!(ledger.room_to_reserve(DAY + 6 + RESERVATION_LIFE - 1));

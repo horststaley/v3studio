@@ -208,6 +208,9 @@ pub struct Reader<'a> {
     unread: bool,
     model: Option<String>,
     tokens: Tokens,
+    /// Each attempt the provider made, by its model, when the answer lists them: the most
+    /// any one object of the answer listed.
+    attempts: Vec<(Option<String>, Tokens)>,
     /// The usage an answer ends with was read.
     whole: bool,
 }
@@ -225,6 +228,7 @@ impl<'a> Reader<'a> {
             unread: false,
             model: None,
             tokens: Tokens::default(),
+            attempts: Vec::new(),
             whole: false,
         }
     }
@@ -348,6 +352,9 @@ impl<'a> Reader<'a> {
                     self.model.get_or_insert(model);
                 }
                 self.tokens.widen(&found.tokens);
+                if found.attempts.len() > self.attempts.len() {
+                    self.attempts = found.attempts;
+                }
                 self.whole |= found.last;
             }
             Err(Unreadable) => self.give_up(),
@@ -368,10 +375,26 @@ impl<'a> Reader<'a> {
             return unbilled;
         }
         let priced = self.model.as_deref().and_then(|m| self.metering.price(m));
-        let (cost, all_priced) = match priced {
+        let (mut cost, mut all_priced) = match priced {
             Some((_, price)) => self.tokens.cost(price),
             None => (0, false),
         };
+        // Every attempt is billed at its own model's prices, and the answer's own usage covers
+        // the last alone: the larger of the two counts.
+        if !self.attempts.is_empty() {
+            let mut attempts = 0u64;
+            for (model, tokens) in &self.attempts {
+                match model.as_deref().and_then(|m| self.metering.price(m)) {
+                    Some((_, price)) => {
+                        let (each, priced) = tokens.cost(price);
+                        attempts = attempts.saturating_add(each);
+                        all_priced &= priced;
+                    }
+                    None => all_priced = false,
+                }
+            }
+            cost = cost.max(attempts.min(MAX_CHARGE));
+        }
         let model = priced.map(|(name, _)| name.to_owned());
         let read = self.whole && !self.unread;
         if read && all_priced {
@@ -381,8 +404,9 @@ impl<'a> Reader<'a> {
                 model,
             };
         }
+        // An error answer bills nothing unless it carries usage, read or not.
         let refused = self.status.is_some_and(|s| !(200..300).contains(&s));
-        if refused && !read && self.tokens == Tokens::default() {
+        if refused && !self.whole && !self.unread && self.tokens == Tokens::default() {
             return unbilled;
         }
         Charge {
@@ -400,6 +424,7 @@ struct Unreadable;
 struct Found {
     model: Option<String>,
     tokens: Tokens,
+    attempts: Vec<(Option<String>, Tokens)>,
     /// It's the usage the answer ends with.
     last: bool,
 }
@@ -436,11 +461,33 @@ fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
             "message_delta" => (value, value.get("usage")?, true, count, required),
             _ => return None,
         };
-    Some(anthropic_usage(usage, input, output).map(|tokens| Found {
-        model: model_of(message),
-        tokens,
-        last,
-    }))
+    let found = anthropic_usage(usage, input, output).and_then(|tokens| {
+        Ok(Found {
+            model: model_of(message),
+            tokens,
+            attempts: anthropic_attempts(usage)?,
+            last,
+        })
+    });
+    Some(found)
+}
+
+/// A fallback's `usage.iterations`: each attempt, the model that ran it and its usage, which is
+/// what's billed.
+fn anthropic_attempts(usage: &Value) -> Result<Vec<(Option<String>, Tokens)>, Unreadable> {
+    let attempts = match usage.get("iterations") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(attempts)) => attempts,
+        Some(_) => return Err(Unreadable),
+    };
+    attempts
+        .iter()
+        .map(|attempt| {
+            let usage = attempt.get("usage").unwrap_or(attempt);
+            let tokens = anthropic_usage(usage, required, required)?;
+            Ok((model_of(attempt), tokens))
+        })
+        .collect()
 }
 
 type Count = fn(&Value, &str) -> Result<u64, Unreadable>;
@@ -505,6 +552,7 @@ fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
     Some(openai_usage(response, usage).map(|tokens| Found {
         model: model_of(response),
         tokens,
+        attempts: Vec::new(),
         last: true,
     }))
 }
@@ -745,6 +793,37 @@ data: {\"type\":\"message_stop\"}\n\n";
     }
 
     #[test]
+    fn a_fallback_is_charged_every_attempt_at_its_own_model_s_prices() {
+        let m = metering(Api::Anthropic);
+        // The declined attempt on model-a, then the fallback on model-a-mini, which the
+        // answer's own usage covers alone.
+        let body = br#"{"type":"message","model":"model-a-mini-1","usage":{"input_tokens":1000,"output_tokens":100,
+            "iterations":[{"type":"message","model":"model-a-1","usage":{"input_tokens":1000,"output_tokens":200}},
+                          {"type":"fallback_message","model":"model-a-mini-1","usage":{"input_tokens":1000,"output_tokens":100}}]}}"#;
+        let charge = read(&m, 200, false, body, true);
+        let declined = (1000u64 * 3_000_000 + 200 * 15_000_000).div_ceil(1_000_000);
+        let served = (1000u64 * 1_000_000 + 100 * 1_000_000).div_ceil(1_000_000);
+        assert_eq!(
+            (charge.usd_micros, charge.basis),
+            (declined + served, Basis::Usage)
+        );
+        // In a stream, the delta that ends it lists them.
+        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-mini-1\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n";
+        let charge = read(&m, 200, true, stream, true);
+        assert_eq!(charge.usd_micros, declined + served);
+        // An attempt the table can't price, or can't read, is charged the reservation.
+        for body in [
+            &br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"other","input_tokens":1,"output_tokens":1}]}}"#[..],
+            br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"input_tokens":1,"output_tokens":1}]}}"#,
+            br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"model-a","input_tokens":1}]}}"#,
+            br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"iterations":{}}}"#,
+        ] {
+            assert_eq!(read(&m, 200, false, body, true).basis, Basis::Reserved);
+        }
+    }
+
+    #[test]
     fn nothing_billed_is_charged_nothing() {
         let m = metering(Api::Anthropic);
         let r = Reader::new(&m, PathKind::Metered);
@@ -752,6 +831,9 @@ data: {\"type\":\"message_stop\"}\n\n";
         let refused = br#"{"type":"error","error":{"type":"overloaded_error","message":"x"}}"#;
         let charge = read(&m, 529, false, refused, true);
         assert_eq!((charge.usd_micros, charge.basis), (0, Basis::Unbilled));
+        // An error that carries usage it can't be read by is charged the reservation.
+        let malformed = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000000,"output_tokens":"x"}}"#;
+        assert_eq!(read(&m, 400, false, malformed, true).basis, Basis::Reserved);
         let mut r = Reader::new(&m, PathKind::Free);
         r.sent();
         r.answer(200, false);

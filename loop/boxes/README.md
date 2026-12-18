@@ -217,7 +217,10 @@ box's run and step, so a box can't have another ticket's project charged.
     writes) and `message_delta` (output so far, which ends it): `input_tokens`,
     `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` (split by
     `cache_creation` into 5-minute and 1-hour writes; writes the split doesn't name are priced as
-    1-hour), and `server_tool_use.web_search_requests`.
+    1-hour), and `server_tool_use.web_search_requests`. When a model declined and another
+    served the turn, `usage.iterations` lists each attempt, billed at its own model's prices,
+    while the message's own usage covers the last alone: the proxy prices each attempt and
+    charges the larger of their sum and the message's usage.
   - OpenAI: a response's `usage`, whole or in a stream's `response.completed`,
     `response.incomplete` or `response.failed`, with its `output`'s web search calls; or a chat
     completion's `usage`, whole or in the stream's chunk that carries it (asked for with
@@ -229,15 +232,15 @@ box's run and step, so a box can't have another ticket's project charged.
     status and no usage (a provider bills no refused request), or the path is free;
   - otherwise the reservation, or the usage read so far if that comes to more: an answer with no
     usage, a stream cut short (by the host, the box, or the ticket's end) before the usage that
-    ends it, a body or event past 8 MiB, a count that isn't a whole number, a model the table
-    doesn't price, an Anthropic server tool other than web search and web fetch, an OpenAI file
+    ends it, a body or event past 8 MiB, a count that isn't a whole number (in an error answer
+    too), a model the table doesn't price (an attempt's included), an Anthropic server tool other than web search and web fetch, an OpenAI file
     search, code interpreter or image generation call, or a background response, which answers
     before it's run.
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that
   costs more is still charged in full, and can take the project's day past its floor by the
-  difference.
+  difference. Each request counts on the day it was reserved, however late it ends.
 
 - **Fail closed:** no reservation, no request. A charge the warden can't be told of (it's down, or
   the reservation is gone) leaves the reservation charged in full, and the log says so.
