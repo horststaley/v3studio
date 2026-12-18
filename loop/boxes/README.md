@@ -108,6 +108,8 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
+- **Spending limits.** The proxy doesn't yet ask the warden's `spend` before a model request, so
+  the warden's `daily_floors` don't yet limit what a box's model traffic costs.
 
 ## The egress proxy
 

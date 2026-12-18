@@ -173,6 +173,9 @@ warden adds up the day's allowed spends from it, so a restart forgets nothing. A
 before UTC midnight and answered after the ledger has moved to the new day is refused, to be asked
 again, so each allowed spend is recorded on the day it's counted against.
 
+Nothing asks `spend` yet: neither the box launcher nor the egress proxy does, so `daily_floors`
+doesn't yet limit what a box's model traffic costs. A later ticket has the proxy ask it.
+
 ## The config
 
 Credentials, spending and the gate need `--config FILE`, a JSON file only the warden's user can
