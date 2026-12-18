@@ -431,7 +431,8 @@ impl Proxy {
     }
 
     /// Reports what a model request was charged, settling its reservation, and logs it. A
-    /// reservation the warden doesn't settle stays charged in full.
+    /// reservation the warden doesn't settle stays charged in full; one whose answer was lost
+    /// may have been, and the warden's log, the ledger, says which.
     fn settle(&self, s: &Session, o: &Outcome<'_>, reservation: u64, charge: &Charge) {
         let settled = self.spending.settle(&s.run, &s.step, reservation, charge);
         let mut reason = format!(
@@ -446,7 +447,10 @@ impl Proxy {
             Ok(()) => "allow",
             Err(why) => {
                 reason = format!(
-                    "reservation {reservation} not settled, so it stays charged in full: {why}"
+                    "reservation {reservation} not shown settled ({} charged, by {}): {why}; \
+                     unless the warden's log settles it, it stays charged in full",
+                    charge.usd_micros,
+                    charge.basis.name()
                 );
                 "deny"
             }

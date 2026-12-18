@@ -630,15 +630,35 @@ fn is_one_of(value: Option<&Value>, allowed: &[&str]) -> bool {
     }
 }
 
-/// Whether a usage object counts, beside those named `known`, any use of a kind not known yet,
-/// which may be billed at rates of its own; its other fields (details, splits, a tier's name)
-/// are read on their own. A number that isn't a count can't be read.
-fn other_counts(usage: &Value, known: &[&str]) -> Result<bool, Unreadable> {
-    let mut other = false;
-    for (key, n) in usage.as_object().into_iter().flatten() {
-        if n.is_number() && !known.contains(&key.as_str()) {
-            other |= n.as_u64().ok_or(Unreadable)? > 0;
+/// Whether a usage details object counts any part past `total`. A count that isn't one can't
+/// be read.
+fn part_past(details: Option<&Value>, total: u64) -> Result<bool, Unreadable> {
+    let Some(details) = details.filter(|d| !d.is_null()) else {
+        return Ok(false);
+    };
+    let mut past = false;
+    for n in details.as_object().ok_or(Unreadable)?.values() {
+        if !n.is_null() {
+            past |= n.as_u64().ok_or(Unreadable)? > total;
         }
+    }
+    Ok(past)
+}
+
+/// Whether a usage object has, beside the fields named `known` (read on their own), any field
+/// of a kind not known yet, which may be billed at rates of its own: a count but 0, or a field
+/// of any other shape but null. A number that isn't a count can't be read.
+fn other_fields(usage: &Value, known: &[&str]) -> Result<bool, Unreadable> {
+    let mut other = false;
+    for (key, value) in usage.as_object().into_iter().flatten() {
+        if known.contains(&key.as_str()) {
+            continue;
+        }
+        other |= match value {
+            Value::Null => false,
+            Value::Number(n) => n.as_u64().ok_or(Unreadable)? > 0,
+            _ => true,
+        };
     }
     Ok(other)
 }
@@ -715,17 +735,27 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         cache_read: count(usage, "cache_read_input_tokens")?,
         ..Tokens::default()
     };
-    // A count beside these, of a kind not known yet, may be billed at rates of its own.
+    // A field beside these, of a kind not known yet, may be billed at rates of its own. An
+    // attempt may name its own kind and model beside its counts.
     let known = [
         "input_tokens",
         "output_tokens",
         "cache_read_input_tokens",
         "cache_creation_input_tokens",
+        "cache_creation",
+        "server_tool_use",
+        "service_tier",
+        "speed",
+        "inference_geo",
+        "iterations",
+        "type",
+        "model",
     ];
-    tokens.unpriced = other_counts(usage, &known)?;
-    // Fast mode and inference kept to one region are billed at rates of their own, which the
-    // table doesn't hold.
-    tokens.unpriced |= !is_one_of(usage.get("speed"), &["standard"])
+    tokens.unpriced = other_fields(usage, &known)?;
+    // A tier but the standard one, fast mode and inference kept to one region are billed at
+    // rates of their own, which the table doesn't hold.
+    tokens.unpriced |= !is_one_of(usage.get("service_tier"), &["standard"])
+        || !is_one_of(usage.get("speed"), &["standard"])
         || !is_one_of(usage.get("inference_geo"), &["global"]);
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
@@ -847,11 +877,15 @@ fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Toke
     let known = [
         "prompt_tokens",
         "completion_tokens",
+        "prompt_tokens_details",
+        "completion_tokens_details",
         "input_tokens",
         "output_tokens",
+        "input_tokens_details",
+        "output_tokens_details",
         "total_tokens",
     ];
-    let unpriced_part = other_counts(usage, &known)?
+    let unpriced_part = other_fields(usage, &known)?
         || other_parts(details, &["cached_tokens", "text_tokens"])?
         || other_parts(
             output_details,
@@ -862,14 +896,15 @@ fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Toke
                 "rejected_prediction_tokens",
             ],
         )?;
+    // The details split the totals: a part past its total contradicts it, so neither can be
+    // read (cached input past the input among them).
+    if part_past(details, input)? || part_past(output_details, output)? {
+        return Err(Unreadable);
+    }
     let cached = match details.filter(|d| !d.is_null()) {
         Some(details) => count(details, "cached_tokens")?,
         None => 0,
     };
-    // Cached input is part of the input: more of it than there is input can't be priced.
-    if cached > input {
-        return Err(Unreadable);
-    }
     // A total past the input and output counts more than they do.
     let past_total = count(usage, "total_tokens")? > input.saturating_add(output);
     let mut tokens = Tokens {
@@ -1049,9 +1084,13 @@ mod tests {
             let charge = read(&m, 200, false, own.as_bytes(), true);
             assert_eq!(charge.model.as_deref(), Some("model-a"), "{model}");
         }
-        // A count of a kind not known yet may be billed at rates of its own.
+        // A field of a kind not known yet may be billed at rates of its own, whatever its
+        // shape.
         for new in [
             r#""inference_geo":"us""#,
+            r#""some_new_split":{"x_tokens":5}"#,
+            r#""some_new_mode":"dear""#,
+            r#""some_new_flag":true"#,
             r#""speed":"fast""#,
             r#""speed":"some_new_speed""#,
             r#""speed":1"#,
@@ -1068,7 +1107,11 @@ mod tests {
                 "{new}"
             );
         }
-        let standard = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"speed":"standard","inference_geo":"global"}}"#;
+        let priority = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"service_tier":"priority"}}"#;
+        assert_eq!(read(&m, 200, false, priority, true).basis, Basis::Reserved);
+        let standard = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,
+            "cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},
+            "server_tool_use":{"web_search_requests":0},"service_tier":"standard","speed":"standard","inference_geo":"global"}}"#;
         assert_eq!(read(&m, 200, false, standard, true).basis, Basis::Usage);
         // So is a fallback attempt run fast.
         let fast = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,
@@ -1464,6 +1507,11 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
             r#""prompt_tokens":1,"completion_tokens":1,"input_tokens_details":{"audio_tokens":0}"#,
             r#""prompt_tokens":1,"completion_tokens":1,"total_tokens":1000000"#,
             r#""prompt_tokens":1000000,"prompt_tokens":1,"completion_tokens":1"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"some_new_details":{"x_tokens":5}"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"some_new_mode":"dear""#,
+            r#""prompt_tokens":1,"completion_tokens":1,"prompt_tokens_details":{"text_tokens":1000000}"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"completion_tokens_details":{"reasoning_tokens":1000000}"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"completion_tokens_details":{"text_tokens":2}"#,
         ] {
             let odd =
                 format!(r#"{{"object":"chat.completion","model":"model-a","usage":{{{usage}}}}}"#);

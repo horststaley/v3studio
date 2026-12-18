@@ -240,21 +240,22 @@ box's run and step, so a box can't have another ticket's project charged.
   - otherwise the reservation, or the usage read so far if that comes to more: a request cut once
     some of it was written, an answer with no usage, a stream cut short (by the host, the box, or
     the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count that isn't
-    a whole number, cached input past the input, a count in the usage or its details of a kind the
-    proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a kind not known
-    yet), input past a price's `max_input_tokens`, Anthropic's fast mode (a `usage.speed` but
-    `standard`) or inference kept to one region (a `usage.inference_geo` but `global`), OpenAI's
-    priority processing (a `service_tier` but `default`, `auto` or `flex`, in any part of the
-    answer), usage that isn't JSON or that the proxy doesn't read (in an error answer too), usage in
-    the names of both of OpenAI's APIs or with a `total_tokens` past its counts, a JSON key given
-    twice in what's read for usage, an error answer the box didn't get all of or that ends only at
-    the host's close, an answer naming two models (in any of its parts), a model the table doesn't
-    price (an attempt's included), an Anthropic server tool other than web search and web fetch, an
-    OpenAI `output` that isn't a list or holds an item other than a message, reasoning, a web
-    search, or a call the caller runs itself or on its own MCP server (so a file search, code
-    interpreter, image generation or hosted shell call, or a kind of item the proxy doesn't know
-    yet), or a response that isn't finished or has no `output` list (a background response answers
-    before it's run).
+    a whole number, a part of OpenAI's usage details past the total it splits (cached input past the
+    input among them), a count in the usage or its details, or a field of any shape in the usage, of
+    a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a kind not
+    known yet), input past a price's `max_input_tokens`, Anthropic's tiers but the standard one (a
+    `usage.service_tier` but `standard`), fast mode (a `usage.speed` but `standard`) or inference
+    kept to one region (a `usage.inference_geo` but `global`), OpenAI's priority processing (a
+    `service_tier` but `default`, `auto` or `flex`, in any part of the answer), usage that isn't
+    JSON or that the proxy doesn't read (in an error answer too), usage in the names of both of
+    OpenAI's APIs or with a `total_tokens` past its counts, a JSON key given twice in what's read
+    for usage, an error answer the box didn't get all of or that ends only at the host's close, an
+    answer naming two models (in any of its parts), a model the table doesn't price (an attempt's
+    included), an Anthropic server tool other than web search and web fetch, an OpenAI `output` that
+    isn't a list or holds an item other than a message, reasoning, a web search, or a call the
+    caller runs itself or on its own MCP server (so a file search, code interpreter, image
+    generation or hosted shell call, or a kind of item the proxy doesn't know yet), or a response
+    that isn't finished or has no `output` list (a background response answers before it's run).
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that
@@ -262,7 +263,9 @@ box's run and step, so a box can't have another ticket's project charged.
   difference. Each request counts on the day it was reserved, however late it ends.
 
 - **Fail closed:** no reservation, no request. A charge the warden can't be told of (it's down, or
-  the reservation is gone) leaves the reservation charged in full, and the log says so.
+  the reservation is gone) leaves the reservation charged in full, and the log says the charge
+  wasn't shown settled; the warden's log is the ledger, and an answer lost after it recorded the
+  charge leaves the reservation settled.
 - **No other way:** a box's only way out is the proxy, where `CONNECT`, a host that's no route
   and every header naming another are refused (above), and each connection carries one request.
   The proxy won't start with a route that adds its own credential to a host of Anthropic's or
