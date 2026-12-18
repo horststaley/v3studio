@@ -355,17 +355,24 @@ impl<'a> Reader<'a> {
                 .is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("message_stop"));
             self.whole |= stop && self.delta && !self.unread;
         }
-        if crate::http::find(json, b"\"usage\"").is_none() {
+        // JSON may spell a key with escapes: what has any is read to see if it names usage.
+        let plain = crate::http::find(json, b"\"usage\"").is_some();
+        if !plain && crate::http::find(json, b"\\u").is_none() {
             return;
         }
-        self.named = true;
         match serde_json::from_slice::<Value>(json) {
-            Ok(value) => {
+            Ok(value) if plain || names_usage(&value) => {
+                self.named = true;
                 self.read(&value);
                 let delta = value.get("type").and_then(Value::as_str) == Some("message_delta");
                 self.delta |= anthropic_stream && delta && !self.unread;
             }
-            Err(_) => self.give_up(),
+            Ok(_) => {}
+            Err(_) if plain => {
+                self.named = true;
+                self.give_up();
+            }
+            Err(_) => {}
         }
     }
 
@@ -525,6 +532,17 @@ fn anthropic_attempts(usage: &Value) -> Result<Vec<(Option<String>, Tokens)>, Un
             Ok((model_of(attempt), tokens))
         })
         .collect()
+}
+
+/// Whether any object in `value` has a `usage` key.
+fn names_usage(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => object
+            .iter()
+            .any(|(key, value)| key == "usage" || names_usage(value)),
+        Value::Array(items) => items.iter().any(names_usage),
+        _ => false,
+    }
 }
 
 type Count = fn(&Value, &str) -> Result<u64, Unreadable>;
@@ -767,6 +785,10 @@ mod tests {
         let charge = read(&m, 200, false, mini, true);
         assert_eq!((charge.usd_micros, charge.basis), (2, Basis::Usage));
         assert_eq!(charge.model.as_deref(), Some("model-a-mini"));
+        // A key spelled with escapes reads as itself.
+        let escaped = br#"{"type":"message","model":"model-a-mini-1","\u0075sage":{"input_tokens":1,"output_tokens":1}}"#;
+        let charge = read(&m, 200, false, escaped, true);
+        assert_eq!((charge.usd_micros, charge.basis), (2, Basis::Usage));
     }
 
     const STREAM: &[u8] = b"event: message_start\r\n\
@@ -929,6 +951,15 @@ data: {\"type\":\"message_stop\"}\n\n";
         }
         let event = b"data: {\"type\":\"error\",\"usage\":{\"input_tokens\":5}}\n\n";
         assert_eq!(read(&m, 400, true, event, true).basis, Basis::Reserved);
+        // And one that spells the key with escapes, which JSON allows.
+        let escaped = br#"{"type":"error","\u0075sage":{"input_tokens":5}}"#;
+        assert_eq!(read(&m, 400, false, escaped, true).basis, Basis::Reserved);
+        let escaped = b"data: {\"type\":\"error\",\"\\u0075sage\":{}}\n\n";
+        assert_eq!(read(&m, 400, true, escaped, true).basis, Basis::Reserved);
+        // An escape in what names no usage is nothing to bill.
+        let accent =
+            br#"{"type":"error","error":{"type":"overloaded_error","message":"caf\u00e9"}}"#;
+        assert_eq!(read(&m, 529, false, accent, true).basis, Basis::Unbilled);
         // An error that isn't JSON and names no usage bills nothing.
         let page = b"<html>bad gateway</html>";
         assert_eq!(read(&m, 502, false, page, true).basis, Basis::Unbilled);

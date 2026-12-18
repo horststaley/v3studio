@@ -205,13 +205,7 @@ impl Spending for SocketWarden<'_> {
             basis: charge.basis.name(),
             model: charge.model.as_deref(),
         })?;
-        match reply.decision.as_str() {
-            "allow" => Ok(()),
-            _ => Err(format!(
-                "the warden refused the report: {}",
-                reply.reasons.join("; ")
-            )),
-        }
+        report_of(reply)
     }
 }
 
@@ -294,6 +288,20 @@ fn reservation_of(reply: Reply) -> Result<u64, Refusal> {
     }
 }
 
+/// Whether the warden settled a report. A refusal it made no record of names the warden's own
+/// state (a log it couldn't write names its file), not the report's: the proxy's log gets a
+/// fixed reason.
+fn report_of(reply: Reply) -> Result<(), String> {
+    match (reply.decision.as_str(), reply.seq) {
+        ("allow", _) => Ok(()),
+        ("deny", Some(_)) => Err(format!(
+            "the warden refused the report: {}",
+            reply.reasons.join("; ")
+        )),
+        _ => Err("the warden couldn't record the report".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +340,22 @@ mod tests {
                 .unwrap_err()
                 .unavailable
         );
+    }
+
+    #[test]
+    fn reads_a_report_s_answer() {
+        let read = |line: &[u8]| report_of(read_line(line).unwrap());
+        assert_eq!(
+            read(b"{\"decision\":\"allow\",\"reasons\":[],\"seq\":43}\n"),
+            Ok(())
+        );
+        let refused =
+            read(b"{\"decision\":\"deny\",\"reasons\":[\"no open reservation 9\"],\"seq\":44}\n");
+        assert!(refused.unwrap_err().contains("no open reservation 9"));
+        let broken = read(
+            b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
+        );
+        assert!(!broken.unwrap_err().contains("audit"));
     }
 
     #[test]

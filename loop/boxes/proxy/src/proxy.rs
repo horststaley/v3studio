@@ -887,11 +887,11 @@ fn forward(
         held.drain(..ready);
         Ok(())
     });
-    if let Some(meter) = meter {
-        meter.finish(copied.is_ok() && !quoted);
-    }
     if quoted {
         wipe(&mut held);
+        if let Some(meter) = meter {
+            meter.finish(false);
+        }
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
@@ -909,6 +909,10 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
+    // The box got the answer whole only once its last byte was written.
+    if let Some(meter) = meter {
+        meter.finish(sent.is_ok());
+    }
     sent.map_err(|_| Cut::Failed)
 }
 
