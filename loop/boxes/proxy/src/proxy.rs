@@ -913,8 +913,8 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
-    // The box got the answer whole only once its last byte was written; what the host sent
-    // whole is billed by its usage even if that last write failed.
+    // The box got the answer whole only once its last byte was written; what the host sent is
+    // billed by its usage even if a write to the box failed.
     if let Some(meter) = meter {
         meter.finish(read, sent.is_ok());
     }

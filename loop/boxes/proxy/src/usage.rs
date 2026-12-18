@@ -324,8 +324,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The body ended: `read` when all of it was read from the host, and `delivered` when the
-    /// box got all of it too. What the host sent whole is billed whole, whether or not its last
-    /// bytes reached the box.
+    /// box got all of it too. What the host sent is billed by what it says, whether or not its
+    /// last bytes reached the box.
     pub fn finish(&mut self, read: bool, delivered: bool) {
         if self.kind == PathKind::Free || self.unread {
             return;
@@ -337,7 +337,9 @@ impl<'a> Reader<'a> {
                 self.line();
                 self.event();
             }
-        } else if read {
+        } else {
+            // A body is read however it ended: JSON cut short isn't JSON, so what parses is
+            // all the host sent, even when the copy failed writing its last piece to the box.
             let body = std::mem::take(&mut self.buf);
             self.parse(&body);
         }
@@ -1220,8 +1222,26 @@ data: {\"type\":\"message_stop\"}";
             assert!(usage.usd_micros > m.reserve_usd_micros);
             // The host sent all of it, so it bills all of it, whatever reached the box.
             assert_eq!(charged(true, false), usage);
-            // Cut before the host's end, it's charged as more than was read.
-            assert_eq!(charged(false, false).basis, Basis::Reserved);
+        }
+        // A body whose last piece the box didn't take is still all the host sent, once it's
+        // read: JSON cut short isn't JSON.
+        let mut r = Reader::new(&m, PathKind::Metered);
+        r.sent();
+        r.answer(200, false);
+        r.push(whole);
+        r.finish(false, false);
+        assert_eq!(r.charge().basis, Basis::Usage);
+        // Cut before the host's end, it's charged as more than was read.
+        for (is_stream, cut) in [
+            (false, &whole[..whole.len() - 1]),
+            (true, &stream[..stream.len() - 8]),
+        ] {
+            let mut r = Reader::new(&m, PathKind::Metered);
+            r.sent();
+            r.answer(200, is_stream);
+            r.push(cut);
+            r.finish(false, false);
+            assert_eq!(r.charge().basis, Basis::Reserved);
         }
         // An error answer the box didn't get all of isn't shown to name no usage.
         let mut r = Reader::new(&m, PathKind::Metered);
