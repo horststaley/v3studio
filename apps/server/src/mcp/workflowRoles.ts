@@ -13,70 +13,36 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 
 /**
- * What a builder may not call: the tools that start, stop or schedule unattended work, the
- * ones that change what this environment, its projects or a thread run with, and moving its
- * thread to another machine, which would arrive there without its role.
+ * All a workflow step's thread may call, whatever its role. A step reaches the server's
+ * sign-ins, this machine and other threads only through these, so a tool missing here is
+ * refused, and a new tool starts refused. `t3_submit_output` writes only the caller's own turn,
+ * and `tool_call` reaches only what the role allows.
  */
-export const BUILDER_REFUSED: ReadonlySet<string> = new Set([
-  "t3_workflow",
-  "t3_workflow_stop",
-  "schedule_task",
-  "delete_scheduled_task",
-  "run_scheduled_task_now",
-  "t3_environment_preferences_update",
-  "t3_environment_link",
-  "t3_environment_unlink",
-  "t3_mcp_server_update",
-  "t3_project_create",
-  "t3_project_update",
-  "t3_project_delete",
-  "t3_theme_set",
-  "t3_thread_configure",
-  "t3_thread_handoff",
+export const ROLE_TOOLS: ReadonlySet<string> = new Set([
+  "t3_submit_output",
+  "orchestrator_capabilities",
+  "t3_background_wait",
+  TOOL_SEARCH,
+  TOOL_CALL,
 ]);
 
 /**
- * All a reviewer or dispatcher may call. Each is marked read-only where it is declared, and
- * `t3_submit_output` writes only the caller's own turn. `tool_call` reaches only these.
+ * What a builder may call besides: child tasks, on its own provider instance alone, and reads of
+ * its own run's threads (`OrchestratorMcpService` holds it to both).
  */
-export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "t3_thread_list",
-  "t3_thread_search",
+export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
+  ...ROLE_TOOLS,
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "t3_thread_read",
   "t3_thread_wait",
-  "t3_project_list",
-  "t3_project_read",
-  "t3_environment_read",
-  "t3_environment_links",
-  "t3_mcp_servers_read",
-  "t3_theme_read",
-  "t3_worktree_list",
-  "t3_worktree_status",
-  "t3_preview_list",
-  "preview_status",
-  "orchestrator_capabilities",
-  "list_scheduled_tasks",
-  "pull_request_list",
-  "pull_request_read",
-  "read_pull_request_guide",
-  "ci_logs",
-  "list_issues",
-  "read_issue",
-  "list_thread_issues",
-  "list_thread_pull_requests",
-  "device_list",
-  "device_screenshot",
-  "html_preview",
-  "t3_background_wait",
-  "t3_submit_output",
-  TOOL_SEARCH,
-  TOOL_CALL,
 ]);
 
 /** Whether a thread with `role` may list and call `tool`. No role is every tool. */
 export const roleAllows = (role: WorkflowAgentRole | undefined, tool: string): boolean => {
   if (role === undefined) return true;
-  if (role === "builder") return !BUILDER_REFUSED.has(tool);
-  return READ_ONLY_TOOLS.has(tool);
+  return (role === "builder" ? BUILDER_TOOLS : ROLE_TOOLS).has(tool);
 };
 
 /** `roleAllows` for the thread calling now, read from the request fiber as `EnabledWhen` is. */
@@ -132,6 +98,25 @@ export const credentialStep = (
   origin: OrchestrationV2WorkflowOrigin | undefined,
 ): McpInvocationContext.McpThreadStep =>
   origin?.role === undefined ? {} : { workflowRole: origin.role, workflowRun: origin };
+
+/**
+ * Whether a thread with `caller`'s step may read a thread running as `origin`: any thread when
+ * it has no role, else only a thread of its own run. A step it can't read counts as another run.
+ */
+export const callerRunHolds = (
+  caller: McpInvocationContext.McpThreadStep | undefined,
+  origin: Option.Option<OrchestrationV2WorkflowOrigin | undefined>,
+): boolean => {
+  if (caller?.workflowRole === undefined) return true;
+  const own = caller.workflowRun;
+  const theirs = Option.getOrUndefined(origin);
+  return (
+    own !== undefined &&
+    theirs !== undefined &&
+    theirs.environmentId === own.environmentId &&
+    theirs.runId === own.runId
+  );
+};
 
 /** Whether a credential carrying `held` already carries `wanted`. */
 export const sameStep = (

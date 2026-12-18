@@ -139,6 +139,7 @@ import {
   threadLinkFor,
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
+import { callerRunHolds, workflowOriginOf } from "./workflowRoles.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import {
   interactionModeRank,
@@ -1747,6 +1748,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** A workflow step's thread reads only its own run's threads. */
+  const assertCallerRun = Effect.fn("OrchestratorMcpService.assertCallerRun")(function* (
+    scope: McpInvocationScope,
+    thread: Parameters<typeof workflowOriginOf>[0] & { readonly id: ThreadId },
+  ) {
+    if (scope.thread?.workflowRole === undefined) return;
+    const origin = yield* workflowOriginOf(thread, (threadId) =>
+      threadManagement.getThreadShell(threadId),
+    );
+    if (callerRunHolds(scope.thread, origin)) return;
+    return yield* failure(
+      "capability_denied",
+      `This thread runs a workflow step with role "${scope.thread.workflowRole}", which reads only its own run's threads, and thread ${thread.id} is not one of them.`,
+    );
+  });
+
   const loadReadableThread = Effect.fn("OrchestratorMcpService.loadReadableThread")(function* (
     scope: McpInvocationScope,
     threadId: ThreadId,
@@ -3307,6 +3324,17 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // A workflow step's sign-ins and sandbox are its provider instance's, so its children
+      // run there too, never on an instance that acts with more.
+      if (
+        scope.thread.workflowRole !== undefined &&
+        target.modelSelection.instanceId !== scope.thread.providerInstanceId
+      ) {
+        return yield* failure(
+          "capability_denied",
+          `This thread runs a workflow step with role "${scope.thread.workflowRole}", whose child tasks run only on its own provider instance, ${scope.thread.providerInstanceId}. Omit target.providerInstanceId and target.driverKind, or pass that instance.`,
+        );
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -4021,6 +4049,7 @@ const make = Effect.gen(function* () {
         input.threadId,
         requestedRunLimit,
       );
+      yield* assertCallerRun(scope, shell);
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
@@ -4216,6 +4245,7 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      yield* assertCallerRun(scope, target.thread);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
       const timeoutMs =
         scope.client?.linked === true

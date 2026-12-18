@@ -132,6 +132,9 @@ request it does one of two things, or refuses it:
   git and gh at `github` and `github-api`, npm at `npm` and cargo at `crates-index`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
   path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
+  That credential carries the step's role, and V3 Studio answers it with the role's tools alone
+  (`docs/user/workflows.md`, "Roles"): none acts with the server's sign-ins or runs on this
+  machine, a builder's tasks run on its own provider instance, and it reads only its run's threads.
 
 Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names; a
 route off the list, or on any port but 80; plain http to any other host or address.
