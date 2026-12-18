@@ -217,7 +217,8 @@ private project or registry, stay on the machine.
 - `routes`: each route's `upstream` (`https://host[/path]`) and either its `credential` (the
   `header` to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
   `loop-proxy`, mode 0600, one line of printable characters) or `box_credential`, which passes
-  the box's own `authorization` on; `rewrite_urls` (see "Rewritten answers"); and
+  the box's own `authorization` on. The box's is the GitHub token the warden minted, and the box
+  can send it on any route that passes it, so only GitHub's own routes should; `rewrite_urls` (see "Rewritten answers"); and
   `local_names`, names under `.localhost` the box may reach the route by too, for a tool that
   picks its host's name itself: gh speaks plain http only to a GitHub named `github.localhost`,
   whose API it reaches at `api.github.localhost`. Only the names listed answer, never a pattern
