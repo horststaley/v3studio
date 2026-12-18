@@ -573,7 +573,12 @@ fn forward(
                     || credential.is_some_and(|c| *name == c.header)
             }
         };
-        if own || replaced || http::HOP_BY_HOP.contains(&name.as_str()) || named.contains(name) {
+        if own
+            || replaced
+            || names_a_host(name)
+            || http::HOP_BY_HOP.contains(&name.as_str())
+            || named.contains(name)
+        {
             continue;
         }
         head.extend_from_slice(name.as_bytes());
@@ -858,6 +863,17 @@ impl<R: Read> Read for Timed<R> {
         self.ready()?;
         self.inner.read(buf)
     }
+}
+
+/// A header a front end may take in place of the Host header, or as the URL asked for: the
+/// route's host is the only one the proxy names.
+fn names_a_host(name: &str) -> bool {
+    name == "forwarded"
+        || name.starts_with("x-forwarded-")
+        || matches!(
+            name,
+            "x-host" | "x-original-host" | "x-original-url" | "x-rewrite-url"
+        )
 }
 
 /// Sets both timeouts of a box's connection.

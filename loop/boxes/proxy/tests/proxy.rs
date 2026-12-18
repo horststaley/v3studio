@@ -964,22 +964,34 @@ fn a_route_reaches_its_own_host_whatever_host_the_box_names() {
     // in its head or its target, reaches the host.
     let r = tls_rig();
     let (seen, names) = tls_upstream_as(&r, "api.anthropic.com", true, || {});
-    for request in [
-        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nhost: other.example\r\nHost: other.example:443\r\n\r\n",
-        "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-forwarded-host: other.example\r\n:authority: other.example\r\n\r\n",
+    for (request, status) in [
+        (
+            "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nhost: other.example\r\nHost: other.example:443\r\n\r\n",
+            "200",
+        ),
+        (
+            "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-forwarded-host: other.example\r\nforwarded: host=other.example\r\nx-original-url: http://other.example/\r\n\r\n",
+            "200",
+        ),
+        // Not a header in HTTP/1.1: refused before any connection.
+        (
+            "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n:authority: other.example\r\n\r\n",
+            "400",
+        ),
     ] {
         let mut c = r.connect();
         c.write_all(request.as_bytes()).unwrap();
         let answer = read_all(c);
         assert!(
-            answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 400"),
-            "{answer}"
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{request}: {answer}"
         );
     }
     let seen = seen.lock().unwrap();
-    assert!(!seen.is_empty());
+    assert_eq!(seen.len(), 2, "{seen:?}");
     for got in seen.iter() {
         let got = String::from_utf8_lossy(got).to_ascii_lowercase();
+        assert!(!got.contains("other.example"), "{got}");
         assert_eq!(got.matches("\r\nhost: ").count(), 1, "{got}");
         assert!(got.contains("\r\nhost: api.anthropic.com\r\n"), "{got}");
         assert!(!got.contains("\r\nhost: other"), "{got}");

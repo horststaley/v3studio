@@ -308,11 +308,14 @@ impl Allowlist {
 
     /// Each route's upstream URL and the route's own, to rewrite one to the other in answers.
     pub fn links(&self) -> Links {
-        Links::new(
-            self.routes
-                .values()
-                .map(|route| (route.upstream.url().into_bytes(), route.url().into_bytes())),
-        )
+        Links::new(self.routes.values().flat_map(|route| {
+            let to = route.url().into_bytes();
+            route
+                .upstream
+                .urls()
+                .into_iter()
+                .map(move |from| (from.into_bytes(), to.clone()))
+        }))
     }
 }
 
@@ -331,6 +334,18 @@ impl Upstream {
     pub fn url(&self) -> String {
         let scheme = if self.tls { "https" } else { "http" };
         format!("{scheme}://{}{}", self.authority(), self.base_path)
+    }
+
+    /// Every URL its answers can name it by: also with the scheme's own port written out.
+    pub fn urls(&self) -> Vec<String> {
+        let mut urls = vec![self.url()];
+        if let UpstreamHost::Name(n) = &self.host
+            && !self.authority().contains(':')
+        {
+            let scheme = if self.tls { "https" } else { "http" };
+            urls.push(format!("{scheme}://{n}:{}{}", self.port, self.base_path));
+        }
+        urls
     }
 }
 
@@ -631,6 +646,12 @@ mod tests {
                 .url(b"https://static.crates.io/crates/a/1.0.0/download"),
             Some(b"http://crates.loop.internal/crates/a/1.0.0/download".to_vec())
         );
+        // An answer may write out the scheme's own port.
+        assert_eq!(
+            list.links().url(b"https://github.com:443/o/r.git"),
+            Some(b"http://github.localhost/o/r.git".to_vec())
+        );
+        assert_eq!(list.links().url(b"https://github.com:8443/o/r.git"), None);
         let route = &list.routes["anthropic"];
         let credential = route.credential.as_ref().unwrap();
         assert_eq!(credential.value.expose(), b"sk-test-0123456789");
@@ -723,10 +744,21 @@ mod tests {
             up(name(), true, 8443, "/v1").url(),
             "https://api.example.com:8443/v1"
         );
+        assert_eq!(
+            up(name(), true, 443, "/v1").urls(),
+            [
+                "https://api.example.com/v1",
+                "https://api.example.com:443/v1"
+            ]
+        );
+        assert_eq!(
+            up(name(), true, 8443, "").urls(),
+            ["https://api.example.com:8443"]
+        );
         let loopback = |ip: &str| UpstreamHost::Loopback(ip.parse().unwrap());
         assert_eq!(
-            up(loopback("127.0.0.1"), false, 8080, "").url(),
-            "http://127.0.0.1:8080"
+            up(loopback("127.0.0.1"), false, 8080, "").urls(),
+            ["http://127.0.0.1:8080"]
         );
         assert_eq!(
             up(loopback("::1"), false, 8080, "").authority(),
