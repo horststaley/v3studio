@@ -135,6 +135,7 @@ request it does one of two things, or refuses it:
   That credential carries the step's role, and V3 Studio answers it with the role's tools alone
   (`docs/user/workflows.md`, "Roles"): none acts with the server's sign-ins or runs on this
   machine, a builder's tasks run on its own provider instance, and it reads only its run's threads.
+  The box gets none of the owner's own MCP servers, and V3 Studio's relay to them refuses it.
 
 Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names; a
 route off the list, or on any port but 80; plain http to any other host or address.

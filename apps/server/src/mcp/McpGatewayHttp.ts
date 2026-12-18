@@ -145,6 +145,16 @@ const makeHandler = Effect.gen(function* () {
         },
       );
     }
+    // A workflow step's thread reaches none of the user's servers: they act with the user's
+    // sign-ins, from this machine, which its role may not.
+    if (scope.thread.workflowRole !== undefined) {
+      yield* Effect.logWarning("mcp-gateway.refused", {
+        threadId: scope.thread.threadId,
+        server: name,
+        reason: "workflow_role",
+      });
+      return HttpServerResponse.empty({ status: 404 });
+    }
     const route = yield* gateway.upstream(scope, name);
     const allowed =
       route !== undefined && (yield* stillAllowed(scope.thread.threadId, route.upstream));
@@ -228,6 +238,7 @@ const makeHandler = Effect.gen(function* () {
       return (
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
+        current.thread.workflowRole === undefined &&
         (yield* route.active) &&
         (yield* stillAllowed(scope.thread.threadId, upstream))
       );

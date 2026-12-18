@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type WorkflowAgentRole,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -816,6 +817,10 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
+            // A workflow step's thread gets none of the user's MCP servers: they act with the
+            // user's sign-ins, from this machine or with their tokens, which its role may not.
+            const toolsFor = (role: WorkflowAgentRole | undefined) =>
+              role === undefined ? tools : EMPTY_MCP_PROVIDER_SESSION_TOOLS;
             const thread = yield* projectionStore.getThread(threadId).pipe(Effect.option);
             const subagent = Option.exists(
               thread,
@@ -880,7 +885,7 @@ export const layerWithOptions = (
                       threadId,
                       providerInstanceId,
                       existing,
-                      tools,
+                      toolsFor(resolved.thread.workflowRole),
                     ),
                   });
                 }).pipe(
@@ -924,7 +929,7 @@ export const layerWithOptions = (
                 threadId,
                 providerInstanceId,
                 credential.config,
-                tools,
+                toolsFor(step.workflowRole),
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])

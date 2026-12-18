@@ -34,7 +34,8 @@ private, was checked item by item. The Rust suites were run at that commit.
   Studio tool, among them some that act with the server's own sign-ins, run on its machine, or
   start threads outside the box. A role now lists the tools it may call, and every other tool,
   a new one included, is refused. A builder's delegated tasks run on its own provider instance,
-  and a role reads only its own run's threads, on this machine.
+  and a role reads only its own run's threads, on this machine. A role's session gets none of the
+  owner's own MCP servers, and V3 Studio's relay to them refuses its credential.
 - The merge gate passed a head even when no rule on the base made a merge wait for it. It now
   holds unless a ruleset on the base requires `loop/gate` from the warden's GitHub App.
 

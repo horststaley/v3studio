@@ -1921,6 +1921,7 @@ it.effect(
           ],
         });
         const roles = [];
+        const servers: Array<ReadonlyArray<string>> = [];
         for (const threadId of [
           step,
           child,
@@ -1940,6 +1941,8 @@ it.effect(
           const token = captured?.authorizationHeader.replace(/^Bearer\s+/, "") ?? "";
           const resolved = yield* registry.resolve(token);
           roles.push([resolved?.thread.threadId, resolved?.thread.workflowRole]);
+          // A step's thread gets none of the user's MCP servers; a thread without a role does.
+          servers.push((captured?.tools?.servers ?? []).map((server) => server.name));
           yield* manager.close(providerSessionId);
         }
         assert.deepEqual(roles, [
@@ -1952,9 +1955,26 @@ it.effect(
           [orphan, "reviewer"],
           [plain, undefined],
         ]);
+        assert.deepEqual(servers, [[], [], [], ["docs"], ["docs"], [], [], ["docs"]]);
       });
 
-      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            serverSettingsLayer: ServerSettings.layerTest({
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: ["docs.mjs"], env: [] },
+                },
+              },
+            }),
+          }),
+        ),
+      );
     }),
 );
 

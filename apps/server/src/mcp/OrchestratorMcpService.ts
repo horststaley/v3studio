@@ -2141,6 +2141,14 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
+      // Its thread is in a linked environment, which knows nothing of a role here: a step's
+      // thread, even one that started the task before it had its role, neither reads nor stops it.
+      if (scope.thread.workflowRole !== undefined) {
+        return yield* failure(
+          "capability_denied",
+          `This thread runs a workflow step with role "${scope.thread.workflowRole}", which works only on this machine, and task ${taskId} runs in a linked environment.`,
+        );
+      }
       return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
     }
     const childControls = yield* threadManagement

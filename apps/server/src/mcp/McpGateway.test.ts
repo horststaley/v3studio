@@ -222,6 +222,14 @@ const sessions = new Map<string, McpThreadInvocationScope>([
   ["session-b", scopeOf(threadB, "credential-b")],
   // Still resolves, but thread A has since been given credential-a.
   ["session-a-old", scopeOf(threadA, "credential-a-old")],
+  // The routed session's own credential, but carrying a workflow step's role.
+  [
+    "session-a-builder",
+    (() => {
+      const scope = scopeOf(threadA, "credential-a");
+      return { ...scope, thread: { ...scope.thread, workflowRole: "builder" as const } };
+    })(),
+  ],
 ]);
 
 const registry = Layer.succeed(
@@ -550,6 +558,11 @@ it.live("refuses every request it can't tie to the routed session and current se
     assert.strictEqual(yield* status(handler, "/mcp/up/logs", { bearer: "made-up" }), 401);
     assert.strictEqual(yield* status(handler, "/mcp/up/logs", { bearer: "session-b" }), 404);
     assert.strictEqual(yield* status(handler, "/mcp/up/logs", { bearer: "session-a-old" }), 404);
+    // A workflow step's thread reaches none of the user's servers.
+    assert.strictEqual(
+      yield* status(handler, "/mcp/up/logs", { bearer: "session-a-builder" }),
+      404,
+    );
     assert.strictEqual(yield* status(handler, "/mcp/up/docs", { bearer: "session-a" }), 404);
     assert.strictEqual(yield* status(handler, "/mcp/up/files", { bearer: "session-a" }), 404);
     assert.strictEqual(yield* status(handler, "/mcp/up/logs/extra", { bearer: "session-a" }), 404);
