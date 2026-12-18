@@ -33,7 +33,7 @@ const scenario = (
   let pushed = 0;
   return {
     agent: (turn, world) => {
-      if (turn.step === "dispatch") return dispatches(turn);
+      if (turn.step === "dispatch") return dispatches();
       if (turn.step === "build" || turn.step.startsWith("fix/"))
         return builds(world, turn, heads[pushed++]!);
       return reviews(world, turn, "approve");
@@ -457,7 +457,7 @@ describe("the ticket run", () => {
     expect(merges(ended.world)).toHaveLength(1);
   });
 
-  it("removes the run's worktrees at its end, the builder's found by its branch", async () => {
+  it("removes the worktrees the server made for the run at its end, never one an agent names", async () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-cleanup-"));
     const checkout = NodePath.join(root, "checkout");
     const worktrees = NodePath.join(root, "worktrees");
@@ -478,6 +478,9 @@ describe("the ticket run", () => {
     );
     const outside = NodePath.join(root, "outside");
     git("worktree", "add", "-q", "--detach", outside);
+    // Another run's, or the owner's, in the same folder.
+    const other = NodePath.join(worktrees, "other");
+    git("worktree", "add", "-q", "--detach", other);
     const base = agents();
     try {
       const ended = await runTicket(
@@ -486,17 +489,17 @@ describe("the ticket run", () => {
           agent: (turn, world) => {
             const output = base(turn, world) as Record<string, unknown>;
             if (turn.step === "dispatch") {
-              const path = NodePath.join(worktrees, "dispatch");
-              git("worktree", "add", "-q", "--detach", path);
-              return { ...output, worktree: path };
+              git("worktree", "add", "-q", "--detach", NodePath.join(worktrees, "dispatch"));
             }
             if (turn.step === "build") {
-              // As if the builder never said where it worked.
               git("worktree", "add", "-q", "-b", BRANCH, NodePath.join(worktrees, "build"));
-              return { ...output, worktree: outside };
             }
-            return output;
+            // An agent's word about where it worked is never taken.
+            return { ...output, worktree: other };
           },
+          // The server names the dispatcher's; the builder's, named by none, is found by its branch.
+          worktree: (turn) =>
+            turn.step === "dispatch" ? NodePath.join(worktrees, "dispatch") : undefined,
         }),
       );
       expect(ended.run.status).toBe("completed");
@@ -504,7 +507,7 @@ describe("the ticket run", () => {
         .split("\n")
         .filter((line) => line.startsWith("worktree "))
         .map((line) => NodePath.basename(line.slice("worktree ".length)));
-      expect(left).toEqual(["checkout", "outside"]);
+      expect(left.toSorted()).toEqual(["checkout", "other", "outside"]);
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

@@ -267,7 +267,7 @@ const make = Effect.gen(function* () {
             // Named only once the thread is this step's, so a refused continuation leaves the step
             // naming no thread of another run's; still before the send can start its program.
             if (input.onThread !== undefined) yield* input.onThread(threadId);
-            return yield* threads
+            const sent = yield* threads
               .sendToThread({
                 projectId: shell.projectId,
                 commandId,
@@ -281,10 +281,15 @@ const make = Effect.gen(function* () {
                 creationSource: "server",
               })
               .pipe(Effect.mapError(failed("Could not send to the thread")));
+            return { sent, worktree: shell.worktreePath };
           }),
         );
         yield* showIssue(input.issue, threadId);
-        return { threadId, turnId: sent.run.id };
+        return {
+          threadId,
+          turnId: sent.sent.run.id,
+          ...(sent.worktree === null ? {} : { worktree: sent.worktree }),
+        };
       }
 
       if (input.project === undefined) {
@@ -341,7 +346,12 @@ const make = Effect.gen(function* () {
         });
       }
       yield* showIssue(input.issue, launched.threadId);
-      return { threadId: launched.threadId, turnId: run.id };
+      const worktree = launched.projection.thread.worktreePath;
+      return {
+        threadId: launched.threadId,
+        turnId: run.id,
+        ...(worktree === null ? {} : { worktree }),
+      };
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {
       const environment = elsewhere(turn.environment);

@@ -42,6 +42,8 @@ export const AgentTurn = Schema.Struct({
   turnId: Schema.String,
   /** The linked environment the thread is in. Absent for this one. */
   environment: Schema.optional(Schema.String),
+  /** The thread's worktree on this server, as the server made it. Absent for none, or elsewhere. */
+  worktree: Schema.optional(Schema.String),
   /** When the step's first turn started, which its time limit counts from. */
   startedAt: Schema.optional(Schema.Number),
   /** Why no turn was started, for a step that takes that as an answer. The ids are then empty. */

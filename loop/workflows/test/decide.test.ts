@@ -26,7 +26,6 @@ const verdict = (over: Partial<Verdict> = {}): Verdict => ({
   verdict: "approve",
   head: A,
   findings: [],
-  worktree: "/w",
   ...over,
 });
 

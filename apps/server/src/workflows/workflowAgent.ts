@@ -36,6 +36,11 @@ export interface AgentThread {
   readonly threadId: string;
   /** The linked environment it is in. Absent for this one. */
   readonly environment?: string | undefined;
+  /**
+   * Its worktree on this server, as the server made it, never the agent's word. Absent for a
+   * thread with none, or one on a linked machine.
+   */
+  readonly worktree?: string | undefined;
 }
 
 const CORRECTIONS = 2;
@@ -242,6 +247,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   const threadOf = (turn: AgentTurn): AgentThread => ({
     threadId: turn.threadId,
     ...(turn.environment === undefined ? {} : { environment: turn.environment }),
+    ...(turn.worktree === undefined ? {} : { worktree: turn.worktree }),
   });
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&

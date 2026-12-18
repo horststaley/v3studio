@@ -128,6 +128,8 @@ export interface WardenScript {
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
+  /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
+  readonly worktree?: (turn: Turn) => string | undefined;
   /** The owner's answer to each question, by name; undefined is a question the test didn't expect. */
   readonly answer: (name: string, world: World) => string | undefined;
   readonly warden?: Partial<WardenScript>;
@@ -517,6 +519,7 @@ export const runTicket = async (scenario: Scenario) => {
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
 
   const outputs = new Map<string, unknown>();
+  const worktrees = new Map<string, string>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
@@ -534,8 +537,15 @@ export const runTicket = async (scenario: Scenario) => {
         };
         world.turns.push(turn);
         outputs.set(input.key, scenario.agent(turn, world));
+        const worktree = scenario.worktree?.(turn);
+        if (worktree !== undefined) worktrees.set(input.key, worktree);
       }
-      return yield* Effect.succeed({ threadId, turnId: input.key });
+      const worktree = worktrees.get(input.key);
+      return yield* Effect.succeed({
+        threadId,
+        turnId: input.key,
+        ...(worktree === undefined ? {} : { worktree }),
+      });
     }),
     result: Effect.fn("test.agents.result")(function* (turn) {
       return yield* Effect.succeed({
@@ -654,14 +664,13 @@ export const builds = (world: World, turn: Turn, head: string) => {
   } else {
     world.github.push(7, head);
   }
-  return { pr: 7, head, worktree: `/worktrees/${turn.key}` };
+  return { pr: 7, head };
 };
 
-export const dispatches = (turn: Turn) => ({
+export const dispatches = () => ({
   decision: "build",
   plan: "Add the thing with a test.",
   reason: "The ticket is clear.",
-  worktree: `/worktrees/${turn.key}`,
 });
 
 /** A reviewer's verdict on the PR's head as it is now. */
@@ -672,5 +681,4 @@ export const reviews = (world: World, turn: Turn, verdict: "approve" | "changes"
     verdict === "approve"
       ? []
       : [{ summary: `${turn.step} found a problem`, file: "a.ts", line: 1 }],
-  worktree: `/worktrees/${turn.key}`,
 });

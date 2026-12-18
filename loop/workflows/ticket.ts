@@ -71,11 +71,14 @@ const failure = (error: unknown) => (error instanceof Error ? error : new Error(
 const worktreesOf = (runId: string) =>
   store.entry(keys.worktrees(runId), Schema.Array(Schema.String));
 
-/** Keeps the checkouts the run's agents worked in, for its cleanup. Inside a step only. */
-const remember = (runId: string, paths: ReadonlyArray<string>) =>
+/**
+ * Keeps the worktree the server made for an agent's thread, for the run's cleanup: never a path
+ * the agent named, which could be another run's or the owner's. Inside a step only.
+ */
+const remember = (runId: string, thread: { readonly worktree?: string | undefined }) =>
   worktreesOf(runId).update((kept) => {
     const all = new Set(Option.getOrElse(kept, () => []));
-    for (const path of paths) all.add(path);
+    if (thread.worktree !== undefined) all.add(thread.worktree);
     return [...all];
   });
 
@@ -161,8 +164,7 @@ const cleanup = Effect.fn("cleanup")(function* (
           const onBranch = listedWorktrees
             .filter((listedTree) => listedTree.branch === `refs/heads/${branchOf(payload.issue)}`)
             .flatMap((listedTree) => (listedTree.path === undefined ? [] : [listedTree.path]));
-          // Only a worktree of the project's checkout, directly in its worktrees folder: the
-          // paths are the agents' word.
+          // Only a worktree of the project's checkout, directly in its worktrees folder.
           for (const path of new Set([...paths, ...onBranch])) {
             if (
               path !== NodePath.resolve(path) ||
@@ -222,11 +224,7 @@ export const ticket = workflow(
       returns: Dispatch,
       timeout: span(p.timeouts.dispatch),
     });
-    yield* step(
-      "dispatch/kept",
-      { returns: Schema.Void },
-      remember(run.id, [dispatch.value.worktree]),
-    );
+    yield* step("dispatch/kept", { returns: Schema.Void }, remember(run.id, dispatch.thread));
     if (dispatch.value.decision === "decline") {
       yield* step(
         "declined",
@@ -303,7 +301,7 @@ export const ticket = workflow(
       brief: builderBrief(p.templates, ticketText, build),
       returns: Built,
     });
-    yield* step("build/kept", { returns: Schema.Void }, remember(run.id, [built.value.worktree]));
+    yield* step("build/kept", { returns: Schema.Void }, remember(run.id, built.thread));
     const opened = yield* step(
       "pr",
       { returns: Pull },
@@ -347,11 +345,7 @@ export const ticket = workflow(
         brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
         returns: Built,
       });
-      yield* step(
-        `${name}/kept`,
-        { returns: Schema.Void },
-        remember(run.id, [fixed.value.worktree]),
-      );
+      yield* step(`${name}/kept`, { returns: Schema.Void }, remember(run.id, fixed.thread));
     });
 
     const ciOf = Effect.fn(function* (round: number) {
@@ -497,7 +491,7 @@ export const ticket = workflow(
             yield* step(
               `kept/review/${round}/${reviewer.name}`,
               { returns: Schema.Void },
-              remember(run.id, [reviewed.value.worktree]),
+              remember(run.id, reviewed.thread),
             );
             return { reviewer: reviewer.name, verdict: reviewed.value };
           }),
