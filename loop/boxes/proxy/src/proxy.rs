@@ -14,6 +14,8 @@ use crate::links::{Links, Rewriter};
 use crate::log::{Entry, Log, Unwritten};
 use crate::net::{self, Conn, DialError, Net, Upstream};
 use crate::secret::{Scanner, wipe};
+use crate::usage::{self, Charge, Reader};
+use crate::warden::Spending;
 
 /// A box's whole request head must arrive within this.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,6 +61,8 @@ pub fn now() -> u64 {
 pub struct Proxy {
     pub net: Arc<dyn Net>,
     pub log: Arc<dyn Log>,
+    /// The warden's ledger, which a model route's every request reserves from first.
+    pub spending: Arc<dyn Spending>,
 }
 
 /// What became of one request, for the log.
@@ -213,8 +217,8 @@ impl Proxy {
         let _ = self.record(s, o, "deny", why);
     }
 
-    fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>) -> bool {
-        let written = self.record(s, o, "allow", "on the project's allowlist");
+    fn allow(&self, out: &mut Box<dyn Conn>, s: &Session, o: &Outcome<'_>, reason: &str) -> bool {
+        let written = self.record(s, o, "allow", reason);
         if written.is_err() {
             let _ = out.write_all(&http::answer(
                 503,
@@ -284,7 +288,7 @@ impl Proxy {
                     return;
                 }
             };
-            if !self.allow(&mut out, s, &o) {
+            if !self.allow(&mut out, s, &o, ALLOWED) {
                 return;
             }
             let upstream = match net::dial_loopback(self.net.as_ref(), ip, port) {
@@ -303,6 +307,7 @@ impl Proxy {
                 &host,
                 path,
                 Auth::Box,
+                None,
                 None,
                 s.expires_at,
             );
@@ -361,6 +366,24 @@ impl Proxy {
                 return;
             }
         };
+        // A model API's route takes only the requests whose cost it can read.
+        let metered = match &route.usage {
+            None => None,
+            Some(metering) => match usage::path_kind(metering.api, &req.method, path) {
+                Some(kind) => Some(Reader::new(metering, kind)),
+                None => {
+                    self.refuse(
+                        &mut out,
+                        s,
+                        &o,
+                        403,
+                        "a model API's route takes its model requests, token counts and model \
+                         lists alone: the proxy can't count what anything else costs",
+                    );
+                    return;
+                }
+            },
+        };
         // Resolved and checked, then logged, then connected: nothing is reached unlogged.
         let addrs = match &up.host {
             UpstreamHost::Name(name) => match net::resolve_public(self.net.as_ref(), name, up.port)
@@ -373,20 +396,106 @@ impl Proxy {
             },
             UpstreamHost::Loopback(ip) => vec![std::net::SocketAddr::new(*ip, up.port)],
         };
-        if !self.allow(&mut out, s, &o) {
+        let Some(mut meter) = metered else {
+            self.reach(
+                input, out, s, req, route, path, framing, &addrs, &o, None, ALLOWED,
+            );
+            return;
+        };
+        // Reserved before anything reaches the host, and settled whatever becomes of the
+        // request, with what the answer says it cost.
+        let reserve = route.usage.as_ref().map_or(0, |m| m.reserve_usd_micros);
+        let reservation = match self.spending.reserve(&s.run, &s.step, reserve) {
+            Ok(id) => id,
+            Err(refusal) => {
+                let status = if refusal.unavailable { 503 } else { 403 };
+                self.refuse(&mut out, s, &o, status, &refusal.why);
+                return;
+            }
+        };
+        let reason = format!("on the project's allowlist, with reservation {reservation}");
+        self.reach(
+            input,
+            out,
+            s,
+            req,
+            route,
+            path,
+            framing,
+            &addrs,
+            &o,
+            Some(&mut meter),
+            &reason,
+        );
+        self.settle(s, &o, reservation, &meter.charge());
+    }
+
+    /// Reports what a model request was charged, settling its reservation, and logs it. A
+    /// reservation the warden doesn't settle stays charged in full; one whose answer was lost
+    /// may have been, and the warden's log, the ledger, says which.
+    fn settle(&self, s: &Session, o: &Outcome<'_>, reservation: u64, charge: &Charge) {
+        let settled = self.spending.settle(&s.run, &s.step, reservation, charge);
+        let mut reason = format!(
+            "reservation {reservation} settled: {} charged, by {}",
+            charge.usd_micros,
+            charge.basis.name()
+        );
+        if let Some(model) = &charge.model {
+            reason.push_str(&format!(", model {model}"));
+        }
+        let decision = match settled {
+            Ok(()) => "allow",
+            Err(why) => {
+                reason = format!(
+                    "reservation {reservation} not shown settled ({} charged, by {}): {why}; \
+                     unless the warden's log settles it, it stays charged in full",
+                    charge.usd_micros,
+                    charge.basis.name()
+                );
+                "deny"
+            }
+        };
+        let o = Outcome {
+            kind: "usage",
+            host: o.host,
+            port: o.port,
+            route: o.route,
+        };
+        let _ = self.record(s, &o, decision, &reason);
+    }
+
+    /// Logs the request, connects to the route's host and forwards it, its answer read by
+    /// `meter` on a model route.
+    #[allow(clippy::too_many_arguments)]
+    fn reach(
+        &self,
+        input: Input<Box<dyn Conn>>,
+        mut out: Box<dyn Conn>,
+        s: &Session,
+        req: &Request,
+        route: &Route,
+        path: &str,
+        framing: Framing,
+        addrs: &[std::net::SocketAddr],
+        o: &Outcome<'_>,
+        meter: Option<&mut Reader<'_>>,
+        reason: &str,
+    ) {
+        let up = &route.upstream;
+        if !self.allow(&mut out, s, o, reason) {
             return;
         }
-        let tcp = match net::connect(self.net.as_ref(), &addrs, up.port) {
+        let tcp = match net::connect(self.net.as_ref(), addrs, up.port) {
             Ok(tcp) => tcp,
             Err(e) => {
-                self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                self.refuse(&mut out, s, o, 502, dial_reason(&e));
                 return;
             }
         };
         let upstream = if up.tls {
             // The config takes TLS only to a host name.
             let UpstreamHost::Name(name) = &up.host else {
-                self.refuse(&mut out, s, &o, 502, "TLS needs a host name");
+                self.refuse(&mut out, s, o, 502, "TLS needs a host name");
                 return;
             };
             // No handshake step waits past the ticket's end, or starts after it; `forward`
@@ -401,7 +510,7 @@ impl Proxy {
             match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
                 Ok(u) => u,
                 Err(_) => {
-                    self.refuse(&mut out, s, &o, 502, "can't start TLS to the route's host");
+                    self.refuse(&mut out, s, o, 502, "can't start TLS to the route's host");
                     return;
                 }
             }
@@ -427,17 +536,20 @@ impl Proxy {
                 box_credential: route.box_credential,
             },
             Some(answer),
+            meter,
             s.expires_at,
         ) {
             let _ = self.record(
                 s,
-                &o,
+                o,
                 "cut",
                 "the answer quoted the route's credential, so the box got none of what followed",
             );
         }
     }
 }
+
+const ALLOWED: &str = "on the project's allowlist";
 
 fn dial_reason(e: &DialError) -> &'static str {
     match e {
@@ -543,6 +655,7 @@ fn forward(
     path: &str,
     auth: Auth<'_>,
     answer_as: Option<Answer<'_>>,
+    mut meter: Option<&mut Reader<'_>>,
     expires_at: u64,
 ) -> Result<(), Cut> {
     let credential = match auth {
@@ -620,6 +733,11 @@ fn forward(
         expires_at,
         limit: limit_upstream,
     };
+    // From the first byte written, the host may get all of the request, whatever fails here
+    // after: only a request nothing of which was written is sure to cost nothing.
+    if let Some(meter) = meter.as_deref_mut() {
+        meter.sent();
+    }
     let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
     if sent.is_err() {
@@ -703,6 +821,12 @@ fn forward(
             _ => return failed(out, "a malformed answer"),
         }
     };
+    if let Some(meter) = meter.as_deref_mut() {
+        meter.answer(response.code, event_stream(&response.head));
+        if response.body == Body::Close {
+            meter.ends_at_close();
+        }
+    }
     // The proxy reads what the box will: a body in a coding it can't read could hide the
     // credential, so a route's answer must come as it was asked for, uncompressed.
     if credential.is_some() && response.encoded {
@@ -752,6 +876,9 @@ fn forward(
         if now() >= expires_at {
             return Err(io::Error::other("the ticket ended"));
         }
+        if let Some(meter) = meter.as_deref_mut() {
+            meter.push(piece);
+        }
         if scan.found(piece) {
             quoted = true;
             return Err(io::Error::other("quoted"));
@@ -769,6 +896,9 @@ fn forward(
     });
     if quoted {
         wipe(&mut held);
+        if let Some(meter) = meter {
+            meter.finish(false);
+        }
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
@@ -786,7 +916,28 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
+    // The box got the answer whole only once its last byte was written.
+    if let Some(meter) = meter {
+        meter.finish(sent.is_ok());
+    }
     sent.map_err(|_| Cut::Failed)
+}
+
+/// Whether an answer's head says its body is a stream of server-sent events.
+fn event_stream(head: &[u8]) -> bool {
+    head.split(|b| *b == b'\n').skip(1).any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(colon) = line.iter().position(|b| *b == b':') else {
+            return false;
+        };
+        let (name, value) = (&line[..colon], &line[colon + 1..]);
+        // The media type alone, without its parameters.
+        let media = value.split(|b| *b == b';').next().unwrap_or_default();
+        name.trim_ascii().eq_ignore_ascii_case(b"content-type")
+            && media
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"text/event-stream")
+    })
 }
 
 /// Writes `bytes` of an answer's body to the box, through `rewriter` if there is one.
@@ -930,6 +1081,35 @@ fn limit_tcp(tcp: &TcpStream, limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_an_event_stream_by_its_media_type() {
+        for (head, stream) in [
+            (
+                &b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"[..],
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\n\r\n",
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-streaming\r\n\r\n",
+                false,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                event_stream(head),
+                stream,
+                "{}",
+                String::from_utf8_lossy(head)
+            );
+        }
+    }
 
     #[test]
     fn reads_route_and_mcp_addresses() {

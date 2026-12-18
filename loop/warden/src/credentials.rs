@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 
+use crate::audit::Reservation;
 use crate::digest::sha256_hex;
 use crate::github::{GitHub, Permissions, RepoName, permissions_for};
 use crate::secret::Secret;
@@ -227,18 +228,75 @@ impl Tickets {
     }
 }
 
-/// What each project spent today, rebuilt from the audit log at start.
+/// Most reservations open at once.
+pub const MAX_RESERVATIONS: usize = 10_000;
+/// How long a reservation stays open, in seconds. The request it was made for ends with its
+/// proxy ticket, within the hour; one left open past this stays charged in full.
+pub const RESERVATION_LIFE: u64 = 2 * 3600;
+
+impl Reservation {
+    /// Whether it's within its life at `now`: past it, it's forgotten and stays charged in full.
+    fn alive(&self, now: u64) -> bool {
+        self.time.saturating_add(RESERVATION_LIFE) > now
+    }
+}
+
+/// What each project spent today, open reservations included, rebuilt from the audit log at
+/// start.
 #[derive(Default)]
 pub struct Ledger {
     day: u64,
     spent: HashMap<String, u64>,
+    /// Reservations no usage has settled yet, by the seq of the spend's record.
+    reserved: BTreeMap<u64, Reservation>,
 }
 
 impl Ledger {
-    /// Starts the ledger from what the log says was spent on `day`.
-    pub fn restore(&mut self, day: u64, spent: HashMap<String, u64>) {
+    /// Starts the ledger from what the log says was spent on `day`, and the reservations it
+    /// left open.
+    pub fn restore(
+        &mut self,
+        day: u64,
+        spent: HashMap<String, u64>,
+        reserved: BTreeMap<u64, Reservation>,
+    ) {
         self.day = day;
         self.spent = spent;
+        self.reserved = reserved;
+    }
+
+    /// Whether another reservation may open at `now`, once those past their life are forgotten.
+    pub fn room_to_reserve(&mut self, now: u64) -> bool {
+        self.reserved.retain(|_, r| r.alive(now));
+        self.reserved.len() < MAX_RESERVATIONS
+    }
+
+    /// Opens the reservation recorded as `seq`; its amount was added with `add`.
+    pub fn reserve(&mut self, seq: u64, reservation: Reservation) {
+        self.reserved.insert(seq, reservation);
+    }
+
+    /// The open reservation `seq`, if it was made for step `step` of run `run` and is within
+    /// its life at `now`.
+    pub fn reservation(&self, seq: u64, run: &str, step: &str, now: u64) -> Option<&Reservation> {
+        self.reserved
+            .get(&seq)
+            .filter(|r| r.run == run && r.step == step && r.alive(now))
+    }
+
+    /// Closes the reservation `seq`, charging `usd_micros` in its place on the day it was made:
+    /// a request reserved before midnight is counted against that day, whenever it ends, so it
+    /// never adds to the next day's total on top of what that day reserves. A day the ledger has
+    /// left is no longer counted.
+    pub fn settle(&mut self, seq: u64, usd_micros: u64) -> Option<Reservation> {
+        let reserved = self.reserved.remove(&seq)?;
+        if utc_day(reserved.time) == self.day {
+            let total = self.spent.entry(reserved.project.clone()).or_insert(0);
+            *total = total
+                .saturating_sub(reserved.usd_micros)
+                .saturating_add(usd_micros);
+        }
+        Some(reserved)
     }
 
     /// What `project` spent on the UTC day of `now`.
@@ -364,7 +422,7 @@ mod tests {
     #[test]
     fn the_ledger_starts_each_day_at_zero() {
         let mut ledger = Ledger::default();
-        ledger.restore(1, HashMap::from([("p".to_owned(), 5)]));
+        ledger.restore(1, HashMap::from([("p".to_owned(), 5)]), BTreeMap::new());
         assert_eq!(ledger.spent("p", 86400 + 10), 5);
         ledger.add("p", 7, 86400 + 20);
         assert_eq!(ledger.spent("p", 86400 + 30), 12);
@@ -376,6 +434,56 @@ mod tests {
         assert!(!ledger.behind(2 * 86400 + 2));
         assert_eq!(ledger.spent("p", 2 * 86400 - 5), 600);
         assert_eq!(ledger.spent("p", 2 * 86400 + 5), 600);
+    }
+
+    #[test]
+    fn a_reservation_counts_until_settled_once_and_only_for_its_step() {
+        let mut ledger = Ledger::default();
+        let reservation = |time: u64| Reservation {
+            project: "p".into(),
+            run: "r".into(),
+            step: "s".into(),
+            usd_micros: 100,
+            time,
+        };
+        const DAY: u64 = 86400;
+        ledger.add("p", 100, DAY + 1);
+        ledger.reserve(7, reservation(DAY + 1));
+        ledger.add("p", 5, DAY + 2);
+        assert_eq!(ledger.spent("p", DAY + 3), 105);
+        assert!(ledger.reservation(7, "r", "other", DAY + 3).is_none());
+        assert!(ledger.reservation(7, "other", "s", DAY + 3).is_none());
+        assert!(ledger.reservation(8, "r", "s", DAY + 3).is_none());
+        assert!(ledger.reservation(7, "r", "s", DAY + 3).is_some());
+        assert_eq!(ledger.settle(7, 30).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", DAY + 4), 35);
+        assert!(ledger.settle(7, 30).is_none());
+        assert_eq!(ledger.spent("p", DAY + 4), 35);
+        // Yesterday's reservation, settled today, is yesterday's: today's total doesn't move.
+        ledger.reserve(9, reservation(DAY - 1));
+        assert_eq!(ledger.settle(9, 1000).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", DAY + 5), 35);
+        // Nor does one made before midnight and settled after it, past the floor or not.
+        ledger.add("p", 100, 2 * DAY - 1);
+        ledger.reserve(11, reservation(2 * DAY - 1));
+        assert_eq!(ledger.spent("p", 2 * DAY - 1), 135);
+        ledger.add("p", 100, 2 * DAY + 1);
+        assert_eq!(ledger.settle(11, 1000).unwrap().usd_micros, 100);
+        assert_eq!(ledger.spent("p", 2 * DAY + 2), 100);
+        // A reservation past its life can't be settled, before any other reservation forgets
+        // it, and room comes back.
+        ledger.reserve(10, reservation(DAY + 6));
+        let end = DAY + 6 + RESERVATION_LIFE;
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_some());
+        assert!(ledger.reservation(10, "r", "s", end).is_none());
+        assert!(ledger.room_to_reserve(end - 1));
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_some());
+        assert!(ledger.room_to_reserve(end));
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_none());
+        for seq in 0..MAX_RESERVATIONS as u64 {
+            ledger.reserve(100 + seq, reservation(DAY + 7));
+        }
+        assert!(!ledger.room_to_reserve(DAY + 8));
     }
 
     #[test]

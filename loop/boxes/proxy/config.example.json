@@ -12,6 +12,20 @@
       "credential": {
         "header": "x-api-key",
         "file": "/var/lib/loop-proxy/credentials/anthropic"
+      },
+      "usage": {
+        "api": "anthropic",
+        "reserve_usd_micros": 2000000,
+        "prices": {
+          "example-model": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_write": 1250000,
+            "cache_write_1h": 2000000,
+            "cache_read": 100000,
+            "web_search": 10000
+          }
+        }
       }
     },
     "openai": {
@@ -20,6 +34,18 @@
         "header": "authorization",
         "prefix": "Bearer ",
         "file": "/var/lib/loop-proxy/credentials/openai"
+      },
+      "usage": {
+        "api": "openai",
+        "reserve_usd_micros": 2000000,
+        "prices": {
+          "example-model": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 100000,
+            "web_search": 10000
+          }
+        }
       }
     },
     "github": {

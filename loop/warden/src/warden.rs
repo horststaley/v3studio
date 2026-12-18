@@ -11,10 +11,11 @@ use serde::Serialize;
 use crate::answer::{
     HOLD, MAX_PERMIT, PERMIT, RELEASE, owner_answer, permit_body, shows_as_written,
 };
-use crate::audit::{self, AuditLog, Grant, Peer, Record, Spent, Verdict};
+use crate::audit::{self, AuditLog, Grant, Peer, Record, Reservation, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{
-    Credentials, Granted, ProxySession, SpendState, push_random_hex, scrub, utc_day,
+    Credentials, Granted, MAX_RESERVATIONS, ProxySession, RESERVATION_LIFE, SpendState,
+    push_random_hex, scrub, utc_day,
 };
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
@@ -25,7 +26,8 @@ use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
 use crate::request::{
     Check, CredentialsRequest, Gate, HoldRequest, Permit, PolicyRequest, PrRef, ReleaseRequest,
-    Request, Resource, ResourceKind, SpendRequest, TicketRequest, clip, parse_request,
+    Request, Resource, ResourceKind, SpendRequest, TicketRequest, UsageRequest, clip,
+    parse_request,
 };
 use crate::runs::{Runs, Step, read_run};
 
@@ -142,8 +144,9 @@ impl Warden {
     /// Hands out credentials and decides spending, with the ledger restored from the log.
     pub fn with_credentials(mut self, credentials: Credentials, now: u64) -> Result<Self, String> {
         let day = utc_day(now);
-        let spent = audit::spent_on(&self.audit_path, day)?;
-        credentials.ledger().restore(day, spent);
+        let (spent, reserved) =
+            audit::spent_on(&self.audit_path, day, now.saturating_sub(RESERVATION_LIFE))?;
+        credentials.ledger().restore(day, spent, reserved);
         self.credentials = Some(credentials);
         Ok(self)
     }
@@ -211,6 +214,7 @@ impl Warden {
             }
             Request::Credentials(asked) => return self.credentials(record, asked, peer, now),
             Request::Spend(asked) => return self.spend(record, asked, peer, now),
+            Request::Usage(asked) => return self.usage(record, asked, peer, now),
             Request::Ticket(asked) => return self.ticket(record, asked, peer, now),
             Request::Permit(permit) => return self.permit(record, permit),
             Request::Gate(gate) => return self.gate(record, gate),
@@ -979,7 +983,8 @@ impl Warden {
     }
 
     /// Allows a spend that keeps the step's project within its daily floor, and counts it once
-    /// its record is written.
+    /// its record is written. A reservation, the egress proxy's alone, counts until a `usage`
+    /// settles it; the reply's `seq` names it.
     fn spend(
         &self,
         mut record: Record,
@@ -992,7 +997,15 @@ impl Warden {
             record.reasons = vec![NOT_CONFIGURED.to_owned()];
             return self.record(record);
         };
-        if !service.may_ask(peer.map(|p| p.uid)) {
+        let uid = peer.map(|p| p.uid);
+        if asked.reserve && !service.is_proxy(uid) {
+            record.reasons = vec![match peer {
+                Some(peer) => format!("uid {} may not reserve spending", peer.uid),
+                None => "a caller the socket can't name may not reserve spending".into(),
+            }];
+            return self.record(record);
+        }
+        if !asked.reserve && !service.may_ask(uid) {
             record.reasons = vec![not_a_caller(peer)];
             return self.record(record);
         }
@@ -1018,6 +1031,10 @@ impl Warden {
                 vec!["the UTC day turned while this spend was asked; ask again".to_owned()];
             return self.record(record);
         }
+        if asked.reserve && !ledger.room_to_reserve(now) {
+            record.reasons = vec![format!("{MAX_RESERVATIONS} reservations are open already")];
+            return self.record(record);
+        }
         let spent = ledger.spent(&project, now);
         // Checked, not saturating: a sum stuck at u64::MAX would never pass a floor that high.
         let within = spent
@@ -1028,9 +1045,18 @@ impl Warden {
             record.spend = Some(Spent {
                 project: project.clone(),
                 usd_micros: asked.usd_micros,
+                reserve: asked.reserve,
+                settles: None,
             });
             record.reasons = vec![clip(
-                &format!("project {project:?} has spent {total} of its {floor} today"),
+                &format!(
+                    "project {project:?} has spent {total} of its {floor} today{}",
+                    if asked.reserve {
+                        ", this reservation included"
+                    } else {
+                        ""
+                    }
+                ),
                 MAX_REASON,
             )];
         } else {
@@ -1045,6 +1071,20 @@ impl Warden {
         let mut reply = self.record(record);
         let spent_today = if reply.decision == Verdict::Allow {
             ledger.add(&project, asked.usd_micros, now);
+            if asked.reserve
+                && let Some(seq) = reply.seq
+            {
+                ledger.reserve(
+                    seq,
+                    Reservation {
+                        project: project.clone(),
+                        run: asked.run.clone(),
+                        step: asked.step.clone(),
+                        usd_micros: asked.usd_micros,
+                        time: now,
+                    },
+                );
+            }
             spent + asked.usd_micros
         } else {
             spent
@@ -1054,6 +1094,74 @@ impl Warden {
             spent_today,
             daily_floor: floor,
         });
+        reply
+    }
+
+    /// Settles a reservation the egress proxy made, charging what the request cost in its place,
+    /// to the reservation's project, past its floor if need be: the cost has happened. Each
+    /// reservation is settled once, by a report for its own run and step.
+    fn usage(
+        &self,
+        mut record: Record,
+        asked: &UsageRequest,
+        peer: Option<Peer>,
+        now: u64,
+    ) -> Reply {
+        record.policy_version = self.policy_version();
+        let Some(service) = &self.credentials else {
+            record.reasons = vec![NOT_CONFIGURED.to_owned()];
+            return self.record(record);
+        };
+        if !service.is_proxy(peer.map(|p| p.uid)) {
+            record.reasons = vec![match peer {
+                Some(peer) => format!("uid {} may not report usage", peer.uid),
+                None => "a caller the socket can't name may not report usage".into(),
+            }];
+            return self.record(record);
+        }
+        let mut ledger = service.ledger();
+        let Some(reserved) = ledger
+            .reservation(asked.reservation, &asked.run, &asked.step, now)
+            .cloned()
+        else {
+            record.reasons = vec![format!(
+                "no open reservation {} for this step: unknown, settled already or past its \
+                 life, so it stays charged as it is",
+                asked.reservation
+            )];
+            return self.record(record);
+        };
+        let project = reserved.project;
+        record.decision = Verdict::Allow;
+        record.spend = Some(Spent {
+            project: project.clone(),
+            usd_micros: asked.usd_micros,
+            reserve: false,
+            settles: Some(asked.reservation),
+        });
+        record.reasons = vec![clip(
+            &format!(
+                "reservation {} of {} for project {project:?} settled: {} charged, {}{}",
+                asked.reservation,
+                reserved.usd_micros,
+                asked.usd_micros,
+                asked.basis.describe(),
+                match &asked.model {
+                    Some(model) => format!(", model {model}"),
+                    None => String::new(),
+                }
+            ),
+            MAX_REASON,
+        )];
+        let mut reply = self.record(record);
+        if reply.decision == Verdict::Allow {
+            ledger.settle(asked.reservation, asked.usd_micros);
+            reply.spend = Some(SpendState {
+                spent_today: ledger.spent(&project, now),
+                daily_floor: service.daily_floor(&project).unwrap_or(0),
+                project,
+            });
+        }
         reply
     }
 
@@ -1347,6 +1455,11 @@ fn describe(request: &Request, record: &mut Record) {
             record.run = Some(asked.run.clone());
             record.step = Some(asked.step.clone());
         }
+        Request::Usage(asked) => {
+            record.run = Some(asked.run.clone());
+            record.step = Some(asked.step.clone());
+            record.subject = Some(format!("reservation {}", asked.reservation));
+        }
         Request::Hold(HoldRequest {
             run,
             question,
@@ -1451,6 +1564,7 @@ fn op_name(request: &Request) -> &'static str {
         Request::Explain(_) => "explain",
         Request::Credentials(_) => "credentials",
         Request::Spend(_) => "spend",
+        Request::Usage(_) => "usage",
         Request::Hold(_) => "hold",
         Request::Release(_) => "release",
         Request::Holds(_) => "holds",

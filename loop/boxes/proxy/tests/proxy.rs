@@ -15,6 +15,8 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::usage::{Basis, Charge};
+use loop_proxy::warden::{MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
 
@@ -101,18 +103,22 @@ struct Rig {
     proxy: Arc<Proxy>,
     net: Arc<FakeNet>,
     log: Arc<MemoryLog>,
+    spending: Arc<MemorySpending>,
     config: Config,
 }
 
+/// The example config with the `anthropic` route sent to a server on this machine at
+/// `route_port`, under a path, and unmetered: a route that adds its credential, as any may.
 fn rig(route_port: u16, mcp_port: u16) -> Rig {
-    rig_from(
+    let mut config: serde_json::Value = serde_json::from_str(
         &include_str!("../config.example.json")
-            .replace(
-                "\"https://api.anthropic.com\"",
-                &format!("\"http://127.0.0.1:{route_port}/base\""),
-            )
             .replace("127.0.0.1:3773", &format!("127.0.0.1:{mcp_port}")),
     )
+    .unwrap();
+    let route = &mut config["routes"]["anthropic"];
+    route["upstream"] = format!("http://127.0.0.1:{route_port}/base").into();
+    route.as_object_mut().unwrap().remove("usage");
+    rig_from(&config.to_string())
 }
 
 /// The example config with `route` sent to a server on this machine at `port`.
@@ -167,14 +173,17 @@ fn rig_from(text: &str) -> Rig {
         small: Mutex::new(false),
     });
     let log = Arc::new(MemoryLog::default());
+    let spending = Arc::new(MemorySpending::default());
     let proxy = Arc::new(Proxy {
         net: net.clone(),
         log: log.clone(),
+        spending: spending.clone(),
     });
     Rig {
         proxy,
         net,
         log,
+        spending,
         config,
     }
 }
@@ -1450,10 +1459,9 @@ fn a_route_with_no_credential_still_drops_the_box_s() {
         &format!("\"http://127.0.0.1:{port}/base\""),
     );
     let mut config: serde_json::Value = serde_json::from_str(&text).unwrap();
-    config["routes"]["anthropic"]
-        .as_object_mut()
-        .unwrap()
-        .remove("credential");
+    let route = config["routes"]["anthropic"].as_object_mut().unwrap();
+    route.remove("credential");
+    route.remove("usage");
     let r = rig_from(&config.to_string());
     let mut c = r.connect();
     c.write_all(
@@ -1588,5 +1596,248 @@ fn a_write_blocked_in_the_ticket_s_last_second_ends_with_it() {
         !String::from_utf8_lossy(&got).contains(KEY),
         "the host got the credential after the ticket ended ({} bytes)",
         got.len()
+    );
+}
+
+/// What the ledger was asked to settle, once the proxy has: it settles after the box's
+/// connection closes.
+fn settled(r: &Rig, n: usize) -> Vec<(u64, Charge)> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let settled = r.spending.settled.lock().unwrap().clone();
+        if settled.len() >= n {
+            return settled;
+        }
+        assert!(Instant::now() < until, "only {} settled", settled.len());
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The log, once it has `n` lines: the proxy logs a settlement after the ledger has it.
+fn logged(r: &Rig, n: usize) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines = r.lines();
+        if lines.len() >= n {
+            return lines;
+        }
+        assert!(
+            Instant::now() < until,
+            "only {} logged: {lines:?}",
+            lines.len()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+const PROMPT: &str = "a prompt the log must never hold";
+
+fn model_request(route: &str, path: &str) -> String {
+    let body = format!(
+        r#"{{"model":"example-model","stream":true,"messages":[{{"role":"user","content":"{PROMPT}"}}]}}"#
+    );
+    format!(
+        "POST http://{route}.loop.internal{path} HTTP/1.1\r\nx-api-key: placeholder\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[test]
+fn a_model_request_is_reserved_first_and_charged_what_its_answer_says() {
+    let (port, seen) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 142\r\n\r\n\
+{\"type\":\"message\",\"model\":\"example-model-20250101\",\"content\":[],\"usage\":{\"input_tokens\":1000,\"output_tokens\":100,\"cache_read_input_tokens\":0}}",
+    );
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages?beta=true").as_bytes())
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.contains("\"output_tokens\":100"), "{answer}");
+    assert_eq!(
+        *r.spending.reserved.lock().unwrap(),
+        [("run-1".to_owned(), "build".to_owned(), 2_000_000)]
+    );
+    // 1000 input at 1,000,000 and 100 output at 5,000,000 a million tokens.
+    let settled = settled(&r, 1);
+    assert_eq!(
+        settled,
+        [(
+            1,
+            Charge {
+                usd_micros: 1_500,
+                basis: Basis::Usage,
+                model: Some("example-model".into()),
+            }
+        )]
+    );
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
+    assert!(sent.contains(&format!("x-api-key: {KEY}")), "{sent}");
+    // The log has the reservation and its settlement, and nothing of the request or the key.
+    let lines = logged(&r, 2);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("with reservation 1"), "{}", lines[0]);
+    assert!(lines[1].contains(r#""kind":"usage""#), "{}", lines[1]);
+    assert!(lines[1].contains("1500 charged, by usage, model example-model"));
+    for line in &lines {
+        assert!(!line.contains(PROMPT) && !line.contains(KEY) && !line.contains("/v1/"));
+    }
+}
+
+#[test]
+fn a_model_request_over_the_limit_reaches_nothing() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig_route("anthropic", port);
+    for (unavailable, status) in [(false, "403"), (true, "503")] {
+        *r.spending.refuse.lock().unwrap() = Some(Refusal {
+            unavailable,
+            why: "project \"p\" has spent 900 of its 1000 today".into(),
+        });
+        let mut c = r.connect();
+        c.write_all(model_request("anthropic", "/v1/messages").as_bytes())
+            .unwrap();
+        let answer = read_all(c);
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{answer}"
+        );
+        assert!(
+            answer.contains("has spent 900 of its 1000 today"),
+            "{answer}"
+        );
+    }
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(r.spending.settled.lock().unwrap().is_empty());
+    assert!(r.lines().iter().all(|l| l.contains(r#""decision":"deny""#)));
+}
+
+#[test]
+fn a_model_route_refuses_what_it_can_t_count() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig_route("anthropic", port);
+    for path in [
+        "/v1/messages/batches",
+        "/v1/files",
+        "/v1/complete",
+        "/v1/messages/",
+    ] {
+        let mut c = r.connect();
+        c.write_all(model_request("anthropic", path).as_bytes())
+            .unwrap();
+        let answer = read_all(c);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{path}: {answer}");
+        assert!(answer.contains("can't count"), "{path}: {answer}");
+    }
+    let r2 = rig_route("openai", port);
+    let mut c = r2.connect();
+    c.write_all(model_request("openai", "/v1/batches").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 403"));
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(r.spending.reserved.lock().unwrap().is_empty());
+    assert!(r2.spending.reserved.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_free_request_is_reserved_and_charged_nothing() {
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 19\r\n\r\n{\"input_tokens\":12}",
+    );
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages/count_tokens").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 200"));
+    assert_eq!(settled(&r, 1)[0].1.basis, Basis::Unbilled);
+}
+
+#[test]
+fn a_stream_the_host_cuts_short_is_charged_its_reservation() {
+    // Chunked, its message_start read, then the host goes before the usage that ends it.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n\
+87\r\nevent: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"example-model\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n\r\n",
+    );
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages").as_bytes())
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.contains("message_start"), "{answer}");
+    assert!(!answer.ends_with("0\r\n\r\n"), "{answer}");
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(charge.basis, Basis::Reserved);
+    assert_eq!(charge.usd_micros, 2_000_000);
+}
+
+#[test]
+fn an_openai_stream_is_charged_by_its_completed_response() {
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\n\r\n\
+event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"example-model\",\"usage\":null}}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"example-model\",\"output\":[],\"usage\":{\"input_tokens\":2000,\"input_tokens_details\":{\"cached_tokens\":1000},\"output_tokens\":10}}}\n\n",
+    );
+    let r = rig_route("openai", port);
+    let mut c = r.connect();
+    c.write_all(model_request("openai", "/v1/responses").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 200"));
+    // 1000 at 1,000,000, 1000 cached at 100,000 and 10 out at 5,000,000 a million.
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!((charge.usd_micros, charge.basis), (1_150, Basis::Usage));
+}
+
+#[test]
+fn a_model_request_that_never_reaches_its_host_is_charged_nothing() {
+    let r = rig_route("anthropic", 1);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 502"));
+    // Nothing reached the host: nothing billed.
+    assert_eq!(settled(&r, 1)[0].1.basis, Basis::Unbilled);
+}
+
+#[test]
+fn a_model_request_cut_once_its_host_has_some_of_it_is_charged_its_reservation() {
+    let (port, _seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    // The head says more body than the box sends before it stops.
+    let request = model_request("anthropic", "/v1/messages");
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    let head = head.replace(
+        &format!("content-length: {}", body.len()),
+        &format!("content-length: {}", body.len() + 100),
+    );
+    c.write_all(format!("{head}\r\n\r\n{body}").as_bytes())
+        .unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 502"));
+    // The host may have all it needs to bill it: what's reserved stays charged.
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(
+        (charge.usd_micros, charge.basis),
+        (2_000_000, Basis::Reserved)
+    );
+}
+
+#[test]
+fn an_error_answer_that_ends_at_the_host_s_close_is_charged_its_reservation() {
+    // No length and no chunks: the host's close ends it, cut or not.
+    let (port, _seen) = upstream(
+        b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\r\n{\"type\":\"error\",\"error\":{\"type\":\"api_error\"",
+    );
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 500"));
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(
+        (charge.usd_micros, charge.basis),
+        (2_000_000, Basis::Reserved)
     );
 }

@@ -1,17 +1,23 @@
-//! Asks the warden whose a proxy ticket is, over its Unix socket. The warden hands each ticket's
-//! session to one asking only: a ticket opens one box's socket, once.
+//! Asks the warden whose a proxy ticket is, over its Unix socket, and what a model request may
+//! spend. The warden hands each ticket's session to one asking only: a ticket opens one box's
+//! socket, once.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::secret::wipe;
+use crate::usage::Charge;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REPLY: u64 = 64 * 1024;
+/// Most connections the proxy holds to the warden at once, well inside the warden's 16, which
+/// the box launcher and the gate's clients share.
+const MAX_ASKING: usize = 8;
 
 /// The session a ticket was issued for, as the warden says.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -26,6 +32,29 @@ pub struct TicketSession {
 pub trait Warden: Send + Sync {
     /// Claims `ticket`: its session, or why not. A ticket is claimed once.
     fn claim(&self, ticket: &str) -> Result<TicketSession, String>;
+}
+
+/// Why a reservation wasn't made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The warden couldn't be asked, or couldn't record its answer: worth asking again later.
+    pub unavailable: bool,
+    pub why: String,
+}
+
+/// The warden's spending ledger, as a model route asks it.
+pub trait Spending: Send + Sync {
+    /// Reserves `usd_micros` of the step's project's day for one request: the reservation's id,
+    /// or why not.
+    fn reserve(&self, run: &str, step: &str, usd_micros: u64) -> Result<u64, Refusal>;
+    /// Settles the reservation `reservation` with what the request was charged.
+    fn settle(
+        &self,
+        run: &str,
+        step: &str,
+        reservation: u64,
+        charge: &Charge,
+    ) -> Result<(), String>;
 }
 
 pub struct SocketWarden<'a> {
@@ -44,6 +73,63 @@ struct Reply {
     #[serde(default)]
     reasons: Vec<String>,
     session: Option<TicketSession>,
+    /// The audit record the warden made: a reservation's id.
+    seq: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Reserve<'a> {
+    op: &'static str,
+    run: &'a str,
+    step: &'a str,
+    usd_micros: u64,
+    reserve: bool,
+}
+
+#[derive(Serialize)]
+struct Usage<'a> {
+    op: &'static str,
+    run: &'a str,
+    step: &'a str,
+    reservation: u64,
+    usd_micros: u64,
+    basis: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+}
+
+/// Connections to the warden in use, of `MAX_ASKING`.
+static ASKING: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// A connection's place among `MAX_ASKING`, given back when dropped.
+struct Turn;
+
+impl Turn {
+    /// Waits up to `TIMEOUT` for a place.
+    fn take() -> Result<Turn, String> {
+        let until = Instant::now() + TIMEOUT;
+        let mut asking = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+        while *asking >= MAX_ASKING {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("the warden is busy".into());
+            }
+            asking = FREED
+                .wait_timeout(asking, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        *asking += 1;
+        Ok(Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *ASKING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        FREED.notify_one();
+    }
 }
 
 /// A proxy ticket as the warden makes them: `wpt_` and 64 lowercase hex digits.
@@ -55,31 +141,109 @@ pub fn ticket_shape(ticket: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-impl Warden for SocketWarden<'_> {
-    fn claim(&self, ticket: &str) -> Result<TicketSession, String> {
-        if !ticket_shape(ticket) {
-            return Err("that isn't a proxy ticket".into());
-        }
+impl SocketWarden<'_> {
+    /// Sends `request` as one line and reads the warden's one-line reply.
+    fn ask(&self, request: &impl Serialize) -> Result<Reply, String> {
+        let _turn = Turn::take()?;
         let mut stream = UnixStream::connect(self.socket)
             .map_err(|e| format!("can't reach the warden: {}", e.kind()))?;
         stream
             .set_read_timeout(Some(TIMEOUT))
             .and_then(|()| stream.set_write_timeout(Some(TIMEOUT)))
             .map_err(|e| format!("can't set the warden socket's timeouts: {}", e.kind()))?;
-        let mut line = serde_json::to_vec(&Ask {
-            op: "ticket",
-            ticket,
-        })
-        .expect("a request serializes");
+        let mut line = serde_json::to_vec(request).expect("a request serializes");
         line.push(b'\n');
         let sent = stream.write_all(&line);
         wipe(&mut line);
         sent.map_err(|e| format!("can't ask the warden: {}", e.kind()))?;
-        read_reply(BufReader::new(stream.take(MAX_REPLY)))
+        read_line(BufReader::new(stream.take(MAX_REPLY)))
     }
 }
 
-pub fn read_reply(mut reader: impl BufRead) -> Result<TicketSession, String> {
+impl Warden for SocketWarden<'_> {
+    fn claim(&self, ticket: &str) -> Result<TicketSession, String> {
+        if !ticket_shape(ticket) {
+            return Err("that isn't a proxy ticket".into());
+        }
+        session_of(self.ask(&Ask {
+            op: "ticket",
+            ticket,
+        })?)
+    }
+}
+
+impl Spending for SocketWarden<'_> {
+    fn reserve(&self, run: &str, step: &str, usd_micros: u64) -> Result<u64, Refusal> {
+        let reply = self
+            .ask(&Reserve {
+                op: "spend",
+                run,
+                step,
+                usd_micros,
+                reserve: true,
+            })
+            .map_err(|why| Refusal {
+                unavailable: true,
+                why,
+            })?;
+        reservation_of(reply)
+    }
+
+    fn settle(
+        &self,
+        run: &str,
+        step: &str,
+        reservation: u64,
+        charge: &Charge,
+    ) -> Result<(), String> {
+        let reply = self.ask(&Usage {
+            op: "usage",
+            run,
+            step,
+            reservation,
+            usd_micros: charge.usd_micros,
+            basis: charge.basis.name(),
+            model: charge.model.as_deref(),
+        })?;
+        report_of(reply)
+    }
+}
+
+/// A ledger kept in memory, for tests: it reserves while `refuse` is unset, and keeps every
+/// reservation and settlement.
+#[derive(Default)]
+pub struct MemorySpending {
+    pub refuse: Mutex<Option<Refusal>>,
+    pub reserved: Mutex<Vec<(String, String, u64)>>,
+    pub settled: Mutex<Vec<(u64, Charge)>>,
+}
+
+impl Spending for MemorySpending {
+    fn reserve(&self, run: &str, step: &str, usd_micros: u64) -> Result<u64, Refusal> {
+        if let Some(refusal) = self
+            .refuse
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(refusal);
+        }
+        let mut reserved = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        reserved.push((run.to_owned(), step.to_owned(), usd_micros));
+        Ok(reserved.len() as u64)
+    }
+
+    fn settle(&self, _: &str, _: &str, reservation: u64, charge: &Charge) -> Result<(), String> {
+        self.settled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((reservation, charge.clone()));
+        Ok(())
+    }
+}
+
+/// Reads the warden's one-line reply.
+fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
     let mut reply = Vec::new();
     reader
         .read_until(b'\n', &mut reply)
@@ -87,14 +251,54 @@ pub fn read_reply(mut reader: impl BufRead) -> Result<TicketSession, String> {
     if reply.last() != Some(&b'\n') {
         return Err("no whole answer from the warden".into());
     }
-    let reply: Reply = serde_json::from_slice(&reply)
-        .map_err(|_| "the warden's answer doesn't parse".to_owned())?;
+    serde_json::from_slice(&reply).map_err(|_| "the warden's answer doesn't parse".to_owned())
+}
+
+pub fn read_reply(reader: impl BufRead) -> Result<TicketSession, String> {
+    session_of(read_line(reader)?)
+}
+
+fn session_of(reply: Reply) -> Result<TicketSession, String> {
     match (reply.decision.as_str(), reply.session) {
         ("allow", Some(session)) => Ok(session),
         _ => Err(format!(
             "the warden refused the ticket: {}",
             reply.reasons.join("; ")
         )),
+    }
+}
+
+/// A reservation the warden made, or why not. A refusal it made no record of (too many
+/// connections, or a record it couldn't write) is worth asking again, and its reasons, about
+/// the warden's own state, aren't the box's to read.
+fn reservation_of(reply: Reply) -> Result<u64, Refusal> {
+    match (reply.decision.as_str(), reply.seq) {
+        ("allow", Some(seq)) => Ok(seq),
+        ("deny", Some(_)) => Err(Refusal {
+            unavailable: false,
+            why: format!(
+                "the warden refused to reserve spending: {}",
+                reply.reasons.join("; ")
+            ),
+        }),
+        _ => Err(Refusal {
+            unavailable: true,
+            why: "the warden couldn't record a reservation: ask again later".into(),
+        }),
+    }
+}
+
+/// Whether the warden settled a report. A refusal it made no record of names the warden's own
+/// state (a log it couldn't write names its file), not the report's: the proxy's log gets a
+/// fixed reason.
+fn report_of(reply: Reply) -> Result<(), String> {
+    match (reply.decision.as_str(), reply.seq) {
+        ("allow", _) => Ok(()),
+        ("deny", Some(_)) => Err(format!(
+            "the warden refused the report: {}",
+            reply.reasons.join("; ")
+        )),
+        _ => Err("the warden couldn't record the report".into()),
     }
 }
 
@@ -112,6 +316,46 @@ mod tests {
         assert!(read_reply(&no[..]).unwrap_err().contains("claimed already"));
         assert!(read_reply(&br#"{"decision":"allow"}"#[..]).is_err());
         assert!(read_reply(&b"{\"decision\":\"allow\"}\n"[..]).is_err());
+    }
+
+    #[test]
+    fn reads_a_reservation() {
+        let read = |line: &[u8]| reservation_of(read_line(line).unwrap());
+        assert_eq!(
+            read(b"{\"decision\":\"allow\",\"reasons\":[],\"seq\":41}\n"),
+            Ok(41)
+        );
+        let over = read(b"{\"decision\":\"deny\",\"reasons\":[\"over its floor\"],\"seq\":42}\n")
+            .unwrap_err();
+        assert!(!over.unavailable && over.why.contains("over its floor"));
+        // No record made: too many connections, or a log the warden couldn't write, whose
+        // reasons name the warden's own files and stay out of what the box is told.
+        let broken = read(
+            b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
+        )
+        .unwrap_err();
+        assert!(broken.unavailable && !broken.why.contains("audit"));
+        assert!(
+            read(b"{\"decision\":\"allow\",\"reasons\":[]}\n")
+                .unwrap_err()
+                .unavailable
+        );
+    }
+
+    #[test]
+    fn reads_a_report_s_answer() {
+        let read = |line: &[u8]| report_of(read_line(line).unwrap());
+        assert_eq!(
+            read(b"{\"decision\":\"allow\",\"reasons\":[],\"seq\":43}\n"),
+            Ok(())
+        );
+        let refused =
+            read(b"{\"decision\":\"deny\",\"reasons\":[\"no open reservation 9\"],\"seq\":44}\n");
+        assert!(refused.unwrap_err().contains("no open reservation 9"));
+        let broken = read(
+            b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
+        );
+        assert!(!broken.unwrap_err().contains("audit"));
     }
 
     #[test]

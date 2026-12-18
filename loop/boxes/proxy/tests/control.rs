@@ -14,7 +14,7 @@ use loop_proxy::control::{CONTROL_SOCKET, Server};
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, now};
-use loop_proxy::warden::{TicketSession, Warden, ticket_shape};
+use loop_proxy::warden::{MemorySpending, TicketSession, Warden, ticket_shape};
 
 fn skip(why: &str) -> bool {
     if std::env::var_os("LOOP_BOX_CI").is_some() {
@@ -116,6 +116,7 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
         Proxy {
             net: Arc::new(RealNet),
             log: log.clone(),
+            spending: Arc::new(MemorySpending::default()),
         },
         Box::new(FakeWarden(Mutex::new(sessions))),
         log.clone(),

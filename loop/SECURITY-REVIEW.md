@@ -50,5 +50,7 @@ private, was checked item by item. The Rust suites were run at that commit.
 - Anything running as the owner on V3 Studio's machine can sign in a new client, whose answers
   record a session like the owner's own devices. The warden trusts only sessions the owner lists
   by hand, and never adds one itself.
-- The warden's daily spending limits aren't asked yet: nothing limits what a box's model traffic
-  costs. A later ticket has the proxy ask them.
+- The warden's daily spending limits are asked before each model request, which reserves the
+  most a request on its route may cost and is charged its answer's usage after (GEN-108,
+  `loop/boxes/README.md`, "Model routes and spending"). A request that costs more than its route
+  reserves is still charged in full, so a project's day can pass its floor by the difference.

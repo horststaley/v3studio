@@ -14,6 +14,7 @@ use loop_proxy::config::{Config, ConfigFile};
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::warden::MemorySpending;
 
 const IMAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../image");
 
@@ -37,6 +38,7 @@ fn serve() -> (String, Arc<MemoryLog>) {
     let proxy = Arc::new(Proxy {
         net: Arc::new(RealNet),
         log: log.clone(),
+        spending: Arc::new(MemorySpending::default()),
     });
     let session = Arc::new(Session {
         run: "run-online".into(),

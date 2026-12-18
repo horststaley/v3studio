@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::addr;
 use crate::links::Links;
 use crate::secret::{Secret, wipe};
+use crate::usage::Metering;
 
 const MAX_CONFIG: u64 = 1024 * 1024;
 const MAX_CREDENTIAL: u64 = 8 * 1024;
@@ -58,6 +59,9 @@ pub struct RouteFile {
     /// API as `api.github.localhost`.
     #[serde(default)]
     pub local_names: Vec<String>,
+    /// A model API's route: each request reserves spending with the warden first, and its
+    /// answer's usage is charged in place of the reservation.
+    pub usage: Option<Metering>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,6 +110,7 @@ pub struct Route {
     pub box_credential: bool,
     pub rewrite_urls: bool,
     pub local_names: Vec<String>,
+    pub usage: Option<Metering>,
 }
 
 impl Route {
@@ -242,6 +247,22 @@ impl Config {
             {
                 return Err(format!("routes.{name}: a credential goes only over https"));
             }
+            if let Some(usage) = &route.usage {
+                usage
+                    .check()
+                    .map_err(|e| format!("routes.{name}.usage: {e}"))?;
+                if credential.is_none() || !upstream.base_path.is_empty() || route.rewrite_urls {
+                    return Err(format!(
+                        "routes.{name}: a model API's route adds its own credential, names the \
+                         API's host alone, with no path, and rewrites nothing"
+                    ));
+                }
+            } else if credential.is_some() && model_api(&upstream) {
+                return Err(format!(
+                    "routes.{name}: a route that adds its credential to a model API needs usage, \
+                     so its spending is reserved and counted"
+                ));
+            }
             routes.insert(
                 name.clone(),
                 Arc::new(Route {
@@ -251,6 +272,7 @@ impl Config {
                     box_credential: route.box_credential,
                     rewrite_urls: route.rewrite_urls,
                     local_names: route.local_names,
+                    usage: route.usage,
                 }),
             );
         }
@@ -339,6 +361,17 @@ fn passes_box_credential(upstream: &Upstream) -> bool {
         .map(|name| name.strip_prefix("api.").unwrap_or(name))
         .is_some_and(|name| !name.is_empty() && !name.contains('.'));
     upstream.tls && (host == "github.com" || host == "api.github.com" || ghe)
+}
+
+/// Whether `upstream` is a model provider's, whose requests cost money: a host of Anthropic's or
+/// OpenAI's.
+fn model_api(upstream: &Upstream) -> bool {
+    let UpstreamHost::Name(host) = &upstream.host else {
+        return false;
+    };
+    ["anthropic.com", "openai.com"]
+        .iter()
+        .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
 }
 
 impl Upstream {
@@ -713,6 +746,11 @@ mod tests {
         );
         assert_eq!(list.links().url(b"https://github.com:8443/o/r.git"), None);
         let route = &list.routes["anthropic"];
+        assert_eq!(
+            route.usage.as_ref().unwrap().api,
+            crate::usage::Api::Anthropic
+        );
+        assert!(list.routes["openai"].usage.is_some() && list.routes["npm"].usage.is_none());
         let credential = route.credential.as_ref().unwrap();
         assert_eq!(credential.value.expose(), b"sk-test-0123456789");
         assert!(list.mcp.as_ref().unwrap().allows_path("/mcp"));
@@ -788,6 +826,25 @@ mod tests {
             (r#""https://github.com""#, r#""https://github.localhost""#),
             (r#""https://github.com""#, r#""https://localhost""#),
             (r#""https://github.com""#, r#""https://npm.loop.internal""#),
+            // A model API's route reserves and counts its spending, on the API's own paths.
+            (
+                r#""https://api.anthropic.com""#,
+                r#""https://api.anthropic.com/v1""#,
+            ),
+            (
+                r#""upstream": "https://api.anthropic.com","#,
+                r#""upstream": "https://api.anthropic.com", "rewrite_urls": true,"#,
+            ),
+            (
+                r#""reserve_usd_micros": 2000000"#,
+                r#""reserve_usd_micros": 0"#,
+            ),
+            (r#""example-model": {"#, r#""example model": {"#),
+            (r#""api": "anthropic""#, r#""api": "other""#),
+            (
+                r#""upstream": "https://registry.npmjs.org""#,
+                r#""upstream": "https://registry.npmjs.org", "usage": {"api": "openai", "reserve_usd_micros": 1, "prices": {}}"#,
+            ),
         ];
         for (from, to) in bad {
             assert!(text.contains(from), "{from}");
@@ -796,6 +853,36 @@ mod tests {
                 assert!(Config::build(file, fake_read).is_err(), "{to} was taken");
             }
         }
+    }
+
+    #[test]
+    fn a_route_that_adds_its_key_to_a_model_api_must_count_its_spending() {
+        let build = |route: &str, upstream: &str, usage: bool| {
+            let mut file: serde_json::Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            file["routes"][route]["upstream"] = upstream.into();
+            if !usage {
+                file["routes"][route]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("usage");
+            }
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        for (route, upstream) in [
+            ("anthropic", "https://api.anthropic.com"),
+            ("openai", "https://api.openai.com"),
+            ("openai", "https://eu.api.openai.com"),
+            ("anthropic", "https://anthropic.com"),
+        ] {
+            assert!(build(route, upstream, true).is_ok(), "{upstream}");
+            let refused = build(route, upstream, false).unwrap_err();
+            assert!(refused.contains("needs usage"), "{upstream}: {refused}");
+        }
+        // Another host, or a stand-in on this machine, may go unmetered.
+        assert!(build("anthropic", "https://api.example.com", false).is_ok());
+        assert!(build("anthropic", "http://127.0.0.1:8080", false).is_ok());
+        assert!(build("anthropic", "https://notanthropic.com", false).is_ok());
     }
 
     #[test]
