@@ -729,6 +729,11 @@ fn forward(
         expires_at,
         limit: limit_upstream,
     };
+    // From the first byte written, the host may get all of the request, whatever fails here
+    // after: only a request nothing of which was written is sure to cost nothing.
+    if let Some(meter) = meter.as_deref_mut() {
+        meter.sent();
+    }
     let sent = upstream.write_all(&head).and_then(|()| upstream.flush());
     wipe(&mut head);
     if sent.is_err() {
@@ -776,9 +781,6 @@ fn forward(
         Ok(u) => u.inner,
         Err(_) => return Err(Cut::Failed),
     };
-    if let Some(meter) = meter.as_deref_mut() {
-        meter.sent();
-    }
     let secret = credential.map(Credential::secret).unwrap_or_default();
     let mut scan = Scanner::new(secret);
     let mut answer = Input::new(Timed {

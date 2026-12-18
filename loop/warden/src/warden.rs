@@ -1121,7 +1121,7 @@ impl Warden {
         }
         let mut ledger = service.ledger();
         let Some(reserved) = ledger
-            .reservation(asked.reservation, &asked.run, &asked.step)
+            .reservation(asked.reservation, &asked.run, &asked.step, now)
             .cloned()
         else {
             record.reasons = vec![format!(

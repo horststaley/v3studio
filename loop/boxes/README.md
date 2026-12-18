@@ -232,16 +232,20 @@ box's run and step, so a box can't have another ticket's project charged.
     the table, and its requests are charged their reservation.
 - **The charge**, reported to the warden, settles the reservation:
   - the usage, priced by the route's table, when it was read whole and the table prices all of it;
-  - nothing, when the request never reached the host whole, the host answered with an error
-    status and the box got all of an answer that names no usage (a provider bills no refused
-    request), or the path is free;
-  - otherwise the reservation, or the usage read so far if that comes to more: an answer with no
-    usage, a stream cut short (by the host, the box, or the ticket's end) before the usage that
-    ends it, a body or event past 8 MiB, a count that isn't a whole number or an answer or event
-    that names usage but isn't JSON (in an error answer too), an error answer the box didn't get
-    all of, a model the table doesn't price (an attempt's included), an Anthropic server tool
-    other than web search and web fetch, an OpenAI file search, code interpreter or image
-    generation call, or a background response, which answers before it's run.
+  - nothing, when nothing of the request was written to the host (once its first byte is, the
+    host may get all of it, whatever fails after), the host answered with an error status and
+    the box got all of an answer that names no usage (a provider bills no refused request), or
+    the path is free;
+  - otherwise the reservation, or the usage read so far if that comes to more: a request cut
+    once some of it was written, an answer with no usage, a stream cut short (by the host, the
+    box, or the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count
+    that isn't a whole number, cached input past the input, usage that isn't JSON or that the
+    proxy doesn't read (in an error answer too), an error answer the box didn't get all of, a
+    model the table doesn't price (an attempt's included), an Anthropic server tool other than
+    web search and web fetch, an OpenAI output item other than a message, reasoning, a web
+    search, or a call the caller runs itself or on its own MCP server (so a file search, code
+    interpreter, image generation or hosted shell call, or a kind of item the proxy doesn't know
+    yet), or a background response, which answers before it's run.
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that

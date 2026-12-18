@@ -193,8 +193,9 @@ routes and spending"), in two steps:
   once: its record (`spend.settles`) charges `usd_micros` to the reservation's project in its
   place, past the floor if need be, as the cost has happened, on the day the reservation was
   made. A request reserved before UTC midnight is that day's however late it ends, so it never
-  adds to the next day's total on top of what that day reserves. A report for a reservation that isn't open (unknown, settled, forgotten,
-  or another step's) is refused, and the reservation stays as it was. It asks V3 Studio nothing,
+  adds to the next day's total on top of what that day reserves. A report for a reservation that
+  isn't open (unknown, settled, past its two hours, or another step's) is refused, and the
+  reservation stays as it was. It asks V3 Studio nothing,
   so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
   (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
   digits, `.`, `_`, `:` and `-` alone; both go in the record's reason, and nothing else of the

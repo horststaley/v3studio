@@ -196,7 +196,7 @@ pub struct Charge {
 pub struct Reader<'a> {
     metering: &'a Metering,
     kind: PathKind,
-    /// The request reached the host whole.
+    /// Writing the request to the host began.
     sent: bool,
     status: Option<u16>,
     stream: bool,
@@ -215,6 +215,8 @@ pub struct Reader<'a> {
     whole: bool,
     /// The box got the answer's body to its end.
     ended: bool,
+    /// Some of the answer names usage, read or not.
+    named: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -233,10 +235,12 @@ impl<'a> Reader<'a> {
             attempts: Vec::new(),
             whole: false,
             ended: false,
+            named: false,
         }
     }
 
-    /// The request reached the host whole: from here, the provider may bill it.
+    /// Writing the request to the host began: from here, the provider may get all of it, and
+    /// bill it.
     pub fn sent(&mut self) {
         self.sent = true;
     }
@@ -343,6 +347,7 @@ impl<'a> Reader<'a> {
         if crate::http::find(json, b"\"usage\"").is_none() {
             return;
         }
+        self.named = true;
         match serde_json::from_slice::<Value>(json) {
             Ok(value) => self.read(&value),
             Err(_) => self.give_up(),
@@ -422,8 +427,7 @@ impl<'a> Reader<'a> {
         }
         // An error answer bills nothing, once all of it was read and none of it names usage.
         let refused = self.status.is_some_and(|s| !(200..300).contains(&s));
-        let read_none = !self.whole && self.tokens == Tokens::default() && self.attempts.is_empty();
-        if refused && self.ended && !self.unread && read_none {
+        if refused && self.ended && !self.unread && !self.named {
             return unbilled;
         }
         Charge {
@@ -595,22 +599,36 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
         Some(details) => count(details, "cached_tokens")?,
         None => 0,
     };
+    // Cached input is part of the input: more of it than there is input can't be priced.
+    if cached > input {
+        return Err(Unreadable);
+    }
     let mut tokens = Tokens {
-        input: input.saturating_sub(cached),
+        input: input - cached,
         output,
-        cache_read: cached.min(input),
+        cache_read: cached,
         ..Tokens::default()
     };
-    // Hosted tools are billed by the call beside their tokens: web search is priced, and the
-    // others are charged the reservation.
+    // Hosted tools are billed by the call beside their tokens: web search is priced, and any
+    // item but those known to be billed as tokens alone (a message, reasoning, or a call the
+    // caller runs itself or on its own server) is charged the reservation.
     if let Some(items) = response.get("output").and_then(Value::as_array) {
         for item in items {
             match item.get("type").and_then(Value::as_str) {
                 Some("web_search_call") => tokens.web_search += 1,
-                Some("file_search_call" | "code_interpreter_call" | "image_generation_call") => {
-                    tokens.unpriced_tool = true;
-                }
-                _ => {}
+                Some(
+                    "message"
+                    | "reasoning"
+                    | "function_call"
+                    | "custom_tool_call"
+                    | "local_shell_call"
+                    | "apply_patch_call"
+                    | "computer_call"
+                    | "mcp_call"
+                    | "mcp_list_tools"
+                    | "mcp_approval_request",
+                ) => {}
+                _ => tokens.unpriced_tool = true,
             }
         }
     }
@@ -870,6 +888,16 @@ data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\
         assert_eq!(read(&m, 529, false, refused, false).basis, Basis::Reserved);
         let event = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":\n\n";
         assert_eq!(read(&m, 400, true, event, true).basis, Basis::Reserved);
+        // So is one that names usage in a shape the proxy doesn't read.
+        for shape in [
+            &br#"{"type":"error","usage":{"input_tokens":1000000,"output_tokens":1000000}}"#[..],
+            br#"{"type":"error","usage":{}}"#,
+            br#"{"type":"error","error":{"type":"x","usage":{"input_tokens":5}}}"#,
+        ] {
+            assert_eq!(read(&m, 400, false, shape, true).basis, Basis::Reserved);
+        }
+        let event = b"data: {\"type\":\"error\",\"usage\":{\"input_tokens\":5}}\n\n";
+        assert_eq!(read(&m, 400, true, event, true).basis, Basis::Reserved);
         // An error that isn't JSON and names no usage bills nothing.
         let page = b"<html>bad gateway</html>";
         assert_eq!(read(&m, 502, false, page, true).basis, Basis::Unbilled);
@@ -925,8 +953,25 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         // price, are charged the reservation.
         let queued = br#"{"object":"response","model":"model-a","status":"queued","background":true,"usage":null}"#;
         assert_eq!(read(&m, 200, false, queued, true).basis, Basis::Reserved);
-        let tool = br#"{"object":"response","model":"model-a","output":[{"type":"code_interpreter_call"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
-        assert_eq!(read(&m, 200, false, tool, true).basis, Basis::Reserved);
+        for item in [
+            "code_interpreter_call",
+            "shell_call",
+            "a_tool_not_known_yet",
+        ] {
+            let tool = format!(
+                r#"{{"object":"response","model":"model-a","output":[{{"type":"message"}},{{"type":"{item}"}}],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, tool.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{item}"
+            );
+        }
+        let own = br#"{"object":"response","model":"model-a","output":[{"type":"reasoning"},{"type":"function_call"},{"type":"message"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
+        assert_eq!(read(&m, 200, false, own, true).basis, Basis::Usage);
+        // More cached input than input can't be priced.
+        let cached = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":100,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":1000}}}"#;
+        assert_eq!(read(&m, 200, false, cached, true).basis, Basis::Reserved);
         let missing = br#"{"object":"response","model":"model-a","usage":{"input_tokens":1}}"#;
         assert_eq!(read(&m, 200, false, missing, true).basis, Basis::Reserved);
         // A stream with no usage chunk.

@@ -369,7 +369,7 @@ pub struct Reservation {
 pub type Spending = (HashMap<String, u64>, BTreeMap<u64, Reservation>);
 
 /// What the log says each project spent on `day` (Unix days, UTC), and the reservations it
-/// leaves open that were made since `since`. A day's total is its allowed spends and
+/// leaves open that were made after `since`. A day's total is its allowed spends and
 /// reservations, each settled one's usage counted in its place, on the day it was made. The
 /// log is the ledger, so a restart forgets nothing spent.
 pub fn spent_on(path: &Path, day: u64, since: u64) -> Result<Spending, String> {
@@ -421,7 +421,7 @@ pub fn spent_on(path: &Path, day: u64, since: u64) -> Result<Spending, String> {
         let total = spent.entry(reserved.project.clone()).or_default();
         *total = total.saturating_add(reserved.usd_micros);
     }
-    open.retain(|_, r| r.time >= since);
+    open.retain(|_, r| r.time > since);
     Ok((spent, open))
 }
 

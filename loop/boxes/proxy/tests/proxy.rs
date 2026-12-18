@@ -1799,3 +1799,27 @@ fn a_model_request_that_never_reaches_its_host_is_charged_nothing() {
     // Nothing reached the host: nothing billed.
     assert_eq!(settled(&r, 1)[0].1.basis, Basis::Unbilled);
 }
+
+#[test]
+fn a_model_request_cut_once_its_host_has_some_of_it_is_charged_its_reservation() {
+    let (port, _seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    // The head says more body than the box sends before it stops.
+    let request = model_request("anthropic", "/v1/messages");
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    let head = head.replace(
+        &format!("content-length: {}", body.len()),
+        &format!("content-length: {}", body.len() + 100),
+    );
+    c.write_all(format!("{head}\r\n\r\n{body}").as_bytes())
+        .unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 502"));
+    // The host may have all it needs to bill it: what's reserved stays charged.
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(
+        (charge.usd_micros, charge.basis),
+        (2_000_000, Basis::Reserved)
+    );
+}

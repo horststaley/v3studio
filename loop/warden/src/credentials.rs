@@ -234,6 +234,13 @@ pub const MAX_RESERVATIONS: usize = 10_000;
 /// proxy ticket, within the hour; one left open past this stays charged in full.
 pub const RESERVATION_LIFE: u64 = 2 * 3600;
 
+impl Reservation {
+    /// Whether it's within its life at `now`: past it, it's forgotten and stays charged in full.
+    fn alive(&self, now: u64) -> bool {
+        self.time.saturating_add(RESERVATION_LIFE) > now
+    }
+}
+
 /// What each project spent today, open reservations included, rebuilt from the audit log at
 /// start.
 #[derive(Default)]
@@ -260,8 +267,7 @@ impl Ledger {
 
     /// Whether another reservation may open at `now`, once those past their life are forgotten.
     pub fn room_to_reserve(&mut self, now: u64) -> bool {
-        self.reserved
-            .retain(|_, r| r.time.saturating_add(RESERVATION_LIFE) > now);
+        self.reserved.retain(|_, r| r.alive(now));
         self.reserved.len() < MAX_RESERVATIONS
     }
 
@@ -270,11 +276,12 @@ impl Ledger {
         self.reserved.insert(seq, reservation);
     }
 
-    /// The open reservation `seq`, if it was made for step `step` of run `run`.
-    pub fn reservation(&self, seq: u64, run: &str, step: &str) -> Option<&Reservation> {
+    /// The open reservation `seq`, if it was made for step `step` of run `run` and is within
+    /// its life at `now`.
+    pub fn reservation(&self, seq: u64, run: &str, step: &str, now: u64) -> Option<&Reservation> {
         self.reserved
             .get(&seq)
-            .filter(|r| r.run == run && r.step == step)
+            .filter(|r| r.run == run && r.step == step && r.alive(now))
     }
 
     /// Closes the reservation `seq`, charging `usd_micros` in its place on the day it was made:
@@ -444,10 +451,10 @@ mod tests {
         ledger.reserve(7, reservation(DAY + 1));
         ledger.add("p", 5, DAY + 2);
         assert_eq!(ledger.spent("p", DAY + 3), 105);
-        assert!(ledger.reservation(7, "r", "other").is_none());
-        assert!(ledger.reservation(7, "other", "s").is_none());
-        assert!(ledger.reservation(8, "r", "s").is_none());
-        assert!(ledger.reservation(7, "r", "s").is_some());
+        assert!(ledger.reservation(7, "r", "other", DAY + 3).is_none());
+        assert!(ledger.reservation(7, "other", "s", DAY + 3).is_none());
+        assert!(ledger.reservation(8, "r", "s", DAY + 3).is_none());
+        assert!(ledger.reservation(7, "r", "s", DAY + 3).is_some());
         assert_eq!(ledger.settle(7, 30).unwrap().usd_micros, 100);
         assert_eq!(ledger.spent("p", DAY + 4), 35);
         assert!(ledger.settle(7, 30).is_none());
@@ -463,12 +470,16 @@ mod tests {
         ledger.add("p", 100, 2 * DAY + 1);
         assert_eq!(ledger.settle(11, 1000).unwrap().usd_micros, 100);
         assert_eq!(ledger.spent("p", 2 * DAY + 2), 100);
-        // A reservation past its life is forgotten, and room comes back.
+        // A reservation past its life can't be settled, before any other reservation forgets
+        // it, and room comes back.
         ledger.reserve(10, reservation(DAY + 6));
-        assert!(ledger.room_to_reserve(DAY + 6 + RESERVATION_LIFE - 1));
-        assert!(ledger.reservation(10, "r", "s").is_some());
-        assert!(ledger.room_to_reserve(DAY + 6 + RESERVATION_LIFE));
-        assert!(ledger.reservation(10, "r", "s").is_none());
+        let end = DAY + 6 + RESERVATION_LIFE;
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_some());
+        assert!(ledger.reservation(10, "r", "s", end).is_none());
+        assert!(ledger.room_to_reserve(end - 1));
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_some());
+        assert!(ledger.room_to_reserve(end));
+        assert!(ledger.reservation(10, "r", "s", end - 1).is_none());
         for seq in 0..MAX_RESERVATIONS as u64 {
             ledger.reserve(100 + seq, reservation(DAY + 7));
         }
