@@ -1613,6 +1613,23 @@ fn settled(r: &Rig, n: usize) -> Vec<(u64, Charge)> {
     }
 }
 
+/// The log, once it has `n` lines: the proxy logs a settlement after the ledger has it.
+fn logged(r: &Rig, n: usize) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines = r.lines();
+        if lines.len() >= n {
+            return lines;
+        }
+        assert!(
+            Instant::now() < until,
+            "only {} logged: {lines:?}",
+            lines.len()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 const PROMPT: &str = "a prompt the log must never hold";
 
 fn model_request(route: &str, path: &str) -> String {
@@ -1658,7 +1675,7 @@ fn a_model_request_is_reserved_first_and_charged_what_its_answer_says() {
     let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
     assert!(sent.contains(&format!("x-api-key: {KEY}")), "{sent}");
     // The log has the reservation and its settlement, and nothing of the request or the key.
-    let lines = r.lines();
+    let lines = logged(&r, 2);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].contains("with reservation 1"), "{}", lines[0]);
     assert!(lines[1].contains(r#""kind":"usage""#), "{}", lines[1]);
@@ -1773,7 +1790,7 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
 }
 
 #[test]
-fn a_host_that_never_answers_a_model_request_is_charged_its_reservation() {
+fn a_model_request_that_never_reaches_its_host_is_charged_nothing() {
     let r = rig_route("anthropic", 1);
     let mut c = r.connect();
     c.write_all(model_request("anthropic", "/v1/messages").as_bytes())

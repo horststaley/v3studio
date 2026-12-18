@@ -220,22 +220,28 @@ box's run and step, so a box can't have another ticket's project charged.
     1-hour), and `server_tool_use.web_search_requests`. When a model declined and another
     served the turn, `usage.iterations` lists each attempt, billed at its own model's prices,
     while the message's own usage covers the last alone: the proxy prices each attempt and
-    charges the larger of their sum and the message's usage.
+    charges the larger of their sum and the message's usage. That charges an attempt refused
+    before any output too, which Anthropic bills only for some kinds of refusal: the proxy
+    counts it rather than read the rules that decide.
   - OpenAI: a response's `usage`, whole or in a stream's `response.completed`,
     `response.incomplete` or `response.failed`, with its `output`'s web search calls; or a chat
     completion's `usage`, whole or in the stream's chunk that carries it (asked for with
     `stream_options.include_usage`). Cached input (`cached_tokens`) is priced as a cache read and
-    the rest as input; reasoning is in the output.
+    the rest as input; reasoning is in the output. A chat completion's usage doesn't count the
+    web searches a search model makes, so the proxy can't charge them: leave such a model out of
+    the table, and its requests are charged their reservation.
 - **The charge**, reported to the warden, settles the reservation:
   - the usage, priced by the route's table, when it was read whole and the table prices all of it;
   - nothing, when the request never reached the host whole, the host answered with an error
-    status and no usage (a provider bills no refused request), or the path is free;
+    status and the box got all of an answer that names no usage (a provider bills no refused
+    request), or the path is free;
   - otherwise the reservation, or the usage read so far if that comes to more: an answer with no
     usage, a stream cut short (by the host, the box, or the ticket's end) before the usage that
-    ends it, a body or event past 8 MiB, a count that isn't a whole number (in an error answer
-    too), a model the table doesn't price (an attempt's included), an Anthropic server tool other than web search and web fetch, an OpenAI file
-    search, code interpreter or image generation call, or a background response, which answers
-    before it's run.
+    ends it, a body or event past 8 MiB, a count that isn't a whole number or an answer or event
+    that names usage but isn't JSON (in an error answer too), an error answer the box didn't get
+    all of, a model the table doesn't price (an attempt's included), an Anthropic server tool
+    other than web search and web fetch, an OpenAI file search, code interpreter or image
+    generation call, or a background response, which answers before it's run.
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that

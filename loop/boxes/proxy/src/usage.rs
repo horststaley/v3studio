@@ -209,10 +209,12 @@ pub struct Reader<'a> {
     model: Option<String>,
     tokens: Tokens,
     /// Each attempt the provider made, by its model, when the answer lists them: the most
-    /// any one object of the answer listed.
+    /// any object of the answer listed for each.
     attempts: Vec<(Option<String>, Tokens)>,
     /// The usage an answer ends with was read.
     whole: bool,
+    /// The box got the answer's body to its end.
+    ended: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -230,6 +232,7 @@ impl<'a> Reader<'a> {
             tokens: Tokens::default(),
             attempts: Vec::new(),
             whole: false,
+            ended: false,
         }
     }
 
@@ -273,6 +276,7 @@ impl<'a> Reader<'a> {
         if self.kind == PathKind::Free || self.unread {
             return;
         }
+        self.ended = whole;
         if self.stream {
             // A stream that ends without its last blank line still ends its last event.
             if whole {
@@ -281,10 +285,7 @@ impl<'a> Reader<'a> {
             }
         } else if whole {
             let body = std::mem::take(&mut self.buf);
-            match serde_json::from_slice::<Value>(&body) {
-                Ok(value) => self.read(&value),
-                Err(_) => self.whole = false,
-            }
+            self.parse(&body);
         }
     }
 
@@ -331,11 +332,20 @@ impl<'a> Reader<'a> {
     /// A whole event: its data read for usage, if it names any.
     fn event(&mut self) {
         let data = std::mem::take(&mut self.data);
-        if data.is_empty() || crate::http::find(&data, b"\"usage\"").is_none() {
+        if !data.is_empty() {
+            self.parse(&data);
+        }
+    }
+
+    /// A body or an event's data: what names no usage bills nothing, and what names it but
+    /// isn't JSON can't be read.
+    fn parse(&mut self, json: &[u8]) {
+        if crate::http::find(json, b"\"usage\"").is_none() {
             return;
         }
-        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-            self.read(&value);
+        match serde_json::from_slice::<Value>(json) {
+            Ok(value) => self.read(&value),
+            Err(_) => self.give_up(),
         }
     }
 
@@ -352,8 +362,14 @@ impl<'a> Reader<'a> {
                     self.model.get_or_insert(model);
                 }
                 self.tokens.widen(&found.tokens);
-                if found.attempts.len() > self.attempts.len() {
-                    self.attempts = found.attempts;
+                // Each event of a stream may list the attempts so far: widen them one by one,
+                // and an attempt two events name different models for can't be priced.
+                for (at, (model, tokens)) in found.attempts.into_iter().enumerate() {
+                    match self.attempts.get_mut(at) {
+                        None => self.attempts.push((model, tokens)),
+                        Some((seen, _)) if *seen != model => return self.give_up(),
+                        Some((_, seen)) => seen.widen(&tokens),
+                    }
                 }
                 self.whole |= found.last;
             }
@@ -404,9 +420,10 @@ impl<'a> Reader<'a> {
                 model,
             };
         }
-        // An error answer bills nothing unless it carries usage, read or not.
+        // An error answer bills nothing, once all of it was read and none of it names usage.
         let refused = self.status.is_some_and(|s| !(200..300).contains(&s));
-        if refused && !self.whole && !self.unread && self.tokens == Tokens::default() {
+        let read_none = !self.whole && self.tokens == Tokens::default() && self.attempts.is_empty();
+        if refused && self.ended && !self.unread && read_none {
             return unbilled;
         }
         Charge {
@@ -812,6 +829,18 @@ data: {\"type\":\"message_stop\"}\n\n";
 data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n";
         let charge = read(&m, 200, true, stream, true);
         assert_eq!(charge.usd_micros, declined + served);
+        // An earlier delta listing the same attempts with less use counts for no less: each
+        // attempt takes the most any event said.
+        let earlier = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":1},{\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":1}]}}\n\n";
+        let charge = read(&m, 200, true, &[&earlier[..], &stream[..]].concat(), true);
+        assert_eq!(
+            (charge.usd_micros, charge.basis),
+            (declined + served, Basis::Usage)
+        );
+        // Two events that name different models for one attempt are charged the reservation.
+        let other = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-mini-1\",\"input_tokens\":1,\"output_tokens\":1}]}}\n\n";
+        let charge = read(&m, 200, true, &[&other[..], &stream[..]].concat(), true);
+        assert_eq!(charge.basis, Basis::Reserved);
         // An attempt the table can't price, or can't read, is charged the reservation.
         for body in [
             &br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"other","input_tokens":1,"output_tokens":1}]}}"#[..],
@@ -834,6 +863,16 @@ data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\
         // An error that carries usage it can't be read by is charged the reservation.
         let malformed = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000000,"output_tokens":"x"}}"#;
         assert_eq!(read(&m, 400, false, malformed, true).basis, Basis::Reserved);
+        // So is one that names usage but isn't JSON, and one the box didn't get all of.
+        let cut =
+            br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000,"output_tokens":"#;
+        assert_eq!(read(&m, 400, false, cut, true).basis, Basis::Reserved);
+        assert_eq!(read(&m, 529, false, refused, false).basis, Basis::Reserved);
+        let event = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":\n\n";
+        assert_eq!(read(&m, 400, true, event, true).basis, Basis::Reserved);
+        // An error that isn't JSON and names no usage bills nothing.
+        let page = b"<html>bad gateway</html>";
+        assert_eq!(read(&m, 502, false, page, true).basis, Basis::Unbilled);
         let mut r = Reader::new(&m, PathKind::Free);
         r.sent();
         r.answer(200, false);
