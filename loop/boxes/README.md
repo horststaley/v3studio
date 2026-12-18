@@ -237,21 +237,22 @@ box's run and step, so a box can't have another ticket's project charged.
     host may get all of it, whatever fails after), the host answered with an error status and
     the box got all of an answer that names no usage, its end shown by its length or its
     chunks (a provider bills no refused request), or the path is free;
-  - otherwise the reservation, or the usage read so far if that comes to more: a request cut
-    once some of it was written, an answer with no usage, a stream cut short (by the host, the
-    box, or the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count
-    that isn't a whole number, cached input past the input, a count in the usage or its details
-    of a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a
-    kind not known yet), input past a price's `max_input_tokens`, Anthropic's fast mode (a
-    `usage.speed` but `standard`) or inference kept to one region (a `usage.inference_geo` but
-    `global`), OpenAI's priority processing (a `service_tier` but `default`, `auto` or `flex`),
-    usage that isn't JSON or that the proxy doesn't read (in an error answer too), an error
+  - otherwise the reservation, or the usage read so far if that comes to more: a request cut once
+    some of it was written, an answer with no usage, a stream cut short (by the host, the box, or
+    the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count that isn't
+    a whole number, cached input past the input, a count in the usage or its details of a kind the
+    proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a kind not known
+    yet), input past a price's `max_input_tokens`, Anthropic's fast mode (a `usage.speed` but
+    `standard`) or inference kept to one region (a `usage.inference_geo` but `global`), OpenAI's
+    priority processing (a `service_tier` but `default`, `auto` or `flex`, in any part of the
+    answer), usage that isn't JSON or that the proxy doesn't read (in an error answer too), an error
     answer the box didn't get all of or that ends only at the host's close, an answer naming two
-    models, a model the table doesn't price (an attempt's included), an Anthropic server tool other than web search and web
-    fetch, an OpenAI `output` that isn't a list or holds an item other than a message,
-    reasoning, a web search, or a call the caller runs itself or on its own MCP server (so a
-    file search, code interpreter, image generation or hosted shell call, or a kind of item the
-    proxy doesn't know yet), or a background response, which answers before it's run.
+    models (in any of its parts), a model the table doesn't price (an attempt's included), an
+    Anthropic server tool other than web search and web fetch, an OpenAI `output` that isn't a list
+    or holds an item other than a message, reasoning, a web search, or a call the caller runs itself
+    or on its own MCP server (so a file search, code interpreter, image generation or hosted shell
+    call, or a kind of item the proxy doesn't know yet), or a background response, which answers
+    before it's run.
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that

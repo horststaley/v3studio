@@ -402,9 +402,14 @@ impl<'a> Reader<'a> {
         }
         // JSON may spell a key with escapes: what has any is read to see if it names usage. Each
         // of an Anthropic stream's deltas is read, as each must carry its usage.
+        // Each of OpenAI's is read for its model and tier, which any part of a stream may name.
         let plain = crate::http::find(json, b"\"usage\"").is_some();
         let delta = anthropic_stream && crate::http::find(json, b"\"message_delta\"").is_some();
-        if !plain && !delta && crate::http::find(json, b"\\u").is_none() {
+        let openai = self.metering.api == Api::OpenAi;
+        let named_part = openai
+            && (crate::http::find(json, b"\"model\"").is_some()
+                || crate::http::find(json, b"\"service_tier\"").is_some());
+        if !plain && !delta && !named_part && crate::http::find(json, b"\\u").is_none() {
             return;
         }
         match serde_json::from_slice::<Value>(json) {
@@ -412,7 +417,7 @@ impl<'a> Reader<'a> {
                 let named = plain || names_usage(&value);
                 let delta = anthropic_stream
                     && value.get("type").and_then(Value::as_str) == Some("message_delta");
-                if !named && !delta {
+                if !named && !delta && !openai {
                     return;
                 }
                 self.named |= named;
@@ -705,23 +710,36 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
 
 /// OpenAI's Responses API, a response whole or a stream's `response.completed`,
 /// `response.incomplete` or `response.failed`, which end it; or Chat Completions, a completion
-/// or the chunk of a stream that carries its usage.
+/// or the chunk of a stream that carries its usage. The stream's other chunks, and its events
+/// that carry the response so far, are read for their model and tier.
 fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
     let kind = value.get("type").and_then(Value::as_str);
     let object = value.get("object").and_then(Value::as_str);
     let response = match (kind, object) {
-        (Some("response.completed" | "response.incomplete" | "response.failed"), _) => {
-            value.get("response")?
-        }
+        (Some(kind), _) if kind.starts_with("response.") => value.get("response")?,
         (_, Some("response" | "chat.completion" | "chat.completion.chunk")) => value,
         _ => return None,
     };
-    let usage = response.get("usage").filter(|u| !u.is_null())?;
-    Some(openai_usage(response, usage).map(|tokens| Found {
+    let ends = match kind {
+        Some("response.completed" | "response.incomplete" | "response.failed") => true,
+        Some(kind) => !kind.starts_with("response."),
+        None => true,
+    };
+    let (mut tokens, last) = match response.get("usage").filter(|u| !u.is_null()) {
+        Some(usage) => match openai_usage(response, usage) {
+            Ok(tokens) => (tokens, ends),
+            Err(e) => return Some(Err(e)),
+        },
+        None => (Tokens::default(), false),
+    };
+    // Priority processing is billed at rates of its own, which the table doesn't hold; flex
+    // costs less than the table says.
+    tokens.unpriced |= !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]);
+    Some(Ok(Found {
         model: model_of(response),
         tokens,
         attempts: Vec::new(),
-        last: true,
+        last,
     }))
 }
 
@@ -729,9 +747,6 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
     if !usage.is_object() {
         return Err(Unreadable);
     }
-    // Priority processing is billed at rates of its own, which the table doesn't hold; flex
-    // costs less than the table says.
-    let tier = !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]);
     let (input, output, details, output_details) = if usage.get("prompt_tokens").is_some() {
         (
             required(usage, "prompt_tokens")?,
@@ -780,7 +795,7 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
         input: input - cached,
         output,
         cache_read: cached,
-        unpriced: unpriced_part || tier,
+        unpriced: unpriced_part,
         ..Tokens::default()
     };
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
@@ -1283,10 +1298,29 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
                 "{tier}"
             );
         }
-        // Nor can an answer that names two models.
+        // A stream may name its tier in a chunk before the one with its usage, or in the
+        // Responses events before the last.
+        let early = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"service_tier\":\"priority\",\"choices\":[]}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        assert_eq!(read(&m, 200, true, early, true).basis, Basis::Reserved);
+        let events = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"object\":\"response\",\"model\":\"model-a\",\"service_tier\":\"priority\",\"output\":[],\"usage\":null}}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n";
+        assert_eq!(
+            read(&m, 200, true, events.as_bytes(), true).basis,
+            Basis::Reserved
+        );
+        let plain = events.replace("priority", "default");
+        assert_eq!(
+            read(&m, 200, true, plain.as_bytes(), true).basis,
+            Basis::Usage
+        );
+        // Nor can an answer that names two models, in any of its parts.
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
         assert_eq!(read(&m, 200, true, two, true).basis, Basis::Reserved);
+        let first = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-dear\",\"choices\":[],\"usage\":null}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        assert_eq!(read(&m, 200, true, first, true).basis, Basis::Reserved);
         // Nor can an `output` that isn't a list.
         for output in [r#"{"type":"web_search_call"}"#, r#""x""#, "null"] {
             let odd = format!(
