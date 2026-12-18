@@ -190,7 +190,7 @@ fn near_case() -> impl Strategy<Value = Case> {
                 head: 0,
                 open: true,
                 held: false,
-                required: vec![0],
+                required: vec![0, 2],
                 checks: vec![(0, true), (1, false)],
                 steps: vec![review(0), review(1)],
                 confirmed: vec![1],
@@ -236,7 +236,7 @@ fn near_case() -> impl Strategy<Value = Case> {
                     14 => case.policy.1 = Policy::Forbidden,
                     15 => case.policy = (Policy::NoPermit, Policy::NoPermit),
                     16 => case.policy.0 = Policy::Permitted,
-                    _ => case.required.push(2),
+                    _ => case.required.retain(|&i| i != 2),
                 }
             }
             case
@@ -333,7 +333,9 @@ fn gate() -> Gate {
 fn model(case: &Case) -> bool {
     let head_ok = case.open && case.head == 0;
     let required: BTreeSet<usize> = case.required.iter().copied().filter(|&i| i != 2).collect();
+    // A ruleset on the base must require the gate's own status, from the warden's App.
     let checks_ok = !case.held
+        && case.required.contains(&2)
         && !required.is_empty()
         && required.iter().all(|r| {
             case.checks.iter().any(|(i, _)| i == r)

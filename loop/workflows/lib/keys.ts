@@ -7,8 +7,11 @@ export const ticketRun = (
   issue: { readonly scope: string; readonly key: string },
 ) => `loop/ticket/${project}/${issue.scope}/${issue.key}/`;
 
-/** The checkouts a run's agents worked in, which its cleanup removes. */
-export const worktrees = (runId: string) => `loop/worktrees/${runId}/`;
+/**
+ * The checkouts the server made for a run's agents, which its cleanup removes. Its own prefix:
+ * entries under the old `loop/worktrees/` were paths the agents named, and nothing reads them.
+ */
+export const worktrees = (runId: string) => `loop/server-worktrees/${runId}/`;
 
 /** The ticket comments a run has posted, or is posting, by step. */
 export const commented = (runId: string) => `loop/commented/${runId}/`;

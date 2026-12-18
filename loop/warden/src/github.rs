@@ -464,6 +464,9 @@ impl Pulls for HttpGitHub {
     }
 
     fn required_checks(&self, repo: &str, branch: &str) -> Result<Required, String> {
+        // Only active rulesets' rules: GitHub leaves out those of rulesets that only evaluate,
+        // or are disabled, so each rule read here binds a merge.
+        //
         // One page, read at once. Across pages, a rule deleted after one page was read would
         // shift a rule still in force back onto it, unread; a missed rule is a missed
         // requirement, so the rules must come in one answer.

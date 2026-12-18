@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type WorkflowAgentRole,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -77,7 +78,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { workflowStepEnvironment } from "../workflows/WorkflowAgents.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import type { McpThreadStep } from "../mcp/McpInvocationContext.ts";
-import { credentialStep, sameStep, workflowOriginOf } from "../mcp/workflowRoles.ts";
+import {
+  credentialStep,
+  readOnlyStep,
+  sameStep,
+  unreadStep,
+  workflowOriginOf,
+} from "../mcp/workflowRoles.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -816,6 +823,13 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
+            // A workflow step's thread gets none of the user's MCP servers: they act with the
+            // user's sign-ins, from this machine or with their tokens, which its role may not.
+            // What the user turned off stays off.
+            const toolsFor = (role: WorkflowAgentRole | undefined) =>
+              role === undefined
+                ? tools
+                : agentTools([], tools.disabledSkills, tools.disabledAgentMcpServers);
             const thread = yield* projectionStore.getThread(threadId).pipe(Effect.option);
             const subagent = Option.exists(
               thread,
@@ -864,8 +878,11 @@ export const layerWithOptions = (
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
-                // A failed read cannot tell that the live credential's role is wrong.
-                (Option.isNone(stepRead) || sameStep(resolved.thread, stepRead.value))
+                // A failed read can't tell the thread hasn't taken a role since: only a
+                // read-only credential stays.
+                (Option.isSome(stepRead)
+                  ? sameStep(resolved.thread, stepRead.value)
+                  : readOnlyStep(resolved.thread))
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -880,7 +897,7 @@ export const layerWithOptions = (
                       threadId,
                       providerInstanceId,
                       existing,
-                      tools,
+                      toolsFor(resolved.thread.workflowRole),
                     ),
                   });
                 }).pipe(
@@ -904,10 +921,7 @@ export const layerWithOptions = (
                 ),
                 Effect.uninterruptible,
               );
-            // A role that can't be read stays the last credential's, or is read-only, never wider.
-            const step = Option.getOrElse(stepRead, () =>
-              Option.getOrElse(lastStep, (): McpThreadStep => ({ workflowRole: "reviewer" })),
-            );
+            const step = Option.getOrElse(stepRead, () => unreadStep(lastStep));
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,
@@ -924,7 +938,7 @@ export const layerWithOptions = (
                 threadId,
                 providerInstanceId,
                 credential.config,
-                tools,
+                toolsFor(step.workflowRole),
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])

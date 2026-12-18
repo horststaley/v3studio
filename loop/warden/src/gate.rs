@@ -85,8 +85,9 @@ pub fn gather(
     })
 }
 
-/// Allows only when all four hold: the head is the open PR's head; every required check passed
-/// on it and no hold is set; every review step of the run's latest round approved it; and a
+/// Allows only when all four hold: the head is the open PR's head; a ruleset on the base requires
+/// `loop/gate` from the warden's own App, every other required check passed on it, and no hold
+/// is set; every review step of the run's latest round approved it; and a
 /// permit allows the merge, or the owner answered a merge question for it, with no forbid.
 /// `policy` says what Cedar decides, given whether the owner answered.
 pub fn decide(gate: &Gate, facts: &Facts, policy: impl FnOnce(bool) -> MergePolicy) -> Decision {
@@ -156,7 +157,15 @@ fn checks_hold(facts: &Facts) -> Result<String, String> {
                  GitHub App, so that app could stand in for the gate; require it from the warden's"
             ));
         }
-        _ => {}
+        Some(Some(_)) => {}
+        // Unrequired, the gate's status binds nothing: what merges needn't wait for it. Classic
+        // branch protection may require it, but the warden can't read that, so it holds too.
+        None => {
+            return Err(format!(
+                "no ruleset on the base branch requires {GATE_CONTEXT}, so a merge needn't wait \
+                 for the gate; require it in a ruleset, from the warden's GitHub App"
+            ));
+        }
     }
     let required: Vec<(&String, &Option<u64>)> = facts
         .required

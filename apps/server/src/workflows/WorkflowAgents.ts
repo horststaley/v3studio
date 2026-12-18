@@ -59,6 +59,11 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /**
+   * The thread's worktree on this server, as the server has it once the turn ran: a new thread's
+   * is made after its launch returns. Absent for none, or a thread elsewhere.
+   */
+  worktree: Schema.optional(Schema.String),
 });
 export type AgentResult = typeof AgentResult.Type;
 

@@ -5,6 +5,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
@@ -29,11 +30,15 @@ import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 import {
-  BUILDER_REFUSED,
+  BUILDER_TOOLS,
+  callerRunHolds,
   credentialStep,
-  READ_ONLY_TOOLS,
+  readOnlyStep,
+  ROLE_TOOLS,
+  roleAllows,
   roleReaches,
   sameStep,
+  unreadStep,
 } from "./workflowRoles.ts";
 
 const declared: Record<string, Tool.Any> = {
@@ -52,14 +57,34 @@ const declared: Record<string, Tool.Any> = {
   ...WorktreeToolkit.tools,
 };
 
-it("gives reviewers and dispatch only tools declared read-only, and names only real tools", () => {
-  for (const name of READ_ONLY_TOOLS) {
+it("gives a role only the tools it lists, which are real, and refuses every other tool", () => {
+  for (const name of BUILDER_TOOLS) {
     if (name === TOOL_SEARCH || name === TOOL_CALL) continue;
-    const tool = declared[name];
-    expect(tool, name).toBeDefined();
-    expect(Context.get(tool!.annotations, Tool.Readonly), name).toBe(true);
+    expect(declared[name], name).toBeDefined();
   }
-  for (const name of BUILDER_REFUSED) expect(declared[name], name).toBeDefined();
+  // Every reviewer's and dispatcher's tool but the caller's own output only reads.
+  for (const name of ROLE_TOOLS) {
+    if (name === TOOL_SEARCH || name === TOOL_CALL || name === "t3_submit_output") continue;
+    expect(Context.get(declared[name]!.annotations, Tool.Readonly), name).toBe(true);
+  }
+  for (const name of ROLE_TOOLS) expect(BUILDER_TOOLS.has(name), name).toBe(true);
+  // A tool missing from the lists, as every new tool is, no role may call.
+  const unlisted = [...Object.keys(declared), "t3_a_tool_added_later"].filter(
+    (name) => !BUILDER_TOOLS.has(name),
+  );
+  expect(unlisted).toContain("pull_request_merge");
+  expect(unlisted).toContain("t3_thread_launch");
+  expect(unlisted).toContain("preview_open");
+  for (const name of unlisted) {
+    for (const role of ["builder", "reviewer", "dispatch"] as const)
+      expect(roleAllows(role, name), `${role} ${name}`).toBe(false);
+    expect(roleAllows(undefined, name), name).toBe(true);
+  }
+  for (const name of BUILDER_TOOLS) {
+    expect(roleAllows("builder", name), name).toBe(true);
+    for (const role of ["reviewer", "dispatch"] as const)
+      expect(roleAllows(role, name), `${role} ${name}`).toBe(ROLE_TOOLS.has(name));
+  }
 });
 
 it("lets a role reach only threads that do no more, and keeps a credential its step still fits", () => {
@@ -89,19 +114,52 @@ it("lets a role reach only threads that do no more, and keeps a credential its s
   assert.isFalse(sameStep({}, builder));
   assert.isFalse(sameStep(builder, credentialStep({ ...step, step: "test", role: "builder" })));
   assert.isFalse(sameStep(builder, credentialStep({ ...step, role: "reviewer" })));
+
+  // A step reads only threads of its own run, here; none without a role is held.
+  const mine = Option.some({ ...step, step: "review", role: "reviewer" as const });
+  assert.isTrue(callerRunHolds(builder, mine));
+  assert.isTrue(callerRunHolds(builder, Option.some({ ...step, step: "plain" })));
+  assert.isFalse(callerRunHolds(builder, Option.some({ ...step, runId: "run-2" })));
+  assert.isFalse(
+    callerRunHolds(
+      builder,
+      Option.some({ ...step, environmentId: EnvironmentId.make("environment-elsewhere") }),
+    ),
+  );
+  assert.isFalse(callerRunHolds(builder, Option.some(undefined)));
+  assert.isFalse(callerRunHolds(builder, Option.none()));
+  assert.isFalse(callerRunHolds({ workflowRole: "builder" }, mine));
+  assert.isTrue(callerRunHolds({}, Option.none()));
+  assert.isTrue(callerRunHolds(undefined, Option.some(undefined)));
+
+  // A thread whose role can't be read keeps only a read-only credential, never a wider one.
+  const reviewer = credentialStep({ ...step, role: "reviewer" });
+  assert.deepEqual(unreadStep(Option.some(reviewer)), reviewer);
+  assert.deepEqual(unreadStep(Option.some({ workflowRole: "dispatch" })), {
+    workflowRole: "dispatch",
+  });
+  for (const last of [Option.none(), Option.some({}), Option.some(builder)]) {
+    assert.deepEqual(unreadStep(last), { workflowRole: "reviewer" });
+  }
+  assert.isTrue(readOnlyStep(reviewer));
+  assert.isFalse(readOnlyStep(builder));
+  assert.isFalse(readOnlyStep({}));
 });
 
-// One tool of each kind under its real name: a settings tool, an ordinary write and a read.
+// Under their real names: a tool every role has, one only a builder has, one that acts with the
+// server's sign-in, and one no list names yet, as a tool added later.
 const probe = (name: string) =>
   Tool.make(name, {
     description: `Probe ${name}.`,
     success: Schema.Struct({ ok: Schema.Boolean }),
   });
-const ProbeToolkit = Toolkit.make(
-  probe("t3_theme_set"),
-  probe("t3_thread_organize"),
-  probe("t3_thread_search"),
-);
+const probes = [
+  "delegate_task",
+  "orchestrator_capabilities",
+  "pull_request_merge",
+  "t3_a_tool_added_later",
+] as const;
+const ProbeToolkit = Toolkit.make(...probes.map(probe));
 const ok = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
 
 const environment = ServerEnvironment.ServerEnvironment.of({
@@ -135,9 +193,10 @@ it.effect(
             McpHttpServer.toolkitRegistration(
               ProbeToolkit,
               McpToolAccess.toLayer(ProbeToolkit, {
-                t3_theme_set: ok,
-                t3_thread_organize: ok,
-                t3_thread_search: ok,
+                delegate_task: ok,
+                orchestrator_capabilities: ok,
+                pull_request_merge: ok,
+                t3_a_tool_added_later: ok,
               }),
             ),
             McpHttpServer.layerToolSearch,
@@ -201,7 +260,6 @@ it.effect(
             name: TOOL_CALL,
             arguments: { name, arguments: {} },
           }).pipe(Effect.map((body) => body.result !== undefined && body.result.isError !== true));
-        const probes = ["t3_theme_set", "t3_thread_organize", "t3_thread_search"];
         const outcomes = (token: string) =>
           Effect.gen(function* () {
             return {
@@ -214,20 +272,20 @@ it.effect(
           });
 
         expect(yield* outcomes("none")).toEqual({
-          listed: probes,
-          called: [true, true, true],
-          throughToolCall: [true, true, true],
+          listed: [...probes],
+          called: [true, true, true, true],
+          throughToolCall: [true, true, true, true],
         });
         expect(yield* outcomes("builder")).toEqual({
-          listed: ["t3_thread_organize", "t3_thread_search"],
-          called: [false, true, true],
-          throughToolCall: [false, true, true],
+          listed: ["delegate_task", "orchestrator_capabilities"],
+          called: [true, true, false, false],
+          throughToolCall: [true, true, false, false],
         });
         for (const role of ["reviewer", "dispatch"]) {
           expect(yield* outcomes(role), role).toEqual({
-            listed: ["t3_thread_search"],
-            called: [false, false, true],
-            throughToolCall: [false, false, true],
+            listed: ["orchestrator_capabilities"],
+            called: [false, true, false, false],
+            throughToolCall: [false, true, false, false],
           });
         }
       }),

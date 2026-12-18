@@ -415,11 +415,16 @@ const make = Effect.gen(function* () {
             providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
+        // Read again: the turn ran in it, so a worktree made after the launch is bound by now.
+        const worktree = (yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.mapError(failed("Could not read the thread"))))?.worktreePath;
         return {
           ending: "completed" as const,
           detail: "",
           reply: subagentResultForRun(records, run).text,
           ...(run.output === undefined ? {} : { output: run.output.value }),
+          ...(worktree == null ? {} : { worktree }),
         };
       }
     }),

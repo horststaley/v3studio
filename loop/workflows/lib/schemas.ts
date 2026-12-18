@@ -12,8 +12,6 @@ export const Dispatch = Schema.Struct({
   plan: Schema.String,
   /** Why, in a sentence. */
   reason: Schema.String,
-  /** The checkout it read, for cleanup at the run's end. */
-  worktree: Schema.String,
 });
 export type Dispatch = typeof Dispatch.Type;
 
@@ -21,8 +19,6 @@ export type Dispatch = typeof Dispatch.Type;
 export const Built = Schema.Struct({
   pr: PullNumber,
   head: CommitId,
-  /** The checkout it worked in, for cleanup at the run's end. */
-  worktree: Schema.String,
 });
 export type Built = typeof Built.Type;
 
@@ -41,7 +37,6 @@ export const Verdict = Schema.Struct({
   verdict: Schema.Literals(["approve", "changes"]),
   head: CommitId,
   findings: Schema.Array(Finding),
-  worktree: Schema.String,
 });
 export type Verdict = typeof Verdict.Type;
 

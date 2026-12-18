@@ -43,15 +43,16 @@ head the warden gated.
    that head. A conflict with the base goes back to the builder. Anything else gates again, or
    asks the owner.
 8. The ticket moves to the project's done state. When the run ends, however it ends, its
-   boxes are cleaned and the worktrees its agents reported are removed.
+   boxes are cleaned and the worktrees the server made for its agents are removed.
 
 The workflow never sets or clears a hold. Holds belong to the owner.
 
 GitHub's merge call names the head but not the base. The run reads the base just before the
 merge, but a retarget in the moment between the two can still land the head elsewhere. A
 required `loop/gate` check won't stop that, because the status belongs to the commit, not the
-branch. Only rules that keep the loop's App from merging into any branch but the project's
-base close the gap.
+branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
+rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
+require `loop/gate` from its App.
 
 ## Setting it up
 
@@ -72,12 +73,14 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `rounds`, `merge_method`, `timeouts` and CI polling.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
-  keeps its record of worktrees, in the store under `loop/worktrees/<run>/`.
+  keeps its record of worktrees, in the store under `loop/server-worktrees/<run>/`. Its
+  cleanup never reads `loop/worktrees/<run>/`, where earlier runs kept paths their agents named.
 - `checkout` and `worktrees` let the cleanup remove the agents' worktrees. It removes the
-  worktrees the agents reported, and any worktree on the run's branch. It removes only
-  worktrees of that checkout directly inside that folder. If a dispatch, fix or review agent
-  fails before reporting its worktree, the run never learns the path, so that worktree stays
-  until someone removes it by hand. `boxes` is the box command. The cleanup runs
+  worktree the server made for each agent's thread, as the server names it (never a path an
+  agent names, which could be another run's or the owner's), and any worktree on the run's
+  branch. It removes only worktrees of that checkout directly inside that folder. If a
+  dispatch, fix or review step fails, the run keeps no record of its worktree, so that worktree
+  stays until someone removes it by hand. `boxes` is the box command. The cleanup runs
   `<boxes> clean <run>`.
 - A ticket belongs to the first entry whose project and labels it has. Intake and the sweep
   both pick that entry. Each repo has one entry, as the warden's gate config has one

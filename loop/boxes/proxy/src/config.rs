@@ -229,6 +229,13 @@ impl Config {
                     "routes.{name}: a route adds its own credential or passes the box's, not both"
                 ));
             }
+            if route.box_credential && !passes_box_credential(&upstream) {
+                return Err(format!(
+                    "routes.{name}: only a route to GitHub (github.com, api.github.com or a \
+                     GHE.com host, over https) or to this machine passes the box's credential, \
+                     its GitHub token"
+                ));
+            }
             if (credential.is_some() || route.box_credential)
                 && !upstream.tls
                 && !matches!(upstream.host, UpstreamHost::Loopback(_))
@@ -317,6 +324,21 @@ impl Allowlist {
                 .map(move |from| (from.into_bytes(), to.clone()))
         }))
     }
+}
+
+/// Whether a route to `upstream` may pass on the box's `authorization`, which holds the GitHub
+/// token the warden minted: only to GitHub itself, over https, or to a stand-in for it on this
+/// machine's loopback, as a route's own credential may go.
+fn passes_box_credential(upstream: &Upstream) -> bool {
+    let host = match &upstream.host {
+        UpstreamHost::Loopback(_) => return true,
+        UpstreamHost::Name(host) => host,
+    };
+    let ghe = host
+        .strip_suffix(".ghe.com")
+        .map(|name| name.strip_prefix("api.").unwrap_or(name))
+        .is_some_and(|name| !name.is_empty() && !name.contains('.'));
+    upstream.tls && (host == "github.com" || host == "api.github.com" || ghe)
 }
 
 impl Upstream {
@@ -623,6 +645,29 @@ pub fn read_private(path: &Path, owner: u32, max: u64) -> Result<Vec<u8>, String
 mod tests {
     use super::*;
 
+    #[test]
+    fn passes_the_box_credential_to_github_alone() {
+        let to = |url: &str| upstream(url).map(|u| passes_box_credential(&u));
+        for url in [
+            "https://github.com",
+            "https://api.github.com",
+            "https://octo.ghe.com",
+            "https://api.octo.ghe.com",
+        ] {
+            assert_eq!(to(url), Ok(true), "{url}");
+        }
+        for url in [
+            "https://registry.npmjs.org",
+            "https://github.com.evil.example",
+            "https://evilgithub.com",
+            "https://x.y.ghe.com",
+            "http://github.com",
+        ] {
+            assert_ne!(to(url), Ok(true), "{url}");
+        }
+        assert_eq!(to("http://127.0.0.1:8080"), Ok(true));
+    }
+
     fn example() -> ConfigFile {
         serde_json::from_str(include_str!("../config.example.json")).unwrap()
     }
@@ -718,6 +763,18 @@ mod tests {
                 r#""upstream": "https://api.anthropic.com","#,
                 r#""upstream": "https://api.anthropic.com", "box_credential": true,"#,
             ),
+            // The box's credential is its GitHub token: it goes to GitHub alone.
+            (
+                r#""upstream": "https://registry.npmjs.org""#,
+                r#""upstream": "https://registry.npmjs.org", "box_credential": true"#,
+            ),
+            (
+                r#""https://api.github.com""#,
+                r#""https://api.github.com.evil.example""#,
+            ),
+            (r#""https://api.github.com""#, r#""https://github.example""#),
+            (r#""https://api.github.com""#, r#""https://x.y.ghe.com""#),
+            (r#""https://api.github.com""#, r#""https://ghe.com""#),
             // A local name is under .localhost alone, and names one route.
             (r#"["github.localhost"]"#, r#"["github.com"]"#),
             (r#"["github.localhost"]"#, r#"["localhost"]"#),

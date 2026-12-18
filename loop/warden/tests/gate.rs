@@ -291,7 +291,11 @@ fn setup(name: &str, policy: &str) -> Setup {
         let mut hub = github.0.lock().unwrap();
         hub.pull = Some(pull(HEAD));
         hub.checks = vec![passed("Lint"), passed("Test")];
-        hub.required = Required::from([("Test".to_owned(), None)]);
+        // The base requires the gate's own status from the warden's App, as the gate demands.
+        hub.required = Required::from([
+            ("Test".to_owned(), None),
+            ("loop/gate".to_owned(), Some(OWN_APP)),
+        ]);
     }
     let studio = FakeStudio::default();
     let warden = Arc::new(load(&dir, &github, &studio));
@@ -410,7 +414,7 @@ fn the_head_failing_alone_refuses() {
 
 #[test]
 fn the_checks_failing_alone_refuse() {
-    let cases: [Case<Hub>; 7] = [
+    let cases: [Case<Hub>; 8] = [
         ("failing", |hub| {
             hub.checks[0].passed = false;
             hub.checks[0].state = "completed/failure".into();
@@ -440,6 +444,10 @@ fn the_checks_failing_alone_refuse() {
         ("gate-from-another-app", |hub| {
             hub.required.insert("loop/gate".to_owned(), Some(42));
         }),
+        // Not required by any ruleset the warden reads: a merge needn't wait for the gate.
+        ("gate-unrequired", |hub| {
+            hub.required.remove("loop/gate");
+        }),
     ];
     for (name, edit) in cases {
         let s = setup(&format!("checks-{name}"), BASE);
@@ -452,9 +460,11 @@ fn the_checks_failing_alone_refuse() {
 #[test]
 fn loop_gate_required_from_the_wardens_app_alone_passes() {
     let s = setup("gate-pinned", BASE);
-    s.hub()
-        .required
-        .insert("loop/gate".to_owned(), Some(OWN_APP));
+    assert_eq!(
+        s.hub().required.get("loop/gate"),
+        Some(&Some(OWN_APP)),
+        "the setup's base requires it so"
+    );
     assert_eq!(s.gate().decision, Verdict::Allow);
 }
 

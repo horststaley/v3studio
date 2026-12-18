@@ -523,12 +523,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        // Threads there know nothing of a role here, so a step's thread only reads there.
+        // Threads there know nothing of a role or a run here, so a step's thread stays here.
         const role = scope.thread?.workflowRole;
-        if (role !== undefined && !Context.get(tool.annotations, Tool.Readonly))
+        if (role !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: `This thread runs a workflow step with role "${role}", which changes only this machine. Omit environmentId.`,
+            message: `This thread runs a workflow step with role "${role}", which works only on this machine. Omit environmentId.`,
           });
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;

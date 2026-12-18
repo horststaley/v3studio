@@ -70,7 +70,7 @@ export const dispatchBrief = (
   section([
     "Read the ticket and the repo. Change nothing, push nothing and comment nothing.",
     "Submit `decision` `build` when the ticket is clear and in scope for the loop, or `decline` when it isn't.",
-    "Submit `plan`, what the builder should do, in a paragraph, `reason`, why, in a sentence, and `worktree` (this checkout's absolute path: `pwd`).",
+    "Submit `plan`, what the builder should do, in a paragraph, and `reason`, why, in a sentence.",
   ]);
 
 export interface Build {
@@ -88,9 +88,9 @@ export const builderBrief = (templates: Templates, ticket: Ticket, build: Build)
   }) +
   section([
     `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
-    `Push it to \`origin\` and open one pull request from it into \`${build.base}\` in ${build.repo}, its title starting with ${ticket.displayKey}.`,
+    `Push it to \`origin\` and open one pull request from it, with \`gh pr create\`, into \`${build.base}\` in ${build.repo}, its title starting with ${ticket.displayKey}.`,
     "Never merge it, mark it ready, or push to any other branch.",
-    "Then submit `pr` (its number), `head` (the full commit id you pushed: `git rev-parse HEAD`) and `worktree` (this checkout's absolute path: `pwd`).",
+    "Then submit `pr` (its number) and `head` (the full commit id you pushed: `git rev-parse HEAD`).",
   ]);
 
 export type SendBack =
@@ -128,7 +128,7 @@ export const fixBrief = (
     `Fix it on \`${build.branch}\` and push to \`origin\`, to the same pull request, #${build.pr}.`,
     `This checkout may be on another branch name: push with \`git push origin HEAD:${build.branch}\`.`,
     "Never merge it, mark it ready, or force-push.",
-    "Then submit `pr`, `head` (the commit you pushed) and `worktree` (`pwd`).",
+    "Then submit `pr` and `head` (the commit you pushed).",
   ]);
 
 export interface Review {
@@ -154,5 +154,5 @@ export const reviewerBrief = (templates: Templates, ticket: Ticket, review: Revi
     `Check that this checkout is at that commit (\`git rev-parse HEAD\`). If it isn't, fetch it too (\`git fetch origin ${review.head}\`) and read its changes (\`git diff origin/${review.base}...${review.head}\`) without changing the checkout.`,
     "Change nothing, commit nothing, push nothing and comment nothing.",
     "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
-    "Submit `head`, the full commit id you reviewed, and `worktree` (`pwd`).",
+    "Submit `head`, the full commit id you reviewed.",
   ]);

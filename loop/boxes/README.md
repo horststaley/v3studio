@@ -108,6 +108,8 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
+- **Spending limits.** The proxy doesn't yet ask the warden's `spend` before a model request, so
+  the warden's `daily_floors` don't yet limit what a box's model traffic costs.
 
 ## The egress proxy
 
@@ -130,6 +132,10 @@ request it does one of two things, or refuses it:
   git and gh at `github` and `github-api`, npm at `npm` and cargo at `crates-index`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
   path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
+  That credential carries the step's role, and V3 Studio answers it with the role's tools alone
+  (`docs/user/workflows.md`, "Roles"): none acts with the server's sign-ins or runs on this
+  machine, a builder's tasks run on its own provider instance, and it reads only its run's threads.
+  The box gets none of the owner's own MCP servers, and V3 Studio's relay to them refuses it.
 
 Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names; a
 route off the list, or on any port but 80; plain http to any other host or address.
@@ -225,8 +231,10 @@ private project or registry, stay on the machine.
 - `routes`: each route's `upstream` (`https://host[/path]`) and either its `credential` (the
   `header` to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
   `loop-proxy`, mode 0600, one line of printable characters) or `box_credential`, which passes
-  the box's own `authorization` on. The box's is the GitHub token the warden minted, and the box
-  can send it on any route that passes it, so only GitHub's own routes should; `rewrite_urls` (see "Rewritten answers"); and
+  the box's own `authorization` on. The box's is the GitHub token the warden minted, so the
+  proxy won't start with `box_credential` on a route to any host but `github.com`,
+  `api.github.com` or a GHE.com tenant's (`NAME.ghe.com`, `api.NAME.ghe.com`), over https, or a
+  stand-in on this machine's loopback; `rewrite_urls` (see "Rewritten answers"); and
   `local_names`, names under `.localhost` the box may reach the route by too, for a tool that
   picks its host's name itself: gh speaks plain http only to a GitHub named `github.localhost`,
   whose API it reaches at `api.github.localhost`. Only the names listed answer, never a pattern

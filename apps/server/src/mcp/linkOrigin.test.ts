@@ -814,9 +814,13 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
 // A workflow step with a role holds what it starts and what it changes to that role.
 it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role", (it) => {
-  const origin = (step: string, role?: "builder" | "reviewer"): OrchestrationV2WorkflowOrigin => ({
+  const origin = (
+    step: string,
+    role?: "builder" | "reviewer",
+    runId = "run:roles",
+  ): OrchestrationV2WorkflowOrigin => ({
     environmentId: EnvironmentId.make("environment:box"),
-    runId: "run:roles",
+    runId,
     workflow: "ship",
     step,
     ...(role === undefined ? {} : { role }),
@@ -1005,12 +1009,60 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
         message: "Hi there.",
       });
       assert.equal(failureCode(remote), "capability_denied");
-      assert.include(JSON.stringify(remote.content), "changes only this machine");
+      assert.include(JSON.stringify(remote.content), "works only on this machine");
 
       // A thread without a role is as it was.
       const plain = agentOf(yield* liveThread("plain-2"));
       assert.equal((yield* rename(plain, users)).isError, false);
       assert.equal((yield* rename(plain, builderThread)).isError, false);
+    }),
+  );
+  it.effect("reads only its own run's threads", () =>
+    Effect.gen(function* () {
+      const step = origin("build-3", "builder", "run:reads");
+      const builderThread = yield* liveThread("builder-3", step);
+      const builder = agentOf(builderThread, step);
+      const worker = yield* launch(builder, "Worker 3");
+      const reviewer = yield* liveThread("reviewer-3", origin("review-3", "reviewer", "run:reads"));
+      const noRoleStep = yield* liveThread(
+        "no-role-step-3",
+        origin("plain-3", undefined, "run:reads"),
+      );
+      const read = (caller: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
+        call(caller, "t3_thread_read", { threadId });
+
+      // Its own, its worker's and other steps' of its run, with a role or without.
+      for (const threadId of [builderThread, worker, reviewer, noRoleStep]) {
+        const result = yield* read(builder, threadId);
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+      }
+      // Not another run's, nor the user's own, read or waited on.
+      const others = [
+        yield* liveThread("other-run", origin("build-4", "builder", "run:other")),
+        yield* liveThread("other-run-plain", origin("plain-4", undefined, "run:other")),
+        yield* usersOwnThread,
+      ];
+      for (const threadId of others) {
+        const refused = yield* read(builder, threadId);
+        assert.equal(failureCode(refused), "capability_denied");
+        assert.include(JSON.stringify(refused.content), "its own run's threads");
+        const waited = yield* call(builder, "t3_thread_wait", { threadId, timeoutMs: 1000 });
+        assert.equal(failureCode(waited), "capability_denied");
+      }
+      // Nor any thread on another machine, which knows nothing of its run.
+      const remote = yield* call(builder, "t3_thread_read", {
+        environmentId: "environment:laptop",
+        threadId: builderThread,
+      });
+      assert.equal(failureCode(remote), "capability_denied");
+      assert.include(JSON.stringify(remote.content), "works only on this machine");
+
+      // A thread without a role reads them all.
+      const plain = agentOf(yield* liveThread("plain-3"));
+      for (const threadId of others) {
+        const result = yield* read(plain, threadId);
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+      }
     }),
   );
 });
