@@ -834,6 +834,17 @@ fn an_answer_cut_short_reaches_the_box_cut_short() {
         !got.to_ascii_lowercase().contains("transfer-encoding"),
         "{got}"
     );
+    // Nor can the host take it away by naming it its connection's own: the answer is refused.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\nconnection: content-length\r\ncontent-length: 1000\r\n\r\nshort",
+    );
+    let r = rig_route("npm", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://npm.loop.internal/x HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let got = read_all(c);
+    assert!(got.starts_with("HTTP/1.1 502"), "{got}");
+    assert!(!got.contains("short"), "{got}");
 }
 
 #[test]

@@ -158,7 +158,8 @@ What it holds to:
   it rewrites the body, goes to the box chunked, and gets its last chunk only if the host's body
   ended whole, so the box can tell an answer cut short from a whole one. A body the host ends by
   closing the connection ends the same way at the box: nothing tells whether it was whole, so
-  the proxy claims nothing about it.
+  the proxy claims nothing about it. An answer whose `Connection` header names its `Content-Length`, as if the
+  length were that connection's own, is refused.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
   (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
