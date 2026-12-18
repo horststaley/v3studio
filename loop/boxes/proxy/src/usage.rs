@@ -323,23 +323,19 @@ impl<'a> Reader<'a> {
         self.take(rest);
     }
 
-    /// The body ended: `read` when all of it was read from the host, and `delivered` when the
-    /// box got all of it too. What the host sent is billed by what it says, whether or not its
-    /// last bytes reached the box.
-    pub fn finish(&mut self, read: bool, delivered: bool) {
+    /// The body ended, `delivered` when the box got all of it. What the host sent is read
+    /// however the copy ended: JSON cut short isn't JSON, so a body or a last event that
+    /// parses is all the host sent of it, even when its last piece failed to reach the box.
+    pub fn finish(&mut self, delivered: bool) {
         if self.kind == PathKind::Free || self.unread {
             return;
         }
-        self.ended = read && delivered;
+        self.ended = delivered;
         if self.stream {
             // A stream that ends without its last blank line still ends its last event.
-            if read {
-                self.line();
-                self.event();
-            }
+            self.line();
+            self.event();
         } else {
-            // A body is read however it ended: JSON cut short isn't JSON, so what parses is
-            // all the host sent, even when the copy failed writing its last piece to the box.
             let body = std::mem::take(&mut self.buf);
             self.parse(&body);
         }
@@ -417,8 +413,13 @@ impl<'a> Reader<'a> {
             return;
         }
         match serde_json::from_slice::<Value>(json) {
+            // A key given twice is read as its last, which may say less than the first.
+            Ok(_) if serde_json::from_slice::<Unique>(json).is_err() => {
+                self.named = true;
+                self.give_up();
+            }
             Ok(value) => {
-                let named = plain || names_usage(&value);
+                let named = names_usage(&value);
                 let delta = anthropic_stream
                     && value.get("type").and_then(Value::as_str) == Some("message_delta");
                 if !named && !delta && !openai {
@@ -642,6 +643,55 @@ fn other_counts(usage: &Value, known: &[&str]) -> Result<bool, Unreadable> {
     Ok(other)
 }
 
+/// JSON whose objects name each key once: what parses as this has no key a later one hides.
+struct Unique;
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(json: D) -> Result<Self, D::Error> {
+        json.deserialize_any(Unique)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Unique {
+    type Value = Unique;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_unit<E>(self) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut items: A) -> Result<Unique, A::Error> {
+        while items.next_element::<Unique>()?.is_some() {}
+        Ok(Unique)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut object: A) -> Result<Unique, A::Error> {
+        let mut keys = std::collections::HashSet::new();
+        while let Some(key) = object.next_key::<String>()? {
+            if !keys.insert(key) {
+                return Err(serde::de::Error::custom("a key given twice"));
+            }
+            object.next_value::<Unique>()?;
+        }
+        Ok(Unique)
+    }
+}
+
 /// Whether any object in `value` has a `usage` key.
 fn names_usage(value: &Value) -> bool {
     match value {
@@ -724,13 +774,21 @@ fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
         (_, Some("response" | "chat.completion" | "chat.completion.chunk")) => value,
         _ => return None,
     };
+    // A response's usage is its last once it's done: a background one answers queued, and
+    // is billed for what it does after.
+    let responses = object == Some("response") || kind.is_some_and(|k| k.starts_with("response."));
+    let done = matches!(
+        response.get("status").and_then(Value::as_str),
+        Some("completed" | "incomplete" | "failed")
+    );
     let ends = match kind {
+        _ if responses && !done => false,
         Some("response.completed" | "response.incomplete" | "response.failed") => true,
         Some(kind) => !kind.starts_with("response."),
         None => true,
     };
     let (mut tokens, last) = match response.get("usage").filter(|u| !u.is_null()) {
-        Some(usage) => match openai_usage(response, usage) {
+        Some(usage) => match openai_usage(response, usage, responses) {
             Ok(tokens) => (tokens, ends),
             Err(e) => return Some(Err(e)),
         },
@@ -747,11 +805,28 @@ fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
     }))
 }
 
-fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
+fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Tokens, Unreadable> {
     if !usage.is_object() {
         return Err(Unreadable);
     }
-    let (input, output, details, output_details) = if usage.get("prompt_tokens").is_some() {
+    // Chat Completions' names or the Responses API's, never both: which to read is unclear.
+    let has = |keys: [&str; 4]| keys.iter().any(|k| usage.get(k).is_some());
+    let chat = has([
+        "prompt_tokens",
+        "completion_tokens",
+        "prompt_tokens_details",
+        "completion_tokens_details",
+    ]);
+    let responses_names = has([
+        "input_tokens",
+        "output_tokens",
+        "input_tokens_details",
+        "output_tokens_details",
+    ]);
+    if chat && responses_names {
+        return Err(Unreadable);
+    }
+    let (input, output, details, output_details) = if chat {
         (
             required(usage, "prompt_tokens")?,
             required(usage, "completion_tokens")?,
@@ -795,18 +870,21 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
     if cached > input {
         return Err(Unreadable);
     }
+    // A total past the input and output counts more than they do.
+    let past_total = count(usage, "total_tokens")? > input.saturating_add(output);
     let mut tokens = Tokens {
         input: input - cached,
         output,
         cache_read: cached,
-        unpriced: unpriced_part,
+        unpriced: unpriced_part || past_total,
         ..Tokens::default()
     };
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
     // item but those known to be billed as tokens alone (a message, reasoning, or a call the
     // caller runs itself or on its own server) is charged the reservation.
     match response.get("output") {
-        None => {}
+        // A completion has none; a response always has one.
+        None if !responses => {}
         Some(Value::Array(items)) => {
             for item in items {
                 match item.get("type").and_then(Value::as_str) {
@@ -828,7 +906,7 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
             }
         }
         // An `output` that isn't a list can't be shown to hold no billed call.
-        Some(_) => tokens.unpriced = true,
+        _ => tokens.unpriced = true,
     }
     Ok(tokens)
 }
@@ -871,7 +949,7 @@ mod tests {
         r.sent();
         r.answer(status, stream);
         r.push(body);
-        r.finish(whole, whole);
+        r.finish(whole);
         r.charge()
     }
 
@@ -1022,7 +1100,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             for piece in STREAM.chunks(size) {
                 r.push(piece);
             }
-            r.finish(true, true);
+            r.finish(true);
             let charge = r.charge();
             assert_eq!(charge.basis, Basis::Usage, "pieces of {size}");
             assert_eq!(charge.usd_micros, expected, "pieces of {size}");
@@ -1184,12 +1262,19 @@ data: {\"type\":\"message_stop\"}\n\n";
         r.answer(500, false);
         r.ends_at_close();
         r.push(br#"{"type":"error","error":{"type":"api_error""#);
-        r.finish(true, true);
+        r.finish(true);
         assert_eq!(r.charge().basis, Basis::Reserved);
         // An escape in what names no usage is nothing to bill.
         let accent =
             br#"{"type":"error","error":{"type":"overloaded_error","message":"caf\u00e9"}}"#;
         assert_eq!(read(&m, 529, false, accent, true).basis, Basis::Unbilled);
+        // Nor is one whose words alone say "usage"; but usage with a key given twice reads as
+        // its last, which may say less.
+        let words =
+            br#"{"type":"error","error":{"type":"invalid_request_error","message":"usage"}}"#;
+        assert_eq!(read(&m, 400, false, words, true).basis, Basis::Unbilled);
+        let twice = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000000,"input_tokens":0,"output_tokens":1}}"#;
+        assert_eq!(read(&m, 200, false, twice, true).basis, Basis::Reserved);
         // An error that isn't JSON and names no usage bills nothing.
         let page = b"<html>bad gateway</html>";
         assert_eq!(read(&m, 502, false, page, true).basis, Basis::Unbilled);
@@ -1197,58 +1282,47 @@ data: {\"type\":\"message_stop\"}\n\n";
         r.sent();
         r.answer(200, false);
         r.push(br#"{"input_tokens":5000}"#);
-        r.finish(true, true);
+        r.finish(true);
         assert_eq!(r.charge().basis, Basis::Unbilled);
     }
 
     #[test]
-    fn an_answer_read_whole_is_charged_its_usage_though_its_end_missed_the_box() {
+    fn an_answer_is_charged_its_usage_though_its_end_missed_the_box() {
         let m = metering(Api::Anthropic);
         let whole = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000000,"output_tokens":1000000}}"#;
         let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":1000000,\"output_tokens\":1}}}\n\n\
 data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1000000}}\n\n\
 data: {\"type\":\"message_stop\"}";
-        for (is_stream, body) in [(false, &whole[..]), (true, &stream[..])] {
-            let charged = |read: bool, delivered: bool| {
-                let mut r = Reader::new(&m, PathKind::Metered);
+        let o = metering(Api::OpenAi);
+        let responses = b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"model-a\",\"output\":[],\"usage\":{\"input_tokens\":1000000,\"output_tokens\":1000000}}}";
+        for (m, is_stream, body) in [
+            (&m, false, &whole[..]),
+            (&m, true, &stream[..]),
+            (&o, true, &responses[..]),
+        ] {
+            let charged = |cut: usize, delivered: bool| {
+                let mut r = Reader::new(m, PathKind::Metered);
                 r.sent();
                 r.answer(200, is_stream);
-                r.push(body);
-                r.finish(read, delivered);
+                r.push(&body[..body.len() - cut]);
+                r.finish(delivered);
                 r.charge()
             };
-            let usage = charged(true, true);
+            let usage = charged(0, true);
             assert_eq!(usage.basis, Basis::Usage);
             assert!(usage.usd_micros > m.reserve_usd_micros);
-            // The host sent all of it, so it bills all of it, whatever reached the box.
-            assert_eq!(charged(true, false), usage);
-        }
-        // A body whose last piece the box didn't take is still all the host sent, once it's
-        // read: JSON cut short isn't JSON.
-        let mut r = Reader::new(&m, PathKind::Metered);
-        r.sent();
-        r.answer(200, false);
-        r.push(whole);
-        r.finish(false, false);
-        assert_eq!(r.charge().basis, Basis::Usage);
-        // Cut before the host's end, it's charged as more than was read.
-        for (is_stream, cut) in [
-            (false, &whole[..whole.len() - 1]),
-            (true, &stream[..stream.len() - 8]),
-        ] {
-            let mut r = Reader::new(&m, PathKind::Metered);
-            r.sent();
-            r.answer(200, is_stream);
-            r.push(cut);
-            r.finish(false, false);
-            assert_eq!(r.charge().basis, Basis::Reserved);
+            // The host sent all of it, so it bills all of it, whatever reached the box: JSON
+            // cut short isn't JSON, so what parses is all there was.
+            assert_eq!(charged(0, false), usage);
+            // Cut before the host's end, it's charged as more than was read.
+            assert_eq!(charged(2, false).basis, Basis::Reserved);
         }
         // An error answer the box didn't get all of isn't shown to name no usage.
         let mut r = Reader::new(&m, PathKind::Metered);
         r.sent();
         r.answer(529, false);
         r.push(br#"{"type":"error","error":{"type":"overloaded_error","message":"x"}}"#);
-        r.finish(true, false);
+        r.finish(false);
         assert_eq!(r.charge().basis, Basis::Reserved);
     }
 
@@ -1263,7 +1337,7 @@ data: {\"type\":\"message_stop\"}";
         r.push(&vec![b'x'; MAX_READ]);
         r.push(b"\n\n");
         r.push(&STREAM[STREAM.len() - 40..]);
-        r.finish(true, true);
+        r.finish(true);
         assert_eq!(r.charge().basis, Basis::Reserved);
         assert!(r.buf.capacity() <= MAX_READ && r.data.capacity() <= MAX_READ);
         let mut big =
@@ -1282,7 +1356,7 @@ data: {\"type\":\"message_stop\"}";
         assert_eq!((charge.usd_micros, charge.basis), (expected, Basis::Usage));
         let stream = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"model-a-2025-01-01\",\"usage\":null}}\n\n\
 event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"usage\"}\n\n\
-event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a-2025-01-01\",\"output\":[{\"type\":\"web_search_call\"}],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":50}}}\n\n";
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"model-a-2025-01-01\",\"output\":[{\"type\":\"web_search_call\"}],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":50}}}\n\n";
         let charge = read(&m, 200, true, stream, true);
         assert_eq!(
             (charge.usd_micros, charge.basis),
@@ -1296,13 +1370,27 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         // price, are charged the reservation.
         let queued = br#"{"object":"response","model":"model-a","status":"queued","background":true,"usage":null}"#;
         assert_eq!(read(&m, 200, false, queued, true).basis, Basis::Reserved);
+        // Nor is a response not done yet, or with no status, though it names usage; nor one
+        // with no output.
+        for status in [r#""status":"queued","#, r#""status":"in_progress","#, ""] {
+            let early = format!(
+                r#"{{"object":"response",{status}"background":true,"model":"model-a","output":[],"usage":{{"input_tokens":0,"output_tokens":0}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, early.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{status}"
+            );
+        }
+        let bare = br#"{"object":"response","status":"completed","model":"model-a","usage":{"input_tokens":1,"output_tokens":1}}"#;
+        assert_eq!(read(&m, 200, false, bare, true).basis, Basis::Reserved);
         for item in [
             "code_interpreter_call",
             "shell_call",
             "a_tool_not_known_yet",
         ] {
             let tool = format!(
-                r#"{{"object":"response","model":"model-a","output":[{{"type":"message"}},{{"type":"{item}"}}],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+                r#"{{"object":"response","status":"completed","model":"model-a","output":[{{"type":"message"}},{{"type":"{item}"}}],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
             );
             assert_eq!(
                 read(&m, 200, false, tool.as_bytes(), true).basis,
@@ -1310,7 +1398,7 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
                 "{item}"
             );
         }
-        let own = br#"{"object":"response","model":"model-a","output":[{"type":"reasoning"},{"type":"function_call"},{"type":"message"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
+        let own = br#"{"object":"response","status":"completed","model":"model-a","output":[{"type":"reasoning"},{"type":"function_call"},{"type":"message"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
         assert_eq!(read(&m, 200, false, own, true).basis, Basis::Usage);
         // Nor can tokens billed at rates of their own, or a part the details name that isn't
         // known yet; reasoning and cached input are priced as ever.
@@ -1345,7 +1433,7 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
             ("flex", Basis::Usage),
         ] {
             let body = format!(
-                r#"{{"object":"response","model":"model-a","service_tier":"{tier}","output":[],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+                r#"{{"object":"response","status":"completed","model":"model-a","service_tier":"{tier}","output":[],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
             );
             assert_eq!(
                 read(&m, 200, false, body.as_bytes(), true).basis,
@@ -1358,8 +1446,8 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         let early = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"service_tier\":\"priority\",\"choices\":[]}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
         assert_eq!(read(&m, 200, true, early, true).basis, Basis::Reserved);
-        let events = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"object\":\"response\",\"model\":\"model-a\",\"service_tier\":\"priority\",\"output\":[],\"usage\":null}}\n\n\
-event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n";
+        let events = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"model-a\",\"service_tier\":\"priority\",\"output\":[],\"usage\":null}}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"model-a\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n";
         assert_eq!(
             read(&m, 200, true, events.as_bytes(), true).basis,
             Basis::Reserved
@@ -1369,6 +1457,25 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
             read(&m, 200, true, plain.as_bytes(), true).basis,
             Basis::Usage
         );
+        // Nor can usage in both APIs' names, a total past its counts, or a key given twice,
+        // which reads as its last.
+        for usage in [
+            r#""prompt_tokens":1,"completion_tokens":1,"input_tokens":1000000,"output_tokens":1000000"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"input_tokens_details":{"audio_tokens":0}"#,
+            r#""prompt_tokens":1,"completion_tokens":1,"total_tokens":1000000"#,
+            r#""prompt_tokens":1000000,"prompt_tokens":1,"completion_tokens":1"#,
+        ] {
+            let odd =
+                format!(r#"{{"object":"chat.completion","model":"model-a","usage":{{{usage}}}}}"#);
+            assert_eq!(
+                read(&m, 200, false, odd.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{usage}"
+            );
+        }
+        let twice = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"model\":\"model-a-mini\",\"choices\":[]}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
+        assert_eq!(read(&m, 200, true, twice, true).basis, Basis::Reserved);
         // Nor can an answer that names two models, in any of its parts.
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
@@ -1379,7 +1486,7 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         // Nor can an `output` that isn't a list.
         for output in [r#"{"type":"web_search_call"}"#, r#""x""#, "null"] {
             let odd = format!(
-                r#"{{"object":"response","model":"model-a","output":{output},"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+                r#"{{"object":"response","status":"completed","model":"model-a","output":{output},"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
             );
             assert_eq!(
                 read(&m, 200, false, odd.as_bytes(), true).basis,

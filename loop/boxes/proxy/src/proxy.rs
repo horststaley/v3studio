@@ -893,12 +893,11 @@ fn forward(
     if quoted {
         wipe(&mut held);
         if let Some(meter) = meter {
-            meter.finish(false, false);
+            meter.finish(false);
         }
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
-    let read = copied.is_ok();
     let sent = copied
         .and_then(|()| send(&mut to_box, rewriter.as_mut(), &held, &mut rewritten))
         .and_then(|()| match rewriter.as_mut() {
@@ -913,10 +912,9 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
-    // The box got the answer whole only once its last byte was written; what the host sent is
-    // billed by its usage even if a write to the box failed.
+    // The box got the answer whole only once its last byte was written.
     if let Some(meter) = meter {
-        meter.finish(read, sent.is_ok());
+        meter.finish(sent.is_ok());
     }
     sent.map_err(|_| Cut::Failed)
 }
@@ -929,11 +927,12 @@ fn event_stream(head: &[u8]) -> bool {
             return false;
         };
         let (name, value) = (&line[..colon], &line[colon + 1..]);
+        // The media type alone, without its parameters.
+        let media = value.split(|b| *b == b';').next().unwrap_or_default();
         name.trim_ascii().eq_ignore_ascii_case(b"content-type")
-            && value
+            && media
                 .trim_ascii()
-                .to_ascii_lowercase()
-                .starts_with(b"text/event-stream")
+                .eq_ignore_ascii_case(b"text/event-stream")
     })
 }
 
@@ -1078,6 +1077,35 @@ fn limit_tcp(tcp: &TcpStream, limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_an_event_stream_by_its_media_type() {
+        for (head, stream) in [
+            (
+                &b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"[..],
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\n\r\n",
+                true,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-streaming\r\n\r\n",
+                false,
+            ),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                event_stream(head),
+                stream,
+                "{}",
+                String::from_utf8_lossy(head)
+            );
+        }
+    }
 
     #[test]
     fn reads_route_and_mcp_addresses() {

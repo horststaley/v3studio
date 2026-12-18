@@ -224,13 +224,13 @@ box's run and step, so a box can't have another ticket's project charged.
     charges the larger of their sum and the message's usage. That charges an attempt refused
     before any output too, which Anthropic bills only for some kinds of refusal: the proxy
     counts it rather than read the rules that decide.
-  - OpenAI: a response's `usage`, whole or in a stream's `response.completed`,
-    `response.incomplete` or `response.failed`, with its `output`'s web search calls; or a chat
-    completion's `usage`, whole or in the stream's chunk that carries it (asked for with
-    `stream_options.include_usage`). Cached input (`cached_tokens`) is priced as a cache read and
-    the rest as input; reasoning is in the output. A chat completion's usage doesn't count the
-    web searches a search model makes, so the proxy can't charge them: leave such a model out of
-    the table, and its requests are charged their reservation.
+  - OpenAI: a finished response's `usage` (its `status` `completed`, `incomplete` or `failed`),
+    whole or in a stream's `response.completed`, `response.incomplete` or `response.failed`, with
+    its `output`'s web search calls; or a chat completion's `usage`, whole or in the stream's chunk
+    that carries it (asked for with `stream_options.include_usage`). Cached input (`cached_tokens`)
+    is priced as a cache read and the rest as input; reasoning is in the output. A chat completion's
+    usage doesn't count the web searches a search model makes, so the proxy can't charge them: leave
+    such a model out of the table, and its requests are charged their reservation.
 - **The charge**, reported to the warden, settles the reservation:
   - the usage, priced by the route's table, when it was read whole and the table prices all of it;
   - nothing, when nothing of the request was written to the host (once its first byte is, the
@@ -245,14 +245,16 @@ box's run and step, so a box can't have another ticket's project charged.
     yet), input past a price's `max_input_tokens`, Anthropic's fast mode (a `usage.speed` but
     `standard`) or inference kept to one region (a `usage.inference_geo` but `global`), OpenAI's
     priority processing (a `service_tier` but `default`, `auto` or `flex`, in any part of the
-    answer), usage that isn't JSON or that the proxy doesn't read (in an error answer too), an error
-    answer the box didn't get all of or that ends only at the host's close, an answer naming two
-    models (in any of its parts), a model the table doesn't price (an attempt's included), an
-    Anthropic server tool other than web search and web fetch, an OpenAI `output` that isn't a list
-    or holds an item other than a message, reasoning, a web search, or a call the caller runs itself
-    or on its own MCP server (so a file search, code interpreter, image generation or hosted shell
-    call, or a kind of item the proxy doesn't know yet), or a background response, which answers
-    before it's run.
+    answer), usage that isn't JSON or that the proxy doesn't read (in an error answer too), usage in
+    the names of both of OpenAI's APIs or with a `total_tokens` past its counts, a JSON key given
+    twice in what's read for usage, an error answer the box didn't get all of or that ends only at
+    the host's close, an answer naming two models (in any of its parts), a model the table doesn't
+    price (an attempt's included), an Anthropic server tool other than web search and web fetch, an
+    OpenAI `output` that isn't a list or holds an item other than a message, reasoning, a web
+    search, or a call the caller runs itself or on its own MCP server (so a file search, code
+    interpreter, image generation or hosted shell call, or a kind of item the proxy doesn't know
+    yet), or a response that isn't finished or has no `output` list (a background response answers
+    before it's run).
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that

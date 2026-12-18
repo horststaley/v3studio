@@ -1777,7 +1777,7 @@ fn an_openai_stream_is_charged_by_its_completed_response() {
     let (port, _) = upstream(
         b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\n\r\n\
 event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"example-model\",\"usage\":null}}\n\n\
-event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"example-model\",\"output\":[],\"usage\":{\"input_tokens\":2000,\"input_tokens_details\":{\"cached_tokens\":1000},\"output_tokens\":10}}}\n\n",
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"status\":\"completed\",\"model\":\"example-model\",\"output\":[],\"usage\":{\"input_tokens\":2000,\"input_tokens_details\":{\"cached_tokens\":1000},\"output_tokens\":10}}}\n\n",
     );
     let r = rig_route("openai", port);
     let mut c = r.connect();
