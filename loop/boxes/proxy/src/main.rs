@@ -38,6 +38,7 @@ fn run() -> Result<(), String> {
     let proxy = Proxy {
         net: Arc::new(RealNet),
         log: log.clone(),
+        spending: Arc::new(SocketWarden { socket }),
     };
     let server = Arc::new(Server::new(
         config,

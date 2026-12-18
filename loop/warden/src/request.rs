@@ -25,6 +25,7 @@ pub enum Request {
     Release(ReleaseRequest),
     Holds(HoldsRequest),
     Ticket(TicketRequest),
+    Usage(UsageRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -67,14 +68,61 @@ pub fn is_ticket(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// May the agent step `step` of run `run` spend `usd_micros` (millionths of a US dollar)?
+/// May the agent step `step` of run `run` spend `usd_micros` (millionths of a US dollar)? A
+/// `reserve` is the egress proxy's, before a model request: the most the request may cost,
+/// counted until a `usage` settles it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpendRequest {
     pub run: String,
     pub step: String,
     pub usd_micros: u64,
+    #[serde(default)]
+    pub reserve: bool,
 }
+
+/// The egress proxy's report of what a model request cost: settles the reservation
+/// `reservation` (its spend's record) of step `step` in run `run`, charging `usd_micros` in its
+/// place.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageRequest {
+    pub run: String,
+    pub step: String,
+    pub reservation: u64,
+    pub usd_micros: u64,
+    /// How the cost was read.
+    pub basis: UsageBasis,
+    /// The model, as the proxy's price table names it.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UsageBasis {
+    /// The answer's usage, priced.
+    Usage,
+    /// Nothing the provider bills: the request never reached it, or it refused it.
+    Unbilled,
+    /// The reservation itself: the answer's usage couldn't be read whole, or priced.
+    Reserved,
+}
+
+impl UsageBasis {
+    pub fn describe(self) -> &'static str {
+        match self {
+            UsageBasis::Usage => "by the answer's usage",
+            UsageBasis::Unbilled => "nothing billed",
+            UsageBasis::Reserved => {
+                "the reservation, as the answer's usage couldn't be read whole or priced"
+            }
+        }
+    }
+}
+
+/// Longest model name a usage report may carry.
+pub const MAX_MODEL: usize = 64;
 
 /// May `principal` do `action` on `resource`, in run `run`?
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -419,6 +467,33 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             }
             Ok(())
         }
+        Request::Usage(u) => {
+            run_or_step("run", &u.run)?;
+            run_or_step("step", &u.step)?;
+            if u.reservation == 0 {
+                return Err(ParseError::Invalid(
+                    "reservation must be a record's seq".into(),
+                ));
+            }
+            if u.usd_micros > MAX_SPEND {
+                return Err(ParseError::Invalid(format!(
+                    "usd_micros must be from 0 to {MAX_SPEND}"
+                )));
+            }
+            if let Some(model) = &u.model {
+                let named = !model.is_empty()
+                    && model.len() <= MAX_MODEL
+                    && model
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b));
+                if !named {
+                    return Err(ParseError::Invalid(format!(
+                        "model must be 1 to {MAX_MODEL} letters, digits, '.', '_', ':' or '-'"
+                    )));
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -510,6 +585,11 @@ mod tests {
         let spend =
             parse_request(br#"{"op":"spend","run":"r","step":"build","usd_micros":1500}"#).unwrap();
         assert!(matches!(spend, Request::Spend(_)));
+        let usage = parse_request(
+            br#"{"op":"usage","run":"r","step":"s","reservation":4,"usd_micros":0,"basis":"unbilled"}"#,
+        )
+        .unwrap();
+        assert!(matches!(usage, Request::Usage(_)));
         for line in [
             &br#"{"op":"hold","run":"r","question":"q"}"#[..],
             br#"{"op":"hold","pr":"o/r#7","reason":"not yet"}"#,
@@ -570,6 +650,14 @@ mod tests {
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1000000000001}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"project":"p"}"#,
+            br#"{"op":"spend","run":"r","step":"s","usd_micros":1,"reserve":"yes"}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":0,"usd_micros":1,"basis":"usage"}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1000000000001,"basis":"usage"}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"guess"}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","model":"a b"}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","model":""}"#,
+            br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","project":"p"}"#,
             br#"{"op":"ticket","ticket":"ghs_0123"}"#,
             br#"{"op":"ticket","ticket":"wpt_0123"}"#,
             br#"{"op":"ticket"}"#,

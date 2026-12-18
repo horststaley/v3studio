@@ -3,7 +3,7 @@
 use libfuzzer_sys::fuzz_target;
 use loop_warden::github::{RepoName, permissions_for, token_request_for};
 use loop_warden::http::encode_segment;
-use loop_warden::request::{MAX_NAME, MAX_SPEND, Request, parse_request};
+use loop_warden::request::{MAX_MODEL, MAX_NAME, MAX_SPEND, Request, parse_request};
 
 fuzz_target!(|line: &[u8]| {
     match parse_request(line) {
@@ -35,6 +35,17 @@ fuzz_target!(|line: &[u8]| {
         }
         Ok(Request::Spend(asked)) => {
             assert!((1..=MAX_SPEND).contains(&asked.usd_micros));
+        }
+        Ok(Request::Usage(asked)) => {
+            assert!(asked.reservation >= 1 && asked.usd_micros <= MAX_SPEND);
+            if let Some(model) = &asked.model {
+                assert!(!model.is_empty() && model.len() <= MAX_MODEL);
+                assert!(
+                    model
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                );
+            }
         }
         _ => {}
     }

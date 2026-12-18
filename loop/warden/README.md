@@ -49,7 +49,8 @@ One JSON object per line, answered by one JSON object per line:
   a long log can't make it slow, and sets `truncated` once there is older log it didn't search.
 
 - `credentials` is the box launcher's, as an agent session starts; see "Credentials" below.
-- `spend` asks whether a session may spend an amount; see "Spending" below.
+- `spend` asks whether a session may spend an amount, and `usage` settles what the egress proxy
+  reserved for a model request; see "Spending" below.
 - `ticket` is the egress proxy's, as it opens a box's socket: `{"op":"ticket","ticket":"wpt_…"}`
   answers with the session the ticket was issued for, `"session":{"run","step","repo","expires_at"}`
   (Unix seconds). Only a uid in the config's `proxies` may ask. The answer takes the ticket: each
@@ -173,8 +174,34 @@ warden adds up the day's allowed spends from it, so a restart forgets nothing. A
 before UTC midnight and answered after the ledger has moved to the new day is refused, to be asked
 again, so each allowed spend is recorded on the day it's counted against.
 
-Nothing asks `spend` yet: neither the box launcher nor the egress proxy does, so `daily_floors`
-doesn't yet limit what a box's model traffic costs. A later ticket has the proxy ask it.
+The egress proxy asks before each request on a model route (`loop/boxes/README.md`, "Model
+routes and spending"), in two steps:
+
+```json
+{"op":"spend","run":"run-41","step":"build","usd_micros":2000000,"reserve":true}
+{"decision":"allow","reasons":["project \"p1\" has spent 2451500 of its 20000000 today, this reservation included"],…,"seq":57,"spend":{…}}
+{"op":"usage","run":"run-41","step":"build","reservation":57,"usd_micros":1500,"basis":"usage","model":"example-model"}
+{"decision":"allow","reasons":["reservation 57 of 2000000 for project \"p1\" settled: 1500 charged, by the answer's usage, model example-model"],…}
+```
+
+- A **reservation** is a spend only a uid in `proxies` may ask, of the most the request may cost.
+  It's allowed as any spend is, against the project's total with every open reservation in it, so
+  requests sent at once can't pass the floor together, and its record (`spend.reserve`) counts
+  until it's settled. The reply's `seq` names it. At most 10,000 are open at once; one left open
+  two hours, past the end of any request's ticket, is forgotten and stays charged in full.
+- **`usage`**, from a uid in `proxies` alone, settles an open reservation of the same run and step,
+  once: its record (`spend.settles`) charges `usd_micros` to the reservation's project in its
+  place, past the floor if need be, as the cost has happened, and takes the reservation off the
+  day it was charged to. A report for a reservation that isn't open (unknown, settled, forgotten,
+  or another step's) is refused, and the reservation stays as it was. It asks V3 Studio nothing,
+  so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
+  (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
+  digits, `.`, `_`, `:` and `-` alone; both go in the record's reason, and nothing else of the
+  request does.
+
+At start the warden adds up the day from the log: allowed spends, reservations no `usage` record
+settles, and `usage` records, each on its own record's day, and opens again the reservations of
+the last two hours, so a report after a restart still settles.
 
 ## The config
 
@@ -211,8 +238,8 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
-- `proxies`: the uids that may claim a proxy ticket, the egress proxy's (`loop-proxy`). Neither
-  root nor a caller; empty unless given, so no one may.
+- `proxies`: the uids that may claim a proxy ticket, reserve spending and report usage, the egress
+  proxy's (`loop-proxy`). Neither root nor a caller; empty unless given, so no one may.
 - `github.api`: GitHub's REST API, `https://api.github.com` unless given; for GHE.com,
   `https://api.NAME.ghe.com`, and for a GitHub Enterprise Server, `https://HOST/api/v3`. The
   host its repos are on is read from it (`github.com`, `NAME.ghe.com` or `HOST`), never set
@@ -229,7 +256,8 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 - `studio.token`: a V3 Studio access token, 16 to 4096 characters, with only `orchestration:read`, such as
   `v3studio auth session issue --scope orchestration:read --label loop-warden --token-only`
   prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
-- `daily_floors`: the most each project may spend in a UTC day.
+- `daily_floors`: the most each project may spend in a UTC day, its model requests' usage
+  included. Floors stay in the config on the machine.
 - `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
 - `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
@@ -527,8 +555,9 @@ explanation in the question's title or its choices' descriptions, not the body.
 
 One JSON record per line: `seq`, `time`, the peer's `uid`, `gid` and `pid` from the socket, the
 `op`, `run`, `pr`, a `check`'s principal, action and resource as `subject` (a gate's head, a
-forbid's or permit's policy id, a release's hold), a credentials or spend request's `step` (a
-hold or release question's name), a hold or release's `hold` (see "Holds"), the SHA-256 of each
+forbid's or permit's policy id, a release's hold, a usage report's reservation), a credentials,
+spend or usage request's `step` (a hold or release question's name), a hold or release's `hold`
+(see "Holds"), an allowed spend or usage's `spend` (see "Spending"), the SHA-256 of each
 input (`request` is the whole line, or for an over-long one its first 64 KiB and a byte), the
 `decision`, the `policy_version`, the `reasons`, and `prev`, the SHA-256 of the line before. A
 record is written and synced (with the log's folder, when the log is new) before its reply is sent,

@@ -1062,6 +1062,91 @@ fn spending_stops_at_the_projects_daily_floor_and_survives_a_restart() {
 }
 
 #[test]
+fn the_proxy_reserves_before_a_model_request_and_settles_once_with_its_cost() {
+    let s = setup("reserve");
+    s.studio.set("run-1", "review", Ok(live(Some("o/r"))));
+    let reserve = |step: &str, usd_micros: u64| json!({"op":"spend","run":"run-1","step":step,"usd_micros":usd_micros,"reserve":true});
+    let usage = |step: &str, reservation: u64, usd_micros: u64| json!({"op":"usage","run":"run-1","step":step,"reservation":reservation,"usd_micros":usd_micros,"basis":"usage","model":"example-model"});
+    let w = s.warden();
+    // Only the proxy reserves and reports; only the launcher spends outright.
+    assert_eq!(
+        ask(&w, reserve("build", 1), Some(LAUNCHER)).decision,
+        Verdict::Deny
+    );
+    let plain = json!({"op":"spend","run":"run-1","step":"build","usd_micros":1});
+    assert_eq!(ask(&w, plain, Some(PROXY)).decision, Verdict::Deny);
+
+    // Two requests at once each reserve their most: the third doesn't fit the floor.
+    let first = ask(&w, reserve("build", 400), Some(PROXY));
+    assert_eq!(first.decision, Verdict::Allow, "{:?}", first.reasons);
+    let second = ask(&w, reserve("review", 400), Some(PROXY));
+    assert_eq!(second.decision, Verdict::Allow);
+    let third = ask(&w, reserve("build", 400), Some(PROXY));
+    assert_eq!(third.decision, Verdict::Deny);
+    assert_eq!(third.spend.as_ref().unwrap().spent_today, 800);
+    let (first, second) = (first.seq.unwrap(), second.seq.unwrap());
+
+    // A report settles its own step's reservation once, and no one else may report.
+    assert_eq!(
+        ask(&w, usage("build", first, 30), Some(LAUNCHER)).decision,
+        Verdict::Deny
+    );
+    assert_eq!(
+        ask(&w, usage("review", first, 30), Some(PROXY)).decision,
+        Verdict::Deny
+    );
+    let settled = ask(&w, usage("build", first, 30), Some(PROXY));
+    assert_eq!(settled.decision, Verdict::Allow, "{:?}", settled.reasons);
+    assert_eq!(settled.spend.as_ref().unwrap().spent_today, 430);
+    assert_eq!(
+        ask(&w, usage("build", first, 0), Some(PROXY)).decision,
+        Verdict::Deny
+    );
+    drop(w);
+
+    // After a restart the open reservation still counts, and still settles, past the floor
+    // when the request cost more than it reserved: the cost has happened.
+    let w = s.warden();
+    assert_eq!(
+        ask(&w, reserve("build", 571), Some(PROXY)).decision,
+        Verdict::Deny
+    );
+    let over = ask(&w, usage("review", second, 900), Some(PROXY));
+    assert_eq!(over.decision, Verdict::Allow, "{:?}", over.reasons);
+    assert_eq!(over.spend.as_ref().unwrap().spent_today, 930);
+    assert_eq!(
+        ask(&w, reserve("build", 71), Some(PROXY)).decision,
+        Verdict::Deny
+    );
+    drop(w);
+    let w = s.warden();
+    let state = ask(&w, reserve("build", 70), Some(PROXY));
+    assert_eq!(state.decision, Verdict::Allow);
+    assert_eq!(state.spend.as_ref().unwrap().spent_today, 1_000);
+
+    // The log names the project, the amounts and the model's name, nothing of a request.
+    let records = s.records();
+    let usages: Vec<&Value> = records.iter().filter(|r| r["op"] == "usage").collect();
+    assert_eq!(usages.len(), 5);
+    let allowed: Vec<&&Value> = usages.iter().filter(|r| r["decision"] == "allow").collect();
+    assert_eq!(allowed.len(), 2);
+    assert_eq!(allowed[0]["spend"]["settles"], first);
+    assert_eq!(allowed[0]["spend"]["project"], "p");
+    assert!(
+        allowed[0]["reasons"][0]
+            .as_str()
+            .unwrap()
+            .contains("model example-model")
+    );
+    assert!(
+        records
+            .iter()
+            .filter(|r| r["op"] == "spend" && r["decision"] == "allow")
+            .all(|r| r["spend"]["reserve"] == true)
+    );
+}
+
+#[test]
 fn an_unconfigured_warden_refuses_credentials_and_spending() {
     let s = setup("unconfigured");
     let w = Warden::new(

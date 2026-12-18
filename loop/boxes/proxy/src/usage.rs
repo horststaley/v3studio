@@ -1,0 +1,860 @@
+//! What a model route's request costs: which paths a route serves, and the usage read from each
+//! answer as it passes, priced by the route's table.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// Most one request may be charged, in millionths of a US dollar, as the warden takes it.
+pub const MAX_CHARGE: u64 = 1_000_000_000_000;
+/// Most of an answer's JSON body, or of one event of a stream, the proxy reads for its usage.
+/// An answer past it has no usage read, and is charged its reservation.
+pub const MAX_READ: usize = 8 * 1024 * 1024;
+/// Longest model name a price table may hold, as the warden takes it.
+pub const MAX_MODEL: usize = 64;
+
+/// The model API a route speaks, which says where an answer's usage is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Api {
+    /// Anthropic's Messages API.
+    Anthropic,
+    /// OpenAI's Responses and Chat Completions APIs.
+    OpenAi,
+}
+
+/// What a request on a model route is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    /// A model's answer, which the provider bills.
+    Metered,
+    /// Counting tokens or listing models, which it doesn't.
+    Free,
+}
+
+/// What `method` on `path` is on a route that speaks `api`; `None` for anything else, which a
+/// model route refuses, as its cost can't be read (a batch, a file, a background job).
+pub fn path_kind(api: Api, method: &str, path: &str) -> Option<PathKind> {
+    let path = path.split('?').next().unwrap_or_default();
+    let model = |rest: Option<&str>| rest.is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    match (api, method, path) {
+        (Api::Anthropic, "POST", "/v1/messages") => Some(PathKind::Metered),
+        (Api::Anthropic, "POST", "/v1/messages/count_tokens") => Some(PathKind::Free),
+        (Api::OpenAi, "POST", "/v1/responses" | "/v1/chat/completions") => Some(PathKind::Metered),
+        (Api::OpenAi, "POST", "/v1/responses/input_tokens") => Some(PathKind::Free),
+        (_, "GET", "/v1/models") => Some(PathKind::Free),
+        (_, "GET", _) if model(path.strip_prefix("/v1/models/")) => Some(PathKind::Free),
+        _ => None,
+    }
+}
+
+/// A model's prices, in millionths of a US dollar per million tokens; a web search's per
+/// search. A kind of use with no price makes an answer unpriced.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    pub input: u64,
+    pub output: u64,
+    /// Anthropic's 5-minute cache writes.
+    pub cache_write: Option<u64>,
+    /// Anthropic's 1-hour cache writes.
+    pub cache_write_1h: Option<u64>,
+    /// Cached input read.
+    pub cache_read: Option<u64>,
+    pub web_search: Option<u64>,
+}
+
+/// A model route's metering: its API, what each request reserves, and its prices.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Metering {
+    pub api: Api,
+    /// The most one request may cost: reserved before it's sent, and charged in full when its
+    /// answer's usage can't be read whole or priced.
+    pub reserve_usd_micros: u64,
+    /// By model name: an answer's model is priced by the longest name it starts with.
+    pub prices: BTreeMap<String, Price>,
+}
+
+impl Metering {
+    /// Why the metering can't be taken, if it can't.
+    pub fn check(&self) -> Result<(), String> {
+        if self.reserve_usd_micros == 0 || self.reserve_usd_micros > MAX_CHARGE {
+            return Err(format!("reserve_usd_micros must be from 1 to {MAX_CHARGE}"));
+        }
+        for name in self.prices.keys() {
+            if !model_name(name) {
+                return Err(format!(
+                    "prices: {name:?} isn't 1 to {MAX_MODEL} letters, digits, '.', '_', ':' or '-'"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The price of `model`, and the table's name for it.
+    fn price(&self, model: &str) -> Option<(&str, &Price)> {
+        self.prices
+            .iter()
+            .filter(|(name, _)| model.starts_with(name.as_str()))
+            .max_by_key(|(name, _)| name.len())
+            .map(|(name, price)| (name.as_str(), price))
+    }
+}
+
+fn model_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_MODEL
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+/// The tokens and searches an answer says it used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tokens {
+    /// Input neither written to nor read from a cache.
+    pub input: u64,
+    pub output: u64,
+    pub cache_write: u64,
+    pub cache_write_1h: u64,
+    pub cache_read: u64,
+    pub web_search: u64,
+    /// A tool the provider bills by the call, which the table can't price.
+    pub unpriced_tool: bool,
+}
+
+impl Tokens {
+    /// Keeps the larger of each count: a stream's counts only grow.
+    fn widen(&mut self, other: &Tokens) {
+        self.input = self.input.max(other.input);
+        self.output = self.output.max(other.output);
+        self.cache_write = self.cache_write.max(other.cache_write);
+        self.cache_write_1h = self.cache_write_1h.max(other.cache_write_1h);
+        self.cache_read = self.cache_read.max(other.cache_read);
+        self.web_search = self.web_search.max(other.web_search);
+        self.unpriced_tool |= other.unpriced_tool;
+    }
+
+    /// What these cost at `price`, rounded up, and whether every kind of use had a price.
+    pub fn cost(&self, price: &Price) -> (u64, bool) {
+        let mut priced = !self.unpriced_tool;
+        let mut per_million: u128 = 0;
+        let mut add = |count: u64, price: Option<u64>, scale: u128| match price {
+            // Saturating: a sum that large is far past the most one request may be charged.
+            Some(p) => {
+                per_million = per_million
+                    .saturating_add((u128::from(count) * u128::from(p)).saturating_mul(scale));
+            }
+            None => priced &= count == 0,
+        };
+        add(self.input, Some(price.input), 1);
+        add(self.output, Some(price.output), 1);
+        add(self.cache_write, price.cache_write, 1);
+        add(self.cache_write_1h, price.cache_write_1h, 1);
+        add(self.cache_read, price.cache_read, 1);
+        add(self.web_search, price.web_search, 1_000_000);
+        let micros = per_million.div_ceil(1_000_000);
+        (micros.min(u128::from(MAX_CHARGE)) as u64, priced)
+    }
+}
+
+/// How a request's charge was read, as the warden records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// The answer's usage, priced.
+    Usage,
+    /// Nothing the provider bills: the request never reached it, it refused it, or the path is
+    /// free.
+    Unbilled,
+    /// The reservation, or the usage read so far if more: the answer's usage couldn't be read
+    /// whole, or priced.
+    Reserved,
+}
+
+impl Basis {
+    pub fn name(self) -> &'static str {
+        match self {
+            Basis::Usage => "usage",
+            Basis::Unbilled => "unbilled",
+            Basis::Reserved => "reserved",
+        }
+    }
+}
+
+/// What a request is charged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charge {
+    pub usd_micros: u64,
+    pub basis: Basis,
+    /// The price table's name for the answer's model, never the answer's own text.
+    pub model: Option<String>,
+}
+
+/// Reads one answer's usage as it passes to the box.
+pub struct Reader<'a> {
+    metering: &'a Metering,
+    kind: PathKind,
+    /// The request reached the host whole.
+    sent: bool,
+    status: Option<u16>,
+    stream: bool,
+    /// A JSON body, or a stream's line so far.
+    buf: Vec<u8>,
+    /// A stream's event's data so far.
+    data: Vec<u8>,
+    /// Some of the answer couldn't be read: past a bound, or a count that isn't one.
+    unread: bool,
+    model: Option<String>,
+    tokens: Tokens,
+    /// The usage an answer ends with was read.
+    whole: bool,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(metering: &'a Metering, kind: PathKind) -> Reader<'a> {
+        Reader {
+            metering,
+            kind,
+            sent: false,
+            status: None,
+            stream: false,
+            buf: Vec::new(),
+            data: Vec::new(),
+            unread: false,
+            model: None,
+            tokens: Tokens::default(),
+            whole: false,
+        }
+    }
+
+    /// The request reached the host whole: from here, the provider may bill it.
+    pub fn sent(&mut self) {
+        self.sent = true;
+    }
+
+    /// The answer's status, and whether its body is a stream of events.
+    pub fn answer(&mut self, status: u16, stream: bool) {
+        self.status = Some(status);
+        self.stream = stream;
+    }
+
+    /// The next piece of the answer's body, as the box gets it.
+    pub fn push(&mut self, piece: &[u8]) {
+        if self.kind == PathKind::Free || self.unread {
+            return;
+        }
+        if !self.stream {
+            if self.buf.len() + piece.len() > MAX_READ {
+                self.give_up();
+            } else {
+                self.buf.extend_from_slice(piece);
+            }
+            return;
+        }
+        let mut rest = piece;
+        while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+            if !self.take(&rest[..end]) {
+                return;
+            }
+            self.line();
+            rest = &rest[end + 1..];
+        }
+        self.take(rest);
+    }
+
+    /// The body ended, whole or not.
+    pub fn finish(&mut self, whole: bool) {
+        if self.kind == PathKind::Free || self.unread {
+            return;
+        }
+        if self.stream {
+            // A stream that ends without its last blank line still ends its last event.
+            if whole {
+                self.line();
+                self.event();
+            }
+        } else if whole {
+            let body = std::mem::take(&mut self.buf);
+            match serde_json::from_slice::<Value>(&body) {
+                Ok(value) => self.read(&value),
+                Err(_) => self.whole = false,
+            }
+        }
+    }
+
+    /// Adds `bytes` to the stream's line, unless that passes the bound.
+    fn take(&mut self, bytes: &[u8]) -> bool {
+        if self.buf.len() + bytes.len() > MAX_READ {
+            self.give_up();
+            return false;
+        }
+        self.buf.extend_from_slice(bytes);
+        true
+    }
+
+    fn give_up(&mut self) {
+        self.unread = true;
+        self.whole = false;
+        self.buf = Vec::new();
+        self.data = Vec::new();
+    }
+
+    /// A whole line of a stream: a field of its event, or the blank line that ends it.
+    fn line(&mut self) {
+        let mut line = std::mem::take(&mut self.buf);
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        if line.is_empty() {
+            self.event();
+            return;
+        }
+        if let Some(value) = line.strip_prefix(b"data:") {
+            let value = value.strip_prefix(b" ").unwrap_or(value);
+            if self.data.len() + value.len() + 1 > MAX_READ {
+                self.give_up();
+                return;
+            }
+            if !self.data.is_empty() {
+                self.data.push(b'\n');
+            }
+            self.data.extend_from_slice(value);
+        }
+    }
+
+    /// A whole event: its data read for usage, if it names any.
+    fn event(&mut self) {
+        let data = std::mem::take(&mut self.data);
+        if data.is_empty() || crate::http::find(&data, b"\"usage\"").is_none() {
+            return;
+        }
+        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
+            self.read(&value);
+        }
+    }
+
+    /// One JSON object of the answer: a whole body, or an event's data.
+    fn read(&mut self, value: &Value) {
+        let read = match self.metering.api {
+            Api::Anthropic => anthropic(value),
+            Api::OpenAi => openai(value),
+        };
+        let Some(read) = read else { return };
+        match read {
+            Ok(found) => {
+                if let Some(model) = found.model {
+                    self.model.get_or_insert(model);
+                }
+                self.tokens.widen(&found.tokens);
+                self.whole |= found.last;
+            }
+            Err(Unreadable) => self.give_up(),
+        }
+    }
+
+    /// What the request is charged: its usage, priced, when it was read whole and the table
+    /// prices all of it; nothing when the provider bills nothing; otherwise its reservation, or
+    /// the usage read so far if that comes to more.
+    pub fn charge(&self) -> Charge {
+        let reserve = self.metering.reserve_usd_micros;
+        let unbilled = Charge {
+            usd_micros: 0,
+            basis: Basis::Unbilled,
+            model: None,
+        };
+        if self.kind == PathKind::Free || !self.sent {
+            return unbilled;
+        }
+        let priced = self.model.as_deref().and_then(|m| self.metering.price(m));
+        let (cost, all_priced) = match priced {
+            Some((_, price)) => self.tokens.cost(price),
+            None => (0, false),
+        };
+        let model = priced.map(|(name, _)| name.to_owned());
+        let read = self.whole && !self.unread;
+        if read && all_priced {
+            return Charge {
+                usd_micros: cost,
+                basis: Basis::Usage,
+                model,
+            };
+        }
+        let refused = self.status.is_some_and(|s| !(200..300).contains(&s));
+        if refused && !read && self.tokens == Tokens::default() {
+            return unbilled;
+        }
+        Charge {
+            usd_micros: cost.max(reserve),
+            basis: Basis::Reserved,
+            model,
+        }
+    }
+}
+
+/// A usage count that isn't a whole number, which the answer can't be charged by.
+struct Unreadable;
+
+/// What one JSON object of an answer says.
+struct Found {
+    model: Option<String>,
+    tokens: Tokens,
+    /// It's the usage the answer ends with.
+    last: bool,
+}
+
+/// A count at `key` of `object`: none is 0, and anything but a whole number is unreadable.
+fn count(object: &Value, key: &str) -> Result<u64, Unreadable> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(0),
+        Some(n) => n.as_u64().ok_or(Unreadable),
+    }
+}
+
+/// A count the protocol always gives at `key`: missing, it's unreadable.
+fn required(object: &Value, key: &str) -> Result<u64, Unreadable> {
+    object.get(key).and_then(Value::as_u64).ok_or(Unreadable)
+}
+
+fn model_of(object: &Value) -> Option<String> {
+    object.get("model")?.as_str().map(str::to_owned)
+}
+
+/// Anthropic's Messages API: a message's `usage`, whole or as a stream's `message_start` (the
+/// input's) and `message_delta` (the output's, counted so far, which ends it).
+fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
+    // What each always counts: a message both, its stream's start the input, and its last
+    // delta the output.
+    let (message, usage, last, input, output): (_, _, _, Count, Count) =
+        match value.get("type")?.as_str()? {
+            "message" => (value, value.get("usage")?, true, required, required),
+            "message_start" => {
+                let message = value.get("message")?;
+                (message, message.get("usage")?, false, required, count)
+            }
+            "message_delta" => (value, value.get("usage")?, true, count, required),
+            _ => return None,
+        };
+    Some(anthropic_usage(usage, input, output).map(|tokens| Found {
+        model: model_of(message),
+        tokens,
+        last,
+    }))
+}
+
+type Count = fn(&Value, &str) -> Result<u64, Unreadable>;
+
+fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens, Unreadable> {
+    if !usage.is_object() {
+        return Err(Unreadable);
+    }
+    let mut tokens = Tokens {
+        input: input(usage, "input_tokens")?,
+        output: output(usage, "output_tokens")?,
+        cache_read: count(usage, "cache_read_input_tokens")?,
+        ..Tokens::default()
+    };
+    let written = count(usage, "cache_creation_input_tokens")?;
+    match usage.get("cache_creation").filter(|c| !c.is_null()) {
+        Some(split) => {
+            tokens.cache_write = count(split, "ephemeral_5m_input_tokens")?;
+            tokens.cache_write_1h = count(split, "ephemeral_1h_input_tokens")?;
+            // Writes the split doesn't name are charged as the dearer kind.
+            let named = tokens.cache_write.saturating_add(tokens.cache_write_1h);
+            tokens.cache_write_1h = tokens
+                .cache_write_1h
+                .saturating_add(written.saturating_sub(named));
+        }
+        None => tokens.cache_write = written,
+    }
+    if let Some(tools) = usage.get("server_tool_use").filter(|t| !t.is_null()) {
+        let Some(tools) = tools.as_object() else {
+            return Err(Unreadable);
+        };
+        for (name, n) in tools {
+            let n = match n {
+                Value::Null => 0,
+                n => n.as_u64().ok_or(Unreadable)?,
+            };
+            match name.as_str() {
+                "web_search_requests" => tokens.web_search = n,
+                // Fetched pages are billed as the tokens they add.
+                "web_fetch_requests" => {}
+                _ => tokens.unpriced_tool |= n > 0,
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+/// OpenAI's Responses API, a response whole or a stream's `response.completed`,
+/// `response.incomplete` or `response.failed`, which end it; or Chat Completions, a completion
+/// or the chunk of a stream that carries its usage.
+fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
+    let kind = value.get("type").and_then(Value::as_str);
+    let object = value.get("object").and_then(Value::as_str);
+    let response = match (kind, object) {
+        (Some("response.completed" | "response.incomplete" | "response.failed"), _) => {
+            value.get("response")?
+        }
+        (_, Some("response" | "chat.completion" | "chat.completion.chunk")) => value,
+        _ => return None,
+    };
+    let usage = response.get("usage").filter(|u| !u.is_null())?;
+    Some(openai_usage(response, usage).map(|tokens| Found {
+        model: model_of(response),
+        tokens,
+        last: true,
+    }))
+}
+
+fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
+    if !usage.is_object() {
+        return Err(Unreadable);
+    }
+    let (input, output, details) = if usage.get("prompt_tokens").is_some() {
+        (
+            required(usage, "prompt_tokens")?,
+            required(usage, "completion_tokens")?,
+            usage.get("prompt_tokens_details"),
+        )
+    } else {
+        (
+            required(usage, "input_tokens")?,
+            required(usage, "output_tokens")?,
+            usage.get("input_tokens_details"),
+        )
+    };
+    let cached = match details.filter(|d| !d.is_null()) {
+        Some(details) => count(details, "cached_tokens")?,
+        None => 0,
+    };
+    let mut tokens = Tokens {
+        input: input.saturating_sub(cached),
+        output,
+        cache_read: cached.min(input),
+        ..Tokens::default()
+    };
+    // Hosted tools are billed by the call beside their tokens: web search is priced, and the
+    // others are charged the reservation.
+    if let Some(items) = response.get("output").and_then(Value::as_array) {
+        for item in items {
+            match item.get("type").and_then(Value::as_str) {
+                Some("web_search_call") => tokens.web_search += 1,
+                Some("file_search_call" | "code_interpreter_call" | "image_generation_call") => {
+                    tokens.unpriced_tool = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metering(api: Api) -> Metering {
+        Metering {
+            api,
+            reserve_usd_micros: 500_000,
+            prices: BTreeMap::from([
+                (
+                    "model-a".to_owned(),
+                    Price {
+                        input: 3_000_000,
+                        output: 15_000_000,
+                        cache_write: Some(3_750_000),
+                        cache_write_1h: Some(6_000_000),
+                        cache_read: Some(300_000),
+                        web_search: Some(10_000),
+                    },
+                ),
+                (
+                    "model-a-mini".to_owned(),
+                    Price {
+                        input: 1_000_000,
+                        output: 1_000_000,
+                        ..Price::default()
+                    },
+                ),
+            ]),
+        }
+    }
+
+    fn read(m: &Metering, status: u16, stream: bool, body: &[u8], whole: bool) -> Charge {
+        let mut r = Reader::new(m, PathKind::Metered);
+        r.sent();
+        r.answer(status, stream);
+        r.push(body);
+        r.finish(whole);
+        r.charge()
+    }
+
+    #[test]
+    fn knows_each_api_s_paths() {
+        use PathKind::*;
+        let a = Api::Anthropic;
+        assert_eq!(path_kind(a, "POST", "/v1/messages"), Some(Metered));
+        assert_eq!(
+            path_kind(a, "POST", "/v1/messages?beta=true"),
+            Some(Metered)
+        );
+        assert_eq!(
+            path_kind(a, "POST", "/v1/messages/count_tokens"),
+            Some(Free)
+        );
+        assert_eq!(path_kind(a, "GET", "/v1/models"), Some(Free));
+        assert_eq!(path_kind(a, "GET", "/v1/models/claude-x"), Some(Free));
+        for (method, path) in [
+            ("POST", "/v1/messages/batches"),
+            ("GET", "/v1/messages/batches/x/results"),
+            ("POST", "/v1/messages/"),
+            ("GET", "/v1/messages"),
+            ("POST", "/v1/files"),
+            ("POST", "/v1/responses"),
+            ("GET", "/v1/models/a/b"),
+            ("GET", "/v1/models/"),
+            ("POST", "/v1/models"),
+            ("POST", "/V1/messages"),
+        ] {
+            assert_eq!(path_kind(a, method, path), None, "{method} {path}");
+        }
+        let o = Api::OpenAi;
+        assert_eq!(path_kind(o, "POST", "/v1/responses"), Some(Metered));
+        assert_eq!(path_kind(o, "POST", "/v1/chat/completions"), Some(Metered));
+        assert_eq!(
+            path_kind(o, "POST", "/v1/responses/input_tokens"),
+            Some(Free)
+        );
+        for path in [
+            "/v1/batches",
+            "/v1/responses/r1",
+            "/v1/fine_tuning/jobs",
+            "/v1/messages",
+        ] {
+            assert_eq!(path_kind(o, "POST", path), None, "{path}");
+        }
+        assert_eq!(path_kind(o, "GET", "/v1/responses/r1"), None);
+    }
+
+    #[test]
+    fn prices_anthropic_s_answer_whole() {
+        let m = metering(Api::Anthropic);
+        let body = br#"{"type":"message","model":"model-a-20250101","content":[{"type":"text","text":"\"usage\": {\"input_tokens\": 0}"}],
+            "usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":10000,"cache_creation_input_tokens":3000,
+            "cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000},"server_tool_use":{"web_search_requests":2}}}"#;
+        let charge = read(&m, 200, false, body, true);
+        // 1000×3 + 200×15 + 10000×0.3 + 1000×3.75 + 2000×6 per million, and two searches.
+        let micros = (1000 * 3_000_000u64
+            + 200 * 15_000_000
+            + 10_000 * 300_000
+            + 1000 * 3_750_000
+            + 2000 * 6_000_000)
+            .div_ceil(1_000_000)
+            + 2 * 10_000;
+        assert_eq!(
+            charge,
+            Charge {
+                usd_micros: micros,
+                basis: Basis::Usage,
+                model: Some("model-a".into()),
+            }
+        );
+        // The longest name prices it.
+        let mini = br#"{"type":"message","model":"model-a-mini-1","usage":{"input_tokens":1,"output_tokens":1}}"#;
+        let charge = read(&m, 200, false, mini, true);
+        assert_eq!((charge.usd_micros, charge.basis), (2, Basis::Usage));
+        assert_eq!(charge.model.as_deref(), Some("model-a-mini"));
+    }
+
+    const STREAM: &[u8] = b"event: message_start\r\n\
+data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-1\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":50,\"output_tokens\":1}}}\r\n\r\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"\\\"usage\\\":{\\\"output_tokens\\\":0}\\n\\ndata: {}\"}}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":300}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+
+    #[test]
+    fn reads_anthropic_s_stream_in_any_pieces() {
+        let m = metering(Api::Anthropic);
+        let expected = (100u64 * 3_000_000 + 50 * 300_000 + 300 * 15_000_000).div_ceil(1_000_000);
+        for size in [1, 2, 3, 7, 64, STREAM.len()] {
+            let mut r = Reader::new(&m, PathKind::Metered);
+            r.sent();
+            r.answer(200, true);
+            for piece in STREAM.chunks(size) {
+                r.push(piece);
+            }
+            r.finish(true);
+            let charge = r.charge();
+            assert_eq!(charge.basis, Basis::Usage, "pieces of {size}");
+            assert_eq!(charge.usd_micros, expected, "pieces of {size}");
+        }
+    }
+
+    #[test]
+    fn a_stream_cut_before_its_usage_is_charged_its_reservation_or_more() {
+        let m = metering(Api::Anthropic);
+        let cut = STREAM.len() - 200;
+        let charge = read(&m, 200, true, &STREAM[..cut], false);
+        assert_eq!(
+            (charge.usd_micros, charge.basis),
+            (500_000, Basis::Reserved)
+        );
+        // A reservation set too low doesn't let what was read go uncounted.
+        let mut low = metering(Api::Anthropic);
+        low.reserve_usd_micros = 1;
+        let charge = read(&low, 200, true, &STREAM[..cut], false);
+        assert_eq!(charge.basis, Basis::Reserved);
+        // 100 input, 50 cached and the 1 output token read so far.
+        assert_eq!(charge.usd_micros, 300 + 15 + 15);
+    }
+
+    #[test]
+    fn an_answer_without_usage_is_charged_its_reservation() {
+        let m = metering(Api::Anthropic);
+        for (status, stream, body, whole) in [
+            (200, false, &br#"{"type":"message","model":"model-a"}"#[..], true),
+            (200, false, br#"{"type":"message","model":"model-a","usage":{"input_tokens":1}"#, false),
+            (200, false, b"not json", true),
+            (200, true, b"event: ping\ndata: {}\n\n", true),
+            // An unpriced model, a count that isn't one, a tool the table can't price.
+            (200, false, br#"{"type":"message","model":"other","usage":{"input_tokens":1}}"#, true),
+            (200, false, br#"{"type":"message","model":"model-a","usage":{"input_tokens":1.5}}"#, true),
+            (200, false, br#"{"type":"message","model":"model-a","usage":{"input_tokens":-1}}"#, true),
+            (200, false, br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"server_tool_use":{"code_execution_requests":1}}}"#, true),
+            (200, false, br#"{"type":"message","model":"model-a-mini","usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":1}}"#, true),
+            // A count the protocol always gives, missing.
+            (200, false, br#"{"type":"message","model":"model-a","usage":{"input_tokens":1}}"#, true),
+            (200, true, b"data: {\"type\":\"message_delta\",\"usage\":{}}\n\n", true),
+            (200, false, br#"{"type":"message","model":"model-a","usage":{}}"#, true),
+        ] {
+            let charge = read(&m, status, stream, body, whole);
+            assert_eq!(charge.basis, Basis::Reserved, "{}", String::from_utf8_lossy(body));
+            assert!(charge.usd_micros >= 500_000);
+        }
+        // No answer at all, once the request was sent.
+        let mut r = Reader::new(&m, PathKind::Metered);
+        r.sent();
+        assert_eq!(r.charge().basis, Basis::Reserved);
+    }
+
+    #[test]
+    fn nothing_billed_is_charged_nothing() {
+        let m = metering(Api::Anthropic);
+        let r = Reader::new(&m, PathKind::Metered);
+        assert_eq!(r.charge().basis, Basis::Unbilled);
+        let refused = br#"{"type":"error","error":{"type":"overloaded_error","message":"x"}}"#;
+        let charge = read(&m, 529, false, refused, true);
+        assert_eq!((charge.usd_micros, charge.basis), (0, Basis::Unbilled));
+        let mut r = Reader::new(&m, PathKind::Free);
+        r.sent();
+        r.answer(200, false);
+        r.push(br#"{"input_tokens":5000}"#);
+        r.finish(true);
+        assert_eq!(r.charge().basis, Basis::Unbilled);
+    }
+
+    #[test]
+    fn an_answer_past_the_bound_is_charged_its_reservation() {
+        let m = metering(Api::Anthropic);
+        let mut r = Reader::new(&m, PathKind::Metered);
+        r.sent();
+        r.answer(200, true);
+        r.push(&STREAM[..STREAM.len() - 40]);
+        r.push(b"data: ");
+        r.push(&vec![b'x'; MAX_READ]);
+        r.push(b"\n\n");
+        r.push(&STREAM[STREAM.len() - 40..]);
+        r.finish(true);
+        assert_eq!(r.charge().basis, Basis::Reserved);
+        assert!(r.buf.capacity() <= MAX_READ && r.data.capacity() <= MAX_READ);
+        let mut big =
+            br#"{"type":"message","model":"model-a","usage":{"input_tokens":1},"pad":""#.to_vec();
+        big.resize(MAX_READ + 1, b' ');
+        assert_eq!(read(&m, 200, false, &big, true).basis, Basis::Reserved);
+    }
+
+    #[test]
+    fn prices_openai_s_responses_and_chat_completions() {
+        let m = metering(Api::OpenAi);
+        let expected = (900u64 * 3_000_000 + 100 * 300_000 + 50 * 15_000_000).div_ceil(1_000_000);
+        let response = br#"{"object":"response","model":"model-a-2","status":"completed","output":[{"type":"message"},{"type":"reasoning"},{"type":"function_call"}],
+            "usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":100},"output_tokens":50,"output_tokens_details":{"reasoning_tokens":20}}}"#;
+        let charge = read(&m, 200, false, response, true);
+        assert_eq!((charge.usd_micros, charge.basis), (expected, Basis::Usage));
+        let stream = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"model-a-2\",\"usage\":null}}\n\n\
+event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"usage\"}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a-2\",\"output\":[{\"type\":\"web_search_call\"}],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":50}}}\n\n";
+        let charge = read(&m, 200, true, stream, true);
+        assert_eq!(
+            (charge.usd_micros, charge.basis),
+            (expected + 10_000, Basis::Usage)
+        );
+        let chat = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":null}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":50,\"prompt_tokens_details\":{\"cached_tokens\":100}}}\n\ndata: [DONE]\n\n";
+        let charge = read(&m, 200, true, chat, true);
+        assert_eq!((charge.usd_micros, charge.basis), (expected, Basis::Usage));
+        // A background response, queued with no usage yet, and a hosted tool the table can't
+        // price, are charged the reservation.
+        let queued = br#"{"object":"response","model":"model-a","status":"queued","background":true,"usage":null}"#;
+        assert_eq!(read(&m, 200, false, queued, true).basis, Basis::Reserved);
+        let tool = br#"{"object":"response","model":"model-a","output":[{"type":"code_interpreter_call"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
+        assert_eq!(read(&m, 200, false, tool, true).basis, Basis::Reserved);
+        let missing = br#"{"object":"response","model":"model-a","usage":{"input_tokens":1}}"#;
+        assert_eq!(read(&m, 200, false, missing, true).basis, Basis::Reserved);
+        // A stream with no usage chunk.
+        let bare = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":null}\n\ndata: [DONE]\n\n";
+        assert_eq!(read(&m, 200, true, bare, true).basis, Basis::Reserved);
+    }
+
+    #[test]
+    fn the_cost_rounds_up_and_never_wraps() {
+        let price = Price {
+            input: u64::MAX,
+            output: u64::MAX,
+            cache_write: Some(u64::MAX),
+            cache_write_1h: Some(u64::MAX),
+            cache_read: Some(u64::MAX),
+            web_search: Some(u64::MAX),
+        };
+        let all = Tokens {
+            input: u64::MAX,
+            output: u64::MAX,
+            cache_write: u64::MAX,
+            cache_write_1h: u64::MAX,
+            cache_read: u64::MAX,
+            web_search: u64::MAX,
+            unpriced_tool: false,
+        };
+        assert_eq!(all.cost(&price), (MAX_CHARGE, true));
+        let one = Tokens {
+            input: 1,
+            ..Tokens::default()
+        };
+        assert_eq!(
+            one.cost(&Price {
+                input: 1,
+                ..Price::default()
+            }),
+            (1, true)
+        );
+        assert_eq!(Tokens::default().cost(&Price::default()), (0, true));
+    }
+
+    #[test]
+    fn checks_a_route_s_metering() {
+        let mut m = metering(Api::Anthropic);
+        assert!(m.check().is_ok());
+        m.reserve_usd_micros = 0;
+        assert!(m.check().is_err());
+        m.reserve_usd_micros = 1;
+        m.prices.insert("a model".into(), Price::default());
+        assert!(m.check().is_err());
+    }
+}

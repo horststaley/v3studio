@@ -108,8 +108,6 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
-- **Spending limits.** The proxy doesn't yet ask the warden's `spend` before a model request, so
-  the warden's `daily_floors` don't yet limit what a box's model traffic costs.
 
 ## The egress proxy
 
@@ -187,13 +185,71 @@ What it holds to:
   names hosts and routes, never a path, a header or a body.
 - **The log:** one JSON line for every request, allowed or refused, with the run, step and repo
   of the box's ticket, the host, port and route, and why. The line is written before anything is
-  reached, and a request whose line can't be written reaches nothing.
+  reached, and a request whose line can't be written reaches nothing. A model request has a
+  second line (`usage`) once its reservation is settled (see "Model routes and spending").
 - **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the ticket does: no read or
   write, of the box or the host, in a request or an answer, waits past the ticket's
   end, none starts after it; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
+
+### Model routes and spending
+
+A route with `usage` is a model API's: each request on it is reserved with the warden's `spend`
+before anything reaches the host, and charged what its answer says it used after
+(`loop/warden/README.md`, "Spending"). The warden decides the project from V3 Studio, by the
+box's run and step, so a box can't have another ticket's project charged.
+
+- **Before:** the route takes only its API's model requests (Anthropic's `POST /v1/messages`;
+  OpenAI's `POST /v1/responses` and `POST /v1/chat/completions`), token counts (`POST
+  /v1/messages/count_tokens`, `POST /v1/responses/input_tokens`) and model lists (`GET
+  /v1/models[/<id>]`), each with any query. Anything else (a batch, a file, a job, another
+  version's path) is refused with a `403` before anything is asked or sent: the proxy can't read
+  what it costs. Then the proxy reserves the route's `reserve_usd_micros` for the request. When
+  the project's day has no room for it, the box gets a `403` that says so, with the warden's
+  reasons; when the warden can't be asked, or made no record, a `503`. Either way the host is
+  never dialled.
+- **After:** the proxy reads the answer as it passes to the box: a JSON body whole, or a stream of
+  server-sent events (`text/event-stream`) event by event, keeping each count's largest value.
+  Only the protocol's own fields count, never text in the model's content.
+  - Anthropic: the message's `usage`, or a stream's `message_start` (input, cache reads and
+    writes) and `message_delta` (output so far, which ends it): `input_tokens`,
+    `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` (split by
+    `cache_creation` into 5-minute and 1-hour writes; writes the split doesn't name are priced as
+    1-hour), and `server_tool_use.web_search_requests`.
+  - OpenAI: a response's `usage`, whole or in a stream's `response.completed`,
+    `response.incomplete` or `response.failed`, with its `output`'s web search calls; or a chat
+    completion's `usage`, whole or in the stream's chunk that carries it (asked for with
+    `stream_options.include_usage`). Cached input (`cached_tokens`) is priced as a cache read and
+    the rest as input; reasoning is in the output.
+- **The charge**, reported to the warden, settles the reservation:
+  - the usage, priced by the route's table, when it was read whole and the table prices all of it;
+  - nothing, when the request never reached the host whole, the host answered with an error
+    status and no usage (a provider bills no refused request), or the path is free;
+  - otherwise the reservation, or the usage read so far if that comes to more: an answer with no
+    usage, a stream cut short (by the host, the box, or the ticket's end) before the usage that
+    ends it, a body or event past 8 MiB, a count that isn't a whole number, a model the table
+    doesn't price, an Anthropic server tool other than web search and web fetch, an OpenAI file
+    search, code interpreter or image generation call, or a background response, which answers
+    before it's run.
+
+  So set a route's reservation at the most one request on it can cost: what's reserved is what
+  keeps requests sent at once within the floor, and what an unread answer costs. A request that
+  costs more is still charged in full, and can take the project's day past its floor by the
+  difference.
+
+- **Fail closed:** no reservation, no request. A charge the warden can't be told of (it's down, or
+  the reservation is gone) leaves the reservation charged in full, and the log says so.
+- **No other way:** a box's only way out is the proxy, where `CONNECT`, a host that's no route
+  and every header naming another are refused (above), and each connection carries one request.
+  The proxy won't start with a route that adds its own credential to a host of Anthropic's or
+  OpenAI's (`anthropic.com`, `openai.com` or a name under either) unless the route has `usage`,
+  and a route with `usage` adds its own credential, names its host with no path, and rewrites
+  nothing. A route to any other model API needs `usage` too: name it in the config.
+- **What's logged:** the warden's record, and the proxy's lines, name the run, step, project,
+  amounts, the reservation and the price table's name for the model; never a path, a header, a
+  prompt, an answer or a credential.
 
 ### How a box reaches it
 
@@ -240,6 +296,13 @@ private project or registry, stay on the machine.
   whose API it reaches at `api.github.localhost`. Only the names listed answer, never a pattern
   of them, and the proxy resolves and dials the route's own host for them, never the name. A
   route's `upstream` can't be under `.localhost` or `.loop.internal`.
+- `usage`, on a model API's route (see "Model routes and spending"): its `api` (`anthropic` or
+  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching the models whose
+  names start with it, the longest first: `input` and `output`, and `cache_write`,
+  `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar a million
+  tokens, and `web_search` in millionths a search. Price at the dearest tier a model has (a long
+  context, a priority tier). Real prices and reservations stay on the machine; the example's are
+  placeholders.
 - `allowlists`: each one's `routes`, by name, and `studio_mcp`, V3 Studio's MCP endpoint on this
   machine's loopback. A registry the images use gets a route of its own here.
 
