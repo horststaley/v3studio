@@ -63,6 +63,9 @@ pub struct Price {
     /// Cached input read.
     pub cache_read: Option<u64>,
     pub web_search: Option<u64>,
+    /// The most input, cached and written input with it, these prices hold for: past it a
+    /// model bills its long-context rates, and the answer is unpriced.
+    pub max_input_tokens: Option<u64>,
 }
 
 /// A model route's metering: its API, what each request reserves, and its prices.
@@ -181,6 +184,14 @@ impl Tokens {
         add(self.cache_write_1h, price.cache_write_1h, 1);
         add(self.cache_read, price.cache_read, 1);
         add(self.web_search, price.web_search, 1_000_000);
+        if let Some(max) = price.max_input_tokens {
+            let input = self
+                .input
+                .saturating_add(self.cache_read)
+                .saturating_add(self.cache_write)
+                .saturating_add(self.cache_write_1h);
+            priced &= input <= max;
+        }
         let micros = per_million.div_ceil(1_000_000);
         (micros.min(u128::from(MAX_CHARGE)) as u64, priced)
     }
@@ -601,6 +612,14 @@ fn other_parts(details: Option<&Value>, priced: &[&str]) -> Result<bool, Unreada
     Ok(other)
 }
 
+/// Whether `value` is missing, null, or one of `allowed`.
+fn is_one_of(value: Option<&Value>, allowed: &[&str]) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(value) => value.as_str().is_some_and(|v| allowed.contains(&v)),
+    }
+}
+
 /// Whether a usage object counts, beside those named `known`, any use of a kind not known yet,
 /// which may be billed at rates of its own; its other fields (details, splits, a tier's name)
 /// are read on their own. A number that isn't a count can't be read.
@@ -645,11 +664,10 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         "cache_creation_input_tokens",
     ];
     tokens.unpriced = other_counts(usage, &known)?;
-    // Fast mode is billed at rates of its own, which the table doesn't hold.
-    match usage.get("speed") {
-        None | Some(Value::Null) => {}
-        Some(speed) => tokens.unpriced |= speed.as_str() != Some("standard"),
-    }
+    // Fast mode and inference kept to one region are billed at rates of their own, which the
+    // table doesn't hold.
+    tokens.unpriced |= !is_one_of(usage.get("speed"), &["standard"])
+        || !is_one_of(usage.get("inference_geo"), &["global"]);
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
         Some(split) => {
@@ -711,6 +729,9 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
     if !usage.is_object() {
         return Err(Unreadable);
     }
+    // Priority processing is billed at rates of its own, which the table doesn't hold; flex
+    // costs less than the table says.
+    let tier = !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]);
     let (input, output, details, output_details) = if usage.get("prompt_tokens").is_some() {
         (
             required(usage, "prompt_tokens")?,
@@ -759,7 +780,7 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
         input: input - cached,
         output,
         cache_read: cached,
-        unpriced: unpriced_part,
+        unpriced: unpriced_part || tier,
         ..Tokens::default()
     };
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
@@ -811,6 +832,7 @@ mod tests {
                         cache_write_1h: Some(6_000_000),
                         cache_read: Some(300_000),
                         web_search: Some(10_000),
+                        max_input_tokens: None,
                     },
                 ),
                 (
@@ -932,6 +954,7 @@ mod tests {
         }
         // A count of a kind not known yet may be billed at rates of its own.
         for new in [
+            r#""inference_geo":"us""#,
             r#""speed":"fast""#,
             r#""speed":"some_new_speed""#,
             r#""speed":1"#,
@@ -948,7 +971,7 @@ mod tests {
                 "{new}"
             );
         }
-        let standard = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"speed":"standard"}}"#;
+        let standard = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"speed":"standard","inference_geo":"global"}}"#;
         assert_eq!(read(&m, 200, false, standard, true).basis, Basis::Usage);
         // So is a fallback attempt run fast.
         let fast = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,
@@ -1244,6 +1267,22 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
             "prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0,"text_tokens":1000},
             "completion_tokens_details":{"reasoning_tokens":5,"audio_tokens":0,"text_tokens":10,"accepted_prediction_tokens":1,"rejected_prediction_tokens":1}}}"#;
         assert_eq!(read(&m, 200, false, plain, true).basis, Basis::Usage);
+        // Nor can priority processing; the default tier and flex are priced by the table.
+        for (tier, basis) in [
+            ("priority", Basis::Reserved),
+            ("scale", Basis::Reserved),
+            ("default", Basis::Usage),
+            ("flex", Basis::Usage),
+        ] {
+            let body = format!(
+                r#"{{"object":"response","model":"model-a","service_tier":"{tier}","output":[],"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, body.as_bytes(), true).basis,
+                basis,
+                "{tier}"
+            );
+        }
         // Nor can an answer that names two models.
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
@@ -1277,6 +1316,7 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"p
             cache_write_1h: Some(u64::MAX),
             cache_read: Some(u64::MAX),
             web_search: Some(u64::MAX),
+            max_input_tokens: None,
         };
         let all = Tokens {
             input: u64::MAX,
@@ -1300,6 +1340,36 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"p
             (1, true)
         );
         assert_eq!(Tokens::default().cost(&Price::default()), (0, true));
+    }
+
+    #[test]
+    fn input_past_a_price_s_most_is_unpriced() {
+        let mut m = metering(Api::Anthropic);
+        m.prices.get_mut("model-a").unwrap().max_input_tokens = Some(1000);
+        for (usage, basis) in [
+            (r#""input_tokens":1000,"output_tokens":1"#, Basis::Usage),
+            (r#""input_tokens":1001,"output_tokens":1"#, Basis::Reserved),
+            // Cached and written input count toward it.
+            (
+                r#""input_tokens":900,"cache_read_input_tokens":101,"output_tokens":1"#,
+                Basis::Reserved,
+            ),
+            (
+                r#""input_tokens":900,"cache_creation_input_tokens":101,"output_tokens":1"#,
+                Basis::Reserved,
+            ),
+        ] {
+            let body = format!(r#"{{"type":"message","model":"model-a","usage":{{{usage}}}}}"#);
+            assert_eq!(
+                read(&m, 200, false, body.as_bytes(), true).basis,
+                basis,
+                "{usage}"
+            );
+        }
+        let mut m = metering(Api::OpenAi);
+        m.prices.get_mut("model-a").unwrap().max_input_tokens = Some(1000);
+        let cached = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":1001,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":900}}}"#;
+        assert_eq!(read(&m, 200, false, cached, true).basis, Basis::Reserved);
     }
 
     #[test]

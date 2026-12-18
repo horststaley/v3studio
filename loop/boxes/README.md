@@ -242,10 +242,12 @@ box's run and step, so a box can't have another ticket's project charged.
     box, or the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count
     that isn't a whole number, cached input past the input, a count in the usage or its details
     of a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a
-    kind not known yet), Anthropic's fast mode (a `usage.speed` but `standard`), usage that
-    isn't JSON or that the proxy doesn't read (in an error answer too), an error answer the box
-    didn't get all of or that ends only at the host's close, an answer naming two models, a model the table doesn't
-    price (an attempt's included), an Anthropic server tool other than web search and web
+    kind not known yet), input past a price's `max_input_tokens`, Anthropic's fast mode (a
+    `usage.speed` but `standard`) or inference kept to one region (a `usage.inference_geo` but
+    `global`), OpenAI's priority processing (a `service_tier` but `default`, `auto` or `flex`),
+    usage that isn't JSON or that the proxy doesn't read (in an error answer too), an error
+    answer the box didn't get all of or that ends only at the host's close, an answer naming two
+    models, a model the table doesn't price (an attempt's included), an Anthropic server tool other than web search and web
     fetch, an OpenAI `output` that isn't a list or holds an item other than a message,
     reasoning, a web search, or a call the caller runs itself or on its own MCP server (so a
     file search, code interpreter, image generation or hosted shell call, or a kind of item the
@@ -318,9 +320,10 @@ private project or registry, stay on the machine.
   its dated snapshots (`-20250101` or `-2025-01-01` after the name) and no other, so a model the
   table doesn't name is charged its reservation: `input` and `output`, and `cache_write`,
   `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar a million
-  tokens, and `web_search` in millionths a search. Price at the dearest tier a model has (a long
-  context, a priority tier). Real prices and reservations stay on the machine; the example's are
-  placeholders.
+  tokens, and `web_search` in millionths a search; and `max_input_tokens`, the most input
+  (cached and written input with it) the prices hold for, where a model bills long prompts at
+  rates of their own: an answer past it is charged its reservation. Real prices and
+  reservations stay on the machine; the example's are placeholders.
 - `allowlists`: each one's `routes`, by name, and `studio_mcp`, V3 Studio's MCP endpoint on this
   machine's loopback. A registry the images use gets a route of its own here.
 
