@@ -117,6 +117,10 @@ impl Metering {
 /// A snapshot's date after a model's name: `-` and a day of the calendar, as `YYYYMMDD` or
 /// `YYYY-MM-DD`.
 fn snapshot_date(rest: &str) -> bool {
+    // A date is ASCII, and what isn't can't be cut into its parts by bytes.
+    if !rest.is_ascii() {
+        return false;
+    }
     let number = |s: &str| {
         s.bytes()
             .all(|b| b.is_ascii_digit())
@@ -1102,6 +1106,8 @@ mod tests {
             "model-a-2025-13-01",
             "model-a-00000000",
             "model-a-2025-02-29",
+            "model-a-a\u{20ac}\u{20ac}a",
+            "model-a-2025\u{20ac}0101",
             "model-ab",
         ] {
             let other = format!(
