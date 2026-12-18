@@ -386,7 +386,8 @@ source, or from another App, refuses every gate, and so does a base no ruleset r
 GitHub's merge names the head it merges but not the base, and a status belongs to the commit, so
 a `loop/gate` on a head would satisfy the same requirement on any branch. Sessions' tokens come
 from the warden's App and can push and open PRs. So only the branch rules close the rest, and the
-owner sets them, in rulesets, on each repo the gate serves:
+owner sets them, in rulesets whose enforcement is Active (GitHub reports no rule of a ruleset
+that only evaluates, so the gate holds on one), on each repo the gate serves:
 
 - **Every protected branch** (the project's base, `main`, and any other): merges and pushes only
   by the loop's own App (the one the ticket workflow merges with) and the owner, never by the

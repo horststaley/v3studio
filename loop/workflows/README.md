@@ -73,7 +73,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `rounds`, `merge_method`, `timeouts` and CI polling.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
-  keeps its record of worktrees, in the store under `loop/worktrees/<run>/`.
+  keeps its record of worktrees, in the store under `loop/server-worktrees/<run>/`. Its
+  cleanup never reads `loop/worktrees/<run>/`, where earlier runs kept paths their agents named.
 - `checkout` and `worktrees` let the cleanup remove the agents' worktrees. It removes the
   worktree the server made for each agent's thread, as the server names it (never a path an
   agent names, which could be another run's or the owner's), and any worktree on the run's
