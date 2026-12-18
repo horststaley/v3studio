@@ -275,16 +275,21 @@ fn session_of(reply: Reply) -> Result<TicketSession, String> {
 }
 
 /// A reservation the warden made, or why not. A refusal it made no record of (too many
-/// connections, or a record it couldn't write) is worth asking again.
+/// connections, or a record it couldn't write) is worth asking again, and its reasons, about
+/// the warden's own state, aren't the box's to read.
 fn reservation_of(reply: Reply) -> Result<u64, Refusal> {
     match (reply.decision.as_str(), reply.seq) {
         ("allow", Some(seq)) => Ok(seq),
-        (decision, seq) => Err(Refusal {
-            unavailable: decision == "allow" || seq.is_none(),
+        ("deny", Some(_)) => Err(Refusal {
+            unavailable: false,
             why: format!(
                 "the warden refused to reserve spending: {}",
                 reply.reasons.join("; ")
             ),
+        }),
+        _ => Err(Refusal {
+            unavailable: true,
+            why: "the warden couldn't record a reservation: ask again later".into(),
         }),
     }
 }
@@ -315,10 +320,13 @@ mod tests {
         let over = read(b"{\"decision\":\"deny\",\"reasons\":[\"over its floor\"],\"seq\":42}\n")
             .unwrap_err();
         assert!(!over.unavailable && over.why.contains("over its floor"));
-        // No record made: too many connections, or a log the warden couldn't write.
-        let busy =
-            read(b"{\"decision\":\"deny\",\"reasons\":[\"too many connections\"]}\n").unwrap_err();
-        assert!(busy.unavailable);
+        // No record made: too many connections, or a log the warden couldn't write, whose
+        // reasons name the warden's own files and stay out of what the box is told.
+        let broken = read(
+            b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
+        )
+        .unwrap_err();
+        assert!(broken.unavailable && !broken.why.contains("audit"));
         assert!(
             read(b"{\"decision\":\"allow\",\"reasons\":[]}\n")
                 .unwrap_err()

@@ -217,6 +217,8 @@ pub struct Reader<'a> {
     ended: bool,
     /// Some of the answer names usage, read or not.
     named: bool,
+    /// An Anthropic stream's `message_delta` was read: its `message_stop` ends it.
+    delta: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -236,6 +238,7 @@ impl<'a> Reader<'a> {
             whole: false,
             ended: false,
             named: false,
+            delta: false,
         }
     }
 
@@ -344,12 +347,24 @@ impl<'a> Reader<'a> {
     /// A body or an event's data: what names no usage bills nothing, and what names it but
     /// isn't JSON can't be read.
     fn parse(&mut self, json: &[u8]) {
+        let anthropic_stream = self.stream && self.metering.api == Api::Anthropic;
+        // An Anthropic stream is read whole at the `message_stop` after the delta its usage
+        // ends with: cut between them, it may have more to bill than the delta said.
+        if anthropic_stream && crate::http::find(json, b"\"message_stop\"").is_some() {
+            let stop = serde_json::from_slice::<Value>(json)
+                .is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("message_stop"));
+            self.whole |= stop && self.delta && !self.unread;
+        }
         if crate::http::find(json, b"\"usage\"").is_none() {
             return;
         }
         self.named = true;
         match serde_json::from_slice::<Value>(json) {
-            Ok(value) => self.read(&value),
+            Ok(value) => {
+                self.read(&value);
+                let delta = value.get("type").and_then(Value::as_str) == Some("message_delta");
+                self.delta |= anthropic_stream && delta && !self.unread;
+            }
             Err(_) => self.give_up(),
         }
     }
@@ -468,10 +483,11 @@ fn model_of(object: &Value) -> Option<String> {
 }
 
 /// Anthropic's Messages API: a message's `usage`, whole or as a stream's `message_start` (the
-/// input's) and `message_delta` (the output's, counted so far, which ends it).
+/// input's) and `message_delta` (the output's, counted so far; the `message_stop` after it ends
+/// the stream).
 fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
-    // What each always counts: a message both, its stream's start the input, and its last
-    // delta the output.
+    // What each always counts: a message both, its stream's start the input, and its delta
+    // the output.
     let (message, usage, last, input, output): (_, _, _, Count, Count) =
         match value.get("type")?.as_str()? {
             "message" => (value, value.get("usage")?, true, required, required),
@@ -479,7 +495,7 @@ fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
                 let message = value.get("message")?;
                 (message, message.get("usage")?, false, required, count)
             }
-            "message_delta" => (value, value.get("usage")?, true, count, required),
+            "message_delta" => (value, value.get("usage")?, false, count, required),
             _ => return None,
         };
     let found = anthropic_usage(usage, input, output).and_then(|tokens| {
@@ -783,6 +799,20 @@ data: {\"type\":\"message_stop\"}\n\n";
     #[test]
     fn a_stream_cut_before_its_usage_is_charged_its_reservation_or_more() {
         let m = metering(Api::Anthropic);
+        // Cut after its delta but before the `message_stop` that ends it, it may have more to
+        // bill: a stop before any delta ends nothing either.
+        let stop = b"data: {\"type\":\"message_stop\"}\n\n";
+        let delta = STREAM.len() - stop.len() - b"event: message_stop\n".len();
+        assert!(
+            STREAM[..delta].ends_with(b"\n\n")
+                && STREAM[delta..].starts_with(b"event: message_stop")
+        );
+        assert_eq!(
+            read(&m, 200, true, &STREAM[..delta], true).basis,
+            Basis::Reserved
+        );
+        let early = [&stop[..], &STREAM[..delta]].concat();
+        assert_eq!(read(&m, 200, true, &early, true).basis, Basis::Reserved);
         let cut = STREAM.len() - 200;
         let charge = read(&m, 200, true, &STREAM[..cut], false);
         assert_eq!(
@@ -844,7 +874,8 @@ data: {\"type\":\"message_stop\"}\n\n";
         );
         // In a stream, the delta that ends it lists them.
         let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-mini-1\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n\
-data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n";
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n\
+data: {\"type\":\"message_stop\"}\n\n";
         let charge = read(&m, 200, true, stream, true);
         assert_eq!(charge.usd_micros, declined + served);
         // An earlier delta listing the same attempts with less use counts for no less: each
