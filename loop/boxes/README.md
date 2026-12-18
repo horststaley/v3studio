@@ -240,8 +240,10 @@ box's run and step, so a box can't have another ticket's project charged.
   - otherwise the reservation, or the usage read so far if that comes to more: a request cut
     once some of it was written, an answer with no usage, a stream cut short (by the host, the
     box, or the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count
-    that isn't a whole number, cached input past the input, usage that isn't JSON or that the
-    proxy doesn't read (in an error answer too), an error answer the box didn't get all of or
+    that isn't a whole number, cached input past the input, a count in the usage or its details
+    of a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a
+    kind not known yet), usage that isn't JSON or that the proxy doesn't read (in an error
+    answer too), an error answer the box didn't get all of or
     that ends only at the host's close, an answer naming two models, a model the table doesn't
     price (an attempt's included), an Anthropic server tool other than web search and web
     fetch, an OpenAI `output` that isn't a list or holds an item other than a message,
@@ -312,8 +314,9 @@ private project or registry, stay on the machine.
   of them, and the proxy resolves and dials the route's own host for them, never the name. A
   route's `upstream` can't be under `.localhost` or `.loop.internal`.
 - `usage`, on a model API's route (see "Model routes and spending"): its `api` (`anthropic` or
-  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching the models whose
-  names start with it, the longest first: `input` and `output`, and `cache_write`,
+  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching that model and
+  its dated snapshots (`-20250101` or `-2025-01-01` after the name) and no other, so a model the
+  table doesn't name is charged its reservation: `input` and `output`, and `cache_write`,
   `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar a million
   tokens, and `web_search` in millionths a search. Price at the dearest tier a model has (a long
   context, a priority tier). Real prices and reservations stay on the machine; the example's are

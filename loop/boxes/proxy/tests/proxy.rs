@@ -1645,8 +1645,8 @@ fn model_request(route: &str, path: &str) -> String {
 #[test]
 fn a_model_request_is_reserved_first_and_charged_what_its_answer_says() {
     let (port, seen) = upstream(
-        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 135\r\n\r\n\
-{\"type\":\"message\",\"model\":\"example-model-1\",\"content\":[],\"usage\":{\"input_tokens\":1000,\"output_tokens\":100,\"cache_read_input_tokens\":0}}",
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 142\r\n\r\n\
+{\"type\":\"message\",\"model\":\"example-model-20250101\",\"content\":[],\"usage\":{\"input_tokens\":1000,\"output_tokens\":100,\"cache_read_input_tokens\":0}}",
     );
     let r = rig_route("anthropic", port);
     let mut c = r.connect();

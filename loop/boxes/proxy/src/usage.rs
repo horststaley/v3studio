@@ -73,7 +73,8 @@ pub struct Metering {
     /// The most one request may cost: reserved before it's sent, and charged in full when its
     /// answer's usage can't be read whole or priced.
     pub reserve_usd_micros: u64,
-    /// By model name: an answer's model is priced by the longest name it starts with.
+    /// By model name: an answer's model is priced by its own name, or a name it adds only a
+    /// snapshot's date to.
     pub prices: BTreeMap<String, Price>,
 }
 
@@ -93,13 +94,37 @@ impl Metering {
         Ok(())
     }
 
-    /// The price of `model`, and the table's name for it.
+    /// The price of `model`, and the table's name for it: the name itself, or one the model
+    /// adds only a date to (`-20250101` or `-2025-01-01`, a provider's snapshot of it). A model
+    /// whose name merely starts with a table's name is another model, maybe a dearer one, so
+    /// that name prices nothing.
     fn price(&self, model: &str) -> Option<(&str, &Price)> {
         self.prices
             .iter()
-            .filter(|(name, _)| model.starts_with(name.as_str()))
+            .filter(|(name, _)| {
+                model
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.is_empty() || snapshot_date(rest))
+            })
             .max_by_key(|(name, _)| name.len())
             .map(|(name, price)| (name.as_str(), price))
+    }
+}
+
+/// A snapshot's date after a model's name: `-` and eight digits, or `-YYYY-MM-DD`.
+fn snapshot_date(rest: &str) -> bool {
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    match rest.strip_prefix('-') {
+        Some(date) if date.len() == 8 => digits(date),
+        Some(date) if date.len() == 10 => {
+            let b = date.as_bytes();
+            b[4] == b'-'
+                && b[7] == b'-'
+                && digits(&date[..4])
+                && digits(&date[5..7])
+                && digits(&date[8..])
+        }
+        _ => false,
     }
 }
 
@@ -121,8 +146,9 @@ pub struct Tokens {
     pub cache_write_1h: u64,
     pub cache_read: u64,
     pub web_search: u64,
-    /// A tool the provider bills by the call, which the table can't price.
-    pub unpriced_tool: bool,
+    /// A part of the use the table can't price: a tool the provider bills by the call, or
+    /// tokens it bills at rates of their own.
+    pub unpriced: bool,
 }
 
 impl Tokens {
@@ -134,12 +160,12 @@ impl Tokens {
         self.cache_write_1h = self.cache_write_1h.max(other.cache_write_1h);
         self.cache_read = self.cache_read.max(other.cache_read);
         self.web_search = self.web_search.max(other.web_search);
-        self.unpriced_tool |= other.unpriced_tool;
+        self.unpriced |= other.unpriced;
     }
 
     /// What these cost at `price`, rounded up, and whether every kind of use had a price.
     pub fn cost(&self, price: &Price) -> (u64, bool) {
-        let mut priced = !self.unpriced_tool;
+        let mut priced = !self.unpriced;
         let mut per_million: u128 = 0;
         let mut add = |count: u64, price: Option<u64>, scale: u128| match price {
             // Saturating: a sum that large is far past the most one request may be charged.
@@ -557,6 +583,24 @@ fn anthropic_attempts(usage: &Value) -> Result<Vec<(Option<String>, Tokens)>, Un
         .collect()
 }
 
+/// Whether a usage details object counts any part but those named `priced`: a count that isn't
+/// one can't be read.
+fn other_parts(details: Option<&Value>, priced: &[&str]) -> Result<bool, Unreadable> {
+    let Some(details) = details.filter(|d| !d.is_null()) else {
+        return Ok(false);
+    };
+    let details = details.as_object().ok_or(Unreadable)?;
+    let mut other = false;
+    for (part, n) in details {
+        if n.is_null() {
+            continue;
+        }
+        let n = n.as_u64().ok_or(Unreadable)?;
+        other |= n > 0 && !priced.contains(&part.as_str());
+    }
+    Ok(other)
+}
+
 /// Whether any object in `value` has a `usage` key.
 fn names_usage(value: &Value) -> bool {
     match value {
@@ -580,6 +624,18 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         cache_read: count(usage, "cache_read_input_tokens")?,
         ..Tokens::default()
     };
+    // A count beside these, of a kind not known yet, may be billed at rates of its own.
+    let known = [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ];
+    tokens.unpriced = usage.as_object().is_some_and(|usage| {
+        usage
+            .iter()
+            .any(|(key, n)| n.as_u64().is_some_and(|n| n > 0) && !known.contains(&key.as_str()))
+    });
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
         Some(split) => {
@@ -606,7 +662,7 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
                 "web_search_requests" => tokens.web_search = n,
                 // Fetched pages are billed as the tokens they add.
                 "web_fetch_requests" => {}
-                _ => tokens.unpriced_tool |= n > 0,
+                _ => tokens.unpriced |= n > 0,
             }
         }
     }
@@ -639,19 +695,33 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
     if !usage.is_object() {
         return Err(Unreadable);
     }
-    let (input, output, details) = if usage.get("prompt_tokens").is_some() {
+    let (input, output, details, output_details) = if usage.get("prompt_tokens").is_some() {
         (
             required(usage, "prompt_tokens")?,
             required(usage, "completion_tokens")?,
             usage.get("prompt_tokens_details"),
+            usage.get("completion_tokens_details"),
         )
     } else {
         (
             required(usage, "input_tokens")?,
             required(usage, "output_tokens")?,
             usage.get("input_tokens_details"),
+            usage.get("output_tokens_details"),
         )
     };
+    // The details split the totals: a part billed at other rates (audio, cache writes, or one
+    // not known yet) can't be priced as text. Cached input is priced as a cache read, and
+    // reasoning and predictions are output as any other.
+    let unpriced_part = other_parts(details, &["cached_tokens"])?
+        || other_parts(
+            output_details,
+            &[
+                "reasoning_tokens",
+                "accepted_prediction_tokens",
+                "rejected_prediction_tokens",
+            ],
+        )?;
     let cached = match details.filter(|d| !d.is_null()) {
         Some(details) => count(details, "cached_tokens")?,
         None => 0,
@@ -664,6 +734,7 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
         input: input - cached,
         output,
         cache_read: cached,
+        unpriced: unpriced_part,
         ..Tokens::default()
     };
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
@@ -687,12 +758,12 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
                         | "mcp_list_tools"
                         | "mcp_approval_request",
                     ) => {}
-                    _ => tokens.unpriced_tool = true,
+                    _ => tokens.unpriced = true,
                 }
             }
         }
         // An `output` that isn't a list can't be shown to hold no billed call.
-        Some(_) => tokens.unpriced_tool = true,
+        Some(_) => tokens.unpriced = true,
     }
     Ok(tokens)
 }
@@ -808,19 +879,43 @@ mod tests {
                 model: Some("model-a".into()),
             }
         );
-        // The longest name prices it.
-        let mini = br#"{"type":"message","model":"model-a-mini-1","usage":{"input_tokens":1,"output_tokens":1}}"#;
+        // The longest name prices it, and only its own snapshots: a name that merely starts
+        // with one may be a dearer model's.
+        let mini = br#"{"type":"message","model":"model-a-mini-20250101","usage":{"input_tokens":1,"output_tokens":1}}"#;
         let charge = read(&m, 200, false, mini, true);
         assert_eq!((charge.usd_micros, charge.basis), (2, Basis::Usage));
         assert_eq!(charge.model.as_deref(), Some("model-a-mini"));
+        for model in [
+            "model-a-dear",
+            "model-a-5",
+            "model-a-5-20250101",
+            "model-a-2025-1-01",
+            "model-ab",
+        ] {
+            let other = format!(
+                r#"{{"type":"message","model":"{model}","usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            let charge = read(&m, 200, false, other.as_bytes(), true);
+            assert_eq!(charge.basis, Basis::Reserved, "{model}");
+        }
+        for model in ["model-a", "model-a-20250101", "model-a-2025-01-01"] {
+            let own = format!(
+                r#"{{"type":"message","model":"{model}","usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            let charge = read(&m, 200, false, own.as_bytes(), true);
+            assert_eq!(charge.model.as_deref(), Some("model-a"), "{model}");
+        }
+        // A count of a kind not known yet may be billed at rates of its own.
+        let new = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard","some_new_tokens":5}}"#;
+        assert_eq!(read(&m, 200, false, new, true).basis, Basis::Reserved);
         // A key spelled with escapes reads as itself.
-        let escaped = br#"{"type":"message","model":"model-a-mini-1","\u0075sage":{"input_tokens":1,"output_tokens":1}}"#;
+        let escaped = br#"{"type":"message","model":"model-a-mini-20250101","\u0075sage":{"input_tokens":1,"output_tokens":1}}"#;
         let charge = read(&m, 200, false, escaped, true);
         assert_eq!((charge.usd_micros, charge.basis), (2, Basis::Usage));
     }
 
     const STREAM: &[u8] = b"event: message_start\r\n\
-data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-1\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":50,\"output_tokens\":1}}}\r\n\r\n\
+data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-20250101\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":50,\"output_tokens\":1}}}\r\n\r\n\
 event: content_block_delta\n\
 data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"\\\"usage\\\":{\\\"output_tokens\\\":0}\\n\\ndata: {}\"}}\n\n\
 event: message_delta\n\
@@ -912,9 +1007,9 @@ data: {\"type\":\"message_stop\"}\n\n";
         let m = metering(Api::Anthropic);
         // The declined attempt on model-a, then the fallback on model-a-mini, which the
         // answer's own usage covers alone.
-        let body = br#"{"type":"message","model":"model-a-mini-1","usage":{"input_tokens":1000,"output_tokens":100,
-            "iterations":[{"type":"message","model":"model-a-1","usage":{"input_tokens":1000,"output_tokens":200}},
-                          {"type":"fallback_message","model":"model-a-mini-1","usage":{"input_tokens":1000,"output_tokens":100}}]}}"#;
+        let body = br#"{"type":"message","model":"model-a-mini-20250101","usage":{"input_tokens":1000,"output_tokens":100,
+            "iterations":[{"type":"message","model":"model-a-20250101","usage":{"input_tokens":1000,"output_tokens":200}},
+                          {"type":"fallback_message","model":"model-a-mini-20250101","usage":{"input_tokens":1000,"output_tokens":100}}]}}"#;
         let charge = read(&m, 200, false, body, true);
         let declined = (1000u64 * 3_000_000 + 200 * 15_000_000).div_ceil(1_000_000);
         let served = (1000u64 * 1_000_000 + 100 * 1_000_000).div_ceil(1_000_000);
@@ -923,21 +1018,21 @@ data: {\"type\":\"message_stop\"}\n\n";
             (declined + served, Basis::Usage)
         );
         // In a stream, the delta that ends it lists them.
-        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-mini-1\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n\
-data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n\
+        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-mini-20250101\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100,\"iterations\":[{\"type\":\"message\",\"model\":\"model-a-20250101\",\"input_tokens\":1000,\"output_tokens\":200},{\"type\":\"fallback_message\",\"model\":\"model-a-mini-20250101\",\"input_tokens\":1000,\"output_tokens\":100}]}}\n\n\
 data: {\"type\":\"message_stop\"}\n\n";
         let charge = read(&m, 200, true, stream, true);
         assert_eq!(charge.usd_micros, declined + served);
         // An earlier delta listing the same attempts with less use counts for no less: each
         // attempt takes the most any event said.
-        let earlier = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-1\",\"input_tokens\":1000,\"output_tokens\":1},{\"model\":\"model-a-mini-1\",\"input_tokens\":1000,\"output_tokens\":1}]}}\n\n";
+        let earlier = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-20250101\",\"input_tokens\":1000,\"output_tokens\":1},{\"model\":\"model-a-mini-20250101\",\"input_tokens\":1000,\"output_tokens\":1}]}}\n\n";
         let charge = read(&m, 200, true, &[&earlier[..], &stream[..]].concat(), true);
         assert_eq!(
             (charge.usd_micros, charge.basis),
             (declined + served, Basis::Usage)
         );
         // Two events that name different models for one attempt are charged the reservation.
-        let other = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-mini-1\",\"input_tokens\":1,\"output_tokens\":1}]}}\n\n";
+        let other = b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1,\"iterations\":[{\"model\":\"model-a-mini-20250101\",\"input_tokens\":1,\"output_tokens\":1}]}}\n\n";
         let charge = read(&m, 200, true, &[&other[..], &stream[..]].concat(), true);
         assert_eq!(charge.basis, Basis::Reserved);
         // An attempt the table can't price, or can't read, is charged the reservation.
@@ -1042,13 +1137,13 @@ data: {\"type\":\"message_stop\"}\n\n";
     fn prices_openai_s_responses_and_chat_completions() {
         let m = metering(Api::OpenAi);
         let expected = (900u64 * 3_000_000 + 100 * 300_000 + 50 * 15_000_000).div_ceil(1_000_000);
-        let response = br#"{"object":"response","model":"model-a-2","status":"completed","output":[{"type":"message"},{"type":"reasoning"},{"type":"function_call"}],
+        let response = br#"{"object":"response","model":"model-a-2025-01-01","status":"completed","output":[{"type":"message"},{"type":"reasoning"},{"type":"function_call"}],
             "usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":100},"output_tokens":50,"output_tokens_details":{"reasoning_tokens":20}}}"#;
         let charge = read(&m, 200, false, response, true);
         assert_eq!((charge.usd_micros, charge.basis), (expected, Basis::Usage));
-        let stream = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"model-a-2\",\"usage\":null}}\n\n\
+        let stream = b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"model-a-2025-01-01\",\"usage\":null}}\n\n\
 event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"usage\"}\n\n\
-event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a-2\",\"output\":[{\"type\":\"web_search_call\"}],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":50}}}\n\n";
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"model-a-2025-01-01\",\"output\":[{\"type\":\"web_search_call\"}],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":50}}}\n\n";
         let charge = read(&m, 200, true, stream, true);
         assert_eq!(
             (charge.usd_micros, charge.basis),
@@ -1078,6 +1173,29 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         }
         let own = br#"{"object":"response","model":"model-a","output":[{"type":"reasoning"},{"type":"function_call"},{"type":"message"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
         assert_eq!(read(&m, 200, false, own, true).basis, Basis::Usage);
+        // Nor can tokens billed at rates of their own, or a part the details name that isn't
+        // known yet; reasoning and cached input are priced as ever.
+        for details in [
+            r#""prompt_tokens_details":{"audio_tokens":1000}"#,
+            r#""prompt_tokens_details":{"cache_write_tokens":1000}"#,
+            r#""completion_tokens_details":{"audio_tokens":10}"#,
+            r#""completion_tokens_details":{"some_new_tokens":1}"#,
+            r#""completion_tokens_details":{"reasoning_tokens":"x"}"#,
+            r#""prompt_tokens_details":[]"#,
+        ] {
+            let chat = format!(
+                r#"{{"object":"chat.completion","model":"model-a","usage":{{"prompt_tokens":1000,"completion_tokens":10,{details}}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, chat.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{details}"
+            );
+        }
+        let plain = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":1000,"completion_tokens":10,
+            "prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0},
+            "completion_tokens_details":{"reasoning_tokens":5,"audio_tokens":0,"accepted_prediction_tokens":1,"rejected_prediction_tokens":1}}}"#;
+        assert_eq!(read(&m, 200, false, plain, true).basis, Basis::Usage);
         // Nor can an answer that names two models.
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
@@ -1119,7 +1237,7 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"p
             cache_write_1h: u64::MAX,
             cache_read: u64::MAX,
             web_search: u64::MAX,
-            unpriced_tool: false,
+            unpriced: false,
         };
         assert_eq!(all.cost(&price), (MAX_CHARGE, true));
         let one = Tokens {
