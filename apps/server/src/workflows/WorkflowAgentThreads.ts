@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
         const threadId = ThreadId.make(input.thread);
         // One continuation of a thread at a time, from its read to its send, so two steps can't
         // both take it before either's turn is queued.
-        const sent = yield* continuing.withLock(
+        const { run, worktree } = yield* continuing.withLock(
           threadId,
           Effect.gen(function* () {
             const shell = yield* threads
@@ -281,14 +281,14 @@ const make = Effect.gen(function* () {
                 creationSource: "server",
               })
               .pipe(Effect.mapError(failed("Could not send to the thread")));
-            return { sent, worktree: shell.worktreePath };
+            return { run: sent.run, worktree: shell.worktreePath };
           }),
         );
         yield* showIssue(input.issue, threadId);
         return {
           threadId,
-          turnId: sent.sent.run.id,
-          ...(sent.worktree === null ? {} : { worktree: sent.worktree }),
+          turnId: run.id,
+          ...(worktree === null ? {} : { worktree }),
         };
       }
 
