@@ -347,6 +347,11 @@ pub fn response(head: &[u8], to_head_request: bool) -> Result<Response, &'static
     let mut out = Vec::with_capacity(head.len() + 20);
     write!(out, "HTTP/1.1 {code} {}\r\n", res.reason.unwrap_or("")).expect("a Vec takes writes");
     let dropped = connection_named(res.headers.iter().map(|h| (h.name, h.value)));
+    // A length is the body's own, never the connection's: dropped, a body cut short would end
+    // at the close as a whole one does.
+    if dropped.iter().any(|name| name == "content-length") {
+        return Err("a Content-Length named as the connection's own");
+    }
     for h in res.headers.iter() {
         let name = h.name.to_ascii_lowercase();
         if HOP_BY_HOP.contains(&name.as_str())
@@ -530,6 +535,12 @@ mod tests {
             String::from_utf8(r.head).unwrap(),
             "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n"
         );
+        for connection in ["content-length", "keep-alive, Content-Length"] {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nConnection: {connection}\r\ncontent-length: 1000\r\n\r\n"
+            );
+            assert!(response(head.as_bytes(), false).is_err(), "{connection}");
+        }
     }
 
     #[test]

@@ -163,7 +163,7 @@ fn a_ticket_opens_one_socket_for_its_box_once() {
 
     // Through the box's socket, the project's allowlist holds.
     let mut conn = UnixStream::connect(&socket).unwrap();
-    conn.write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+    conn.write_all(b"GET http://example.com/ HTTP/1.1\r\n\r\n")
         .unwrap();
     let mut answer = String::new();
     conn.read_to_string(&mut answer).unwrap();
@@ -225,10 +225,10 @@ fn only_the_launcher_s_user_may_open_a_socket() {
     let _ = std::fs::remove_dir_all(&rig.dir);
 }
 
-/// Sends a refused CONNECT through a box's socket and returns the proxy's status line.
+/// Sends a refused request through a box's socket and returns the proxy's status line.
 fn refused_through(socket: &Path, host: &str) -> String {
     let mut conn = UnixStream::connect(socket).unwrap();
-    write!(conn, "CONNECT {host}:443 HTTP/1.1\r\n\r\n").unwrap();
+    write!(conn, "GET http://{host}/ HTTP/1.1\r\n\r\n").unwrap();
     let mut answer = String::new();
     conn.read_to_string(&mut answer).unwrap();
     answer.lines().next().unwrap_or_default().to_string()

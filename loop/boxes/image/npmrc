@@ -1,0 +1,4 @@
+; The box's npm: the registry through the proxy's route, plain http to the proxy, which makes the
+; connection to the registry itself. npm names the route in place of the registry's own host in
+; the tarballs' URLs too.
+registry=http://npm.loop.internal/

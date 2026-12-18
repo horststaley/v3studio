@@ -21,20 +21,31 @@
         "prefix": "Bearer ",
         "file": "/var/lib/loop-proxy/credentials/openai"
       }
+    },
+    "github": {
+      "upstream": "https://github.com",
+      "box_credential": true,
+      "local_names": ["github.localhost"]
+    },
+    "github-api": {
+      "upstream": "https://api.github.com",
+      "box_credential": true,
+      "local_names": ["api.github.localhost"]
+    },
+    "npm": {
+      "upstream": "https://registry.npmjs.org"
+    },
+    "crates-index": {
+      "upstream": "https://index.crates.io",
+      "rewrite_urls": true
+    },
+    "crates": {
+      "upstream": "https://static.crates.io"
     }
   },
   "allowlists": {
     "example": {
-      "hosts": [
-        "github.com",
-        "api.github.com",
-        "codeload.github.com",
-        "*.githubusercontent.com",
-        "registry.npmjs.org",
-        "index.crates.io",
-        "static.crates.io"
-      ],
-      "routes": ["anthropic", "openai"],
+      "routes": ["anthropic", "openai", "github", "github-api", "npm", "crates-index", "crates"],
       "studio_mcp": "http://127.0.0.1:3773/mcp"
     }
   }

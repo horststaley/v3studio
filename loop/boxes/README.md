@@ -114,30 +114,29 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 `loop-proxy` (in `proxy/`) is each box's only way out to the network, and the one place the
 model's and registries' credentials are: a service of its own user, `loop-proxy`, outside every
 box. It takes a box's connections on a Unix socket made for that box alone (see "How a box
-reaches it"), and for each request does one of three things, or refuses it:
+reaches it"). The proxy makes every connection itself: the box sends it plain http, and for each
+request it does one of two things, or refuses it:
 
-- **A tunnel** (`CONNECT host:port`) to a host on the project's allowlist, for https: GitHub, and
-  registries that need no credential. It carries only TLS for the host it named: the box's
-  ClientHello, whose server name is sent in the clear, must name that host and hide no other
-  (an Encrypted Client Hello is refused), or the tunnel ends
-  before anything reaches the host, with a deny line in the log. Past the hello nothing in it is
-  read or changed; a side that ends its sending is passed on as just that, so the other's answer
-  still comes back.
-- **A route** (`http://<route>.loop.internal/…`, plain http to the proxy): the proxy sends the
-  request on over https to the route's host, with the route's credential in its header. The
-  box's own `authorization` and `x-api-key` headers, and the route's header, are dropped first,
-  on every route, one with no credential of its own included,
-  so the box's placeholder never reaches the host, and the box never holds the real key. The
-  image points Claude Code at `anthropic` and Codex at `openai`.
+- **A route** (`http://<route>.loop.internal/…`, or one of the route's local names): the proxy
+  sends the request on over https to the route's host, which it names itself in the TLS hello
+  and the `Host` header, checking the host's certificate against the public roots. A route
+  either adds a credential of its own in its header, or passes the box's own `authorization` on
+  (GitHub's, whose token is the one the warden minted for the step's role). The box's own
+  `authorization` (but on a route that passes it), `x-api-key` and the route's header are
+  dropped first, on every route, so the box's placeholder never reaches the host, and the box
+  never holds the real key. So are headers that name a host or URL in place of `Host`
+  (`forwarded`, `x-forwarded-*`, `x-host`, `x-original-host`, `x-original-uri`, `x-original-url`,
+  `x-rewrite-url`). The image points Claude Code at `anthropic`, Codex at `openai`,
+  git and gh at `github` and `github-api`, npm at `npm` and cargo at `crates-index`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
   path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
 
-Anything else is refused with a `403` that says why: a host or route off the list, plain http to
-anywhere else, an IP address in place of a name, any port but the entry's.
+Anything else is refused with a `403` that says why, and logged: a `CONNECT`, whatever it names; a
+route off the list, or on any port but 80; plain http to any other host or address.
 
 What it holds to:
 
-- **DNS:** an allowed name is resolved by the proxy, and refused if any address it resolves to is
+- **DNS:** a route's host is resolved by the proxy, and refused if any address it resolves to is
   off the public internet: this machine, private, shared (Tailscale's among it) or link-local
   networks, cloud metadata addresses, multicast, reserved ranges, IPv6 outside global unicast,
   and IPv6 forms that carry or tunnel to an IPv4 address (IPv4-mapped, -compatible and
@@ -148,7 +147,22 @@ What it holds to:
   route such a prefix (nor any IPv6 to IPv4 translation or tunnel of its own); where it does,
   turn off the proxy's IPv6 rather than trust the check.
 - **Redirects:** never followed. A route passes a redirect back to the box, whose next request is
-  judged afresh; a tunnel's are inside TLS, between the box and the host.
+  judged afresh. A `Location` or `Link` that names a route's host (its upstream's URL, its
+  scheme and host in either case, with its scheme's own port written out or not; past an
+  upstream's own path, only at a path under it, after a `/`) names that route instead, so the
+  box's next request goes to it. A `Location` with no scheme (`//host/...`) is read as https,
+  as the host that sent it meant. One naming any other host, or an upstream's path any other
+  way, is passed on as it is, and reaches nothing.
+- **Rewritten answers:** a route with `rewrite_urls` does the same to the body of its answers, for
+  an index that names its download host (crates.io's names `static.crates.io` in its
+  `config.json`). The body then has no `Content-Length` (see "Answers' length"). An answer in a
+  content coding is passed on as it came.
+- **Answers' length:** a body the host chunked, or gave a length the proxy can't pass on because
+  it rewrites the body, goes to the box chunked, and gets its last chunk only if the host's body
+  ended whole, so the box can tell an answer cut short from a whole one. A body the host ends by
+  closing the connection ends the same way at the box: nothing tells whether it was whole, so
+  the proxy claims nothing about it. An answer whose `Connection` header names its `Content-Length`, as if the
+  length were that connection's own, is refused.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
   (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
@@ -156,9 +170,11 @@ What it holds to:
   sends after it reaches the host, and answers the box's `Expect: 100-continue` itself.
 - **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
   wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
-  body is decoded and passed on to the connection's close, so no chunk's framing comes between
-  two pieces of it, and a route's answer in any content coding but identity (the host is asked
-  for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
+  body is decoded and chunked afresh for the box, so no chunk's framing comes between two
+  pieces of it, and the answer of a route with a credential of its own, in any content coding
+  but identity (the host is asked for one uncompressed), is refused whole. A route with none of
+  its own, or one that passes the box's, has no secret of the proxy's to find in its answers,
+  and passes a compressed one on. An answer that quotes any 16 characters in a row of
   the credential is cut: the box gets none of the quote or what follows, and the log says so.
   (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
   is withheld whole.) They never reach a log line or an error: the log
@@ -169,7 +185,7 @@ What it holds to:
 - **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the ticket does: no read or
-  write, of the box or the host, in a tunnel, a request or an answer, waits past the ticket's
+  write, of the box or the host, in a request or an answer, waits past the ticket's
   end, none starts after it; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
 
@@ -193,9 +209,9 @@ socket is the agents' group's to connect to and no one else's, and the proxy che
 connection's uid against its `callers` too. A box's socket goes, with every connection through
 it, when its ticket expires (see "Credentials past the hour").
 
-Model credentials are added on the proxy's own plain-http routes, so the proxy never intercepts
-TLS and the image holds no certificate authority of the proxy's: a tunnel's TLS runs from the box
-to the host, unread.
+Credentials are added on the proxy's own plain-http routes, and every TLS connection is the
+proxy's own, to a host it named itself: the proxy intercepts no TLS, and the image holds no
+certificate authority of the proxy's.
 
 ### The proxy's config
 
@@ -206,12 +222,18 @@ private project or registry, stay on the machine.
 - `callers`: the agents' uid, `loop-agent`'s, which alone may open a box's socket or use one.
 - `warden_socket`, `run_dir`, `log`: as installed.
 - `projects`: each project's allowlist, by the repo the warden's tickets name.
-- `routes`: each route's `upstream` (`https://host[/path]`) and its `credential`: the `header`
-  to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
-  `loop-proxy`, mode 0600, one line of printable characters.
-- `allowlists`: each one's `hosts` (`name`, `name:port`, or `*.name` for any name under it, on
-  443 unless given), the `routes` it may use, and `studio_mcp`, V3 Studio's MCP endpoint on this
-  machine's loopback.
+- `routes`: each route's `upstream` (`https://host[/path]`) and either its `credential` (the
+  `header` to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
+  `loop-proxy`, mode 0600, one line of printable characters) or `box_credential`, which passes
+  the box's own `authorization` on. The box's is the GitHub token the warden minted, and the box
+  can send it on any route that passes it, so only GitHub's own routes should; `rewrite_urls` (see "Rewritten answers"); and
+  `local_names`, names under `.localhost` the box may reach the route by too, for a tool that
+  picks its host's name itself: gh speaks plain http only to a GitHub named `github.localhost`,
+  whose API it reaches at `api.github.localhost`. Only the names listed answer, never a pattern
+  of them, and the proxy resolves and dials the route's own host for them, never the name. A
+  route's `upstream` can't be under `.localhost` or `.loop.internal`.
+- `allowlists`: each one's `routes`, by name, and `studio_mcp`, V3 Studio's MCP endpoint on this
+  machine's loopback. A registry the images use gets a route of its own here.
 
 ## The image
 
@@ -236,10 +258,18 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   than a wall; Codex reads none of them. Whichever provider runs, a box writes only its own
   checkout, which nothing of the owner's reads, and the warden's token is its role's: a
   reviewer's reads the repo and writes nothing on GitHub.
-- **git:** `/etc/gitconfig` names one credential helper, `git-credential-loop`, which answers
-  `https://github.com` alone with the box's `GH_TOKEN`, the warden's one-hour token, stores
-  nothing and erases nothing; and it names `loop-box <loop-box@loop.invalid>` as the author of a
-  box's commits, since a box's `HOME` is empty.
+- **git:** `/etc/gitconfig` sends `https://github.com/` to GitHub's route, as
+  `http://github.localhost/`, fetches and pushes alike; names one credential helper,
+  `git-credential-loop`, which answers that route alone with the box's `GH_TOKEN`, the warden's
+  one-hour token, stores nothing and erases nothing; and names
+  `loop-box <loop-box@loop.invalid>` as the author of a box's commits, since a box's `HOME` is
+  empty.
+- **gh:** `GH_HOST` is `github.localhost`, which gh reaches over plain http, its API at
+  `api.github.localhost`, GitHub's API route, with `GH_TOKEN`. It finds the repo from the
+  checkout's `origin`, which git shows as GitHub's route.
+- **npm and cargo:** `/usr/local/etc/npmrc` names npm's route as the registry (npm names it in
+  place of the registry's host in tarballs' URLs too), and `/.cargo/config.toml` replaces
+  crates.io with its index's route, whose answers name the download route.
 - **The model:** `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` name the proxy's routes, and the
   `*_API_KEY` variables hold a placeholder the proxy drops.
 
@@ -278,12 +308,11 @@ at, which it can write in full:
   `git fetch origin --tags`), as the workflow's briefs say for the base; the borrowed objects
   make that fetch small.
 - **Its work comes back** only by push, through the egress proxy, to the project's repo on
-  GitHub, with the box's token. Nothing of the owner's reads the box's checkout: the owner's
+  GitHub, with the box's token, by GitHub's route. Nothing of the owner's reads the box's checkout: the owner's
   tools and V3 Studio's server never run git, or anything that reads a folder's own settings,
   in a checkout a box can write. The worktree V3 Studio made stays the owner's, unchanged; a
-  boxed step's changes show on its branch, not in the worktree. The push names only GitHub's
-  https URL, so it works through today's tunnel and, unchanged, through a GitHub route of the
-  proxy's once the image's git config points GitHub's URL there.
+  boxed step's changes show on its branch, not in the worktree. `origin` names GitHub's https
+  URL, which the image's git config sends to the route.
 
 The launcher reads the worktree's start with the owner's git (`git rev-parse`), in the owner's
 worktree, with none of the caller's environment but the owner's home from the user database and
@@ -467,38 +496,52 @@ config in a test folder:
 - `relay`: the image's entrypoint makes the box's checkout (the branch or a detached HEAD at the
   commit, `origin` the project's repo on GitHub), where the box commits while the project's
   `.git` stays as it was, and runs no program when the folder isn't empty or a name is wrong;
-  a push goes to GitHub through the proxy's socket; it passes the program's exit code, output
+  a push goes to GitHub's route as plain http, with the image's git config, through the proxy's
+  socket; it passes the program's exit code, output
   and signals through, answers `502` when the box has no proxy socket, and carries a connection
   to the socket and back.
-- `image`: the credential helper answers `https://github.com` alone, with a token that can't add
+- `image`: the credential helper answers GitHub's route alone, with a token that can't add
   a line; the pins name a version and digest for each download and the dev container's Node; each
   role's settings deny what its role may not do. With `LOOP_BOX_IMAGE` set, it builds each role's
-  image and checks the pinned versions, that the role's files and the tools are root's and the
-  agent's user can't change them, git's credentials, the relay as the entrypoint, and, with the
-  launcher's own options, a box that commits in its own checkout and changes none of the
-  project's objects or refs.
+  image and checks the pinned versions, that the role's files, its tools and their configs are
+  root's and the agent's user can't change them, git's URL for GitHub and its credentials, npm's
+  registry, the relay as the entrypoint, and, with the launcher's own options, a box that commits
+  in its own checkout and changes none of the project's objects or refs; and, through a stand-in
+  proxy on its socket, that git, gh, npm and cargo ask for their routes alone, git and gh with
+  the session's token, and an https request comes as a `CONNECT`.
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 
-- `proxy`: a box's requests over loopback TCP, with a fake resolver and fake hosts. A tunnel to
-  an allowed host, and a host off the list, another port, an IP address, or plain http elsewhere
-  refused and logged; an allowed name that resolves to this machine, a metadata address, or a
-  private address beside a public one refused before anything is dialled; a route's request gets
-  the credential and loses the box's, with its body re-framed; an answer that quotes the
+- `proxy`: a box's requests over loopback TCP, with a fake resolver and fake hosts. Every
+  `CONNECT`, whatever it names and whatever follows it, refused and logged, and nothing dialled;
+  a host that is no route, a route off the list or on another port, an IP address, or plain http
+  elsewhere refused and logged; a route whose host resolves to this machine, a metadata address,
+  or a private address beside a public one refused before anything is dialled; a route's
+  request gets the credential and loses the box's, with its body re-framed; GitHub's route
+  passes the box's own token and no other credential; a route is reached by its local name, and
+  no other `.localhost` name is, and a local name resolves and dials its route's real host
+  alone, never this machine; a redirect is never followed, and one to another host takes no
+  credential there; a route over real TLS reaches its own host by name, in the TLS
+  hello and the `Host` header, whatever host the box names, and reaches nothing whose
+  certificate is untrusted or for another name, nor a host that answers in plain http; a
+  redirect, or a `Link`, to a route's host names the route, and to any other host is passed on
+  as it is; a route that rewrites its answers names the download route in an index's config; an
+  answer that quotes the
   credential, whole, split, split across chunks or across two reads, is cut and the box gets
   none of it; a
-  chunked answer reaches the box decoded; a compressed one on a route is refused; a body framed
+  chunked answer reaches the box chunked afresh, and one the host cuts short, or a rewritten one,
+  reaches it with no last chunk, as a cut answer; a compressed one on a route with a credential of its own is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
-  a route with no credential of its own still drops the box's; a tunnel whose TLS hello names
-  another server, or none, or hides the one it is for, or that carries no TLS, or whose hello never comes, ends before the
-  host gets anything; a tunnel carries an answer after
-  the box ends its sending; a box that stops reading an answer, and a host that stops reading a
-  tunnel's first bytes, keep nothing open past the ticket; a host that stops reading
+  a route with no credential of its own still drops the box's; a box that stops reading an
+  answer keeps nothing open past the ticket; a host that stops reading
   until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
   path alone is reached; nothing after the ticket expires, or when the log can't be written (not
   even a connection); a request body still coming when the ticket ends goes no further; and a
   dial or a TLS handshake that completes after the ticket ends sends nothing, the credential
   included. A route over real TLS, to a host with a test certificate, gets the credential.
+- `online`: with `LOOP_PROXY_ONLINE` or `LOOP_BOX_CI` set, the proxy on this machine's network
+  and the image's git, npm and cargo configs: git clones from GitHub, npm installs a package and
+  cargo fetches a crate, each through its routes alone, and an https request is refused.
 - `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused

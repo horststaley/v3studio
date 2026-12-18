@@ -427,9 +427,10 @@ fn a_commit_branch_repo_or_objects_that_isn_t_text_runs_no_program() {
 }
 
 /// The box's work leaves by push, to the project's repo on GitHub, through the relay and the
-/// proxy's socket: the one way out a box has.
+/// proxy's socket, the one way out a box has: as plain http to GitHub's route, which the image's
+/// git config names in place of GitHub.
 #[test]
-fn the_box_pushes_to_github_through_the_proxy_socket() {
+fn the_box_pushes_to_github_s_route_through_the_proxy_socket() {
     let _watch = watch(TEST_LIMIT, None);
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
@@ -442,7 +443,7 @@ fn the_box_pushes_to_github_through_the_proxy_socket() {
             return;
         }
     };
-    // The proxy reads the request's first line, then refuses it, as it would a host off the list.
+    // The proxy reads the request's first line, then refuses it, as it would a route off the list.
     let proxy = std::thread::spawn(move || {
         let (conn, _) = listener.accept().unwrap();
         let mut line = String::new();
@@ -454,13 +455,22 @@ fn the_box_pushes_to_github_through_the_proxy_socket() {
     let out = in_checkout(&p, "loop/gen-100")
         .env("LOOP_BOX_RELAY_LISTEN", &listen)
         .env("LOOP_BOX_PROXY_SOCKET", &path)
+        .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env(
+            "GIT_CONFIG_SYSTEM",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/image/gitconfig"),
+        )
         .env("HTTPS_PROXY", format!("http://{listen}"))
         .env("https_proxy", format!("http://{listen}"))
+        .env("http_proxy", format!("http://{listen}"))
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["git", "push", "--quiet", "origin", "HEAD"])
         .output()
         .unwrap();
     assert!(!out.status.success(), "{}", show(&out));
-    assert_eq!(proxy.join().unwrap(), "CONNECT github.com:443 HTTP/1.1\r\n");
+    assert_eq!(
+        proxy.join().unwrap(),
+        "GET http://github.localhost/o/r.git/info/refs?service=git-receive-pack HTTP/1.1\r\n"
+    );
     std::fs::remove_dir_all(&p.root).unwrap();
 }
