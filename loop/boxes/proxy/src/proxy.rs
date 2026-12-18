@@ -721,7 +721,8 @@ fn forward(
         .filter(|a| a.rewrite_body && response.body != Body::None && !response.encoded)
         .map(|a| a.links.rewriter());
     // A body whose length the box can't be told goes to it chunked, so one the host cuts short
-    // doesn't end as a whole one does: only a whole body gets the last chunk.
+    // doesn't end as a whole one does: only a whole body gets the last chunk. One the host ends
+    // at its close ends at the box's too, as nothing tells whether it was whole.
     let chunked = match response.body {
         Body::Chunked => true,
         Body::Length(_) => rewriter.is_some(),

@@ -800,6 +800,28 @@ fn an_answer_cut_short_reaches_the_box_cut_short() {
         assert!(got.starts_with("HTTP/1.1 200"), "{got}");
         assert_eq!(chunked_body_of(&got).as_deref(), whole, "{got}");
     }
+    // A body the host ends at its close is rewritten and ends at the box's close too: nothing
+    // tells whether it was whole, so no last chunk claims it was.
+    let (port, _) =
+        upstream(b"HTTP/1.1 200 OK\r\n\r\n{\"dl\":\"https://static.crates.io/crates\"}");
+    let r = rig_route("crates-index", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://crates-index.loop.internal/config.json HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let got = read_all(c);
+    assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+    assert!(
+        !got.to_ascii_lowercase().contains("transfer-encoding"),
+        "{got}"
+    );
+    assert!(
+        !got.to_ascii_lowercase().contains("content-length"),
+        "{got}"
+    );
+    assert_eq!(
+        body_of(&got),
+        "{\"dl\":\"http://crates.loop.internal/crates\"}"
+    );
     // A length the proxy passes on stays the box's measure of a whole body.
     let (port, _) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\nshort");
     let r = rig_route("npm", port);

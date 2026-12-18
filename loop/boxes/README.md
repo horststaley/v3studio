@@ -152,11 +152,13 @@ What it holds to:
   naming any other host is passed on as it is, and reaches nothing.
 - **Rewritten answers:** a route with `rewrite_urls` does the same to the body of its answers, for
   an index that names its download host (crates.io's names `static.crates.io` in its
-  `config.json`). The body then goes to the box chunked, with no `Content-Length`. An answer in
-  a content coding is passed on as it came.
-- **Answers' length:** a body whose length the box can't be told (one chunked at the host, or
-  one the proxy rewrites) goes to it chunked, and gets its last chunk only if the host's body
-  ended whole, so the box can tell an answer cut short from a whole one.
+  `config.json`). The body then has no `Content-Length` (see "Answers' length"). An answer in a
+  content coding is passed on as it came.
+- **Answers' length:** a body the host chunked, or gave a length the proxy can't pass on because
+  it rewrites the body, goes to the box chunked, and gets its last chunk only if the host's body
+  ended whole, so the box can tell an answer cut short from a whole one. A body the host ends by
+  closing the connection ends the same way at the box: nothing tells whether it was whole, so
+  the proxy claims nothing about it.
 - **Requests on a route:** HTTP/1.1 only, one request a connection, no protocol upgrade, a path
   with no `.` or `..` segment or escaped dot, slash or backslash, and a body framed one way
   (both `Content-Length` and `Transfer-Encoding`, or a coding other than `chunked`, is refused),
