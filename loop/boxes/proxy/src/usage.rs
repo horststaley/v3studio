@@ -344,8 +344,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A body or an event's data: what names no usage bills nothing, and what names it but
-    /// isn't JSON can't be read.
+    /// A body or an event's data: what names no usage bills nothing, and what names it, or
+    /// holds an escape that might, but isn't JSON can't be read.
     fn parse(&mut self, json: &[u8]) {
         let anthropic_stream = self.stream && self.metering.api == Api::Anthropic;
         // An Anthropic stream is read whole at the `message_stop` after the delta its usage
@@ -355,24 +355,30 @@ impl<'a> Reader<'a> {
                 .is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("message_stop"));
             self.whole |= stop && self.delta && !self.unread;
         }
-        // JSON may spell a key with escapes: what has any is read to see if it names usage.
+        // JSON may spell a key with escapes: what has any is read to see if it names usage. Each
+        // of an Anthropic stream's deltas is read, as each must carry its usage.
         let plain = crate::http::find(json, b"\"usage\"").is_some();
-        if !plain && crate::http::find(json, b"\\u").is_none() {
+        let delta = anthropic_stream && crate::http::find(json, b"\"message_delta\"").is_some();
+        if !plain && !delta && crate::http::find(json, b"\\u").is_none() {
             return;
         }
         match serde_json::from_slice::<Value>(json) {
-            Ok(value) if plain || names_usage(&value) => {
-                self.named = true;
+            Ok(value) => {
+                let named = plain || names_usage(&value);
+                let delta = anthropic_stream
+                    && value.get("type").and_then(Value::as_str) == Some("message_delta");
+                if !named && !delta {
+                    return;
+                }
+                self.named |= named;
                 self.read(&value);
-                let delta = value.get("type").and_then(Value::as_str) == Some("message_delta");
-                self.delta |= anthropic_stream && delta && !self.unread;
+                self.delta |= delta && !self.unread;
             }
-            Ok(_) => {}
-            Err(_) if plain => {
+            // What can't be parsed can't be shown not to name usage.
+            Err(_) => {
                 self.named = true;
                 self.give_up();
             }
-            Err(_) => {}
         }
     }
 
@@ -502,7 +508,11 @@ fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
                 let message = value.get("message")?;
                 (message, message.get("usage")?, false, required, count)
             }
-            "message_delta" => (value, value.get("usage")?, false, count, required),
+            // A delta always carries the usage so far: one without can't be counted.
+            "message_delta" => match value.get("usage").filter(|u| !u.is_null()) {
+                Some(usage) => (value, usage, false, count, required),
+                None => return Some(Err(Unreadable)),
+            },
             _ => return None,
         };
     let found = anthropic_usage(usage, input, output).and_then(|tokens| {
@@ -956,6 +966,17 @@ data: {\"type\":\"message_stop\"}\n\n";
         assert_eq!(read(&m, 400, false, escaped, true).basis, Basis::Reserved);
         let escaped = b"data: {\"type\":\"error\",\"\\u0075sage\":{}}\n\n";
         assert_eq!(read(&m, 400, true, escaped, true).basis, Basis::Reserved);
+        // A later delta with no usage may have counted more than the one before it said.
+        let missing = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        assert_eq!(read(&m, 200, true, missing, true).basis, Basis::Reserved);
+        // Spelled with escapes in what isn't JSON, it's still unread usage.
+        let cut = br#"{"type":"error","\u0075sage":{"input_tokens":1000000}"#;
+        assert_eq!(read(&m, 400, false, cut, true).basis, Basis::Reserved);
+        let cut = b"data: {\"type\":\"error\",\"\\u0075sage\":{\"input_tokens\":1}\n\n";
+        assert_eq!(read(&m, 400, true, cut, true).basis, Basis::Reserved);
         // An escape in what names no usage is nothing to bill.
         let accent =
             br#"{"type":"error","error":{"type":"overloaded_error","message":"caf\u00e9"}}"#;

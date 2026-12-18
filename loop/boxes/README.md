@@ -215,10 +215,10 @@ box's run and step, so a box can't have another ticket's project charged.
   Only the protocol's own fields count, never text in the model's content.
   - Anthropic: the message's `usage`, or a stream's `message_start` (input, cache reads and
     writes) and `message_delta` (output so far; the `message_stop` after it ends the stream, so
-    a stream cut between them is charged as one cut short): `input_tokens`, `output_tokens`,
-    `cache_read_input_tokens`, `cache_creation_input_tokens` (split by
-    `cache_creation` into 5-minute and 1-hour writes; writes the split doesn't name are priced as
-    1-hour), and `server_tool_use.web_search_requests`. When a model declined and another
+    a stream cut between them, or with a delta that carries no usage, is charged as one cut
+    short): `input_tokens`, `output_tokens`, `cache_read_input_tokens`,
+    `cache_creation_input_tokens` (split by `cache_creation` into 5-minute and 1-hour writes;
+    writes the split doesn't name are priced as 1-hour), and `server_tool_use.web_search_requests`. When a model declined and another
     served the turn, `usage.iterations` lists each attempt, billed at its own model's prices,
     while the message's own usage covers the last alone: the proxy prices each attempt and
     charges the larger of their sum and the message's usage. That charges an attempt refused
