@@ -339,11 +339,25 @@ impl Upstream {
     /// Every URL its answers can name it by: also with the scheme's own port written out.
     pub fn urls(&self) -> Vec<String> {
         let mut urls = vec![self.url()];
-        if let UpstreamHost::Name(n) = &self.host
-            && !self.authority().contains(':')
-        {
-            let scheme = if self.tls { "https" } else { "http" };
-            urls.push(format!("{scheme}://{n}:{}{}", self.port, self.base_path));
+        let (scheme, own_port) = if self.tls {
+            ("https", 443)
+        } else {
+            ("http", 80)
+        };
+        if self.port == own_port {
+            let host = match &self.host {
+                UpstreamHost::Name(n) => n.clone(),
+                UpstreamHost::Loopback(IpAddr::V4(ip)) => ip.to_string(),
+                UpstreamHost::Loopback(IpAddr::V6(ip)) => format!("[{ip}]"),
+            };
+            for url in [
+                format!("{scheme}://{host}{}", self.base_path),
+                format!("{scheme}://{host}:{}{}", self.port, self.base_path),
+            ] {
+                if !urls.contains(&url) {
+                    urls.push(url);
+                }
+            }
         }
         urls
     }
@@ -759,6 +773,18 @@ mod tests {
         assert_eq!(
             up(loopback("127.0.0.1"), false, 8080, "").urls(),
             ["http://127.0.0.1:8080"]
+        );
+        assert_eq!(
+            up(loopback("127.0.0.1"), false, 80, "/v1").urls(),
+            ["http://127.0.0.1:80/v1", "http://127.0.0.1/v1"]
+        );
+        assert_eq!(
+            up(loopback("::1"), false, 80, "").urls(),
+            ["http://[::1]:80", "http://[::1]"]
+        );
+        assert_eq!(
+            up(name(), false, 80, "").urls(),
+            ["http://api.example.com", "http://api.example.com:80"]
         );
         assert_eq!(
             up(loopback("::1"), false, 8080, "").authority(),
