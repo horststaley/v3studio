@@ -829,6 +829,7 @@ describe("OrchestratorMcpService", () => {
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
           getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          findAppOwnedTaskThreadId: () => Effect.succeed(parentThreadId),
           listAppOwnedChildThreadIds: () => Effect.succeed([]),
           dispatch: (command) =>
             Ref.update(dispatched, (commands) => [...commands, command]).pipe(
@@ -869,6 +870,26 @@ describe("OrchestratorMcpService", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // A workflow step on another thread stops nothing it didn't start.
+        const otherStep: McpInvocationScope = {
+          ...scope,
+          requestNamespace: "provider-session:mcp-cancel-other-step",
+          thread: {
+            threadId: ThreadId.make("thread:mcp-cancel-other-step"),
+            providerSessionId: "provider-session:mcp-cancel-other-step",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            workflowRole: "builder",
+          },
+        };
+        const refused = yield* service
+          .cancelTask(otherStep, { taskId, clientRequestId: "cancel-other-step" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "task_not_found");
+        assert.include(
+          refused.message,
+          "Only the thread that delegated a task can check or cancel it.",
+        );
+        assert.deepEqual(yield* Ref.get(dispatched), []);
         const result = yield* service.cancelTask(scope, {
           taskId,
           clientRequestId: "cancel-dispose-failed-task",
