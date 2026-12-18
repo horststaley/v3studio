@@ -242,9 +242,9 @@ box's run and step, so a box can't have another ticket's project charged.
     box, or the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count
     that isn't a whole number, cached input past the input, a count in the usage or its details
     of a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a
-    kind not known yet), usage that isn't JSON or that the proxy doesn't read (in an error
-    answer too), an error answer the box didn't get all of or
-    that ends only at the host's close, an answer naming two models, a model the table doesn't
+    kind not known yet), Anthropic's fast mode (a `usage.speed` but `standard`), usage that
+    isn't JSON or that the proxy doesn't read (in an error answer too), an error answer the box
+    didn't get all of or that ends only at the host's close, an answer naming two models, a model the table doesn't
     price (an attempt's included), an Anthropic server tool other than web search and web
     fetch, an OpenAI `output` that isn't a list or holds an item other than a message,
     reasoning, a web search, or a call the caller runs itself or on its own MCP server (so a

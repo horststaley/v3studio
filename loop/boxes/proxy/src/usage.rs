@@ -601,6 +601,19 @@ fn other_parts(details: Option<&Value>, priced: &[&str]) -> Result<bool, Unreada
     Ok(other)
 }
 
+/// Whether a usage object counts, beside those named `known`, any use of a kind not known yet,
+/// which may be billed at rates of its own; its other fields (details, splits, a tier's name)
+/// are read on their own. A number that isn't a count can't be read.
+fn other_counts(usage: &Value, known: &[&str]) -> Result<bool, Unreadable> {
+    let mut other = false;
+    for (key, n) in usage.as_object().into_iter().flatten() {
+        if n.is_number() && !known.contains(&key.as_str()) {
+            other |= n.as_u64().ok_or(Unreadable)? > 0;
+        }
+    }
+    Ok(other)
+}
+
 /// Whether any object in `value` has a `usage` key.
 fn names_usage(value: &Value) -> bool {
     match value {
@@ -631,14 +644,17 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         "cache_read_input_tokens",
         "cache_creation_input_tokens",
     ];
-    tokens.unpriced = usage.as_object().is_some_and(|usage| {
-        usage
-            .iter()
-            .any(|(key, n)| n.as_u64().is_some_and(|n| n > 0) && !known.contains(&key.as_str()))
-    });
+    tokens.unpriced = other_counts(usage, &known)?;
+    // Fast mode is billed at rates of its own, which the table doesn't hold.
+    match usage.get("speed") {
+        None | Some(Value::Null) => {}
+        Some(speed) => tokens.unpriced |= speed.as_str() != Some("standard"),
+    }
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
         Some(split) => {
+            let kinds = ["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"];
+            tokens.unpriced |= other_parts(Some(split), &kinds)?;
             tokens.cache_write = count(split, "ephemeral_5m_input_tokens")?;
             tokens.cache_write_1h = count(split, "ephemeral_1h_input_tokens")?;
             // Writes the split doesn't name are charged as the dearer kind.
@@ -711,12 +727,21 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
         )
     };
     // The details split the totals: a part billed at other rates (audio, cache writes, or one
-    // not known yet) can't be priced as text. Cached input is priced as a cache read, and
-    // reasoning and predictions are output as any other.
-    let unpriced_part = other_parts(details, &["cached_tokens"])?
+    // not known yet) can't be priced as text, nor can a count beside the totals. Cached input
+    // is priced as a cache read, and text, reasoning and predictions as any other.
+    let known = [
+        "prompt_tokens",
+        "completion_tokens",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+    ];
+    let unpriced_part = other_counts(usage, &known)?
+        || other_parts(details, &["cached_tokens", "text_tokens"])?
         || other_parts(
             output_details,
             &[
+                "text_tokens",
                 "reasoning_tokens",
                 "accepted_prediction_tokens",
                 "rejected_prediction_tokens",
@@ -906,8 +931,29 @@ mod tests {
             assert_eq!(charge.model.as_deref(), Some("model-a"), "{model}");
         }
         // A count of a kind not known yet may be billed at rates of its own.
-        let new = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard","some_new_tokens":5}}"#;
-        assert_eq!(read(&m, 200, false, new, true).basis, Basis::Reserved);
+        for new in [
+            r#""speed":"fast""#,
+            r#""speed":"some_new_speed""#,
+            r#""speed":1"#,
+            r#""some_new_tokens":5"#,
+            r#""some_new_tokens":0.5"#,
+            r#""cache_creation_input_tokens":1,"cache_creation":{"ephemeral_5m_input_tokens":1,"some_new_input_tokens":1}"#,
+        ] {
+            let body = format!(
+                r#"{{"type":"message","model":"model-a","usage":{{"input_tokens":1,"output_tokens":1,"service_tier":"standard",{new}}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, body.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{new}"
+            );
+        }
+        let standard = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,"speed":"standard"}}"#;
+        assert_eq!(read(&m, 200, false, standard, true).basis, Basis::Usage);
+        // So is a fallback attempt run fast.
+        let fast = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1,"output_tokens":1,
+            "iterations":[{"model":"model-a","input_tokens":1,"output_tokens":1,"speed":"fast"}]}}"#;
+        assert_eq!(read(&m, 200, false, fast, true).basis, Basis::Reserved);
         // A key spelled with escapes reads as itself.
         let escaped = br#"{"type":"message","model":"model-a-mini-20250101","\u0075sage":{"input_tokens":1,"output_tokens":1}}"#;
         let charge = read(&m, 200, false, escaped, true);
@@ -1182,6 +1228,8 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
             r#""completion_tokens_details":{"some_new_tokens":1}"#,
             r#""completion_tokens_details":{"reasoning_tokens":"x"}"#,
             r#""prompt_tokens_details":[]"#,
+            r#""some_new_billed_count":5"#,
+            r#""some_new_count":1.5"#,
         ] {
             let chat = format!(
                 r#"{{"object":"chat.completion","model":"model-a","usage":{{"prompt_tokens":1000,"completion_tokens":10,{details}}}}}"#
@@ -1192,9 +1240,9 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
                 "{details}"
             );
         }
-        let plain = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":1000,"completion_tokens":10,
-            "prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0},
-            "completion_tokens_details":{"reasoning_tokens":5,"audio_tokens":0,"accepted_prediction_tokens":1,"rejected_prediction_tokens":1}}}"#;
+        let plain = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":1000,"completion_tokens":10,"total_tokens":1010,
+            "prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0,"text_tokens":1000},
+            "completion_tokens_details":{"reasoning_tokens":5,"audio_tokens":0,"text_tokens":10,"accepted_prediction_tokens":1,"rejected_prediction_tokens":1}}}"#;
         assert_eq!(read(&m, 200, false, plain, true).basis, Basis::Usage);
         // Nor can an answer that names two models.
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
