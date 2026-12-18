@@ -165,8 +165,10 @@ What it holds to:
 - **Credentials:** read at start from files only `loop-proxy` can read, held in memory that is
   wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
   body is decoded and chunked afresh for the box, so no chunk's framing comes between two
-  pieces of it, and a route's answer in any content coding but identity (the host is asked
-  for one uncompressed) is refused whole. An answer that quotes any 16 characters in a row of
+  pieces of it, and the answer of a route with a credential of its own, in any content coding
+  but identity (the host is asked for one uncompressed), is refused whole. A route with none of
+  its own, or one that passes the box's, has no secret of the proxy's to find in its answers,
+  and passes a compressed one on. An answer that quotes any 16 characters in a row of
   the credential is cut: the box gets none of the quote or what follows, and the log says so.
   (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
   is withheld whole.) They never reach a log line or an error: the log
@@ -522,7 +524,7 @@ config in a test folder:
   credential, whole, split, split across chunks or across two reads, is cut and the box gets
   none of it; a
   chunked answer reaches the box chunked afresh, and one the host cuts short, or a rewritten one,
-  reaches it with no last chunk, as a cut answer; a compressed one on a route is refused; a body framed
+  reaches it with no last chunk, as a cut answer; a compressed one on a route with a credential of its own is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
   a route with no credential of its own still drops the box's; a box that stops reading an
   answer keeps nothing open past the ticket; a host that stops reading
