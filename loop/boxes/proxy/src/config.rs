@@ -336,7 +336,8 @@ impl Upstream {
         format!("{scheme}://{}{}", self.authority(), self.base_path)
     }
 
-    /// Every URL its answers can name it by: also with the scheme's own port written out.
+    /// Every URL its answers can name it by: on the scheme's own port, with that port written out
+    /// and without.
     pub fn urls(&self) -> Vec<String> {
         let mut urls = vec![self.url()];
         let (scheme, own_port) = if self.tls {
