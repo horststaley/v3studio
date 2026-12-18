@@ -4319,71 +4319,27 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         VALUES ('obsolete-turn', ${threadId}, ${providerThreadId}, 'obsolete-node', ${`${earlier}:attempt`}, 3,
           'completed', '{"obsolete":true}')`;
 
-      const result = yield* Effect.gen(function* () {
+      const result = Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         return yield* agents.result({ threadId, turnId: step });
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
-      assert.deepEqual(result, {
-        ending: "completed",
+      const reply = {
+        ending: "completed" as const,
         detail: "",
         reply:
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
+      };
+      assert.deepEqual(yield* result, reply);
+      // A new thread's worktree is made after its launch returns: the result names it as the
+      // server has it once the turn ran, for the run's cleanup.
+      const worktreePath = "/tmp/workflow-reply/worktrees/step";
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`${threadId}:worktree`),
+        threadId,
+        worktreePath,
       });
-    }),
-  );
-
-  it.effect("names the step's thread's worktree as the server has it, for the run's cleanup", () =>
-    Effect.gen(function* () {
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projectId = ProjectId.make("workflow-worktree");
-      const worktreePath = "/tmp/workflow-worktree/worktrees/step";
-      yield* projects.create({
-        commandId: CommandId.make(`${projectId}:project`),
-        projectId,
-        title: "Workflow worktree",
-        workspaceRoot: "/tmp/workflow-worktree/checkout",
-      });
-      const origin = { runId: "run", workflow: "triage", step: "fix" };
-      for (const [threadId, path] of [
-        [ThreadId.make("workflow-worktree"), worktreePath],
-        [ThreadId.make("workflow-no-worktree"), null],
-      ] as const) {
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:thread`),
-          threadId,
-          projectId,
-          title: "Workflow worktree",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: path,
-          workflowRun: { environmentId: EnvironmentId.make("runtime-layer-test"), ...origin },
-        });
-      }
-      const turns = yield* Effect.gen(function* () {
-        const agents = yield* WorkflowAgents;
-        return yield* Effect.forEach(["workflow-worktree", "workflow-no-worktree"], (thread) =>
-          agents.start({
-            key: `run/fix/${thread}`,
-            origin,
-            title: "triage: fix",
-            prompt: "Fix it.",
-            outputSchema: undefined,
-            model: undefined,
-            project: undefined,
-            environment: undefined,
-            thread,
-            issue: undefined,
-          }),
-        );
-      }).pipe(Effect.provide(layerWorkflowAgentThreads));
-      assert.equal(turns[0]!.worktree, worktreePath);
-      assert.isUndefined(turns[1]!.worktree);
+      assert.deepEqual(yield* result, { ...reply, worktree: worktreePath });
     }),
   );
 

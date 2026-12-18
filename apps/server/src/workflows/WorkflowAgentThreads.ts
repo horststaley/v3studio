@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
         const threadId = ThreadId.make(input.thread);
         // One continuation of a thread at a time, from its read to its send, so two steps can't
         // both take it before either's turn is queued.
-        const { run, worktree } = yield* continuing.withLock(
+        const sent = yield* continuing.withLock(
           threadId,
           Effect.gen(function* () {
             const shell = yield* threads
@@ -267,7 +267,7 @@ const make = Effect.gen(function* () {
             // Named only once the thread is this step's, so a refused continuation leaves the step
             // naming no thread of another run's; still before the send can start its program.
             if (input.onThread !== undefined) yield* input.onThread(threadId);
-            const sent = yield* threads
+            return yield* threads
               .sendToThread({
                 projectId: shell.projectId,
                 commandId,
@@ -281,15 +281,10 @@ const make = Effect.gen(function* () {
                 creationSource: "server",
               })
               .pipe(Effect.mapError(failed("Could not send to the thread")));
-            return { run: sent.run, worktree: shell.worktreePath };
           }),
         );
         yield* showIssue(input.issue, threadId);
-        return {
-          threadId,
-          turnId: run.id,
-          ...(worktree === null ? {} : { worktree }),
-        };
+        return { threadId, turnId: sent.run.id };
       }
 
       if (input.project === undefined) {
@@ -346,12 +341,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* showIssue(input.issue, launched.threadId);
-      const worktree = launched.projection.thread.worktreePath;
-      return {
-        threadId: launched.threadId,
-        turnId: run.id,
-        ...(worktree === null ? {} : { worktree }),
-      };
+      return { threadId: launched.threadId, turnId: run.id };
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {
       const environment = elsewhere(turn.environment);
@@ -425,11 +415,16 @@ const make = Effect.gen(function* () {
             providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
+        // Read again: the turn ran in it, so a worktree made after the launch is bound by now.
+        const worktree = (yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.mapError(failed("Could not read the thread"))))?.worktreePath;
         return {
           ending: "completed" as const,
           detail: "",
           reply: subagentResultForRun(records, run).text,
           ...(run.output === undefined ? {} : { output: run.output.value }),
+          ...(worktree == null ? {} : { worktree }),
         };
       }
     }),

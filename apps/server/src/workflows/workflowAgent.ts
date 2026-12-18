@@ -244,10 +244,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     options.timeout === undefined
       ? undefined
       : Duration.toMillis(Duration.fromInputUnsafe(options.timeout));
-  const threadOf = (turn: AgentTurn): AgentThread => ({
+  const threadOf = (turn: AgentTurn, ended?: AgentResult): AgentThread => ({
     threadId: turn.threadId,
     ...(turn.environment === undefined ? {} : { environment: turn.environment }),
-    ...(turn.worktree === undefined ? {} : { worktree: turn.worktree }),
+    ...(ended?.worktree === undefined ? {} : { worktree: ended.worktree }),
   });
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&
@@ -424,7 +424,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       }
       if (decodeOutput === undefined) {
         yield* done(round, result.reply);
-        return { outcome: "done", value: result.reply as A, thread: threadOf(turn) };
+        return { outcome: "done", value: result.reply as A, thread: threadOf(turn, result) };
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
@@ -432,7 +432,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         const decoded = yield* Effect.result(decodeOutput(result.output));
         if (Result.isSuccess(decoded)) {
           yield* done(round, result.output, result.reply);
-          return { outcome: "done", value: decoded.success, thread: threadOf(turn) };
+          return { outcome: "done", value: decoded.success, thread: threadOf(turn, result) };
         }
         misfit = text(decoded.failure);
       }

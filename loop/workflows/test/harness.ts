@@ -540,19 +540,16 @@ export const runTicket = async (scenario: Scenario) => {
         const worktree = scenario.worktree?.(turn);
         if (worktree !== undefined) worktrees.set(input.key, worktree);
       }
-      const worktree = worktrees.get(input.key);
-      return yield* Effect.succeed({
-        threadId,
-        turnId: input.key,
-        ...(worktree === undefined ? {} : { worktree }),
-      });
+      return yield* Effect.succeed({ threadId, turnId: input.key });
     }),
     result: Effect.fn("test.agents.result")(function* (turn) {
+      const worktree = worktrees.get(turn.turnId);
       return yield* Effect.succeed({
         ending: "completed" as const,
         detail: "",
         reply: "",
         output: outputs.get(turn.turnId) as never,
+        ...(worktree === undefined ? {} : { worktree }),
       });
     }),
     interrupt: Effect.fn("test.agents.interrupt")(function* () {
