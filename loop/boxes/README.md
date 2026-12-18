@@ -125,7 +125,7 @@ request it does one of two things, or refuses it:
   `authorization` (but on a route that passes it), `x-api-key` and the route's header are
   dropped first, on every route, so the box's placeholder never reaches the host, and the box
   never holds the real key. So are headers that name a host or URL in place of `Host`
-  (`forwarded`, `x-forwarded-*`, `x-host`, `x-original-host`, `x-original-url`,
+  (`forwarded`, `x-forwarded-*`, `x-host`, `x-original-host`, `x-original-uri`, `x-original-url`,
   `x-rewrite-url`). The image points Claude Code at `anthropic`, Codex at `openai`,
   git and gh at `github` and `github-api`, npm at `npm` and cargo at `crates-index`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
@@ -147,9 +147,12 @@ What it holds to:
   route such a prefix (nor any IPv6 to IPv4 translation or tunnel of its own); where it does,
   turn off the proxy's IPv6 rather than trust the check.
 - **Redirects:** never followed. A route passes a redirect back to the box, whose next request is
-  judged afresh. A `Location` or `Link` that names a route's host (its upstream's URL, with its
-  scheme's own port written out or not, at a path under the upstream's) names that route instead, so the box's next request goes to it; one
-  naming any other host is passed on as it is, and reaches nothing.
+  judged afresh. A `Location` or `Link` that names a route's host (its upstream's URL, its
+  scheme and host in either case, with its scheme's own port written out or not; past an
+  upstream's own path, only at a path under it, after a `/`) names that route instead, so the
+  box's next request goes to it. A `Location` with no scheme (`//host/...`) is read as https,
+  as the host that sent it meant. One naming any other host, or an upstream's path any other
+  way, is passed on as it is, and reaches nothing.
 - **Rewritten answers:** a route with `rewrite_urls` does the same to the body of its answers, for
   an index that names its download host (crates.io's names `static.crates.io` in its
   `config.json`). The body then has no `Content-Length` (see "Answers' length"). An answer in a

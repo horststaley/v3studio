@@ -913,7 +913,7 @@ fn names_a_host(name: &str) -> bool {
         || name.starts_with("x-forwarded-")
         || matches!(
             name,
-            "x-host" | "x-original-host" | "x-original-url" | "x-rewrite-url"
+            "x-host" | "x-original-host" | "x-original-uri" | "x-original-url" | "x-rewrite-url"
         )
 }
 

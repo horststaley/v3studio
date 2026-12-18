@@ -1081,7 +1081,7 @@ fn a_route_reaches_its_own_host_whatever_host_the_box_names() {
             "200",
         ),
         (
-            "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-forwarded-host: other.example\r\nforwarded: host=other.example\r\nx-original-url: http://other.example/\r\n\r\n",
+            "GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\nx-forwarded-host: other.example\r\nforwarded: host=other.example\r\nx-original-url: http://other.example/\r\nX-Original-URI: http://other.example/\r\n\r\n",
             "200",
         ),
         // Not a header in HTTP/1.1: refused before any connection.
