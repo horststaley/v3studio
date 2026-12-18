@@ -893,11 +893,12 @@ fn forward(
     if quoted {
         wipe(&mut held);
         if let Some(meter) = meter {
-            meter.finish(false);
+            meter.finish(false, false);
         }
         return Err(Cut::Quoted);
     }
     // The answer ended whole: what was held back quotes too little of the credential to matter.
+    let read = copied.is_ok();
     let sent = copied
         .and_then(|()| send(&mut to_box, rewriter.as_mut(), &held, &mut rewritten))
         .and_then(|()| match rewriter.as_mut() {
@@ -912,9 +913,10 @@ fn forward(
             false => Ok(()),
         });
     wipe(&mut held);
-    // The box got the answer whole only once its last byte was written.
+    // The box got the answer whole only once its last byte was written; what the host sent
+    // whole is billed by its usage even if that last write failed.
     if let Some(meter) = meter {
-        meter.finish(sent.is_ok());
+        meter.finish(read, sent.is_ok());
     }
     sent.map_err(|_| Cut::Failed)
 }

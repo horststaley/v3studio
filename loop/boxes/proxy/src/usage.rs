@@ -323,19 +323,21 @@ impl<'a> Reader<'a> {
         self.take(rest);
     }
 
-    /// The body ended, whole or not.
-    pub fn finish(&mut self, whole: bool) {
+    /// The body ended: `read` when all of it was read from the host, and `delivered` when the
+    /// box got all of it too. What the host sent whole is billed whole, whether or not its last
+    /// bytes reached the box.
+    pub fn finish(&mut self, read: bool, delivered: bool) {
         if self.kind == PathKind::Free || self.unread {
             return;
         }
-        self.ended = whole;
+        self.ended = read && delivered;
         if self.stream {
             // A stream that ends without its last blank line still ends its last event.
-            if whole {
+            if read {
                 self.line();
                 self.event();
             }
-        } else if whole {
+        } else if read {
             let body = std::mem::take(&mut self.buf);
             self.parse(&body);
         }
@@ -867,7 +869,7 @@ mod tests {
         r.sent();
         r.answer(status, stream);
         r.push(body);
-        r.finish(whole);
+        r.finish(whole, whole);
         r.charge()
     }
 
@@ -1018,7 +1020,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             for piece in STREAM.chunks(size) {
                 r.push(piece);
             }
-            r.finish(true);
+            r.finish(true, true);
             let charge = r.charge();
             assert_eq!(charge.basis, Basis::Usage, "pieces of {size}");
             assert_eq!(charge.usd_micros, expected, "pieces of {size}");
@@ -1180,7 +1182,7 @@ data: {\"type\":\"message_stop\"}\n\n";
         r.answer(500, false);
         r.ends_at_close();
         r.push(br#"{"type":"error","error":{"type":"api_error""#);
-        r.finish(true);
+        r.finish(true, true);
         assert_eq!(r.charge().basis, Basis::Reserved);
         // An escape in what names no usage is nothing to bill.
         let accent =
@@ -1193,8 +1195,41 @@ data: {\"type\":\"message_stop\"}\n\n";
         r.sent();
         r.answer(200, false);
         r.push(br#"{"input_tokens":5000}"#);
-        r.finish(true);
+        r.finish(true, true);
         assert_eq!(r.charge().basis, Basis::Unbilled);
+    }
+
+    #[test]
+    fn an_answer_read_whole_is_charged_its_usage_though_its_end_missed_the_box() {
+        let m = metering(Api::Anthropic);
+        let whole = br#"{"type":"message","model":"model-a","usage":{"input_tokens":1000000,"output_tokens":1000000}}"#;
+        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":1000000,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1000000}}\n\n\
+data: {\"type\":\"message_stop\"}";
+        for (is_stream, body) in [(false, &whole[..]), (true, &stream[..])] {
+            let charged = |read: bool, delivered: bool| {
+                let mut r = Reader::new(&m, PathKind::Metered);
+                r.sent();
+                r.answer(200, is_stream);
+                r.push(body);
+                r.finish(read, delivered);
+                r.charge()
+            };
+            let usage = charged(true, true);
+            assert_eq!(usage.basis, Basis::Usage);
+            assert!(usage.usd_micros > m.reserve_usd_micros);
+            // The host sent all of it, so it bills all of it, whatever reached the box.
+            assert_eq!(charged(true, false), usage);
+            // Cut before the host's end, it's charged as more than was read.
+            assert_eq!(charged(false, false).basis, Basis::Reserved);
+        }
+        // An error answer the box didn't get all of isn't shown to name no usage.
+        let mut r = Reader::new(&m, PathKind::Metered);
+        r.sent();
+        r.answer(529, false);
+        r.push(br#"{"type":"error","error":{"type":"overloaded_error","message":"x"}}"#);
+        r.finish(true, false);
+        assert_eq!(r.charge().basis, Basis::Reserved);
     }
 
     #[test]
@@ -1208,7 +1243,7 @@ data: {\"type\":\"message_stop\"}\n\n";
         r.push(&vec![b'x'; MAX_READ]);
         r.push(b"\n\n");
         r.push(&STREAM[STREAM.len() - 40..]);
-        r.finish(true);
+        r.finish(true, true);
         assert_eq!(r.charge().basis, Basis::Reserved);
         assert!(r.buf.capacity() <= MAX_READ && r.data.capacity() <= MAX_READ);
         let mut big =
