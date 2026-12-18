@@ -215,6 +215,8 @@ pub struct Reader<'a> {
     whole: bool,
     /// The box got the answer's body to its end.
     ended: bool,
+    /// The body ends when the host closes, so its end can't tell a whole body from a cut one.
+    closes: bool,
     /// Some of the answer names usage, read or not.
     named: bool,
     /// An Anthropic stream's `message_delta` was read: its `message_stop` ends it.
@@ -237,6 +239,7 @@ impl<'a> Reader<'a> {
             attempts: Vec::new(),
             whole: false,
             ended: false,
+            closes: false,
             named: false,
             delta: false,
         }
@@ -252,6 +255,11 @@ impl<'a> Reader<'a> {
     pub fn answer(&mut self, status: u16, stream: bool) {
         self.status = Some(status);
         self.stream = stream;
+    }
+
+    /// The answer's body has no length and isn't chunked: it ends when the host closes.
+    pub fn ends_at_close(&mut self) {
+        self.closes = true;
     }
 
     /// The next piece of the answer's body, as the box gets it.
@@ -391,8 +399,12 @@ impl<'a> Reader<'a> {
         let Some(read) = read else { return };
         match read {
             Ok(found) => {
+                // One answer is one model's: an answer naming two can't be priced by either.
                 if let Some(model) = found.model {
-                    self.model.get_or_insert(model);
+                    if self.model.as_ref().is_some_and(|seen| *seen != model) {
+                        return self.give_up();
+                    }
+                    self.model = Some(model);
                 }
                 self.tokens.widen(&found.tokens);
                 // Each event of a stream may list the attempts so far: widen them one by one,
@@ -453,9 +465,10 @@ impl<'a> Reader<'a> {
                 model,
             };
         }
-        // An error answer bills nothing, once all of it was read and none of it names usage.
+        // An error answer bills nothing, once all of it was read and none of it names usage: a
+        // body that ends at the host's close may have been cut, so it can't be shown whole.
         let refused = self.status.is_some_and(|s| !(200..300).contains(&s));
-        if refused && self.ended && !self.unread && !self.named {
+        if refused && self.ended && !self.closes && !self.unread && !self.named {
             return unbilled;
         }
         Charge {
@@ -656,25 +669,30 @@ fn openai_usage(response: &Value, usage: &Value) -> Result<Tokens, Unreadable> {
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
     // item but those known to be billed as tokens alone (a message, reasoning, or a call the
     // caller runs itself or on its own server) is charged the reservation.
-    if let Some(items) = response.get("output").and_then(Value::as_array) {
-        for item in items {
-            match item.get("type").and_then(Value::as_str) {
-                Some("web_search_call") => tokens.web_search += 1,
-                Some(
-                    "message"
-                    | "reasoning"
-                    | "function_call"
-                    | "custom_tool_call"
-                    | "local_shell_call"
-                    | "apply_patch_call"
-                    | "computer_call"
-                    | "mcp_call"
-                    | "mcp_list_tools"
-                    | "mcp_approval_request",
-                ) => {}
-                _ => tokens.unpriced_tool = true,
+    match response.get("output") {
+        None => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item.get("type").and_then(Value::as_str) {
+                    Some("web_search_call") => tokens.web_search += 1,
+                    Some(
+                        "message"
+                        | "reasoning"
+                        | "function_call"
+                        | "custom_tool_call"
+                        | "local_shell_call"
+                        | "apply_patch_call"
+                        | "computer_call"
+                        | "mcp_call"
+                        | "mcp_list_tools"
+                        | "mcp_approval_request",
+                    ) => {}
+                    _ => tokens.unpriced_tool = true,
+                }
             }
         }
+        // An `output` that isn't a list can't be shown to hold no billed call.
+        Some(_) => tokens.unpriced_tool = true,
     }
     Ok(tokens)
 }
@@ -977,6 +995,14 @@ data: {\"type\":\"message_stop\"}\n\n";
         assert_eq!(read(&m, 400, false, cut, true).basis, Basis::Reserved);
         let cut = b"data: {\"type\":\"error\",\"\\u0075sage\":{\"input_tokens\":1}\n\n";
         assert_eq!(read(&m, 400, true, cut, true).basis, Basis::Reserved);
+        // One that ends at the host's close may have been cut before its usage.
+        let mut r = Reader::new(&m, PathKind::Metered);
+        r.sent();
+        r.answer(500, false);
+        r.ends_at_close();
+        r.push(br#"{"type":"error","error":{"type":"api_error""#);
+        r.finish(true);
+        assert_eq!(r.charge().basis, Basis::Reserved);
         // An escape in what names no usage is nothing to bill.
         let accent =
             br#"{"type":"error","error":{"type":"overloaded_error","message":"caf\u00e9"}}"#;
@@ -1052,6 +1078,20 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
         }
         let own = br#"{"object":"response","model":"model-a","output":[{"type":"reasoning"},{"type":"function_call"},{"type":"message"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
         assert_eq!(read(&m, 200, false, own, true).basis, Basis::Usage);
+        // Nor can an answer that names two models.
+        let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
+        assert_eq!(read(&m, 200, true, two, true).basis, Basis::Reserved);
+        // Nor can an `output` that isn't a list.
+        for output in [r#"{"type":"web_search_call"}"#, r#""x""#, "null"] {
+            let odd = format!(
+                r#"{{"object":"response","model":"model-a","output":{output},"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, odd.as_bytes(), true).basis,
+                Basis::Reserved
+            );
+        }
         // More cached input than input can't be priced.
         let cached = br#"{"object":"chat.completion","model":"model-a","usage":{"prompt_tokens":100,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":1000}}}"#;
         assert_eq!(read(&m, 200, false, cached, true).basis, Basis::Reserved);

@@ -819,6 +819,9 @@ fn forward(
     };
     if let Some(meter) = meter.as_deref_mut() {
         meter.answer(response.code, event_stream(&response.head));
+        if response.body == Body::Close {
+            meter.ends_at_close();
+        }
     }
     // The proxy reads what the box will: a body in a coding it can't read could hide the
     // credential, so a route's answer must come as it was asked for, uncompressed.

@@ -1823,3 +1823,21 @@ fn a_model_request_cut_once_its_host_has_some_of_it_is_charged_its_reservation()
         (2_000_000, Basis::Reserved)
     );
 }
+
+#[test]
+fn an_error_answer_that_ends_at_the_host_s_close_is_charged_its_reservation() {
+    // No length and no chunks: the host's close ends it, cut or not.
+    let (port, _seen) = upstream(
+        b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\r\n{\"type\":\"error\",\"error\":{\"type\":\"api_error\"",
+    );
+    let r = rig_route("anthropic", port);
+    let mut c = r.connect();
+    c.write_all(model_request("anthropic", "/v1/messages").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 500"));
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(
+        (charge.usd_micros, charge.basis),
+        (2_000_000, Basis::Reserved)
+    );
+}
