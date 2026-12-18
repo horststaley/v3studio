@@ -819,8 +819,11 @@ export const layerWithOptions = (
             }
             // A workflow step's thread gets none of the user's MCP servers: they act with the
             // user's sign-ins, from this machine or with their tokens, which its role may not.
+            // What the user turned off stays off.
             const toolsFor = (role: WorkflowAgentRole | undefined) =>
-              role === undefined ? tools : EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+              role === undefined
+                ? tools
+                : agentTools([], tools.disabledSkills, tools.disabledAgentMcpServers);
             const thread = yield* projectionStore.getThread(threadId).pipe(Effect.option);
             const subagent = Option.exists(
               thread,

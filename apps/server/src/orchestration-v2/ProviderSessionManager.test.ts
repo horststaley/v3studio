@@ -1943,6 +1943,9 @@ it.effect(
           roles.push([resolved?.thread.threadId, resolved?.thread.workflowRole]);
           // A step's thread gets none of the user's MCP servers; a thread without a role does.
           servers.push((captured?.tools?.servers ?? []).map((server) => server.name));
+          // What the user turned off stays off for every thread.
+          assert.deepEqual(captured?.tools?.disabledSkills, ["grill-me"], threadId);
+          assert.deepEqual(captured?.tools?.disabledAgentMcpServers, ["figma"], threadId);
           yield* manager.close(providerSessionId);
         }
         assert.deepEqual(roles, [
@@ -1965,6 +1968,8 @@ it.effect(
             idleTimeoutMs: 1_000,
             mcpConfigs,
             serverSettingsLayer: ServerSettings.layerTest({
+              disabledSkills: ["grill-me"],
+              disabledAgentMcpServers: ["figma"],
               mcpServers: {
                 docs: {
                   enabled: true,
