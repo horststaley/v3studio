@@ -250,12 +250,13 @@ box's run and step, so a box can't have another ticket's project charged.
     JSON or that the proxy doesn't read (in an error answer too), usage in the names of both of
     OpenAI's APIs or with a `total_tokens` past its counts, a JSON key given twice in what's read
     for usage, an error answer the box didn't get all of or that ends only at the host's close, an
-    answer naming two models (in any of its parts), a model the table doesn't price (an attempt's
-    included), an Anthropic server tool other than web search and web fetch, an OpenAI `output` that
-    isn't a list or holds an item other than a message, reasoning, a web search, or a call the
-    caller runs itself or on its own MCP server (so a file search, code interpreter, image
-    generation or hosted shell call, or a kind of item the proxy doesn't know yet), or a response
-    that isn't finished or has no `output` list (a background response answers before it's run).
+    answer naming two models (in any of its parts) or a model that isn't a name, a model the table
+    doesn't price (an attempt's included), an Anthropic server tool other than web search and web
+    fetch, an OpenAI `output` that isn't a list or holds an item other than a message, reasoning, a
+    web search, or a call the caller runs itself or on its own MCP server (so a file search, code
+    interpreter, image generation or hosted shell call, or a kind of item the proxy doesn't know
+    yet), or a response that isn't finished or has no `output` list (a background response answers
+    before it's run).
 
   So set a route's reservation at the most one request on it can cost: what's reserved is what
   keeps requests sent at once within the floor, and what an unread answer costs. A request that
@@ -322,14 +323,14 @@ private project or registry, stay on the machine.
   of them, and the proxy resolves and dials the route's own host for them, never the name. A
   route's `upstream` can't be under `.localhost` or `.loop.internal`.
 - `usage`, on a model API's route (see "Model routes and spending"): its `api` (`anthropic` or
-  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching that model and
-  its dated snapshots (`-20250101` or `-2025-01-01` after the name) and no other, so a model the
-  table doesn't name is charged its reservation: `input` and `output`, and `cache_write`,
-  `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar a million
-  tokens, and `web_search` in millionths a search; and `max_input_tokens`, the most input
-  (cached and written input with it) the prices hold for, where a model bills long prompts at
-  rates of their own: an answer past it is charged its reservation. Real prices and
-  reservations stay on the machine; the example's are placeholders.
+  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching that model and its
+  dated snapshots (a day of the calendar, `-20250101` or `-2025-01-01`, after the name) and no
+  other, so a model the table doesn't name is charged its reservation: `input` and `output`, and
+  `cache_write`, `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar
+  a million tokens, and `web_search` in millionths a search; and `max_input_tokens`, the most input
+  (cached and written input with it) the prices hold for, where a model bills long prompts at rates
+  of their own: an answer past it is charged its reservation. Real prices and reservations stay on
+  the machine; the example's are placeholders.
 - `allowlists`: each one's `routes`, by name, and `studio_mcp`, V3 Studio's MCP endpoint on this
   machine's loopback. A registry the images use gets a route of its own here.
 

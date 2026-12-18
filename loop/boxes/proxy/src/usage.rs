@@ -114,21 +114,36 @@ impl Metering {
     }
 }
 
-/// A snapshot's date after a model's name: `-` and eight digits, or `-YYYY-MM-DD`.
+/// A snapshot's date after a model's name: `-` and a day of the calendar, as `YYYYMMDD` or
+/// `YYYY-MM-DD`.
 fn snapshot_date(rest: &str) -> bool {
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    match rest.strip_prefix('-') {
-        Some(date) if date.len() == 8 => digits(date),
-        Some(date) if date.len() == 10 => {
-            let b = date.as_bytes();
-            b[4] == b'-'
-                && b[7] == b'-'
-                && digits(&date[..4])
-                && digits(&date[5..7])
-                && digits(&date[8..])
+    let number = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let (year, month, day) = match rest.strip_prefix('-') {
+        Some(date) if date.len() == 8 => (&date[..4], &date[4..6], &date[6..]),
+        Some(date)
+            if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' =>
+        {
+            (&date[..4], &date[5..7], &date[8..])
         }
-        _ => false,
-    }
+        _ => return false,
+    };
+    let (Some(year), Some(month), Some(day)) = (number(year), number(month), number(day)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year > 0 && (1..=days).contains(&day)
 }
 
 fn model_name(name: &str) -> bool {
@@ -443,7 +458,13 @@ impl<'a> Reader<'a> {
             Api::Anthropic => anthropic(value),
             Api::OpenAi => openai(value),
         };
-        let Some(read) = read else { return };
+        // Usage on an object the reader doesn't know may be billed: it can't be read.
+        let Some(read) = read else {
+            if value.get("usage").is_some_and(|u| !u.is_null()) {
+                self.give_up();
+            }
+            return;
+        };
         match read {
             Ok(found) => {
                 // One answer is one model's: an answer naming two can't be priced by either.
@@ -551,8 +572,13 @@ fn required(object: &Value, key: &str) -> Result<u64, Unreadable> {
     object.get(key).and_then(Value::as_u64).ok_or(Unreadable)
 }
 
-fn model_of(object: &Value) -> Option<String> {
-    object.get("model")?.as_str().map(str::to_owned)
+/// The model an object names: none when it names none, and one that isn't a name can't be read.
+fn model_of(object: &Value) -> Result<Option<String>, Unreadable> {
+    match object.get("model") {
+        None => Ok(None),
+        Some(Value::String(model)) => Ok(Some(model.clone())),
+        Some(_) => Err(Unreadable),
+    }
 }
 
 /// Anthropic's Messages API: a message's `usage`, whole or as a stream's `message_start` (the
@@ -577,7 +603,7 @@ fn anthropic(value: &Value) -> Option<Result<Found, Unreadable>> {
         };
     let found = anthropic_usage(usage, input, output).and_then(|tokens| {
         Ok(Found {
-            model: model_of(message),
+            model: model_of(message)?,
             tokens,
             attempts: anthropic_attempts(usage)?,
             last,
@@ -599,7 +625,7 @@ fn anthropic_attempts(usage: &Value) -> Result<Vec<(Option<String>, Tokens)>, Un
         .map(|attempt| {
             let usage = attempt.get("usage").unwrap_or(attempt);
             let tokens = anthropic_usage(usage, required, required)?;
-            Ok((model_of(attempt), tokens))
+            Ok((model_of(attempt)?, tokens))
         })
         .collect()
 }
@@ -828,7 +854,10 @@ fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
     // costs less than the table says.
     tokens.unpriced |= !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]);
     Some(Ok(Found {
-        model: model_of(response),
+        model: match model_of(response) {
+            Ok(model) => model,
+            Err(e) => return Some(Err(e)),
+        },
         tokens,
         attempts: Vec::new(),
         last,
@@ -1069,6 +1098,10 @@ mod tests {
             "model-a-5",
             "model-a-5-20250101",
             "model-a-2025-1-01",
+            "model-a-20250230",
+            "model-a-2025-13-01",
+            "model-a-00000000",
+            "model-a-2025-02-29",
             "model-ab",
         ] {
             let other = format!(
@@ -1077,7 +1110,13 @@ mod tests {
             let charge = read(&m, 200, false, other.as_bytes(), true);
             assert_eq!(charge.basis, Basis::Reserved, "{model}");
         }
-        for model in ["model-a", "model-a-20250101", "model-a-2025-01-01"] {
+        for model in [
+            "model-a",
+            "model-a-20250101",
+            "model-a-2025-01-01",
+            "model-a-20240229",
+            "model-a-2025-12-31",
+        ] {
             let own = format!(
                 r#"{{"type":"message","model":"{model}","usage":{{"input_tokens":1,"output_tokens":1}}}}"#
             );
@@ -1294,6 +1333,21 @@ data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n\
 data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n\
 data: {\"type\":\"message_stop\"}\n\n";
         assert_eq!(read(&m, 200, true, missing, true).basis, Basis::Reserved);
+        // Nor is usage on an event the reader doesn't know, or a model that isn't a name.
+        let stop = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}\n\n\
+data: {\"type\":\"message_stop\",\"usage\":{\"output_tokens\":1000000}}\n\n";
+        assert_eq!(read(&m, 200, true, stop, true).basis, Basis::Reserved);
+        for model in ["123", "null", r#"["model-a"]"#] {
+            let odd = format!(
+                r#"{{"type":"message","model":{model},"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+            );
+            assert_eq!(
+                read(&m, 200, false, odd.as_bytes(), true).basis,
+                Basis::Reserved,
+                "{model}"
+            );
+        }
         // Spelled with escapes in what isn't JSON, it's still unread usage.
         let cut = br#"{"type":"error","\u0075sage":{"input_tokens":1000000}"#;
         assert_eq!(read(&m, 400, false, cut, true).basis, Basis::Reserved);
@@ -1528,6 +1582,9 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"choices
         let two = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-mini\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
         assert_eq!(read(&m, 200, true, two, true).basis, Basis::Reserved);
+        let later = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]}\n\n\
+data: {\"object\":\"chat.completion.chunk\",\"model\":123,\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n";
+        assert_eq!(read(&m, 200, true, later, true).basis, Basis::Reserved);
         let first = b"data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a-dear\",\"choices\":[],\"usage\":null}\n\n\
 data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
         assert_eq!(read(&m, 200, true, first, true).basis, Basis::Reserved);
