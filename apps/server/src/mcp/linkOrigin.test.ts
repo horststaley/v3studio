@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { claudeQueryEnvironment } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -1063,6 +1064,164 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
         const result = yield* read(plain, threadId);
         assert.equal(result.isError, false, JSON.stringify(result.content));
       }
+    }),
+  );
+});
+
+// A linked environment's workflow run continues a thread it started here as its next step.
+it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's step", (it) => {
+  const stepThere = (
+    step: string,
+    runId = "run:linked",
+    environmentId = "environment:laptop",
+  ): OrchestrationV2WorkflowOrigin => ({
+    environmentId: EnvironmentId.make(environmentId),
+    runId,
+    workflow: "fix",
+    step,
+    ...(step === "check" ? { role: "reviewer" as const } : { role: "builder" as const }),
+  });
+  const send = (
+    scope: McpInvocationContext.McpInvocationScope,
+    threadId: ThreadId,
+    workflowRun: OrchestrationV2WorkflowOrigin,
+  ) =>
+    call(scope, "t3_thread_send", { threadId, message: "Check it.", mode: "queue", workflowRun });
+  const refusal = (result: McpSchema.CallToolResult) => {
+    const text = result.content[0];
+    assert.equal(result.isError, true, JSON.stringify(result.content));
+    return text?.type === "text"
+      ? (JSON.parse(text.text) as { code: string; message: string })
+      : undefined;
+  };
+
+  it.effect("is taken only from the link whose run started the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const write = stepThere("write");
+      const check = stepThere("check");
+      // Full-access links, so the link fence lets every send through and only the run's check decides.
+      const thread = yield* launch(trusted, "Write it", { workflowRun: write });
+      const anotherRuns = yield* launch(trusted, "Another run's", {
+        workflowRun: stepThere("write", "run:other"),
+      });
+      const users = yield* usersOwnThread;
+      const otherLink = clientScope("trusted-too", true, "full-access");
+      const forwarded: McpInvocationContext.McpInvocationScope = {
+        ...trusted,
+        client: {
+          ...trusted.client!,
+          senderThread: {
+            environmentId: EnvironmentId.make("environment:laptop"),
+            threadId: ThreadId.make("thread:agent-there"),
+            title: "An agent there",
+          },
+        },
+      };
+      // An agent here, its own thread with a turn running so it may act.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const agentThread = ThreadId.make("thread:agent-here");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agent-here"),
+        threadId: agentThread,
+        projectId,
+        title: "An agent here",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:agent-here"),
+        threadId: agentThread,
+        messageId: MessageId.make("message:agent-here"),
+        text: "Work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agentHere: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: `session:${agentThread}`,
+        thread: {
+          threadId: agentThread,
+          providerSessionId: `session:${agentThread}`,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const state = (threadId: ThreadId) =>
+        Effect.map(threads.getThreadProjection(threadId), ({ thread, runs }) => ({
+          step: thread.workflowRun,
+          runs: runs.length,
+        }));
+
+      for (const [scope, target, step, code, says] of [
+        // Another link, naming the same run.
+        [
+          otherLink,
+          thread,
+          check,
+          "invalid_request",
+          "wasn't started by run run:linked through this link",
+        ],
+        // The same link, for a thread another of its runs started.
+        [trusted, anotherRuns, check, "invalid_request", "wasn't started by run run:linked"],
+        // The same run, said to live somewhere else.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:desk"),
+          "invalid_request",
+          "through this link",
+        ],
+        // The same run, said to live here, where it would pass for this machine's own.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:box"),
+          "invalid_request",
+          "can't be one of this environment's",
+        ],
+        // The owner's own thread.
+        [trusted, users, check, "invalid_request", "wasn't started by a workflow step"],
+        // An agent's call the link forwards, and an agent here.
+        [forwarded, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+        [agentHere, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+      ] as const) {
+        const refused = refusal(yield* send(scope, target, step));
+        assert.equal(refused?.code, code, refused?.message);
+        assert.include(refused?.message, says);
+      }
+      // Each refusal came before the send: nothing changed hands, and no turn was queued.
+      assert.deepEqual(yield* state(thread), { step: write, runs: 0 });
+      assert.deepEqual(yield* state(anotherRuns), {
+        step: stepThere("write", "run:other"),
+        runs: 0,
+      });
+      assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
+
+      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      const sent = yield* send(trusted, thread, check);
+      assert.equal(sent.isError, false, JSON.stringify(sent.content));
+      assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
+      // So the next session starts the step's program with the step it now serves.
+      const environment = claudeQueryEnvironment(
+        { PATH: "/usr/bin" },
+        (yield* threads.getThreadProjection(thread)).thread,
+        undefined,
+      );
+      assert.equal(environment.T3CODE_WORKFLOW_RUN_ID, "run:linked");
+      assert.equal(environment.T3CODE_WORKFLOW_STEP, "check");
+      assert.equal(environment.T3CODE_WORKFLOW_ROLE, "reviewer");
     }),
   );
 });

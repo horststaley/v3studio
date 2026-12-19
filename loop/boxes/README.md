@@ -102,9 +102,10 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   until a later ticket adds a refresh.
 - **A step continued on a linked machine.** On this machine, a step that continues another step's
   thread gives it its own run and step, and a step can't continue a thread no step started. A
-  linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
-  continue a thread there is refused before anything is sent, and fails. Starting a new thread on
-  a linked machine is unchanged, and so is asking that thread again for the result its step owes.
+  linked machine is told the step with its send, and gives the thread to it only when the link
+  that sends it started the thread for the same run, and the thread is still that run's. A machine
+  whose version can't take the step is sent nothing, and the step fails; asking the step's own
+  thread there again for the result it owes still goes, since that thread already runs as the step.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.

@@ -4154,6 +4154,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     workflow: TrimmedNonEmptyString,
     step: TrimmedNonEmptyString,
     role: Schema.optional(WorkflowAgentRole),
+    /**
+     * The linked environment's session the run's steps come from. Set, the thread must be one
+     * that link started for this same run, and still that run's.
+     */
+    linkSessionId: Schema.optional(TrimmedNonEmptyString),
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it

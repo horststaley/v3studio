@@ -11502,6 +11502,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
       );
     }
+    // A linked environment's run may continue only a thread its own link started for that run,
+    // and only while it is still that run's: never the owner's, another link's or another run's.
+    if (
+      command.linkSessionId !== undefined &&
+      (thread.linkOrigin === undefined ||
+        thread.linkOrigin.sessionId !== command.linkSessionId ||
+        thread.linkOrigin.adopted === true ||
+        origin.environmentId !== command.environmentId ||
+        origin.runId !== command.runId ||
+        origin.workflow !== command.workflow)
+    ) {
+      return yield* reject(
+        `Thread ${thread.id} wasn't started by run ${command.runId} through this link, so that run cannot continue it.`,
+      );
+    }
     // A Codex step's thread still on the instance's shared session (from before steps had their
     // own) would reopen it, and that process never starts with a step: refused, for the step that
     // has it too. Providers whose steps always share (OpenCode) stay there; no launcher boxes them.

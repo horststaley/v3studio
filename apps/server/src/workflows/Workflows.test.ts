@@ -1650,8 +1650,8 @@ it.effect(
           yield* agents.end(runId, "write/0", { reply: "done" });
           const correction = yield* agents.started(runId, "write/0/correct/0");
           assert.equal(correction.thread, "thread-1");
-          // Marked so, it may go to a linked machine's thread the step launched (until GEN-101,
-          // nothing else may).
+          // Marked so, it may go to the thread the step launched on a linked machine whose
+          // version can't take a step.
           assert.equal(correction.correction, true);
           assert.include(correction.prompt, "without an accepted result");
           // What it then submitted does not fit, and it is told so, not that nothing came.
