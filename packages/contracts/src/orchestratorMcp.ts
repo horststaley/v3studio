@@ -43,6 +43,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
+  OrchestrationV2WorkflowOrigin,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
 import {
@@ -633,6 +634,8 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  /** Set by a linked environment whose workflow run continues a thread it started here; refused otherwise. */
+  workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 

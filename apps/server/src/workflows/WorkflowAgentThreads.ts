@@ -25,7 +25,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
@@ -76,7 +75,6 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
-  const continuing = yield* KeyedLock.make<ThreadId>();
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const scope = yield* Effect.scope;
@@ -186,9 +184,9 @@ const make = Effect.gen(function* () {
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
         const threadId = ThreadId.make(input.thread);
-        // One continuation of a thread at a time, from its read to its send, so two steps can't
-        // both take it before either's turn is queued.
-        const sent = yield* continuing.withLock(
+        // One continuation of a thread at a time, from its read to its send, so two steps (a
+        // linked run's among them) can't both take it before either's turn is queued.
+        const sent = yield* threads.withWorkflowContinuation(
           threadId,
           Effect.gen(function* () {
             const shell = yield* threads
