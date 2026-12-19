@@ -242,8 +242,37 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("refuses to continue a thread there, sending nothing, until GEN-101", () =>
+it.effect("continues a thread there as this step, on a machine that can take the step", () =>
   Effect.gen(function* () {
+    const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] }, undefined, {
+      workflowRoles: true,
+      workflowStepContinue: true,
+    });
+    const check = { runId: "run-1", workflow: "fix", step: "check", role: "reviewer" } as const;
+    const turn = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, origin: check, project: undefined, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(turn, { threadId: "thread-1", turnId: "turn-2", environment: "env-b" });
+    // The send names the step and the run, and where the run lives, so the machine there gives
+    // the thread to it only if this link started the thread for this run.
+    assert.deepStrictEqual(
+      there.calls.map((call) => [call.tool, call.arguments.threadId, call.arguments.workflowRun]),
+      [["t3_thread_send", "thread-1", { environmentId: "env-a", ...check }]],
+    );
+  }),
+);
+
+it.effect("refuses to continue a thread on an older machine, sending nothing", () =>
+  Effect.gen(function* () {
+    // It would ignore the step and run the turn as the step before.
     const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] });
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -256,31 +285,53 @@ it.effect("refuses to continue a thread there, sending nothing, until GEN-101", 
       ),
       there.layer,
     ).pipe(Effect.flip);
-    assert.include(error.reason, "until GEN-101");
+    assert.include(error.reason, "cannot give thread thread-1 to this step");
     assert.deepStrictEqual(there.calls, []);
   }),
 );
 
 it.effect("asks the step's own thread there again for the result it owes", () =>
   Effect.gen(function* () {
-    // A correction: the thread this step launched there, which already runs as this step.
-    const there = peer({ t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] });
-    const turn = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.start(
-          { ...input, project: undefined, thread: "thread-1", correction: true },
-          "env-b",
-          "workflow:c",
-          EnvironmentId.make("env-a"),
+    // A correction: the thread this step launched there, which already runs as this step. An
+    // older machine is asked as before; one that can take the step is told it, and checks it.
+    for (const capabilities of [
+      { workflowRoles: true },
+      { workflowRoles: true, workflowStepContinue: true },
+    ]) {
+      const there = peer(
+        { t3_thread_send: [{ threadId: "thread-1", runId: "turn-2" }] },
+        undefined,
+        capabilities,
+      );
+      const turn = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.start(
+            { ...input, project: undefined, thread: "thread-1", correction: true },
+            "env-b",
+            "workflow:c",
+            EnvironmentId.make("env-a"),
+          ),
         ),
-      ),
-      there.layer,
-    );
-    assert.deepStrictEqual(turn, { threadId: "thread-1", turnId: "turn-2", environment: "env-b" });
-    assert.deepStrictEqual(
-      there.calls.map((call) => [call.tool, call.arguments.threadId]),
-      [["t3_thread_send", "thread-1"]],
-    );
+        there.layer,
+      );
+      assert.deepStrictEqual(turn, {
+        threadId: "thread-1",
+        turnId: "turn-2",
+        environment: "env-b",
+      });
+      assert.deepStrictEqual(
+        there.calls.map((call) => [call.tool, call.arguments.threadId, call.arguments.workflowRun]),
+        [
+          [
+            "t3_thread_send",
+            "thread-1",
+            capabilities.workflowStepContinue === true
+              ? { environmentId: "env-a", ...input.origin }
+              : undefined,
+          ],
+        ],
+      );
+    }
   }),
 );
 

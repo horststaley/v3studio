@@ -2,6 +2,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   ContextTransferId,
@@ -30,9 +31,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { claudeQueryEnvironment } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -896,7 +899,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
       assert.deepEqual(launched?.workflowRun, step);
       assert.isUndefined(launched?.group ?? undefined);
       // Naming another run doesn't shed the role, even for a step a link started here.
-      const roleless = origin("other");
+      const roleless = {
+        ...origin("other"),
+        environmentId: EnvironmentId.make("environment:laptop"),
+      };
       const linkedStep = origin("build-linked", "builder");
       const linkedBuilder = agentOf(
         yield* liveThread("builder-linked", linkedStep, {
@@ -1063,6 +1069,236 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
         const result = yield* read(plain, threadId);
         assert.equal(result.isError, false, JSON.stringify(result.content));
       }
+    }),
+  );
+});
+
+// A linked environment's workflow run continues a thread it started here as its next step.
+it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's step", (it) => {
+  const stepThere = (
+    step: string,
+    runId = "run:linked",
+    environmentId = "environment:laptop",
+  ): OrchestrationV2WorkflowOrigin => ({
+    environmentId: EnvironmentId.make(environmentId),
+    runId,
+    workflow: "fix",
+    step,
+    ...(step === "check" ? { role: "reviewer" as const } : { role: "builder" as const }),
+  });
+  const send = (
+    scope: McpInvocationContext.McpInvocationScope,
+    threadId: ThreadId,
+    workflowRun: OrchestrationV2WorkflowOrigin,
+  ) =>
+    call(scope, "t3_thread_send", { threadId, message: "Check it.", mode: "queue", workflowRun });
+  const refusal = (result: McpSchema.CallToolResult) => {
+    const text = result.content[0];
+    assert.equal(result.isError, true, JSON.stringify(result.content));
+    return text?.type === "text"
+      ? (JSON.parse(text.text) as { code: string; message: string })
+      : undefined;
+  };
+
+  it.effect("is taken only from the link whose run started the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const write = stepThere("write");
+      const check = stepThere("check");
+      // Full-access links, so the link fence lets every send through and only the run's check decides.
+      const thread = yield* launch(trusted, "Write it", { workflowRun: write });
+      const anotherRuns = yield* launch(trusted, "Another run's", {
+        workflowRun: stepThere("write", "run:other"),
+      });
+      const users = yield* usersOwnThread;
+      const otherLink = clientScope("trusted-too", true, "full-access");
+      const forwarded: McpInvocationContext.McpInvocationScope = {
+        ...trusted,
+        client: {
+          ...trusted.client!,
+          senderThread: {
+            environmentId: EnvironmentId.make("environment:laptop"),
+            threadId: ThreadId.make("thread:agent-there"),
+            title: "An agent there",
+          },
+        },
+      };
+      // An agent here, its own thread with a turn running so it may act.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const agentThread = ThreadId.make("thread:agent-here");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agent-here"),
+        threadId: agentThread,
+        projectId,
+        title: "An agent here",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:agent-here"),
+        threadId: agentThread,
+        messageId: MessageId.make("message:agent-here"),
+        text: "Work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agentHere: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: `session:${agentThread}`,
+        thread: {
+          threadId: agentThread,
+          providerSessionId: `session:${agentThread}`,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const state = (threadId: ThreadId) =>
+        Effect.map(threads.getThreadProjection(threadId), ({ thread, runs }) => ({
+          step: thread.workflowRun,
+          runs: runs.length,
+        }));
+
+      for (const [scope, target, step, code, says] of [
+        // Another link, naming the same run.
+        [
+          otherLink,
+          thread,
+          check,
+          "invalid_request",
+          "wasn't started by run run:linked through this link",
+        ],
+        // The same link, for a thread another of its runs started.
+        [trusted, anotherRuns, check, "invalid_request", "wasn't started by run run:linked"],
+        // The same run, said to live somewhere else.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:desk"),
+          "invalid_request",
+          "through this link",
+        ],
+        // The same run, said to live here, where it would pass for this machine's own.
+        [
+          trusted,
+          thread,
+          stepThere("check", "run:linked", "environment:box"),
+          "invalid_request",
+          "can't be one of this environment's",
+        ],
+        // A thread that isn't here, which is final.
+        [trusted, ThreadId.make("thread:gone"), check, "thread_not_found", "no longer exists"],
+        // The owner's own thread.
+        [trusted, users, check, "invalid_request", "wasn't started by a workflow step"],
+        // An agent's call the link forwards, and an agent here.
+        [forwarded, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+        [agentHere, thread, check, "capability_denied", "Only a linked environment's workflow run"],
+      ] as const) {
+        const refused = refusal(yield* send(scope, target, step));
+        assert.equal(refused?.code, code, refused?.message);
+        assert.include(refused?.message, says);
+      }
+      // A send it would refuse for the result it asks is refused before the thread changes hands.
+      const command = refusal(
+        yield* call(trusted, "t3_thread_send", {
+          threadId: thread,
+          message: "/compact",
+          mode: "queue",
+          outputSchema: { type: "object" },
+          workflowRun: check,
+        }),
+      );
+      assert.equal(command?.code, "invalid_request", command?.message);
+      assert.include(command?.message, "A command cannot be asked for a result");
+      // Each refusal came before the send: nothing changed hands, and no turn was queued.
+      assert.deepEqual(yield* state(thread), { step: write, runs: 0 });
+      assert.deepEqual(yield* state(anotherRuns), {
+        step: stepThere("write", "run:other"),
+        runs: 0,
+      });
+      assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
+
+      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      // No step here takes the thread between the two: one held at its send keeps a local step's
+      // continuation out until the send is done.
+      const atSend = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      const order: Array<string> = [];
+      const sendNow = threads.sendToThread;
+      const sending = vi
+        .spyOn(threads, "sendToThread")
+        .mockImplementation((sendInput) =>
+          Deferred.succeed(atSend, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(sendNow(sendInput)),
+          ),
+        );
+      const linked = yield* Effect.forkChild(send(trusted, thread, check));
+      yield* Deferred.await(atSend);
+      const local = yield* Effect.forkChild(
+        threads.withWorkflowContinuation(
+          thread,
+          Effect.sync(() => order.push("local")),
+        ),
+      );
+      // However long it is given, the local step waits while the linked send is held.
+      const waited = yield* Effect.forkChild(
+        Fiber.join(local).pipe(Effect.timeoutOption("1 minute")),
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(Option.isNone(yield* Fiber.join(waited)));
+      order.push("linked sent");
+      yield* Deferred.succeed(go, undefined);
+      const sent = yield* Fiber.join(linked);
+      yield* Fiber.join(local);
+      sending.mockRestore();
+      assert.equal(sent.isError, false, JSON.stringify(sent.content));
+      assert.deepEqual(order, ["linked sent", "local"]);
+      assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
+      // So the next session starts the step's program with the step it now serves.
+      const environment = claudeQueryEnvironment(
+        { PATH: "/usr/bin" },
+        (yield* threads.getThreadProjection(thread)).thread,
+        undefined,
+      );
+      assert.equal(environment.T3CODE_WORKFLOW_RUN_ID, "run:linked");
+      assert.equal(environment.T3CODE_WORKFLOW_STEP, "check");
+      assert.equal(environment.T3CODE_WORKFLOW_ROLE, "reviewer");
+    }),
+  );
+
+  it.effect("can't be started by a link as a run of this machine's own", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const launchAs = (workflowRun: OrchestrationV2WorkflowOrigin) =>
+        call(trusted, "t3_thread_launch", {
+          projectId,
+          title: "Write it",
+          modelSelection: { instanceId, model: "gpt-5" },
+          clientRequestId: "launch:local-run",
+          workflowRun,
+        });
+      const refused = refusal(yield* launchAs(stepThere("write", "run:linked", "environment:box")));
+      assert.equal(refused?.code, "invalid_request", refused?.message);
+      assert.include(refused?.message, "can't be one of this environment's");
+      // Nothing was started: the same request, naming the run where it lives, starts it afresh.
+      const started = yield* launchAs(stepThere("write"));
+      assert.equal(started.isError, false, JSON.stringify(started.content));
+      const threadId = (started.structuredContent as { threadId: ThreadId }).threadId;
+      assert.deepEqual(
+        (yield* projections.getThreadShell(threadId))?.workflowRun,
+        stepThere("write"),
+      );
     }),
   );
 });

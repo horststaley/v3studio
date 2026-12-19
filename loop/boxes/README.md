@@ -100,11 +100,6 @@ The warden sees none of this: it hands out credentials. The box is the wall.
   with it. A box's network ends with its ticket's hour: its socket is removed and every
   connection through it closed. A box that runs longer keeps a dead token and has no way out,
   until a later ticket adds a refresh.
-- **A step continued on a linked machine.** On this machine, a step that continues another step's
-  thread gives it its own run and step, and a step can't continue a thread no step started. A
-  linked machine can't be told either, so until GEN-101 lets it carry the step, a step that would
-  continue a thread there is refused before anything is sent, and fails. Starting a new thread on
-  a linked machine is unchanged, and so is asking that thread again for the result its step owes.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
