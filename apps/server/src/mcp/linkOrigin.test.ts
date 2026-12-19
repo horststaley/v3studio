@@ -31,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -1224,31 +1225,42 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's ste
       });
       assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
 
-      // The link whose run started it gives it the next step, and its turn is queued as that step,
-      // both under the lock a step here takes, so none takes the thread between the two.
-      const held = new Set<ThreadId>();
-      const sentHolding: Array<boolean> = [];
-      const withLock = threads.withWorkflowContinuation;
+      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      // No step here takes the thread between the two: one held at its send keeps a local step's
+      // continuation out until the send is done.
+      const atSend = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      const order: Array<string> = [];
       const sendNow = threads.sendToThread;
-      const locking = vi
-        .spyOn(threads, "withWorkflowContinuation")
-        .mockImplementation(((threadId, effect) =>
-          withLock(
-            threadId,
-            Effect.sync(() => held.add(threadId)).pipe(
-              Effect.andThen(effect),
-              Effect.ensuring(Effect.sync(() => held.delete(threadId))),
-            ),
-          )) as typeof withLock);
-      const sending = vi.spyOn(threads, "sendToThread").mockImplementation((sendInput) => {
-        sentHolding.push(held.has(sendInput.threadId));
-        return sendNow(sendInput);
-      });
-      const sent = yield* send(trusted, thread, check);
-      locking.mockRestore();
+      const sending = vi
+        .spyOn(threads, "sendToThread")
+        .mockImplementation((sendInput) =>
+          Deferred.succeed(atSend, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(sendNow(sendInput)),
+          ),
+        );
+      const linked = yield* Effect.forkChild(send(trusted, thread, check));
+      yield* Deferred.await(atSend);
+      const local = yield* Effect.forkChild(
+        threads.withWorkflowContinuation(
+          thread,
+          Effect.sync(() => order.push("local")),
+        ),
+      );
+      // However long it is given, the local step waits while the linked send is held.
+      const waited = yield* Effect.forkChild(
+        Fiber.join(local).pipe(Effect.timeoutOption("1 minute")),
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(Option.isNone(yield* Fiber.join(waited)));
+      order.push("linked sent");
+      yield* Deferred.succeed(go, undefined);
+      const sent = yield* Fiber.join(linked);
+      yield* Fiber.join(local);
       sending.mockRestore();
       assert.equal(sent.isError, false, JSON.stringify(sent.content));
-      assert.deepEqual(sentHolding, [true]);
+      assert.deepEqual(order, ["linked sent", "local"]);
       assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
       // So the next session starts the step's program with the step it now serves.
       const environment = claudeQueryEnvironment(
