@@ -899,7 +899,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a step with a role
       assert.deepEqual(launched?.workflowRun, step);
       assert.isUndefined(launched?.group ?? undefined);
       // Naming another run doesn't shed the role, even for a step a link started here.
-      const roleless = origin("other");
+      const roleless = {
+        ...origin("other"),
+        environmentId: EnvironmentId.make("environment:laptop"),
+      };
       const linkedStep = origin("build-linked", "builder");
       const linkedBuilder = agentOf(
         yield* liveThread("builder-linked", linkedStep, {
@@ -1271,6 +1274,31 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's ste
       assert.equal(environment.T3CODE_WORKFLOW_RUN_ID, "run:linked");
       assert.equal(environment.T3CODE_WORKFLOW_STEP, "check");
       assert.equal(environment.T3CODE_WORKFLOW_ROLE, "reviewer");
+    }),
+  );
+
+  it.effect("can't be started by a link as a run of this machine's own", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const launchAs = (workflowRun: OrchestrationV2WorkflowOrigin) =>
+        call(trusted, "t3_thread_launch", {
+          projectId,
+          title: "Write it",
+          modelSelection: { instanceId, model: "gpt-5" },
+          clientRequestId: "launch:local-run",
+          workflowRun,
+        });
+      const refused = refusal(yield* launchAs(stepThere("write", "run:linked", "environment:box")));
+      assert.equal(refused?.code, "invalid_request", refused?.message);
+      assert.include(refused?.message, "can't be one of this environment's");
+      // Nothing was started: the same request, naming the run where it lives, starts it afresh.
+      const started = yield* launchAs(stepThere("write"));
+      assert.equal(started.isError, false, JSON.stringify(started.content));
+      const threadId = (started.structuredContent as { threadId: ThreadId }).threadId;
+      assert.deepEqual(
+        (yield* projections.getThreadShell(threadId))?.workflowRun,
+        stepThere("write"),
+      );
     }),
   );
 });

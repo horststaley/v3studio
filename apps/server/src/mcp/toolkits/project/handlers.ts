@@ -370,6 +370,16 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: "A new thread accepts only pending attachment uploads.",
         });
+      // A run the link names lives there, never here, where it would pass for this machine's own.
+      if (
+        caller === undefined &&
+        linkOrigin !== undefined &&
+        input.workflowRun?.environmentId === scope.environmentId
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `A linked environment's workflow run can't be one of this environment's (${scope.environmentId}). No thread was created.`,
+        });
       if (
         input.scratch === true &&
         (input.projectId !== undefined || input.workspaceStrategy !== undefined)
