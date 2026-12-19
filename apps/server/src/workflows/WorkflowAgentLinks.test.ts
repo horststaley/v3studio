@@ -1,9 +1,7 @@
 import { EnvironmentId, OrchestratorMcpFailure, PeerLinkError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -269,62 +267,6 @@ it.effect("continues a thread there as this step, on a machine that can take the
       there.calls.map((call) => [call.tool, call.arguments.threadId, call.arguments.workflowRun]),
       [["t3_thread_send", "thread-1", { environmentId: "env-a", ...check }]],
     );
-  }),
-);
-
-it.effect("sends one step's continuation of a thread there at a time", () =>
-  Effect.gen(function* () {
-    // The machine there names the step and sends in one call: two calls must not interleave.
-    const release = yield* Deferred.make<void>();
-    const firstSent = yield* Deferred.make<void>();
-    const sends: Array<unknown> = [];
-    const layer = Layer.merge(
-      Layer.succeed(
-        PeerMcpClient.PeerMcpClient,
-        PeerMcpClient.PeerMcpClient.of({
-          call: (call) =>
-            Effect.suspend(() => {
-              sends.push(call.arguments.workflowRun);
-              return sends.length === 1
-                ? Deferred.succeed(firstSent, undefined).pipe(
-                    Effect.andThen(Deferred.await(release)),
-                    Effect.as({ threadId: "thread-1", runId: "turn-2" } as never),
-                  )
-                : Effect.succeed({ threadId: "thread-1", runId: "turn-3" } as never);
-            }),
-        }),
-      ),
-      Layer.mock(PeerLinks.PeerLinks)({
-        disabled: undefined,
-        resolve: () =>
-          Effect.succeed({
-            capabilities: { workflowRoles: true, workflowStepContinue: true },
-          } as never),
-      }),
-    );
-    yield* Effect.gen(function* () {
-      const links = yield* WorkflowAgentLinks.make;
-      const continueAs = (step: string) =>
-        links.start(
-          { ...input, origin: { ...input.origin, step }, project: undefined, thread: "thread-1" },
-          "env-b",
-          `workflow:${step}`,
-          EnvironmentId.make("env-a"),
-        );
-      const first = yield* Effect.forkChild(continueAs("check"));
-      const second = yield* Effect.forkChild(continueAs("verify"));
-      yield* Deferred.await(firstSent);
-      // The second has every chance to send while the first is still waiting on the machine there.
-      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
-      assert.lengthOf(sends, 1);
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      assert.deepStrictEqual(
-        sends.map((sent) => (sent as { step: string }).step),
-        ["check", "verify"],
-      );
-    }).pipe(Effect.provide(layer));
   }),
 );
 

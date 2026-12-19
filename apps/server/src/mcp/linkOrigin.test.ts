@@ -2,6 +2,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   ContextTransferId,
@@ -1191,6 +1192,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's ste
           "invalid_request",
           "can't be one of this environment's",
         ],
+        // A thread that isn't here, which is final.
+        [trusted, ThreadId.make("thread:gone"), check, "thread_not_found", "no longer exists"],
         // The owner's own thread.
         [trusted, users, check, "invalid_request", "wasn't started by a workflow step"],
         // An agent's call the link forwards, and an agent here.
@@ -1201,6 +1204,18 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's ste
         assert.equal(refused?.code, code, refused?.message);
         assert.include(refused?.message, says);
       }
+      // A send it would refuse for the result it asks is refused before the thread changes hands.
+      const command = refusal(
+        yield* call(trusted, "t3_thread_send", {
+          threadId: thread,
+          message: "/compact",
+          mode: "queue",
+          outputSchema: { type: "object" },
+          workflowRun: check,
+        }),
+      );
+      assert.equal(command?.code, "invalid_request", command?.message);
+      assert.include(command?.message, "A command cannot be asked for a result");
       // Each refusal came before the send: nothing changed hands, and no turn was queued.
       assert.deepEqual(yield* state(thread), { step: write, runs: 0 });
       assert.deepEqual(yield* state(anotherRuns), {
@@ -1209,9 +1224,31 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("a linked run's ste
       });
       assert.deepEqual(yield* state(users), { step: undefined, runs: 0 });
 
-      // The link whose run started it gives it the next step, and its turn is queued as that step.
+      // The link whose run started it gives it the next step, and its turn is queued as that step,
+      // both under the lock a step here takes, so none takes the thread between the two.
+      const held = new Set<ThreadId>();
+      const sentHolding: Array<boolean> = [];
+      const withLock = threads.withWorkflowContinuation;
+      const sendNow = threads.sendToThread;
+      const locking = vi
+        .spyOn(threads, "withWorkflowContinuation")
+        .mockImplementation(((threadId, effect) =>
+          withLock(
+            threadId,
+            Effect.sync(() => held.add(threadId)).pipe(
+              Effect.andThen(effect),
+              Effect.ensuring(Effect.sync(() => held.delete(threadId))),
+            ),
+          )) as typeof withLock);
+      const sending = vi.spyOn(threads, "sendToThread").mockImplementation((sendInput) => {
+        sentHolding.push(held.has(sendInput.threadId));
+        return sendNow(sendInput);
+      });
       const sent = yield* send(trusted, thread, check);
+      locking.mockRestore();
+      sending.mockRestore();
       assert.equal(sent.isError, false, JSON.stringify(sent.content));
+      assert.deepEqual(sentHolding, [true]);
       assert.deepEqual(yield* state(thread), { step: check, runs: 1 });
       // So the next session starts the step's program with the step it now serves.
       const environment = claudeQueryEnvironment(

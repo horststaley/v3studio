@@ -204,9 +204,11 @@ const handlers = {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          if (input.workflowRun !== undefined)
-            yield* continueLinkedStep(yield* readCaller(), input.threadId, input.workflowRun);
-          return yield* service.sendToThread(scope, input);
+          const send = service.sendToThread(scope, input);
+          const { workflowRun } = input;
+          return workflowRun === undefined
+            ? yield* send
+            : yield* continueLinkedStep(yield* readCaller(), { ...input, workflowRun }, send);
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.

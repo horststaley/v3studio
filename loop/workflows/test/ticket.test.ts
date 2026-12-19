@@ -125,7 +125,7 @@ describe("the ticket run", () => {
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
     const build = ended.world.turns.find((turn) => turn.step === "build")!;
     const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
-    // A continued thread would keep no role: the fix is a new builder thread on the PR's branch.
+    // The fix is a new builder thread on the PR's branch.
     expect([fix.thread, fix.role]).toEqual([undefined, "builder"]);
     expect(fix.threadId).not.toBe(build.threadId);
     expect(fix.workspace).toEqual({

@@ -334,10 +334,7 @@ export const ticket = workflow(
         stop(reason),
       );
 
-    /**
-     * Sends work back to the builder, in a new builder thread on the PR's branch: a continued
-     * thread would keep no role, and a step on a linked machine may continue none.
-     */
+    /** Sends work back to the builder, in a new builder thread on the PR's branch. */
     const sendBack = Effect.fn("sendBack")(function* (name: string, why: SendBack) {
       const fixed = yield* agent(name, {
         ...builderOf(p),

@@ -18,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import type * as Schema from "effect/Schema";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -58,7 +57,6 @@ type Service = WorkflowAgents["Service"];
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
-  const continuing = yield* KeyedLock.make<string>();
 
   const callPeer = <S extends Schema.Decoder<unknown>>(
     environment: string,
@@ -218,31 +216,24 @@ export const make = Effect.gen(function* () {
     const step = { environmentId: here, ...input.origin };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-      const threadId = input.thread;
-      // The machine there names the step and sends in one call; two steps' calls could interleave.
-      return yield* continuing.withLock(
-        `${environment}\n${threadId}`,
-        Effect.gen(function* () {
-          // An older machine would run the turn as the step before. Only a correction goes to it:
-          // the thread this step launched there in this run, which already runs as this step.
-          const carries = yield* holds(environment, "workflowStepContinue");
-          if (!carries && input.correction !== true) {
-            return yield* new WorkflowAgentError({
-              reason: `Environment ${environment} runs a T3 Code version that cannot give thread ${threadId} to this step, so its turn would run as the step before. Update it, or run the step here.`,
-            });
-          }
-          const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
-            threadId,
-            message: input.prompt,
-            mode: "queue",
-            ...outputSchema,
-            clientRequestId: requestId,
-            // There, only a thread this link started for this run takes it.
-            ...(carries ? { workflowRun: step } : {}),
-          });
-          return { threadId: sent.threadId, turnId: sent.runId, environment };
-        }),
-      );
+      // An older machine would run the turn as the step before. Only a correction goes to it: the
+      // thread this step launched there in this run, which already runs as this step.
+      const carries = yield* holds(environment, "workflowStepContinue");
+      if (!carries && input.correction !== true) {
+        return yield* new WorkflowAgentError({
+          reason: `Environment ${environment} runs a T3 Code version that cannot give thread ${input.thread} to this step, so its turn would run as the step before. Update it, or run the step here.`,
+        });
+      }
+      const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
+        threadId: input.thread,
+        message: input.prompt,
+        mode: "queue",
+        ...outputSchema,
+        clientRequestId: requestId,
+        // There, only a thread this link started for this run takes it.
+        ...(carries ? { workflowRun: step } : {}),
+      });
+      return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {
       return yield* new WorkflowAgentError({
