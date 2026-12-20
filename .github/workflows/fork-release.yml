@@ -86,17 +86,25 @@ jobs:
     with:
       version: ${{ needs.preflight.outputs.version }}
       ref: ${{ needs.preflight.outputs.ref }}
-      # The macOS jobs read the Developer ID and notarization key from the `apple-release`
-      # environment themselves; nothing here passes them. With none of it there, they build ad hoc
-      # signed as before; with only some, the build fails.
+      # The macOS jobs sign with the Developer ID and notarization key in the `apple-release`
+      # environment. With none of it there, they build ad hoc signed as before; with only some, the
+      # build fails.
       apple_signing: true
-    # The APK's key. With none of these set, the release leaves the APK out; with only some, the
-    # build fails.
     secrets:
+      # The APK's key. With none of these set, the release leaves the APK out; with only some, the
+      # build fails.
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # The Apple material lives only in `apple-release`, so these are empty here. GitHub still
+      # needs each one passed by name: a called job that names the environment gets the
+      # environment's value only for a secret its caller passed, and an empty string otherwise.
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
   # Runs none of the repository's code: no checkout, no install.
   draft:

@@ -40,8 +40,10 @@ on:
         required: false
       ANDROID_KEY_PASSWORD:
         required: false
-      # Declared only so the jobs in the `apple-release` environment can read its values; no
-      # caller passes them.
+      # fork-release.yml passes these by name, empty, so the jobs that name `apple-release`
+      # (check_apple, and release-desktop.yml's for the two Macs, to which they pass them on) get
+      # its values: GitHub gives a called job an environment secret only when every caller on the
+      # way passes it, and an empty string otherwise.
       CSC_LINK:
         required: false
       CSC_KEY_PASSWORD:
@@ -159,8 +161,9 @@ jobs:
             {
               echo "### macOS builds not signed"
               echo
-              echo "The apple-release environment has none of the Apple signing secrets, so this"
-              echo "release's macOS builds are ad hoc signed, not notarized, and carry no update feed."
+              echo "None of the Apple signing secrets reached this job: the apple-release environment"
+              echo "has none, or a caller didn't pass them by name. This release's macOS builds are"
+              echo "ad hoc signed, not notarized, and carry no update feed."
               echo "See docs/operations/03_release.md."
             } >> "$GITHUB_STEP_SUMMARY"
           else
@@ -228,12 +231,18 @@ jobs:
   # runners. Windows builds on Linux and runs its native checks on a Windows runner of its own
   # architecture; it waits for the same-arch Linux CLI archive, by the job name "Build Linux <arch>".
   # Every job but macOS x64 also builds its platform's CLI archive (Node single executables don't
-  # run on Intel Macs). No `secrets:` is passed: only the macOS jobs sign, and only from the
-  # `apple-release` environment, when check_apple found all of its material.
+  # run on Intel Macs). Only the macOS jobs get `secrets:`, the Apple ones passed on by name: they
+  # sign only in the `apple-release` environment, when check_apple found all of its material.
   desktop_mac_arm64:
     name: Desktop macOS arm64
     needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     with:
       apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
@@ -260,6 +269,12 @@ jobs:
     name: Desktop macOS x64
     needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     with:
       apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
