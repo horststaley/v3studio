@@ -77,7 +77,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
-      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      await NodeFSP.writeFile(NodePath.join(target, "v3studio"), "#!/bin/sh\n", { mode: 0o755 });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -228,7 +228,7 @@ async function installOver(input: {
   const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
-  const binary = input.script === "install.sh" ? "t3" : "t3.exe";
+  const binary = input.script === "install.sh" ? "v3studio" : "v3studio.exe";
   await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
@@ -511,7 +511,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
             await NodeFSP.mkdir(cached, { recursive: true });
             await NodeFSP.writeFile(NodePath.join(cached, ".install-complete"), `${version}\n`);
             if (cache === "non-executable binary")
-              await NodeFSP.writeFile(NodePath.join(cached, "t3"), "#!/bin/sh\n", {
+              await NodeFSP.writeFile(NodePath.join(cached, "v3studio"), "#!/bin/sh\n", {
                 mode: 0o644,
               });
           }

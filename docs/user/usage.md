@@ -18,7 +18,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Read usage from the CLI
 
-Run these commands on the machine hosting your V3 Studio server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/t3-home` or `T3CODE_HOME` to select another local server.
+Run these commands on the machine hosting your V3 Studio server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/v3studio-home` or `T3CODE_HOME` to select another local server.
 
 ```sh
 v3studio usage limits
