@@ -83,6 +83,14 @@ on:
         required: false
         default: ""
         type: string
+      # The GitHub environment that holds the macOS signing material, for a
+      # macOS job that must sign: with it set, the job fails unless every
+      # piece is there, and it signs, notarizes and checks the DMG and zip.
+      # Empty, the job reads only the secrets its caller passes.
+      signing_environment:
+        required: false
+        default: ""
+        type: string
       # Whether this job saves the workspace pnpm store. Release's two Macs
       # install the same store on the same runner type, so only one saves it.
       save_pnpm_store:
@@ -133,13 +141,51 @@ jobs:
     runs-on: ${{ inputs.runner }}
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
-    timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
+    # A signing Mac waits for Apple to notarize the app, the CLI and the DMG.
+    timeout-minutes: ${{ inputs.platform == 'win' && 70 || (inputs.signing_environment != '' && 90 || 30) }}
+    # Empty means no environment, so the job sees no environment's secrets.
+    environment: ${{ inputs.signing_environment }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ inputs.clerk_cli_oauth_client_id }}
       T3CODE_RELAY_URL: ${{ inputs.relay_url }}
     steps:
+      # Before any of the repository's code runs. Only whether each secret is
+      # set reaches this step, and the API key itself, to mask each line of it.
+      - name: Check the Apple signing material
+        if: inputs.signing_environment != ''
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
+          SIGNING_ENVIRONMENT: ${{ inputs.signing_environment }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          HAS_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" != mac || "$UNTRUSTED_BUNDLE" == true ]]; then
+            echo "::error::signing_environment is for macOS builds of a trusted bundle only."
+            exit 1
+          fi
+          while IFS= read -r line; do
+            [[ -z "$line" ]] || echo "::add-mask::$line"
+          done <<< "$APPLE_API_KEY"
+          missing=()
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            has="HAS_${name}"
+            [[ "${!has}" == true ]] || missing+=("$name")
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::This macOS build must be signed, but the $SIGNING_ENVIRONMENT environment is missing: ${missing[*]}."
+            exit 1
+          fi
+
       # The launch check and the CLI archive smoke test both run the bundle.
       - name: Reject running an untrusted bundle
         if: inputs.untrusted_bundle && (inputs.launch_check || inputs.cli_archive)
@@ -427,6 +473,7 @@ jobs:
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          rm -f "$cert_path"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
@@ -601,6 +648,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Build desktop artifact
+        id: build_desktop
         shell: bash
         env:
           # pnpm only goes to the registry for packages or versions the cache lacks.
@@ -649,23 +697,32 @@ jobs:
 
           if [[ "${{ inputs.platform }}" == "mac" ]]; then
             if has_all "$CSC_LINK" "$CSC_KEY_PASSWORD" "$APPLE_API_KEY" "$APPLE_API_KEY_ID" "$APPLE_API_ISSUER"; then
-              if ! has_all "$APPLE_TEAM_ID" "$MACOS_PROVISIONING_PROFILE"; then
-                echo "macOS signing is configured, but APPLE_TEAM_ID or MACOS_PROVISIONING_PROFILE is missing." >&2
+              if ! has_all "$APPLE_TEAM_ID"; then
+                echo "macOS signing is configured, but APPLE_TEAM_ID is missing." >&2
                 exit 1
               fi
 
-              key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
-              printf '%s' "$APPLE_API_KEY" > "$key_path"
+              secret_dir="$(mktemp -d "$RUNNER_TEMP/t3-mac-signing.XXXXXXXX")"
+              trap 'rm -rf "$secret_dir"' EXIT
+              key_path="$secret_dir/AuthKey.p8"
+              (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
               export APPLE_API_KEY="$key_path"
-
-              profile_path="$RUNNER_TEMP/t3code.provisionprofile"
-              printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
-              security cms -D -i "$profile_path" >/dev/null
               export T3CODE_APPLE_TEAM_ID="$APPLE_TEAM_ID"
-              export T3CODE_MACOS_PROVISIONING_PROFILE="$profile_path"
+
+              # Passkeys need a provisioning profile; without one the app is signed without them.
+              if has_all "$MACOS_PROVISIONING_PROFILE"; then
+                profile_path="$secret_dir/t3code.provisionprofile"
+                printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
+                security cms -D -i "$profile_path" >/dev/null
+                export T3CODE_MACOS_PROVISIONING_PROFILE="$profile_path"
+              fi
 
               echo "macOS signing enabled."
+              echo "mac_signed=true" >> "$GITHUB_OUTPUT"
               args+=(--signed)
+            elif [[ -n "${{ inputs.signing_environment }}" ]]; then
+              echo "::error::This macOS build must be signed, but its Apple signing secrets are missing."
+              exit 1
             else
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
@@ -691,6 +748,89 @@ jobs:
           fi
 
           vp run dist:desktop:artifact "${args[@]}"
+
+      # electron-builder signed, notarized and stapled the app, then built the
+      # DMG and zip from it and signed the DMG. This notarizes and staples the
+      # DMG (a zip can't be stapled; the app in it is), then checks both as a
+      # Mac that downloaded them would. Nothing uploads them until it passes.
+      - name: Notarize and check the macOS build
+        if: inputs.platform == 'mac' && (inputs.signing_environment != '' || steps.build_desktop.outputs.mac_signed == 'true')
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/t3-mac-check.XXXXXXXX")"
+          mount="$work/dmg"
+          trap 'hdiutil detach "$mount" -force >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          key_path="$work/AuthKey.p8"
+          (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+          notary=(--key "$key_path" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+
+          # With assessments off, spctl accepts anything ("override=security disabled").
+          if ! spctl --status | grep -qx 'assessments enabled'; then
+            sudo spctl --master-enable
+          fi
+          spctl --status | grep -qx 'assessments enabled'
+
+          assess() {
+            local result
+            result="$(spctl --assess -vv "$@" 2>&1)" || true
+            echo "$result"
+            if ! grep -qx 'source=Notarized Developer ID' <<< "$result"; then
+              echo "::error::Gatekeeper doesn't accept ${!#} as notarized Developer ID software."
+              return 1
+            fi
+          }
+          check_app() {
+            local app="$1" team
+            codesign --verify --deep --strict --verbose=2 "$app"
+            team="$(codesign --display --verbose=2 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+            if [[ "$team" != "$APPLE_TEAM_ID" ]]; then
+              echo "::error::$app is signed by team '$team', not APPLE_TEAM_ID ($APPLE_TEAM_ID)."
+              return 1
+            fi
+            assess --type execute "$app"
+            xcrun stapler validate "$app"
+          }
+
+          shopt -s nullglob
+          dmgs=(release/*.dmg)
+          zips=(release/*.zip)
+          if [[ ${#dmgs[@]} -ne 1 || ${#zips[@]} -ne 1 ]]; then
+            echo "::error::Expected one DMG and one zip, found ${#dmgs[@]} and ${#zips[@]}."
+            exit 1
+          fi
+          dmg="${dmgs[0]}"
+          zip="${zips[0]}"
+
+          codesign --verify --strict --verbose=2 "$dmg"
+          submission="$(xcrun notarytool submit "$dmg" "${notary[@]}" --wait --timeout 40m --output-format json)" || true
+          id="$(jq -r '.id // empty' <<< "$submission")"
+          status="$(jq -r '.status // empty' <<< "$submission")"
+          echo "Notarization $id of $(basename "$dmg"): $status"
+          if [[ "$status" != Accepted ]]; then
+            [[ -z "$id" ]] || xcrun notarytool log "$id" "${notary[@]}" || true
+            echo "::error::Apple didn't notarize $(basename "$dmg") (status: ${status:-none})."
+            exit 1
+          fi
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          assess --type open --context context:primary-signature "$dmg"
+
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          apps=("$mount"/*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          check_app "${apps[0]}"
+          hdiutil detach "$mount"
+
+          ditto -x -k "$zip" "$work/zip"
+          apps=("$work"/zip/*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          check_app "${apps[0]}"
 
       # The CLI was submitted without waiting so Apple reviews it while the
       # desktop builds. Notarization does not change the archive bytes, but
@@ -735,8 +875,10 @@ jobs:
           echo "Staged installs added $new cached files."
           echo "changed=$([[ "$new" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+      # Every pull request can restore what this saves, and a signing job saves it after its
+      # keys were on disk, so a signing job doesn't.
       - name: Save staged install cache
-        if: steps.stage_pnpm_changed.outputs.changed == 'true'
+        if: steps.stage_pnpm_changed.outputs.changed == 'true' && inputs.signing_environment == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.stage_pnpm.outputs.dir }}
