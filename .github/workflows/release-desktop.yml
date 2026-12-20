@@ -784,11 +784,13 @@ jobs:
           fi
           spctl --status | grep -qx 'assessments enabled'
 
+          # Accepted, and as notarized Developer ID software: a rejected item can still name its source.
           assess() {
-            local result
-            result="$(spctl --assess -vv "$@" 2>&1)" || true
+            local result status=0
+            result="$(spctl --assess -vv "$@" 2>&1)" || status=$?
             echo "$result"
-            if ! grep -qx 'source=Notarized Developer ID' <<< "$result"; then
+            if [[ "$status" -ne 0 ]] || ! grep -q ': accepted$' <<< "$result" \
+              || ! grep -qx 'source=Notarized Developer ID' <<< "$result"; then
               echo "::error::Gatekeeper doesn't accept ${!#} as notarized Developer ID software."
               return 1
             fi
