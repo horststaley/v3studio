@@ -888,9 +888,10 @@ jobs:
           echo "changed=$([[ "$new" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       # Every pull request can restore what this saves, and a signing job saves it after its
-      # keys were on disk, so a signing job doesn't.
+      # keys were on disk, so a signing job doesn't, whether its keys came from apple-release or
+      # straight from its caller.
       - name: Save staged install cache
-        if: steps.stage_pnpm_changed.outputs.changed == 'true' && !inputs.apple_signing
+        if: steps.stage_pnpm_changed.outputs.changed == 'true' && !inputs.apple_signing && steps.build_desktop.outputs.mac_signed != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.stage_pnpm.outputs.dir }}

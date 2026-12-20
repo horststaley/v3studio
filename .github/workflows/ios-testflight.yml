@@ -131,6 +131,9 @@ jobs:
             -authenticationKeyID "$APPLE_API_KEY_ID"
             -authenticationKeyIssuerID "$APPLE_API_ISSUER"
           )
+          # Xcode needs only the file. Nothing the archive runs, the JavaScript bundling among
+          # it, gets the key itself in its environment.
+          unset APPLE_API_KEY
 
           shopt -s nullglob
           workspaces=(*.xcworkspace)
