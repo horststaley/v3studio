@@ -307,8 +307,8 @@ const CHECK_AGENTS_PLUMBING: ReadonlyArray<readonly [string, string, RegExp]> = 
 ];
 // The desktop app's own updater (U1) names its check the same; each file keeps the mentions it has.
 const DESKTOP_UPDATER_CHECKS: ReadonlyArray<readonly [string, number]> = [
-  ["apps/desktop/src/electron/ElectronUpdater.ts", 3],
-  ["apps/desktop/src/updates/DesktopUpdates.ts", 8],
+  ["apps/desktop/src/electron/ElectronUpdater.ts", 6],
+  ["apps/desktop/src/updates/DesktopUpdates.ts", 7],
   ["apps/desktop/src/updates/updatesTestHarness.ts", 3],
   ["apps/desktop/src/window/DesktopApplicationMenu.ts", 1],
 ];
@@ -420,6 +420,8 @@ const MOBILE_IMAGE_GATE_HANDOFFS =
 const MOBILE_IMAGE_GATE_HANDOFF_COUNT = 12;
 
 const SERVER_PUBLIC_CONFIG = "apps/server/src/cloud/publicConfig.ts";
+// The server's switch, in a module of its own so the CLI reads it without loading the config.
+const SERVER_CONNECT_SWITCH = "apps/server/src/cloud/hasCloudPublicConfig.ts";
 const CONNECT_WORKFLOWS = [
   "deploy-relay.yml",
   "relay-preview.yml",
@@ -458,8 +460,16 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "C1",
     what: "the server's T3 Connect config switch set off",
-    in: SERVER_PUBLIC_CONFIG,
+    in: SERVER_CONNECT_SWITCH,
     pattern: /^export const hasCloudPublicConfig = false;$/m,
+  },
+  {
+    kind: "absent",
+    audit: "C1",
+    what: "the server's T3 Connect switch defined anywhere but its own module",
+    pattern: /\b(?:const|let|var) hasCloudPublicConfig\b|\bhasCloudPublicConfig\s*=(?!=)/,
+    except: SERVER_CONNECT_SWITCH,
+    code: true,
   },
   {
     kind: "absent",
@@ -569,7 +579,7 @@ const CONNECT_REMOVED: ReadonlyArray<Guard> = [
     what: "the CLI's connect command added only where tests ask for it",
     in: "apps/server/src/binCli.ts",
     pattern:
-      /makeCli = \(\{ cloudEnabled = hasCloudPublicConfig \} = \{\}\) =>[\s\S]*\.\.\.\(cloudEnabled \? \[connectCommand\] : \[\]\),/,
+      /^function makeSubcommandEntries\(\s*cloudEnabled: boolean,\s*\)[\s\S]*\.\.\.\(cloudEnabled\s*\?\s*\[\s*\{\s*name: "connect",[^}]*\bm\.connectCommand\),?\s*\},?\s*\]\s*:\s*\[\]\),[\s\S]*\bbuildCli\(\{\s*cloudEnabled = hasCloudPublicConfig,[\s\S]*\bmakeSubcommandEntries\(cloudEnabled\)/m,
   },
   {
     kind: "absent",
@@ -1085,7 +1095,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
     kind: "present",
     audit: "U3",
     what: "MUSE_NO_AUTO_UPDATE=1 on Muse sessions",
-    in: "packages/provider-muse/src/server/sdk.ts",
+    in: "packages/provider-muse/src/server/capabilities.ts",
     pattern: /MUSE_NO_AUTO_UPDATE: "1"/,
   },
   // GEN-36: both automatic update checks start off.
@@ -1187,7 +1197,7 @@ export const GUARDS: ReadonlyArray<Guard> = [
       what: `the desktop updater's own checkForUpdates in ${file.slice(file.lastIndexOf("/") + 1)}, each in its own form`,
       in: file,
       pattern:
-        /\.checkForUpdates\b(?!\s*(?:\|\||&&|\?\?)?=(?!=))|\bconst checkForUpdates = Effect\.fn\(|\bcheckForUpdates\??: Effect\.|\bcheckForUpdates\(/g,
+        /\.checkForUpdates\b(?!\s*(?:\|\||&&|\?\?)?=(?!=))|\bconst checkForUpdates = Effect\.fn\(|\bcheckForUpdates\??: (?:Effect\.|\()|\bcheckForUpdates\(/g,
       count: mentions,
       max: mentions,
     },

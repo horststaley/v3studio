@@ -102,6 +102,7 @@ V3 Studio is an open-source control plane for coding agents. It gives the coding
 
 - [Remote access](./remote-access.md) — LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
 - [Mobile notifications](./mobile-notifications.md) — Why V3 Studio's mobile app gets no push alerts, Live Activities or Android Live Updates.
+- [Home Screen widgets](./home-screen-widgets.md) — Phone widgets that agents build from your data, and why V3 Studio's mobile app can't place them yet.
 - [Guest links](./guest-links.md) — Why V3 Studio can't share a live thread with a guest.
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to V3 Studio over MCP, plus `v3studio thread` host scripting.
 - [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
