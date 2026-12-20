@@ -4,8 +4,8 @@ name: iOS TestFlight
 # under the owner's Apple team. Started by hand only, from main. Its job is the only one that runs
 # in the `apple-testflight` environment, which holds the App Store Connect key Xcode signs through:
 # Xcode registers what the app needs and signs with Apple's cloud-managed distribution
-# certificate, so no certificate or provisioning profile is stored. See
-# docs/operations/03_release.md.
+# certificate, so no certificate or provisioning profile is stored in the repository or in
+# GitHub; what Xcode makes on the runner goes with it. See docs/operations/03_release.md.
 on:
   workflow_dispatch:
     inputs:
@@ -33,7 +33,11 @@ jobs:
     env:
       APP_VARIANT: production
       EXPO_NO_GIT_STATUS: "1"
+      EXPO_NO_TELEMETRY: "1"
       T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      # The JavaScript bundle needs more than Node's default heap, as in eas.json. Not 8 GB, as the
+      # bigger runners get: GitHub's standard macOS runner has 7 GB in all.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       # Before any of the repository's code runs. Only whether each secret is set reaches this
       # step, and the API key itself, to mask each line of it.

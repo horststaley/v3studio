@@ -227,9 +227,9 @@ certificate's private key, if it leaks, by asking Apple to revoke the certificat
 The `iOS TestFlight` workflow builds the iPhone app for the App Store on GitHub's macOS runner and
 uploads it to TestFlight. It goes in `apple-testflight`, apart from the Mac release builds, because
 its key needs the **Admin** role: Xcode signs through it, registering the app's identifiers, its
-App Group and its capabilities, making the App Store provisioning profiles and signing with
-Apple's cloud-managed distribution certificate, so no certificate or profile is stored in the
-repository or on the runner, only in your Apple account.
+App Group and its capabilities, making the App Store provisioning profiles and signing the upload
+with Apple's cloud-managed distribution certificate. No certificate or profile is stored in the
+repository or in GitHub; what Xcode makes on the runner goes with it.
 The Developer role can upload builds but not sign them this way.
 
 Once:
@@ -259,7 +259,11 @@ gh workflow run ios-testflight.yml --repo horststaley/v3studio --ref main -f ver
 Its build number is the time of the run, so each upload's is higher than the last. Without any of
 the four, the workflow stops naming the missing ones. Each run may add an Apple Development
 certificate made through the API, which Xcode signs the archive with before it signs the upload
-for the App Store; revoking old ones doesn't affect builds already uploaded.
+for the App Store. Its private key stays on the runner and goes with it, but the certificate stays
+in your account, and Apple limits how many a team may have. If a run fails because the limit is
+reached, revoke old ones in
+[Certificates](https://developer.apple.com/account/resources/certificates/list); that doesn't
+affect builds already uploaded.
 
 ## Invariants kept from upstream
 
