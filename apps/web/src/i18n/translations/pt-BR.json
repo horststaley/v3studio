@@ -23599,20 +23599,6 @@
   "f98a3eced4876b0c": "Lazer e vida",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monograma",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Escreveu feedback do T3",
-        "declined": "Recusou-se a escrever feedback do T3",
-        "failed": "Falha ao escrever feedback do T3",
-        "inProgress": "Escrevendo feedback do T3",
-        "other": "Escrevendo feedback do T3",
-        "stopped": "Parou de escrever feedback do T3"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",

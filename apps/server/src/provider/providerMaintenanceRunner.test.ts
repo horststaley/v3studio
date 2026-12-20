@@ -388,7 +388,11 @@ describe("providerMaintenanceRunner", () => {
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
       yield* sweep;
-      yield* settings.updateSettings({ autoUpdateProviders: true });
+      // The fork starts with update checks off; this test is about auto-update with them on.
+      yield* settings.updateSettings({
+        autoUpdateProviders: true,
+        enableProviderUpdateChecks: true,
+      });
       // Seeing the release starts its one-day wait.
       yield* sweep;
       yield* TestClock.adjust("1 day");

@@ -23698,20 +23698,6 @@
   "f98a3eced4876b0c": "Loisirs et vie",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogramme",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Retour T3 rédigé",
-        "declined": "Refus de rédiger un retour T3",
-        "failed": "Impossible de rédiger un retour T3",
-        "inProgress": "Rédaction d’un retour T3",
-        "other": "Rédaction d’un retour T3",
-        "stopped": "Arrêt de la rédaction d’un retour T3"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",

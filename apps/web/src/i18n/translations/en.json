@@ -23282,20 +23282,6 @@
   "f98a3eced4876b0c": "Fun and life",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wrote T3 feedback",
-        "declined": "Declined to write T3 feedback",
-        "failed": "Failed to write T3 feedback",
-        "inProgress": "Writing T3 feedback",
-        "other": "Writing T3 feedback",
-        "stopped": "Stopped writing T3 feedback"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",

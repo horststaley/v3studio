@@ -22011,20 +22011,6 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "已撰写 T3 反馈",
-        "declined": "已拒绝撰写 T3 反馈",
-        "failed": "撰写 T3 反馈失败",
-        "inProgress": "正在撰写 T3 反馈",
-        "other": "正在撰写 T3 反馈",
-        "stopped": "已停止撰写 T3 反馈"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",

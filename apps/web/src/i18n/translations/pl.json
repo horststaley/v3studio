@@ -25253,29 +25253,15 @@
   "f98a3eced4876b0c": "Rozrywka i życie",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Napisano opinię T3",
-        "declined": "Odrzucono pisanie opinii T3",
-        "failed": "Nie udało się napisać opinii T3",
-        "inProgress": "Pisanie opinii T3",
-        "other": "Pisanie opinii T3",
-        "stopped": "Zatrzymano pisanie opinii T3"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",
       "plural",
       {
-        "one": ["Przeszukano narzędzia T3 ", ["count"], " raz"],
-        "few": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
-        "many": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
-        "other": ["Przeszukano narzędzia T3 ", ["count"], " razy"]
+        "one": ["Przeszukano narzędzia V3 Studio ", ["count"], " raz"],
+        "few": ["Przeszukano narzędzia V3 Studio ", ["count"], " razy"],
+        "many": ["Przeszukano narzędzia V3 Studio ", ["count"], " razy"],
+        "other": ["Przeszukano narzędzia V3 Studio ", ["count"], " razy"]
       }
     ]
   ],
@@ -25284,10 +25270,10 @@
       "count",
       "plural",
       {
-        "one": ["Próbowano przeszukać narzędzia T3 ", ["count"], " raz"],
-        "few": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
-        "many": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
-        "other": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"]
+        "one": ["Próbowano przeszukać narzędzia V3 Studio ", ["count"], " raz"],
+        "few": ["Próbowano przeszukać narzędzia V3 Studio ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać narzędzia V3 Studio ", ["count"], " razy"],
+        "other": ["Próbowano przeszukać narzędzia V3 Studio ", ["count"], " razy"]
       }
     ]
   ],

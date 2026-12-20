@@ -1688,11 +1688,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const refreshRelease = Effect.fn("AntigravityInstallation.refreshRelease")(function* (
     explicit = false,
   ) {
+    // Every refresh aligns managed state before anything derives the offered version from
+    // installedVersion: here when it skips the lookup, in lookUpRelease when it looks.
+    const alignManaged = resolveManaged().pipe(Effect.option);
     if (!supported) {
+      yield* alignManaged;
       yield* SubscriptionRef.set(manifestVersion, null);
       return { eligibleVersion: null, channelVersion: null } satisfies ReleaseRefresh;
     }
     if (options.releaseAsset !== undefined) {
+      yield* alignManaged;
       const eligibleVersion = yield* currentEligibleReleaseVersion;
       yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
       return {
@@ -1708,6 +1713,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       (!(yield* options.updateChecksEnabled ?? Effect.succeed(true)) ||
         (lastUpdateCheck !== undefined && now - lastUpdateCheck < UPDATE_CHECK_INTERVAL))
     ) {
+      yield* alignManaged;
       const current = yield* SubscriptionRef.get(manifestVersion);
       return { eligibleVersion: current, channelVersion: current } satisfies ReleaseRefresh;
     }

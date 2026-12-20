@@ -13522,20 +13522,6 @@
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
   "b7a6a8d6c37949f6": ["Move ", ["name"], " to another machine"],
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wrote T3 feedback",
-        "declined": "Declined to write T3 feedback",
-        "failed": "Failed to write T3 feedback",
-        "inProgress": "Writing T3 feedback",
-        "other": "Writing T3 feedback",
-        "stopped": "Stopped writing T3 feedback"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",

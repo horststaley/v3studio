@@ -413,7 +413,7 @@ const WEB_IMAGE_GATE_USES =
 export const WEB_IMAGE_GATE_USE_COUNT = 8;
 const MOBILE_IMAGE_GATE_USES =
   /(?<!function )\buseRemoteImageMayLoad\(\)|<RemoteImagesBar\b|(?<!function )\bremoteImageHost\(/g;
-const MOBILE_IMAGE_GATE_USE_COUNT = 17;
+const MOBILE_IMAGE_GATE_USE_COUNT = 18;
 // Where the mobile app hands the gate's answer, `mayLoad`, to a helper that decides with it.
 const MOBILE_IMAGE_GATE_HANDOFFS =
   /\b(?:modelChipIcon|modelChipIconUri)\(model, mayLoad\)|\bresolvePreviewUri\(item, controller\.signal, mayLoad\)|\bpresentation\(url, \{[^}]*\}, mayLoad\)|\bmarkdownWithHeldBackVideoText\(markdown, mayLoad\)|\bmessageImageGallery\(\s*entry\.message,\s*\{[^}]*\},\s*mayLoad,?\s*\)/g;

@@ -220,18 +220,18 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         const { root, runtimeDir, executable, link, provide } = yield* setup;
         const alias = path.join(root, "alias");
         const binDir = path.dirname(link);
-        const pruned = path.join(alias, "runtime/versions/0.0.1/t3");
-        const desktop = path.join(alias, "bin/t3");
+        const pruned = path.join(alias, "runtime/versions/0.0.1/v3studio");
+        const desktop = path.join(alias, "bin/v3studio");
         const outside = path.join(root, "outside");
         yield* fs.symlink(path.join(root, ".t3"), alias);
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
         yield* fs.makeDirectory(path.join(outside, "bin"));
-        yield* fs.writeFileString(path.join(outside, "t3"), "", { mode: 0o755 });
-        yield* fs.writeFileString(path.join(outside, "bin/t3"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "v3studio"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/v3studio"), "", { mode: 0o755 });
         yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
         yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
-        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/t3"), "", {
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/v3studio"), "", {
           mode: 0o755,
         });
 
@@ -249,29 +249,29 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         yield* replaced(
           fs.writeFileString(
             link,
-            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/t3`),
+            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/v3studio`),
           ),
         );
         yield* replaced(
           fs.writeFileString(
             link,
-            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/t3`),
+            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/v3studio`),
           ),
         );
-        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/t3`, link));
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/v3studio`, link));
 
         const rejected = [
           // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
-          `${alias}/runtime/versions/evil/../0.0.1/t3`,
-          `${alias}/runtime/versions/evil/../${VERSION}/t3`,
-          `${alias}/runtime/versions/evil/../../../bin/t3`,
-          `${alias}/runtime/versions/missing/../0.0.1/t3`,
+          `${alias}/runtime/versions/evil/../0.0.1/v3studio`,
+          `${alias}/runtime/versions/evil/../${VERSION}/v3studio`,
+          `${alias}/runtime/versions/evil/../../../bin/v3studio`,
+          `${alias}/runtime/versions/missing/../0.0.1/v3studio`,
           // On POSIX this is one literal filename in binDir, not a path up to the runtime.
-          "..\\.t3\\runtime\\versions\\0.0.1\\t3",
-          "../alias/runtime/versions/0.0.1\\t3",
+          "..\\.t3\\runtime\\versions\\0.0.1\\v3studio",
+          "../alias/runtime/versions/0.0.1\\v3studio",
           // A backslash inside the version directory, followed by a real separator.
-          "../alias/runtime/versions/0.0.1\\tools/t3",
-          path.join(outside, "t3"),
+          "../alias/runtime/versions/0.0.1\\tools/v3studio",
+          path.join(outside, "v3studio"),
         ];
         for (const bad of rejected) {
           yield* fs.remove(link, { force: true });
@@ -282,7 +282,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
 
         // A desktop launcher that is itself a link to a foreign binary is not ours.
         yield* fs.makeDirectory(path.join(root, ".t3/bin"));
-        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/t3"));
+        yield* fs.symlink(path.join(outside, "v3studio"), path.join(root, ".t3/bin/v3studio"));
         yield* fs.remove(link);
         yield* fs.symlink(desktop, link);
         const hijacked = yield* provide(installCli()).pipe(Effect.flip);

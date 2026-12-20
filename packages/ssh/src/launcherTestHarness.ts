@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Executes the generated remote launcher in an isolated shell with fake commands and clock.
-import { CLI_NAME } from "@t3tools/shared/brand";
+import { CLI_NAME, HOME_DIRECTORY_NAME } from "@t3tools/shared/brand";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -259,7 +259,7 @@ esac
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
-    const userdata = NodePath.join(home, ".t3/userdata");
+    const userdata = NodePath.join(home, HOME_DIRECTORY_NAME, "userdata");
     const machines = NodePath.join(userdata, "server-owner-machines");
     if (options.serverOwner) NodeFS.mkdirSync(machines, { recursive: true });
     using _owner = options.serverOwner

@@ -57,6 +57,11 @@ export async function consumeInitialAppURL(input: {
 const CLOUD_ONLY_LINK_PATH =
   /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|notifications|waitlist))\/*$/i;
 
+// Notifications open this build's own scheme (see androidNotifications.ts).
+const CACHED_NOTIFICATION_LINK = new RegExp(
+  `^${APP_SCHEME}(?:-dev|-preview)?:\\/\\/(threads\\/[^/?#]+\\/[^/?#]+)$`,
+);
+
 /** Converts the cached Android notification URL to an app-relative thread path. */
 export function takeCachedAndroidNotificationPath(
   linking: { getLinkingURL(): string | null; clearInitialURL(): void },
@@ -64,7 +69,7 @@ export function takeCachedAndroidNotificationPath(
 ): string | undefined {
   const url = linking.getLinkingURL();
   if (!url || (receivedURL !== undefined && receivedURL !== url)) return undefined;
-  const path = /^t3code(?:-dev|-preview)?:\/\/(threads\/[^/?#]+\/[^/?#]+)$/.exec(url)?.[1];
+  const path = CACHED_NOTIFICATION_LINK.exec(url)?.[1];
   if (!path) return undefined;
   linking.clearInitialURL();
   try {

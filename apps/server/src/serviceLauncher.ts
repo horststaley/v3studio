@@ -275,8 +275,9 @@ const SERVICE_UNIT_PROGRAMS = [
     String.raw`(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]${CLI_NAME}\.exe" "__service-launcher")`,
   ),
 ] as const;
-const SERVICE_UNIT_LAUNCHER_COPY =
-  /[\\/]runtime[\\/]launcher[\\/]t3<\/string>\s*<string>__service-launcher<\/string>/;
+const SERVICE_UNIT_LAUNCHER_COPY = new RegExp(
+  String.raw`[\\/]runtime[\\/]launcher[\\/]${CLI_NAME}<\/string>\s*<string>__service-launcher<\/string>`,
+);
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit

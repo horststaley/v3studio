@@ -23656,27 +23656,13 @@
   "f98a3eced4876b0c": "Freizeit und Leben",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogramm",
-  "99d5c1ebf7b55fa5": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "T3-Feedback verfasst",
-        "declined": "Verfassen von T3-Feedback abgelehnt",
-        "failed": "T3-Feedback konnte nicht verfasst werden",
-        "inProgress": "T3-Feedback wird verfasst",
-        "other": "T3-Feedback wird verfasst",
-        "stopped": "Verfassen von T3-Feedback abgebrochen"
-      }
-    ]
-  ],
   "7691b8f075264bbf": [
     [
       "count",
       "plural",
       {
-        "one": ["T3-Tools ", ["count"], "-mal durchsucht"],
-        "other": ["T3-Tools ", ["count"], "-mal durchsucht"]
+        "one": ["Tools von V3 Studio ", ["count"], "-mal durchsucht"],
+        "other": ["Tools von V3 Studio ", ["count"], "-mal durchsucht"]
       }
     ]
   ],
@@ -23685,8 +23671,8 @@
       "count",
       "plural",
       {
-        "one": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"],
-        "other": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"]
+        "one": ["Versucht, die Tools von V3 Studio ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, die Tools von V3 Studio ", ["count"], "-mal zu durchsuchen"]
       }
     ]
   ],
@@ -23695,12 +23681,12 @@
       "status",
       "select",
       {
-        "completed": "T3-Tools durchsucht",
-        "declined": "Durchsuchen von T3-Tools abgelehnt",
-        "failed": "T3-Tools konnten nicht durchsucht werden",
-        "inProgress": "T3-Tools werden durchsucht",
-        "other": "T3-Tools werden durchsucht",
-        "stopped": "Durchsuchen von T3-Tools abgebrochen"
+        "completed": "Tools von V3 Studio durchsucht",
+        "declined": "Durchsuchen der Tools von V3 Studio abgelehnt",
+        "failed": "Tools von V3 Studio konnten nicht durchsucht werden",
+        "inProgress": "Tools von V3 Studio werden durchsucht",
+        "other": "Tools von V3 Studio werden durchsucht",
+        "stopped": "Durchsuchen der Tools von V3 Studio abgebrochen"
       }
     ]
   ],

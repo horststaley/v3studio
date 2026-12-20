@@ -347,7 +347,7 @@ fs.readFileSync = (file, ...rest) => {
         );
 
         // A surviving marker alone cannot make a missing executable runnable.
-        yield* fs.remove(path.join(staleOnlyDir, "t3"));
+        yield* fs.remove(path.join(staleOnlyDir, "v3studio"));
         const repaired = yield* run(process.execPath, [launcher, "--version"], {
           cwd: root,
           env: { ...env, T3CODE_HOME: staleOnlyHome },
