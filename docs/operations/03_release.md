@@ -235,8 +235,8 @@ certificate's private key, if it leaks, by asking Apple to revoke the certificat
 The `iOS TestFlight` workflow builds the iPhone app for the App Store on GitHub's macOS runner and
 uploads it to TestFlight. It goes in `apple-testflight`, apart from the Mac release builds, because
 its key needs the **Admin** role: Xcode signs through it, making the App Store provisioning
-profiles and signing the upload with Apple's cloud-managed distribution certificate. No certificate or profile is stored in the
-repository or in GitHub; what Xcode makes on the runner goes with it.
+profiles and signing the upload with Apple's cloud-managed distribution certificate. No certificate
+or profile is stored in the repository or in GitHub; what Xcode makes on the runner goes with it.
 The Developer role can upload builds but not sign them this way.
 
 Once:
@@ -254,7 +254,8 @@ Once:
    These names come from `apps/mobile/app.config.ts`: the widgets plugin's `groupIdentifier`
    (`group.<bundle id>`), `bundleIdentifier` (`<bundle id>.widgets`) and
    `enablePushNotifications`, and the sharing plugin's `extensionBundleIdentifier`
-   (`<bundle id>.sharing`). If any of them changes there, change these steps too.
+   (`<bundle id>.sharing`) and `appGroupId` (`group.<bundle id>`). If any of them changes there,
+   change these steps too.
 
 2. In App Store Connect, under Apps, add a new iOS app with that bundle ID. Its name must be free on
    the App Store; testers see it in TestFlight. Any SKU will do.
