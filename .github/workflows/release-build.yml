@@ -235,7 +235,7 @@ jobs:
     needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
     with:
-      signing_environment: ${{ needs.check_apple.outputs.mac == 'signed' && 'apple-release' || '' }}
+      apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
       ref: ${{ inputs.ref }}
       release_channel: stable
@@ -261,7 +261,7 @@ jobs:
     needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
     with:
-      signing_environment: ${{ needs.check_apple.outputs.mac == 'signed' && 'apple-release' || '' }}
+      apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
       ref: ${{ inputs.ref }}
       release_channel: stable

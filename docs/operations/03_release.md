@@ -21,7 +21,7 @@ because they are gated to upstream's repository. Don't run them.
 | `V3-Studio-x86_64.AppImage`, `…-arm64.AppImage`, two `.deb` files        | Linux                                            |
 | `v3studio-<version>-<platform>-<arch>.tar.gz` / `.zip` (five archives)   | the CLI, for `install.sh`, `install.ps1` and SSH |
 | `v3studio-<version>-android.apk`, only once the Android key is set up    | Android                                          |
-| `latest.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`, `*.blockmap` | the desktop updater on Windows and Linux         |
+| `latest.yml`, `latest-linux.yml`, `latest-linux-arm64.yml`, `*.blockmap` | the desktop updater                              |
 | `latest-mac.yml`, only once the Apple Developer ID is set up             | the desktop updater on macOS                     |
 | `SHA256SUMS`                                                             | checksums of every file above                    |
 | `SHA256SUMS.sig`                                                         | the owner's signature, added after the build     |
@@ -113,6 +113,9 @@ environments hold the Apple material. For each of the Android key and the Develo
 - with none of it set, releases build without it and say so;
 - with only some set, the release build stops with an error naming the missing pieces.
 
+`APPLE_TEAM_ID` is a variable, not one of the Apple secrets, so with it alone the macOS builds are
+ad hoc signed, as with none.
+
 No secret holds the release key.
 
 ### The release key
@@ -161,12 +164,13 @@ Create both under Settings → Environments → New environment. In each, set **
 and tags** to **Selected branches and tags** and add the rule `main`: a job running for any other
 branch, a pull request among them, is then refused the environment. You can also add yourself as
 a **required reviewer**, so each job waits for your approval before it gets the keys; a release
-then asks twice, once for the check and once when the macOS builds start.
+then asks for the check first, then for the two macOS builds, which start together.
 
 No workflow passes the keys to another as inputs, and environment secrets don't reach a reusable
 workflow through `secrets: inherit`. The keys go into temporary files only for the steps that use
-them, outside every path a cache saves, and are deleted when those steps end. Never set them as
-repository secrets: every workflow can ask for those.
+them, outside every path a cache saves, and are deleted when those steps end; the certificate
+imported for the CLI archive stays in a keychain of the job's own until the job's last step
+deletes it. Never set them as repository secrets: every workflow can ask for those.
 
 Your team ID, on the [Membership details](https://developer.apple.com/account#MembershipDetailsCard)
 page, is public (every signed app carries it), so it is a variable, not a secret. Set it in each
@@ -224,7 +228,8 @@ The `iOS TestFlight` workflow builds the iPhone app for the App Store on GitHub'
 uploads it to TestFlight. It goes in `apple-testflight`, apart from the Mac release builds, because
 its key needs the **Admin** role: Xcode signs through it, registering the app's identifiers, its
 App Group and its capabilities, making the App Store provisioning profiles and signing with
-Apple's cloud-managed distribution certificate, so no certificate or profile is stored anywhere.
+Apple's cloud-managed distribution certificate, so no certificate or profile is stored in the
+repository or on the runner, only in your Apple account.
 The Developer role can upload builds but not sign them this way.
 
 Once:

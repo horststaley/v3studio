@@ -24,9 +24,16 @@ permissions:
 jobs:
   testflight:
     name: Build and upload to TestFlight
-    runs-on: macos-26
+    # GitHub's image with Xcode 27; its macos-26 image has only Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 90
     environment: apple-testflight
+    # The whole job: expo-constants evaluates the app config again while Xcode archives, and must
+    # see what `expo prebuild` saw. The check step adds the build number and any version.
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
       # Before any of the repository's code runs. Only whether each secret is set reaches this
       # step, and the API key itself, to mask each line of it.
@@ -62,7 +69,10 @@ jobs:
             exit 1
           fi
           # Each upload of a version needs a higher build number than the last.
-          echo "build_number=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+          build_number="$(date -u +%s)"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "T3CODE_IOS_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
+          [[ -z "$VERSION" ]] || echo "T3CODE_MOBILE_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -75,18 +85,20 @@ jobs:
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
 
-      # The app builds with the iOS 27 SDK, and App Store Connect takes no beta Xcode's builds.
-      - name: Select Xcode
+      # The app's newest native code needs the iOS 27.1 SDK, and App Store Connect takes no beta
+      # Xcode's builds; the image's default Xcode is a release.
+      - name: Check the iOS SDK
         run: |
           set -euo pipefail
-          xcode="$(printf '%s\n' /Applications/Xcode_*.app | { grep -v -i -E 'beta|release_candidate' || true; } | sort -V | tail -n 1)"
-          major="$(basename "$xcode" .app | sed -E 's/^Xcode_([0-9]+).*/\1/')"
-          if ! [[ "$major" =~ ^[0-9]+$ ]] || (( major < 27 )); then
-            echo "::error::This runner has no released Xcode 27 or later (newest: ${xcode:-none})."
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          major="${sdk%%.*}"
+          minor=0
+          [[ "$sdk" != *.* ]] || minor="$(cut -d. -f2 <<< "$sdk")"
+          if (( major < 27 || (major == 27 && minor < 1) )); then
+            echo "::error::This runner's default Xcode has the iOS $sdk SDK; the app needs 27.1 or later."
             exit 1
           fi
-          sudo xcode-select --switch "$xcode"
-          xcodebuild -version
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -95,16 +107,7 @@ jobs:
 
       - name: Generate the iOS project
         working-directory: apps/mobile
-        env:
-          APP_VARIANT: production
-          EXPO_NO_GIT_STATUS: "1"
-          VERSION: ${{ inputs.version }}
-          T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          T3CODE_IOS_BUILD_NUMBER: ${{ steps.check.outputs.build_number }}
-        run: |
-          set -euo pipefail
-          [[ -z "$VERSION" ]] || export T3CODE_MOBILE_VERSION="$VERSION"
-          ./node_modules/.bin/expo prebuild --clean --platform ios
+        run: ./node_modules/.bin/expo prebuild --clean --platform ios
 
       # The key is on disk only for this step. Xcode signs the archive through it, then signs the
       # export for the App Store and uploads it.
@@ -119,7 +122,8 @@ jobs:
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/t3-testflight.XXXXXXXX")"
           trap 'rm -rf "$work"' EXIT
-          key_path="$work/AuthKey.p8"
+          # Named as App Store Connect names it, which Xcode may expect.
+          key_path="$work/AuthKey_${APPLE_API_KEY_ID}.p8"
           (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
           auth=(
             -allowProvisioningUpdates
