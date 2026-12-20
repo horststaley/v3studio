@@ -155,7 +155,7 @@ jobs:
           set -euo pipefail
           skipped=()
           [[ "$APK" == signed ]] || skipped+=("This release has no Android APK: the repository has no Android signing key (the ANDROID_* secrets) yet.")
-          [[ "$MAC" == signed ]] || skipped+=("This release's macOS builds aren't signed with a Developer ID or notarized, and don't update themselves: the apple-release environment has no Apple signing material yet.")
+          [[ "$MAC" == signed ]] || skipped+=("This release's macOS builds aren't signed with a Developer ID or notarized, and don't update themselves: no Apple signing material reached the build.")
           notes=()
           [[ ${#skipped[@]} -eq 0 ]] || notes=(--notes "$(printf '%s\n\n' "${skipped[@]}")")
           gh release create "$TAG" release-assets/* \

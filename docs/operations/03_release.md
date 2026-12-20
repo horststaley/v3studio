@@ -167,12 +167,13 @@ a **required reviewer**, so each job waits for your approval before it gets the 
 then asks for the check first, then for the two macOS builds, which start together.
 
 GitHub gives a job in a called workflow an environment's secret only when the job names that
-environment and every workflow on the way passes the secret by name; otherwise the job gets an
-empty string, with no error. So `fork-release.yml` and `release-build.yml` pass the five Apple
-secrets to the macOS jobs by name. In those callers, which name no environment, the values are
-empty; only the jobs that name `apple-release` get the real ones. `release-desktop.yml` names
-`apple-release` or nothing, never `apple-testflight`, and no workflow calls `ios-testflight.yml`,
-so only its own job gets the Admin key. No workflow passes the keys as inputs.
+environment and every workflow on the way passes the secret, by name or with `secrets: inherit`;
+otherwise the job gets an empty string, with no error. So `fork-release.yml` and
+`release-build.yml` pass the five Apple secrets to the macOS jobs by name. In those callers, which
+name no environment, the values are empty; only the jobs that name `apple-release` get the real
+ones. `release-desktop.yml` names `apple-release` or nothing, never `apple-testflight`, and no
+workflow calls `ios-testflight.yml`, so only its own job gets the Admin key. No workflow passes the
+keys as inputs.
 
 The keys go into temporary files only for the steps that use them, outside every path a cache
 saves, and are deleted when those steps end; the certificate imported for the CLI archive stays in
