@@ -10,6 +10,7 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
         "APP_VARIANT",
         "T3CODE_ANDROID_VERSION_CODE",
         "T3CODE_APPLE_TEAM_ID",
+        "T3CODE_IOS_BUILD_NUMBER",
         "T3CODE_IOS_PERSONAL_TEAM",
         "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
       ].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
@@ -57,6 +58,22 @@ it.each(["0", "1.5", "01", "abc", "2100000001"])(
     vi.stubEnv("T3CODE_ANDROID_VERSION_CODE", value);
     await expect(loadConfig("production")).rejects.toThrow(
       "T3CODE_ANDROID_VERSION_CODE must be a whole number from 1 to 2100000000.",
+    );
+  },
+);
+
+it("leaves the iOS build number to Expo unless a build sets one", async () => {
+  expect((await loadConfig("production")).ios?.buildNumber).toBeUndefined();
+  vi.stubEnv("T3CODE_IOS_BUILD_NUMBER", "1766200000");
+  expect((await loadConfig("production")).ios?.buildNumber).toBe("1766200000");
+});
+
+it.each(["0", "1.5", "01", "abc", "2147483648"])(
+  "rejects T3CODE_IOS_BUILD_NUMBER=%j",
+  async (value) => {
+    vi.stubEnv("T3CODE_IOS_BUILD_NUMBER", value);
+    await expect(loadConfig("production")).rejects.toThrow(
+      "T3CODE_IOS_BUILD_NUMBER must be a whole number from 1 to 2147483647.",
     );
   },
 );
