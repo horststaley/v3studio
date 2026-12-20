@@ -760,13 +760,16 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
 
 it("stays in HTML source mode when the file cannot be decoded", async () => {
   const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
+  // Sized like the preview panel: unsized, the page's Load remote content button covers the toolbar.
   await using screen = await render(
-    <AttachmentFilePreview
-      name={file.name}
-      mimeType={file.type}
-      sizeBytes={file.size}
-      file={file}
-    />,
+    <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name={file.name}
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
   );
   await screen.getByRole("button", { name: "Show HTML source" }).click();
   await expect.element(screen.getByText("No preview for this file")).toBeVisible();

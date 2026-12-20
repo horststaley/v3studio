@@ -1028,6 +1028,12 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText(
       "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
     );
+    // Remote audio waits behind the remote image gate until the reader loads it.
+    for (let file = 0; file < 2; file += 1) {
+      await userEvent.click(
+        screen.getByRole("button", { name: "Load image from example.com" }).first(),
+      );
+    }
 
     await vi.waitFor(() => {
       const audio = [...screen.container.querySelectorAll("audio")];
