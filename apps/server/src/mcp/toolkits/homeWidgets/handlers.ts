@@ -1,12 +1,13 @@
 import { OrchestratorMcpFailure, type HomeWidgetError } from "@t3tools/contracts";
+import { PRODUCT_NAME } from "@t3tools/shared/brand";
 import * as Effect from "effect/Effect";
 import * as HomeWidgets from "../../../homeWidgets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { HomeWidgetToolkit } from "./tools.ts";
 
-const PLACEMENT =
-  "Saved. On their phone, the user long-presses the Home Screen, adds the T3 Code widget, and picks this one by title. It updates when the T3 Code app syncs.";
+// Upstream's widget-placing mobile app isn't part of this fork, so the widget lives in its thread.
+const PLACEMENT = `Saved. The web and desktop apps show it as a card in this thread. ${PRODUCT_NAME}'s mobile app can't place Home Screen widgets yet, so don't tell the user to add it to their phone.`;
 
 const toFailure = (error: HomeWidgetError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });

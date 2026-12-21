@@ -4,6 +4,7 @@ import {
   HomeWidgetId,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import { PRODUCT_NAME } from "@t3tools/shared/brand";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as HomeWidgets from "../../../homeWidgets.ts";
@@ -22,8 +23,7 @@ const shared = {
 
 const WidgetSetTool = Tool.make("t3_widget_set", {
   ...shared,
-  description:
-    "Create or update a widget the user can place on their phone's Home Screen with the T3 Code mobile app. Without `id`, creates one; with `id`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. A `toggleable` list and a `counter` change on the phone and sync back, so call `t3_widget_list` before rewriting one. Tapping elsewhere opens this thread.",
+  description: `Create or update a Home Screen widget, shown as a card in this thread in the web and desktop apps. ${PRODUCT_NAME}'s mobile app can't place it on a phone yet. Without \`id\`, creates one; with \`id\`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. The user can change a \`toggleable\` list and a \`counter\`, so call \`t3_widget_list\` before rewriting one.`,
   parameters: Schema.Struct({
     id: Schema.optionalKey(HomeWidgetId.annotate({ description: "Update this widget." })),
     ...HomeWidgetContent.fields,
