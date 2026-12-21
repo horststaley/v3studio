@@ -494,117 +494,94 @@ export const jsonSchemaOf = (schema: Schema.Top, closed = false): Record<string,
 
 const SHAPE_LENGTH = 300;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+const JSON_VALUE = Schema.Json.ast;
 
-const isJsonArray = (value: Schema.Json | undefined): value is Schema.JsonArray =>
-  Array.isArray(value);
-const jsonObject = (value: Schema.Json | undefined): Schema.JsonObject | undefined =>
-  typeof value === "object" && value !== null && !isJsonArray(value) ? value : undefined;
-
-/** The definition a local `$ref` names, its JSON Pointer token unescaped. */
-const definitionName = (ref: string) => {
-  const token = ref.replace(/^#\/\$defs\//, "");
-  let decoded = token;
-  try {
-    decoded = decodeURIComponent(token);
-  } catch {
-    // Not percent-encoded after all: read as written.
+/** Whether a value of `ast` has fields or keys to fill, in any of its alternatives. */
+const keyed = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
+  if (SchemaAST.isObjects(ast)) {
+    return ast.propertySignatures.length > 0 || ast.indexSignatures.length > 0;
   }
-  return decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+  if (SchemaAST.isUnion(ast)) return ast.types.some((member) => keyed(member, inside));
+  if (SchemaAST.isSuspend(ast)) return !inside.has(ast) && keyed(ast.thunk(), new Set([ast]));
+  return false;
 };
 
-/** Whether a value of `json` has fields or keys to fill, in any of its alternatives. */
-const keyedNode = (
-  json: Schema.Json | undefined,
-  definitions: Schema.JsonObject,
-  inside: ReadonlySet<string>,
-): boolean => {
-  const node = jsonObject(json);
-  if (node === undefined) return false;
-  const ref = node["$ref"];
-  if (typeof ref === "string") {
-    const name = definitionName(ref);
-    // A definition met again inside itself has nothing new to say.
-    return (
-      !inside.has(name) && keyedNode(definitions[name], definitions, new Set([...inside, name]))
-    );
-  }
-  // Fields and records are objects; an empty struct is only "not null".
-  if (node["type"] === "object") return true;
-  const members = node["anyOf"] ?? node["oneOf"];
-  return isJsonArray(members) && members.some((member) => keyedNode(member, definitions, inside));
+/** The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`. */
+const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> =>
+  SchemaAST.isUnion(ast)
+    ? ast.types.flatMap((member) => alternatives(member, inside))
+    : SchemaAST.isUndefined(ast) || SchemaAST.isVoid(ast)
+      ? []
+      : [shapeOf(ast, inside)];
+
+const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
+  const shown = shapeOf(ast, inside);
+  return SchemaAST.isUnion(ast) && shown.includes(" | ") ? `(${shown})` : shown;
 };
 
-// How JSON writes a number that isn't finite; a start, which checks the workflow's side, takes none.
-const NOT_FINITE = '"Infinity" | "-Infinity" | "NaN"';
-
-/** A JSON Schema read as a type, in short: `{ issue: number; note?: string }`. */
-const shapeOf = (
-  json: Schema.Json | undefined,
-  definitions: Schema.JsonObject,
-  inside: ReadonlySet<string>,
-): string => {
-  const node = jsonObject(json);
-  if (node === undefined) return "JSON";
-  const ref = node["$ref"];
-  if (typeof ref === "string") {
-    const name = definitionName(ref);
+/** A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. */
+const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
+  switch (ast._tag) {
+    case "Union": {
+      const shown = [...new Set(alternatives(ast, inside))];
+      return shown.length === 0 ? "undefined" : shown.join(" | ");
+    }
     // A recursive payload shows its first level, then "…" where it repeats.
-    return inside.has(name)
-      ? "…"
-      : shapeOf(definitions[name], definitions, new Set([...inside, name]));
-  }
-  const members = node["anyOf"] ?? node["oneOf"];
-  if (isJsonArray(members)) {
-    const shown = new Set(members.map((member) => shapeOf(member, definitions, inside)));
-    if (shown.has("number")) shown.delete(NOT_FINITE);
-    return [...shown].join(" | ");
-  }
-  const values = node["enum"];
-  if (isJsonArray(values)) return values.map((value) => JSON.stringify(value)).join(" | ");
-  if ("const" in node) return JSON.stringify(node["const"]);
-  const type = node["type"];
-  if (isJsonArray(type)) {
-    return type.map((each) => shapeOf({ ...node, type: each }, definitions, inside)).join(" | ");
-  }
-  if (type === "object") {
-    const required = node["required"];
-    const fields = Object.entries(jsonObject(node["properties"]) ?? {}).map(([key, value]) => {
-      const optional = !(isJsonArray(required) && required.includes(key));
-      const shown = shapeOf(value, definitions, inside);
-      const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
-      if (!optional) return `${name}: ${shown}`;
-      // `optional` adds a null for the missing value, which is left out rather than sent; a
-      // second null is the field's own.
-      const alternatives = jsonObject(value)?.["anyOf"];
-      const nulls = isJsonArray(alternatives)
-        ? alternatives.filter((member) => jsonObject(member)?.["type"] === "null").length
-        : 0;
-      const members = shown.split(" | ").filter((member) => member !== "null");
-      if (nulls > 1 || members.length === 0) members.push("null");
-      return `${name}?: ${members.join(" | ")}`;
-    });
-    if (fields.length > 0) return `{ ${fields.join("; ")} }`;
-    const patterned = Object.values(jsonObject(node["patternProperties"]) ?? {})[0];
-    const rest = jsonObject(patterned ?? node["additionalProperties"]);
-    // A record of anything drops its value schema, so no keyword is left to say it's open.
-    if (rest === undefined)
-      return node["additionalProperties"] === false ? "{}" : "{ [key: string]: JSON }";
-    return `{ [key: string]: ${shapeOf(rest, definitions, inside)} }`;
-  }
-  if (type === "array") {
-    const item = node["items"];
-    const leading = node["prefixItems"];
-    if (isJsonArray(leading)) {
-      const shown = leading.map((each) => shapeOf(each, definitions, inside));
-      if (jsonObject(item) !== undefined) shown.push(`...${shapeOf(item, definitions, inside)}[]`);
+    case "Suspend":
+      return inside.size > 0 ? "…" : shapeOf(ast.thunk(), new Set([ast]));
+    case "Objects": {
+      const fields = ast.propertySignatures.flatMap((field) => {
+        if (typeof field.name === "symbol") return [];
+        const key = String(field.name);
+        const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
+        const optional = field.type.context?.isOptional === true;
+        return [`${name}${optional ? "?" : ""}: ${shapeOf(field.type, inside)}`];
+      });
+      const keys = ast.indexSignatures.map(
+        (index) => `[key: string]: ${shapeOf(index.type, inside)}`,
+      );
+      const members = [...fields, ...keys];
+      return members.length === 0 ? "{}" : `{ ${members.join("; ")} }`;
+    }
+    case "Arrays": {
+      const [rest, ...after] = ast.rest;
+      if (ast.elements.length === 0 && rest !== undefined && after.length === 0) {
+        return `${grouped(rest, inside)}[]`;
+      }
+      const shown = [
+        ...ast.elements.map(
+          (element) =>
+            `${shapeOf(element, inside)}${element.context?.isOptional === true ? "?" : ""}`,
+        ),
+        ...(rest === undefined ? [] : [`...${grouped(rest, inside)}[]`]),
+        ...after.map((element) => shapeOf(element, inside)),
+      ];
       return `[${shown.join(", ")}]`;
     }
-    if (item === undefined) return "JSON[]";
-    const shown = shapeOf(item, definitions, inside);
-    return shown.includes(" | ") ? `(${shown})[]` : `${shown}[]`;
+    case "Literal":
+      return typeof ast.literal === "bigint" ? `${ast.literal}n` : JSON.stringify(ast.literal);
+    case "Enum":
+      return ast.enums.map(([, value]) => JSON.stringify(value)).join(" | ");
+    case "TemplateLiteral":
+      return "string";
+    case "Declaration":
+      // Named for what it is: a date, a URL or a class isn't something JSON can carry.
+      return ast === JSON_VALUE
+        ? "JSON"
+        : String(ast.annotations?.["identifier"] ?? ast.annotations?.["expected"] ?? "unknown");
+    case "Unknown":
+    case "Any":
+      return "JSON";
+    case "Undefined":
+    case "Void":
+      return "undefined";
+    case "UniqueSymbol":
+      return "symbol";
+    case "ObjectKeyword":
+      return "object";
+    default:
+      return ast._tag.toLowerCase();
   }
-  if (type === "integer") return "number";
-  return typeof type === "string" ? type : "JSON";
 };
 
 /**
@@ -615,12 +592,11 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
   let shape: string;
   try {
     // A start checks a payload as the workflow reads it, so that side is the one shown.
-    const { $defs, ...schema } = jsonSchemaOf(Schema.toType(payload));
-    const definitions = jsonObject($defs) ?? {};
+    const ast = Schema.toType(payload).ast;
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
-    if (!keyedNode(schema, definitions, new Set()) && Exit.isSuccess(encode({}))) return undefined;
-    shape = shapeOf(schema, definitions, new Set());
+    if (!keyed(ast, new Set()) && Exit.isSuccess(encode({}))) return undefined;
+    shape = shapeOf(ast, new Set());
   } catch {
     // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
     return "JSON";

@@ -2481,7 +2481,6 @@ it.effect("a watcher is sent the runs again when one changes", () =>
 
 it("a payload's shape reads through its identifier and keyed records, as a start reads it", () => {
   const named = Schema.Struct({ note: Schema.optional(Schema.String) });
-  // A schema with an identifier is a reference to its definition, escaped as a JSON Pointer.
   assert.equal(payloadShape(named.annotate({ identifier: "Payload" })), "{ note?: string }");
   assert.equal(
     payloadShape(Schema.Struct({ issue: Schema.Number }).annotate({ identifier: "input/v1" })),
@@ -2505,11 +2504,20 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     payloadShape(Schema.Struct({ opt: Schema.optional(Schema.Null) })),
     "{ opt?: null }",
   );
-  // A null the field takes is kept; the one `optional` adds for a missing value isn't.
+  // A null the field takes is shown; `undefined`, which JSON can't send, isn't.
   assert.equal(
     payloadShape(Schema.Struct({ a: Schema.optional(Schema.NullOr(Schema.String)) })),
     "{ a?: string | null }",
   );
+  assert.equal(
+    payloadShape(Schema.Struct({ b: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
+    "{ b?: string | null }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ c: Schema.UndefinedOr(Schema.Number) })),
+    "{ c: number }",
+  );
+  assert.equal(payloadShape(Schema.UndefinedOr(Schema.String)), "string");
   // A union with a branch of fields takes a payload, even when `{}` fits it.
   assert.equal(
     payloadShape(Schema.NullOr(Schema.Struct({ tag: Schema.optional(Schema.String) }))),
@@ -2520,6 +2528,13 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     "[string, ...number[]]",
   );
   assert.equal(payloadShape(Schema.Tuple([Schema.String, Schema.Number])), "[string, number]");
+  assert.equal(
+    payloadShape(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Number)])),
+    "[string, number?]",
+  );
+  assert.equal(payloadShape(Schema.Tuple([])), "[]");
+  // What JSON can't carry is named for what it is, not shown as the text it's sent as.
+  assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 
@@ -2572,12 +2587,15 @@ it.effect("the list says what each workflow takes, so a person can start one by 
           .pipe(Effect.flip);
         assert.equal(misfit._tag, "WorkflowInputError");
         assert.include(misfit.message, "The payload does not fit workflow review");
+        const runs = yield* workflows.list();
+        assert.isFalse(runs.some((run) => run.workflow === "review"));
         const fitting = yield* workflows.start(
           "review",
           { change: "c1" },
           { idempotencyKey: "client:tap-2" },
         );
         assert.notEqual(fitting.runId, first.runId);
+        assert.equal((yield* workflows.get(fitting.runId)).run.workflow, "review");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
