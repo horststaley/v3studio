@@ -3095,17 +3095,8 @@ export const layerWsRpc = (
             ),
             Effect.mapError(toWorkflowRequestError),
           ),
-        // A client's key never names a run a trigger or another workflow started.
         [WS_METHODS.workflowsStart]: (input) =>
-          DateTime.now.pipe(
-            Effect.flatMap((at) =>
-              workflows.start(input.workflow, input.payload === undefined ? {} : input.payload, {
-                idempotencyKey: `client:${input.idempotencyKey}`,
-                title: `${input.workflow}, started by hand at ${DateTime.formatIso(at).slice(0, 16).replace("T", " ")} UTC`,
-              }),
-            ),
-            Effect.mapError(toWorkflowRequestError),
-          ),
+          Workflows.startByHand(workflows, input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsResume]: (input) =>
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>

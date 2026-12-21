@@ -502,21 +502,30 @@ const keyed = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean 
     return ast.propertySignatures.length > 0 || ast.indexSignatures.length > 0;
   }
   if (SchemaAST.isUnion(ast)) return ast.types.some((member) => keyed(member, inside));
-  if (SchemaAST.isSuspend(ast)) return !inside.has(ast) && keyed(ast.thunk(), new Set([ast]));
+  if (SchemaAST.isSuspend(ast)) {
+    return !inside.has(ast) && keyed(ast.thunk(), new Set(inside).add(ast));
+  }
   return false;
 };
 
 /** The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`. */
-const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> =>
-  SchemaAST.isUnion(ast)
-    ? ast.types.flatMap((member) => alternatives(member, inside))
-    : SchemaAST.isUndefined(ast) || SchemaAST.isVoid(ast)
-      ? []
-      : [shapeOf(ast, inside)];
+const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> => {
+  if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, inside));
+  if (SchemaAST.isSuspend(ast) && !inside.has(ast)) {
+    return alternatives(ast.thunk(), new Set(inside).add(ast));
+  }
+  return SchemaAST.isUndefined(ast) || SchemaAST.isVoid(ast) ? [] : [shapeOf(ast, inside)];
+};
+
+/** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
+const choice = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean =>
+  SchemaAST.isUnion(ast) ||
+  (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
+  (SchemaAST.isSuspend(ast) && !inside.has(ast) && choice(ast.thunk(), new Set(inside).add(ast)));
 
 const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
   const shown = shapeOf(ast, inside);
-  return SchemaAST.isUnion(ast) && shown.includes(" | ") ? `(${shown})` : shown;
+  return choice(ast, inside) && shown.includes(" | ") ? `(${shown})` : shown;
 };
 
 /** A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. */
@@ -528,7 +537,7 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
     }
     // A recursive payload shows its first level, then "…" where it repeats.
     case "Suspend":
-      return inside.size > 0 ? "…" : shapeOf(ast.thunk(), new Set([ast]));
+      return inside.has(ast) ? "…" : shapeOf(ast.thunk(), new Set(inside).add(ast));
     case "Objects": {
       const fields = ast.propertySignatures.flatMap((field) => {
         if (typeof field.name === "symbol") return [];

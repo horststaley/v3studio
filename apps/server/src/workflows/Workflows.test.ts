@@ -2555,6 +2555,27 @@ it("a recursive payload's shape shows its first level and stops where it repeats
   assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
   // Checking `{}` against it alone runs Effect out of stack; the list reads "JSON" instead.
   assert.equal(payloadShape(Filter), "JSON");
+  // Two unions naming each other stop where they come round again, beside a struct either side.
+  const Even: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Odd]));
+  const Odd: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Even]));
+  const either = Schema.Struct({ a: Schema.String });
+  assert.equal(payloadShape(Schema.Union([Even, either])), "string | … | { a: string }");
+  assert.equal(payloadShape(Schema.Union([either, Even])), "{ a: string } | string | …");
+  // A lazy field that isn't a repeat is shown in full.
+  const Rule = Schema.suspend(() => Schema.Struct({ field: Schema.String }));
+  assert.equal(
+    payloadShape(Schema.suspend(() => Schema.Struct({ rule: Rule, n: Schema.Number }))),
+    "{ rule: { field: string }; n: number }",
+  );
+});
+
+it("an array of alternatives reads as one", () => {
+  assert.equal(
+    payloadShape(Schema.Array(Schema.suspend(() => Schema.Union([Schema.String, Schema.Number])))),
+    "(string | number)[]",
+  );
+  assert.equal(payloadShape(Schema.Array(Schema.Enum({ A: "a", B: "b" }))), '("a" | "b")[]');
+  assert.equal(payloadShape(Schema.Array(Schema.UndefinedOr(Schema.String))), "string[]");
 });
 
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>

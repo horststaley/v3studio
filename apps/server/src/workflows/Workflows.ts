@@ -10,6 +10,7 @@ import {
   type WorkflowRunsUpdate,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -274,6 +275,28 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       },
     ),
   );
+
+/**
+ * A run a person starts by hand from a client, on the same start as any other. Its key is the
+ * client's, kept apart from trigger and workflow keys so a client can't take over their runs, and
+ * it's named for how it started until the workflow names it.
+ */
+export const startByHand = Effect.fn("Workflows.startByHand")(function* (
+  workflows: Workflows["Service"],
+  input: {
+    readonly workflow: string;
+    readonly payload?: Schema.Json;
+    readonly idempotencyKey: string;
+  },
+) {
+  const at = DateTime.formatIso(yield* DateTime.now)
+    .slice(0, 16)
+    .replace("T", " ");
+  return yield* workflows.start(input.workflow, input.payload === undefined ? {} : input.payload, {
+    idempotencyKey: `client:${input.idempotencyKey}`,
+    title: `${input.workflow}, started by hand at ${at} UTC`,
+  });
+});
 
 export const OFF = `Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or without a desktop, set "workflowsEnabled": true in userdata/settings.json in its T3 home (~/${HOME_DIRECTORY_NAME} by default).`;
 
