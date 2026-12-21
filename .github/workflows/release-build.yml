@@ -6,13 +6,15 @@ name: Release build
 # nowhere else. fork-release.yml calls it to make a draft release; Fork CI calls it when started by
 # hand with `release_build`, to show that a release builds.
 #
-# Signing: the desktop builds get no secrets, so macOS builds are ad hoc signed and Windows builds
-# unsigned, as the owner chose. macOS builds therefore carry no update feed (Squirrel.Mac can't
-# apply an update without a matching code signature) and their users update by hand. The APK
-# ships only signed with the fork's key: with all four ANDROID_* secrets passed, the release carries
-# it; with none (no keystore yet, or Fork CI, which passes none), it leaves the APK out and says
-# so; with only some, it fails. SHA256SUMS is signed later, by the owner, on their own machine
-# (scripts/sign-release.sh).
+# Signing: Windows builds are unsigned, as the owner chose. With `apple_signing`, the macOS jobs
+# run in the `apple-release` environment and sign with its Developer ID, notarize and staple: with
+# all of its Apple material, the macOS builds are signed and carry an update feed (latest-mac.yml);
+# with none (no key yet, or Fork CI, which never asks), they are ad hoc signed, carry no feed
+# (Squirrel.Mac can't apply an update without a matching code signature) and their users update by
+# hand; with only some, it fails. The APK ships only signed with the fork's key: with all four
+# ANDROID_* secrets passed, the release carries it; with none (no keystore yet, or Fork CI, which
+# passes none), it leaves the APK out and says so; with only some, it fails. SHA256SUMS is signed
+# later, by the owner, on their own machine (scripts/sign-release.sh).
 on:
   workflow_call:
     inputs:
@@ -24,6 +26,11 @@ on:
         description: Commit to build
         required: true
         type: string
+      apple_signing:
+        description: Sign and notarize the macOS builds with the `apple-release` environment's material, when it has any
+        required: false
+        default: false
+        type: boolean
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -33,10 +40,27 @@ on:
         required: false
       ANDROID_KEY_PASSWORD:
         required: false
+      # fork-release.yml passes these by name, empty, so the jobs that name `apple-release`
+      # (check_apple, and release-desktop.yml's for the two Macs, to which they pass them on) get
+      # its values: GitHub gives a called job an environment secret only when every caller on the
+      # way passes it, and an empty string otherwise.
+      CSC_LINK:
+        required: false
+      CSC_KEY_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
     outputs:
       apk:
         description: "`signed` if the release carries the signed APK, `skipped` if it has none"
         value: ${{ jobs.check_inputs.outputs.apk }}
+      mac:
+        description: "`signed` if the macOS builds are signed and notarized, `unsigned` if they are ad hoc signed"
+        value: ${{ jobs.check_apple.outputs.mac }}
 
 permissions:
   # The Windows desktop jobs read this run's artifact list to wait for the Linux CLI archive they
@@ -94,6 +118,65 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::error::Only some of the Android key's secrets are set; missing: ${missing[*]}. Set all four to ship a signed APK, or remove them all to release without one."
+            exit 1
+          fi
+
+  # Runs none of the repository's code: no checkout. Only whether each secret is set reaches it.
+  check_apple:
+    name: Check the Apple signing material
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Empty means no environment, so a run that doesn't ask sees none of the Apple material.
+    environment: ${{ inputs.apple_signing && 'apple-release' || '' }}
+    outputs:
+      mac: ${{ steps.check.outputs.mac }}
+    steps:
+      - id: check
+        name: Check the Apple signing material
+        env:
+          APPLE_SIGNING: ${{ inputs.apple_signing }}
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          HAS_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$APPLE_SIGNING" != true ]]; then
+            # The macOS jobs would sign with secrets a caller passed straight in, while assemble
+            # expected unsigned builds; one decision, so refuse that.
+            for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+              has="HAS_${name}"
+              if [[ "${!has}" == true ]]; then
+                echo "::error::Apple signing secrets were passed without apple_signing; set apple_signing to sign the macOS builds, or pass none."
+                exit 1
+              fi
+            done
+            echo "mac=unsigned" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The team ID isn't secret and may be set for other uses, so only the secrets count as
+          # material being there; once any is, the team ID is required too.
+          secrets=0 missing=()
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            has="HAS_${name}"
+            if [[ "${!has}" != true ]]; then missing+=("$name"); elif [[ "$name" != APPLE_TEAM_ID ]]; then secrets=$((secrets + 1)); fi
+          done
+          if [[ ${#missing[@]} -eq 0 ]]; then
+            echo "mac=signed" >> "$GITHUB_OUTPUT"
+          elif [[ "$secrets" -eq 0 ]]; then
+            echo "mac=unsigned" >> "$GITHUB_OUTPUT"
+            {
+              echo "### macOS builds not signed"
+              echo
+              echo "None of the Apple signing secrets reached this job: the apple-release environment"
+              echo "has none, or a caller didn't pass them by name. This release's macOS builds are"
+              echo "ad hoc signed, not notarized, and carry no update feed."
+              echo "See docs/operations/03_release.md."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::The apple-release environment has only some of the Apple signing material; missing: ${missing[*]}. Set all of it to sign the macOS builds, or remove it all to release them ad hoc signed."
             exit 1
           fi
 
@@ -157,12 +240,20 @@ jobs:
   # runners. Windows builds on Linux and runs its native checks on a Windows runner of its own
   # architecture; it waits for the same-arch Linux CLI archive, by the job name "Build Linux <arch>".
   # Every job but macOS x64 also builds its platform's CLI archive (Node single executables don't
-  # run on Intel Macs). No `secrets:` is passed, so nothing is signed.
+  # run on Intel Macs). Only the macOS jobs get `secrets:`, the Apple ones passed on by name: they
+  # sign only in the `apple-release` environment, when check_apple found all of its material.
   desktop_mac_arm64:
     name: Desktop macOS arm64
-    needs: [build_bundle]
+    needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     with:
+      apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
       ref: ${{ inputs.ref }}
       release_channel: stable
@@ -185,9 +276,16 @@ jobs:
 
   desktop_mac_x64:
     name: Desktop macOS x64
-    needs: [build_bundle]
+    needs: [check_apple, build_bundle]
     uses: ./.github/workflows/release-desktop.yml
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     with:
+      apple_signing: ${{ needs.check_apple.outputs.mac == 'signed' }}
       version: ${{ inputs.version }}
       ref: ${{ inputs.ref }}
       release_channel: stable
@@ -328,6 +426,7 @@ jobs:
     needs:
       [
         check_inputs,
+        check_apple,
         desktop_mac_arm64,
         desktop_mac_x64,
         desktop_linux_x64,
@@ -409,25 +508,35 @@ jobs:
           mv "${apks[0]}" "release-assets/v3studio-${VERSION}-android.apk"
 
       # electron-updater reads one manifest per platform: the Windows arm64 and x64 manifests merge
-      # into latest.yml. macOS builds are unsigned and carry no feed, so a macOS manifest fails here.
-      # builder-debug.yml is electron-builder's config dump, not a feed.
+      # into latest.yml, and signed macOS builds' into latest-mac.yml. Unsigned macOS builds carry
+      # no feed, so a macOS manifest then fails here. builder-debug.yml is electron-builder's config
+      # dump, not a feed.
       - name: Merge updater manifests
+        env:
+          MAC: ${{ needs.check_apple.outputs.mac }}
         run: |
+          set -euo pipefail
           rm -f release-assets/builder-debug.yml
-          node scripts/merge-release-update-manifests.ts --without-mac release-assets
+          without_mac=(--without-mac)
+          [[ "$MAC" != signed ]] || without_mac=()
+          node scripts/merge-release-update-manifests.ts "${without_mac[@]}" release-assets
 
       # Exactly these files, so a build that drops one (a ZIP, a blockmap) or adds one fails here.
       - name: Check the release's files
         env:
           VERSION: ${{ inputs.version }}
           APK: ${{ needs.check_inputs.outputs.apk }}
+          MAC: ${{ needs.check_apple.outputs.mac }}
         run: |
           set -euo pipefail
           expected=(latest.yml latest-linux.yml latest-linux-arm64.yml)
           [[ "$APK" != signed ]] || expected+=("v3studio-${VERSION}-android.apk")
+          [[ "$MAC" != signed ]] || expected+=(latest-mac.yml)
           for arch in arm64 x64; do
             for file in dmg zip exe; do
-              expected+=("V3-Studio-${VERSION}-${arch}.${file}" "V3-Studio-${VERSION}-${arch}.${file}.blockmap")
+              expected+=("V3-Studio-${VERSION}-${arch}.${file}")
+              # A signed DMG is notarized after it's built, so it has no blockmap (see createBuildConfig).
+              [[ "$file" == dmg && "$MAC" == signed ]] || expected+=("V3-Studio-${VERSION}-${arch}.${file}.blockmap")
             done
           done
           expected+=(
