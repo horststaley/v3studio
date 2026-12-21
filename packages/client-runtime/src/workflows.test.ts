@@ -472,9 +472,23 @@ describe("starting a run by hand", () => {
     const typed = drafts.edit("env", "triage", '{"issue": 7}');
     expect(typed).toEqual({ text: '{"issue": 7}', key: "key-4" });
     expect(drafts.read("env", "triage")).toBe(typed);
-    expect(drafts.refused("env", "triage")).toEqual({ text: '{"issue": 7}', key: "key-5" });
-    drafts.started("env", "triage");
+    expect(drafts.refused("env", "triage", "key-4")).toEqual({
+      text: '{"issue": 7}',
+      key: "key-5",
+    });
+    drafts.started("env", "triage", "key-5");
     expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-6" });
+  });
+
+  it("leaves a newer start's draft be when an older one settles", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    drafts.edit("env", "triage", '{"issue": 7}');
+    // Sent under key-1, then edited while it was out: key-2 is the start now being made.
+    const newer = drafts.edit("env", "triage", '{"issue": 8}');
+    expect(drafts.refused("env", "triage", "key-1")).toBe(newer);
+    drafts.started("env", "triage", "key-1");
+    expect(drafts.read("env", "triage")).toBe(newer);
   });
 
   it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {

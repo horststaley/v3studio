@@ -47,8 +47,10 @@ export function WorkflowStartMenu({
   const gt = useGT();
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
-  const [picked, setPicked] = useState<WorkflowSummary | null>(null);
+  // By name: the dialog follows the definition as it changes, and closes if it goes.
+  const [picked, setPicked] = useState<string | null>(null);
   const workflows = live.data?.workflows ?? [];
+  const pickedWorkflow = workflows.find((workflow) => workflow.name === picked);
   if (!canStart || workflows.length === 0) return null;
   return (
     <>
@@ -70,7 +72,7 @@ export function WorkflowStartMenu({
         </MenuTrigger>
         <MenuPopup align="end" className="max-w-96">
           {workflows.map((workflow) => (
-            <MenuItem key={workflow.name} onClick={() => setPicked(workflow)}>
+            <MenuItem key={workflow.name} onClick={() => setPicked(workflow.name)}>
               <WorkflowChip name={workflow.name} />
               <span className="flex min-w-0 flex-col">
                 <MenuItemLabel>{workflow.name}</MenuItemLabel>
@@ -84,11 +86,11 @@ export function WorkflowStartMenu({
           ))}
         </MenuPopup>
       </Menu>
-      {picked === null ? null : (
+      {pickedWorkflow === undefined ? null : (
         <WorkflowStartDialog
-          key={picked.name}
+          key={pickedWorkflow.name}
           environmentId={environmentId}
-          workflow={picked}
+          workflow={pickedWorkflow}
           close={() => setPicked(null)}
           onStarted={(runId) => {
             setPicked(null);
@@ -132,12 +134,14 @@ function WorkflowStartDialog({
     const result = await start({ environmentId, input: request.input });
     setBusy(false);
     if (result._tag === "Success") {
-      startDrafts.started(environmentId, workflow.name);
+      startDrafts.started(environmentId, workflow.name, request.input.idempotencyKey);
       return onStarted(result.value.runId);
     }
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    if (workflowStartRefused(failure)) setDraft(startDrafts.refused(environmentId, workflow.name));
+    if (workflowStartRefused(failure)) {
+      setDraft(startDrafts.refused(environmentId, workflow.name, request.input.idempotencyKey));
+    }
     setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (

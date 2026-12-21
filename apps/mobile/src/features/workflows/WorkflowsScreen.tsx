@@ -176,11 +176,11 @@ function WorkflowStartList(props: {
         !isAtomCommandInterrupted(result) &&
         workflowStartRefused(squashAtomCommandFailure(result))
       ) {
-        startDrafts.refused(environmentId, workflow);
+        startDrafts.refused(environmentId, workflow, idempotencyKey);
       }
       return reportFailure(gt`Could not start the run`, result);
     }
-    startDrafts.started(environmentId, workflow);
+    startDrafts.started(environmentId, workflow, idempotencyKey);
     navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
   };
   const ask = (workflow: WorkflowSummary) => {

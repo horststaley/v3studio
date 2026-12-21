@@ -2583,6 +2583,23 @@ it("a payload's shape reads through its identifier and keyed records, as a start
   // A field with a decoding default may be left out, though the workflow always reads one.
   assert.equal(payloadShape(DryRun), "{ dry?: boolean; name: string }");
   assert.isTrue(Exit.isSuccess(encodeDryRun({ name: "x" })));
+  // And keeps its `?` under a struct, array or union that has an encoding of its own.
+  const Defaulted = DryRun.pipe(Schema.withDecodingDefault(Effect.succeed({ name: "x" })));
+  assert.equal(
+    payloadShape(Schema.Struct({ cfg: Defaulted })),
+    "{ cfg?: { dry?: boolean; name: string } }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ list: Schema.Array(Defaulted) })),
+    "{ list: { dry?: boolean; name: string }[] }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ cfg: Schema.NullOr(Defaulted) })),
+    "{ cfg: { dry?: boolean; name: string } | null }",
+  );
+  // JSON can't carry a bigint either.
+  assert.isUndefined(payloadShape(Schema.Struct({ n: Schema.optional(Schema.BigInt) })));
+  assert.isUndefined(payloadShape(Schema.Struct({ n: Schema.optional(Schema.Literal(1n)) })));
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 

@@ -164,19 +164,27 @@ export function workflowStartDrafts(newKey: () => string) {
     drafts.set(id(environmentId, workflow), draft);
     return draft;
   };
+  // A start settling after its draft moved on (new text, a newer try) leaves the newer one be.
+  const current = (environmentId: string, workflow: string, key: string) =>
+    drafts.get(id(environmentId, workflow))?.key === key;
   return {
     read,
     edit: (environmentId: string, workflow: string, text: string) => {
       const held = read(environmentId, workflow);
       return text === held.text ? held : write(environmentId, workflow, { text, key: newKey() });
     },
-    /** The start went through: the next is a new one. */
-    started: (environmentId: string, workflow: string) => {
-      drafts.delete(id(environmentId, workflow));
+    /** The start sent under `key` went through: the next is a new one. */
+    started: (environmentId: string, workflow: string, key: string) => {
+      if (current(environmentId, workflow, key)) drafts.delete(id(environmentId, workflow));
     },
-    /** The server turned the start down: its text stays, to fix, under a new key. */
-    refused: (environmentId: string, workflow: string) =>
-      write(environmentId, workflow, { text: read(environmentId, workflow).text, key: newKey() }),
+    /** The server turned down the start sent under `key`: its text stays, to fix, under a new key. */
+    refused: (environmentId: string, workflow: string, key: string) =>
+      current(environmentId, workflow, key)
+        ? write(environmentId, workflow, {
+            text: read(environmentId, workflow).text,
+            key: newKey(),
+          })
+        : read(environmentId, workflow),
   };
 }
 

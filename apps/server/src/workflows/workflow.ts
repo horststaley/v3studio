@@ -500,12 +500,6 @@ const JSON_VALUE = Schema.Json.ast;
 const isJsonValue = (ast: SchemaAST.AST) =>
   SchemaAST.isDeclaration(ast) && SchemaAST.isDeclaration(JSON_VALUE) && ast.run === JSON_VALUE.run;
 
-/**
- * A node as the workflow reads it, the side a start checks. Taken node by node, so a field keeps
- * the encoded side's word on whether it may be left out.
- */
-const typed = (ast: SchemaAST.AST) => (ast.encoding === undefined ? ast : SchemaAST.toType(ast));
-
 // A field with a decoding default is optional only on its encoded side, and a start takes it left out.
 const optional = (ast: SchemaAST.AST) =>
   SchemaAST.isOptional(ast) ||
@@ -514,10 +508,9 @@ const optional = (ast: SchemaAST.AST) =>
 /**
  * Whether a person has something to give `ast`, in any of its alternatives: fields or keys a JSON
  * value can fill, or any value JSON can carry. `Void` takes a value only to drop it, so it asks for
- * none; JSON has no `undefined`, symbol or class to send.
+ * none; JSON has no `undefined`, symbol, bigint or class to send.
  */
-const takes = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
-  const ast = typed(input);
+const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
   switch (ast._tag) {
     case "Objects":
       return [...ast.propertySignatures, ...ast.indexSignatures].some((member) =>
@@ -529,11 +522,14 @@ const takes = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolea
       return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
     case "Declaration":
       return isJsonValue(ast);
+    case "Literal":
+      return typeof ast.literal !== "bigint";
     case "Void":
     case "Undefined":
     case "Never":
     case "Symbol":
     case "UniqueSymbol":
+    case "BigInt":
       return false;
     default:
       return true;
@@ -544,8 +540,7 @@ const takes = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolea
  * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
  * and nothing is a `never`.
  */
-const alternatives = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> => {
-  const ast = typed(input);
+const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> => {
   if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, inside));
   if (SchemaAST.isSuspend(ast) && !inside.has(ast)) {
     return alternatives(ast.thunk(), new Set(inside).add(ast));
@@ -554,14 +549,10 @@ const alternatives = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>):
 };
 
 /** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
-const choice = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
-  const ast = typed(input);
-  return (
-    SchemaAST.isUnion(ast) ||
-    (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
-    (SchemaAST.isSuspend(ast) && !inside.has(ast) && choice(ast.thunk(), new Set(inside).add(ast)))
-  );
-};
+const choice = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean =>
+  SchemaAST.isUnion(ast) ||
+  (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
+  (SchemaAST.isSuspend(ast) && !inside.has(ast) && choice(ast.thunk(), new Set(inside).add(ast)));
 
 const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
   const shown = shapeOf(ast, inside);
@@ -569,8 +560,7 @@ const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
 };
 
 /** A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. */
-const shapeOf = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
-  const ast = typed(input);
+const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
   switch (ast._tag) {
     case "Union": {
       const shown = [...new Set(alternatives(ast, inside))];
@@ -645,6 +635,8 @@ const shapeOf = (input: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): stri
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
   let shape: string;
   try {
+    // A node reads as the workflow reads it, the side a start checks; its encoded side hangs off
+    // it, and says whether a field with a decoding default may be left out.
     const ast = payload.ast;
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));

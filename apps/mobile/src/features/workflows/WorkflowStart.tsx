@@ -13,7 +13,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -71,6 +71,14 @@ function WorkflowStartForm({
   usePreventRemove(busy, ({ data }) => {
     if (data.action.type === "REPLACE") navigation.dispatch(data.action);
   });
+  const shown = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a start settling after a Start for another workflow took the sheet over must not replace that workflow's sheet
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const submit = async () => {
     if (acting.current) return;
     const request = workflowStartInput(name, draft.text, draft.key, m);
@@ -80,17 +88,22 @@ function WorkflowStartForm({
     setProblem(null);
     const result = await start({ environmentId, input: request.input });
     if (result._tag === "Success") {
-      startDrafts.started(environmentId, name);
-      navigation.dispatch(
-        StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
-      );
+      startDrafts.started(environmentId, name, request.input.idempotencyKey);
+      // An untargeted replace would take whichever sheet is up now.
+      if (shown.current) {
+        navigation.dispatch(
+          StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
+        );
+      }
       return;
     }
     acting.current = false;
     setBusy(false);
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    if (workflowStartRefused(failure)) setDraft(startDrafts.refused(environmentId, name));
+    if (workflowStartRefused(failure)) {
+      setDraft(startDrafts.refused(environmentId, name, request.input.idempotencyKey));
+    }
     setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (
