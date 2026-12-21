@@ -506,35 +506,15 @@ const optional = (ast: SchemaAST.AST) =>
   (ast.encoding !== undefined && SchemaAST.isOptional(SchemaAST.toEncoded(ast)));
 
 /**
- * Whether a person has something to give `ast`, in any of its alternatives: fields or keys a JSON
- * value can fill, or any value JSON can carry. `Void` takes a value only to drop it, so it asks for
- * none; JSON has no `undefined`, symbol, bigint or class to send.
+ * Whether a start surely needs no payload: `Void`, which drops what it's given, or an object with
+ * no fields or keys. Anything else gets the payload field, where blank still sends `{}`: a field
+ * shown that wasn't needed costs nothing, one hidden that was would leave the run unstartable.
  */
-const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
-  switch (ast._tag) {
-    case "Objects":
-      return [...ast.propertySignatures, ...ast.indexSignatures].some((member) =>
-        takes(member.type, inside),
-      );
-    case "Union":
-      return ast.types.some((member) => takes(member, inside));
-    case "Suspend":
-      return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
-    case "Declaration":
-      return isJsonValue(ast);
-    case "Literal":
-      return typeof ast.literal !== "bigint";
-    case "Void":
-    case "Undefined":
-    case "Never":
-    case "Symbol":
-    case "UniqueSymbol":
-    case "BigInt":
-      return false;
-    default:
-      return true;
-  }
-};
+const needsNothing = (ast: SchemaAST.AST) =>
+  SchemaAST.isVoid(ast) ||
+  (SchemaAST.isObjects(ast) &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0);
 
 /**
  * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
@@ -559,7 +539,10 @@ const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
   return choice(ast, inside) && shown.includes(" | ") ? `(${shown})` : shown;
 };
 
-/** A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. */
+/**
+ * A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. A hint for the
+ * person typing it, best effort: what a start takes is the workflow's own check of it.
+ */
 const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
   switch (ast._tag) {
     case "Union": {
@@ -629,8 +612,8 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
 };
 
 /**
- * What a person starting a run by hand gives, in short; undefined when `{}` will do and the
- * payload has nothing a person could give it.
+ * What a person starting a run by hand gives, in short; undefined only when a start surely needs
+ * nothing.
  */
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
   let shape: string;
@@ -640,7 +623,7 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
     const ast = payload.ast;
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
-    if (!takes(ast, new Set()) && Exit.isSuccess(encode({}))) return undefined;
+    if (needsNothing(ast) && Exit.isSuccess(encode({}))) return undefined;
     shape = shapeOf(ast, new Set());
   } catch {
     // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.

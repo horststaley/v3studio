@@ -2540,19 +2540,22 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     "[string, number?]",
   );
   assert.equal(payloadShape(Schema.Tuple([])), "[]");
-  // Any JSON at all is something to give, though `{}` fits; `Void` drops what it's given.
+  // Only `Void` and an object with nothing in it skip the payload field. Anything else gets it,
+  // even where `{}` fits: blank sends `{}`, and the start's own check decides.
+  assert.isUndefined(payloadShape(Schema.Void));
   assert.equal(payloadShape(Schema.Json), "JSON");
   assert.equal(payloadShape(Schema.Json.annotate({ description: "anything" })), "JSON");
   assert.equal(payloadShape(Schema.Unknown), "JSON");
   assert.equal(payloadShape(Schema.NullOr(Schema.Json)), "JSON | null");
-  assert.isUndefined(payloadShape(Schema.Void));
   assert.equal(payloadShape(Schema.Struct({ note: Schema.Void })), "{ note: JSON }");
   assert.equal(payloadShape(Schema.ObjectKeyword), "object");
-  // A field or a record no JSON value can fill is nothing to give.
-  assert.isUndefined(payloadShape(Schema.Struct({ ignored: Schema.optional(Schema.Undefined) })));
-  assert.isUndefined(payloadShape(Schema.Struct({ a: Schema.optional(Schema.Never) })));
-  assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Undefined)));
-  assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Never)));
+  assert.equal(payloadShape(Schema.NullOr(Schema.Struct({}))), "{} | null");
+  assert.equal(
+    payloadShape(Schema.Union([Schema.Struct({}), Schema.Array(Schema.String)])),
+    "{} | string[]",
+  );
+  assert.equal(payloadShape(Schema.UndefinedOr(Schema.Struct({}))), "{}");
+  // A field or key only `undefined` or `never` could fill isn't shown: JSON can't give it.
   assert.equal(
     payloadShape(
       Schema.Struct({
@@ -2564,21 +2567,12 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     ),
     "{ issue: number; rest: {} }",
   );
-  // Where `{}` fits, another alternative is still something to give.
-  assert.equal(payloadShape(Schema.NullOr(Schema.Struct({}))), "{} | null");
-  assert.equal(
-    payloadShape(Schema.Union([Schema.Struct({}), Schema.Array(Schema.String)])),
-    "{} | string[]",
-  );
-  assert.equal(payloadShape(Schema.Union([Schema.Struct({}), Schema.String])), "{} | string");
-  assert.isUndefined(payloadShape(Schema.UndefinedOr(Schema.Struct({}))));
   // What JSON can't carry is named for what it is, not shown as the text it's sent as.
   assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
-  // Left out is all a person can do with it, as with no payload.
-  assert.isUndefined(payloadShape(Schema.Struct({ u: Schema.optional(Schema.URL) })));
+  assert.equal(payloadShape(Schema.Struct({ u: Schema.optional(Schema.URL) })), "{ u?: URL }");
   assert.equal(
-    payloadShape(Schema.Struct({ n: Schema.Number, u: Schema.optional(Schema.URL) })),
-    "{ n: number; u?: URL }",
+    payloadShape(Schema.Struct({ n: Schema.optional(Schema.BigInt) })),
+    "{ n?: bigint }",
   );
   // A field with a decoding default may be left out, though the workflow always reads one.
   assert.equal(payloadShape(DryRun), "{ dry?: boolean; name: string }");
@@ -2597,9 +2591,6 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     payloadShape(Schema.Struct({ cfg: Schema.NullOr(Defaulted) })),
     "{ cfg: { dry?: boolean; name: string } | null }",
   );
-  // JSON can't carry a bigint either.
-  assert.isUndefined(payloadShape(Schema.Struct({ n: Schema.optional(Schema.BigInt) })));
-  assert.isUndefined(payloadShape(Schema.Struct({ n: Schema.optional(Schema.Literal(1n)) })));
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 
@@ -2619,12 +2610,11 @@ it("a recursive payload's shape shows its first level and stops where it repeats
   );
   assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
   assert.equal(payloadShape(Filter), "string | … | null");
-  // With nothing else to give, `{}` is checked against it, which runs Effect out of stack; the
-  // list reads "JSON" instead.
-  const Nothing: Schema.Codec<undefined> = Schema.suspend(() =>
-    Schema.Union([Schema.Undefined, Nothing]),
-  );
-  assert.equal(payloadShape(Nothing), "JSON");
+  // A schema that can't be read reads "JSON", rather than stop the list it's in.
+  const Broken: Schema.Codec<string> = Schema.suspend(() => {
+    throw new Error("not yet defined");
+  });
+  assert.equal(payloadShape(Schema.Struct({ broken: Broken })), "JSON");
   // Two unions naming each other stop where they come round again, beside a struct either side.
   const Even: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Odd]));
   const Odd: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Even]));
