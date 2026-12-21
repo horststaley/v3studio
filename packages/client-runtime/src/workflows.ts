@@ -146,13 +146,38 @@ export interface WorkflowStartDraft {
   readonly key: string;
 }
 
-/** A retry of the same text is the same start and keeps its key; other text is a new start. */
-export function editWorkflowStartDraft(
-  draft: WorkflowStartDraft,
-  text: string,
-  newKey: () => string,
-): WorkflowStartDraft {
-  return text === draft.text ? draft : { text, key: newKey() };
+/**
+ * The starts by hand not yet settled, one per environment and workflow, kept past the sheet,
+ * dialog or confirm they began in: reopened after a lost reply, the same text goes under the same
+ * key, so it is the same run. Other text is a new start with a new key, and so is the next start
+ * after one went through or the server turned one down. One per app.
+ */
+export function workflowStartDrafts(newKey: () => string) {
+  const drafts = new Map<string, WorkflowStartDraft>();
+  const id = (environmentId: string, workflow: string) => JSON.stringify([environmentId, workflow]);
+  const read = (environmentId: string, workflow: string): WorkflowStartDraft => {
+    const held = drafts.get(id(environmentId, workflow)) ?? { text: "", key: newKey() };
+    drafts.set(id(environmentId, workflow), held);
+    return held;
+  };
+  const write = (environmentId: string, workflow: string, draft: WorkflowStartDraft) => {
+    drafts.set(id(environmentId, workflow), draft);
+    return draft;
+  };
+  return {
+    read,
+    edit: (environmentId: string, workflow: string, text: string) => {
+      const held = read(environmentId, workflow);
+      return text === held.text ? held : write(environmentId, workflow, { text, key: newKey() });
+    },
+    /** The start went through: the next is a new one. */
+    started: (environmentId: string, workflow: string) => {
+      drafts.delete(id(environmentId, workflow));
+    },
+    /** The server turned the start down: its text stays, to fix, under a new key. */
+    refused: (environmentId: string, workflow: string) =>
+      write(environmentId, workflow, { text: read(environmentId, workflow).text, key: newKey() }),
+  };
 }
 
 /**

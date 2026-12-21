@@ -1,24 +1,9 @@
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workflowStartKeys, workflowStartSections } from "./workflowStart.logic";
-
-const counter = () => {
-  let next = 0;
-  return () => `key-${++next}`;
-};
+import { workflowStartSections } from "./workflowStart.logic";
 
 describe("starting a workflow from the phone", () => {
-  it("sends a second tap or a retry under the same key until a run starts", () => {
-    const keys = workflowStartKeys(counter());
-    expect(keys.key("nightly")).toBe("key-1");
-    expect(keys.key("nightly")).toBe("key-1");
-    expect(keys.key("triage")).toBe("key-2");
-    keys.retire("nightly");
-    expect(keys.key("nightly")).toBe("key-3");
-    expect(keys.key("triage")).toBe("key-2");
-  });
-
   it("lists the workflows of each environment that has any, runs or none", () => {
     const snapshot = (
       names: ReadonlyArray<string>,

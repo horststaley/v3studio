@@ -4,7 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  editWorkflowStartDraft,
+  workflowStartDrafts,
   workflowStartInput,
   workflowStartRefused,
   workflowStartStep,
@@ -32,6 +32,9 @@ import {
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { WorkflowChip } from "./WorkflowRunFeed";
+
+/** This app's starts by hand not yet settled, kept past the dialog they began in. */
+const startDrafts = workflowStartDrafts(randomUUID);
 
 /** Start, beside Definitions: each workflow the server has, started after a confirm or a payload. */
 export function WorkflowStartMenu({
@@ -115,7 +118,7 @@ function WorkflowStartDialog({
     reportFailure: false,
   });
   const takesPayload = workflowStartStep(workflow) === "payload";
-  const [draft, setDraft] = useState(() => ({ text: "", key: randomUUID() }));
+  const [draft, setDraft] = useState(() => startDrafts.read(environmentId, workflow.name));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
@@ -126,10 +129,13 @@ function WorkflowStartDialog({
     setProblem(null);
     const result = await start({ environmentId, input: request.input });
     setBusy(false);
-    if (result._tag === "Success") return onStarted(result.value.runId);
+    if (result._tag === "Success") {
+      startDrafts.started(environmentId, workflow.name);
+      return onStarted(result.value.runId);
+    }
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    if (workflowStartRefused(failure)) setDraft({ text: draft.text, key: randomUUID() });
+    if (workflowStartRefused(failure)) setDraft(startDrafts.refused(environmentId, workflow.name));
     setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (
@@ -165,7 +171,7 @@ function WorkflowStartDialog({
                     value={draft.text}
                     onChange={(event) => {
                       setDraft(
-                        editWorkflowStartDraft(draft, event.currentTarget.value, randomUUID),
+                        startDrafts.edit(environmentId, workflow.name, event.currentTarget.value),
                       );
                       setProblem(null);
                     }}

@@ -1,8 +1,4 @@
-import {
-  editWorkflowStartDraft,
-  workflowStartInput,
-  workflowStartRefused,
-} from "@t3tools/client-runtime/workflows";
+import { workflowStartInput, workflowStartRefused } from "@t3tools/client-runtime/workflows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -17,16 +13,16 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { startDrafts } from "./workflowStartDrafts";
 
 export type WorkflowStartParams = {
   readonly environmentId: string;
@@ -47,25 +43,17 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
     label: "workflow start",
     reportFailure: false,
   });
-  const [draft, setDraft] = useState(() => ({ text: "", key: uuidv4() }));
+  const [draft, setDraft] = useState(() => startDrafts.read(environmentId, name));
   const [problem, setProblem] = useState<string | null>(null);
+  // From the tap until the start is turned down, or the run's screen takes the sheet's place.
   const [busy, setBusy] = useState(false);
-  const [started, setStarted] = useState<string | null>(null);
-  // Held from the tap until the run's screen replaces the sheet, which happens a frame after the
-  // start returns; only the replacement itself may take the sheet away.
-  const locked = busy || started !== null;
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
-  // Leaving mid-start (swipe, header, Android back) would drop the key a retry needs.
-  usePreventRemove(busy, () => {});
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the router to the started run once usePreventRemove has let go, which the start handler can't wait for
-  useEffect(() => {
-    if (started === null) return;
-    const frame = requestAnimationFrame(() =>
-      navigation.dispatch(StackActions.replace("WorkflowRun", { environmentId, runId: started })),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [started, navigation, environmentId]);
+  // Nothing takes the sheet away mid-start (swipe, header, Android back) but the start's own move
+  // to its run.
+  usePreventRemove(busy, ({ data }) => {
+    if (data.action.type === "REPLACE") navigation.dispatch(data.action);
+  });
   const submit = async () => {
     if (acting.current) return;
     const request = workflowStartInput(name, draft.text, draft.key, m);
@@ -74,15 +62,19 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
     setBusy(true);
     setProblem(null);
     const result = await start({ environmentId, input: request.input });
+    if (result._tag === "Success") {
+      startDrafts.started(environmentId, name);
+      navigation.dispatch(
+        StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
+      );
+      return;
+    }
     acting.current = false;
     setBusy(false);
-    if (result._tag === "Success") {
-      setStarted(result.value.runId);
-    } else if (!isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      if (workflowStartRefused(failure)) setDraft({ text: draft.text, key: uuidv4() });
-      setProblem(thrownErrorMessage(failure, m) ?? String(failure));
-    }
+    if (isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    if (workflowStartRefused(failure)) setDraft(startDrafts.refused(environmentId, name));
+    setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (
     <FitSheet
@@ -91,11 +83,11 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
           title={name}
           subtitle={gt`Start a run`}
           onCancel={() => navigation.goBack()}
-          dismissDisabled={locked}
+          dismissDisabled={busy}
           confirm={{
             label: gt({ context: "verb, starts a workflow run" })`Start`,
             onPress: () => void submit(),
-            disabled: !canStart || started !== null,
+            disabled: !canStart,
             loading: busy,
           }}
         />
@@ -118,14 +110,14 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
         multiline
         autoFocus
         // The text in flight goes with its key: an edit mid-start would make a new one.
-        editable={!locked}
+        editable={!busy}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
         accessibilityLabel={gt`Payload, as JSON`}
         value={draft.text}
         onChangeText={(text) => {
-          setDraft(editWorkflowStartDraft(draft, text, uuidv4));
+          setDraft(startDrafts.edit(environmentId, name, text));
           setProblem(null);
         }}
         placeholder="{}"

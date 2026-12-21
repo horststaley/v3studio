@@ -37,7 +37,6 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
-import { uuidv4 } from "../../lib/uuid";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -45,7 +44,8 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { reportFailure } from "./WorkflowStepCard";
-import { workflowStartKeys, workflowStartSections } from "./workflowStart.logic";
+import { workflowStartSections } from "./workflowStart.logic";
+import { startDrafts } from "./workflowStartDrafts";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -166,25 +166,21 @@ function WorkflowStartList(props: {
     label: "workflow start",
     reportFailure: false,
   });
-  const [keys] = useState(() => workflowStartKeys(uuidv4));
   const [starting, setStarting] = useState<string | null>(null);
-  const run = async (workflow: string) => {
+  const run = async (workflow: string, idempotencyKey: string) => {
     setStarting(workflow);
-    const result = await start({
-      environmentId,
-      input: { workflow, idempotencyKey: keys.key(workflow) },
-    });
+    const result = await start({ environmentId, input: { workflow, idempotencyKey } });
     setStarting(null);
     if (result._tag !== "Success") {
       if (
         !isAtomCommandInterrupted(result) &&
         workflowStartRefused(squashAtomCommandFailure(result))
       ) {
-        keys.retire(workflow);
+        startDrafts.refused(environmentId, workflow);
       }
       return reportFailure(gt`Could not start the run`, result);
     }
-    keys.retire(workflow);
+    startDrafts.started(environmentId, workflow);
     navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
   };
   const ask = (workflow: WorkflowSummary) => {
@@ -192,11 +188,13 @@ function WorkflowStartList(props: {
       // Not a push: a second tap before the sheet is up finds it rather than stacking another.
       return navigation.navigate("WorkflowStart", { environmentId, workflow: workflow.name });
     }
+    // Taken as the confirm opens, not as it's answered: two confirms open at once send one key.
+    const { key } = startDrafts.read(environmentId, workflow.name);
     Dialog.alert(gt`Start ${{ name: workflow.name }}?`, gt`A new run of it starts now.`, [
       { text: gt`Cancel`, style: "cancel" },
       {
         text: gt({ context: "verb, starts a workflow run" })`Start`,
-        onPress: () => void run(workflow.name),
+        onPress: () => void run(workflow.name, key),
       },
     ]);
   };

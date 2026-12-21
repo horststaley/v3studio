@@ -2540,8 +2540,12 @@ it("a payload's shape reads through its identifier and keyed records, as a start
   assert.equal(payloadShape(Schema.NullOr(Schema.Json)), "JSON | null");
   assert.isUndefined(payloadShape(Schema.Void));
   assert.equal(payloadShape(Schema.Struct({ note: Schema.Void })), "{ note: JSON }");
-  // A field no JSON value can fill is nothing to give.
+  assert.equal(payloadShape(Schema.ObjectKeyword), "object");
+  // A field or a record no JSON value can fill is nothing to give.
   assert.isUndefined(payloadShape(Schema.Struct({ ignored: Schema.optional(Schema.Undefined) })));
+  assert.isUndefined(payloadShape(Schema.Struct({ a: Schema.optional(Schema.Never) })));
+  assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Undefined)));
+  assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Never)));
   // What JSON can't carry is named for what it is, not shown as the text it's sent as.
   assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");

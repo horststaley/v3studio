@@ -13,7 +13,6 @@ import {
   buildWorkflowTimeline,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
-  editWorkflowStartDraft,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
@@ -31,6 +30,7 @@ import {
   workflowSaidStart,
   workflowStartInput,
   workflowStartRefused,
+  workflowStartDrafts,
   workflowStartStep,
   workflowTriggerLine,
 } from "./workflows.ts";
@@ -459,14 +459,22 @@ describe("starting a run by hand", () => {
     ).toBe("payload");
   });
 
-  it("keeps a start's key while its text stays and takes a new one when it changes", () => {
-    let next = 1;
-    const newKey = () => `key-${++next}`;
-    const draft = { text: "", key: "key-1" };
-    expect(editWorkflowStartDraft(draft, "", newKey)).toBe(draft);
-    const edited = editWorkflowStartDraft(draft, '{"issue": 7}', newKey);
-    expect(edited).toEqual({ text: '{"issue": 7}', key: "key-2" });
-    expect(editWorkflowStartDraft(edited, '{"issue": 7}', newKey)).toBe(edited);
+  it("keeps a start's key, past closing, until it goes through, is turned down or its text changes", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const first = drafts.read("env", "triage");
+    expect(first).toEqual({ text: "", key: "key-1" });
+    // A second tap, or the sheet opened again after a lost reply: the same start.
+    expect(drafts.read("env", "triage")).toBe(first);
+    expect(drafts.edit("env", "triage", "")).toBe(first);
+    expect(drafts.read("env", "nightly").key).toBe("key-2");
+    expect(drafts.read("other", "triage").key).toBe("key-3");
+    const typed = drafts.edit("env", "triage", '{"issue": 7}');
+    expect(typed).toEqual({ text: '{"issue": 7}', key: "key-4" });
+    expect(drafts.read("env", "triage")).toBe(typed);
+    expect(drafts.refused("env", "triage")).toEqual({ text: '{"issue": 7}', key: "key-5" });
+    drafts.started("env", "triage");
+    expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-6" });
   });
 
   it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {

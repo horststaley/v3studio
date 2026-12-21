@@ -506,12 +506,18 @@ const isJsonValue = (ast: SchemaAST.AST) =>
  */
 const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
   if (SchemaAST.isObjects(ast)) {
-    return (
-      ast.indexSignatures.length > 0 ||
-      ast.propertySignatures.some((field) => alternatives(field.type, inside).length > 0)
+    return [...ast.propertySignatures, ...ast.indexSignatures].some(
+      (member) => alternatives(member.type, inside).length > 0,
     );
   }
-  if (SchemaAST.isUnknown(ast) || SchemaAST.isAny(ast) || isJsonValue(ast)) return true;
+  if (
+    SchemaAST.isUnknown(ast) ||
+    SchemaAST.isAny(ast) ||
+    SchemaAST.isObjectKeyword(ast) ||
+    isJsonValue(ast)
+  ) {
+    return true;
+  }
   if (SchemaAST.isUnion(ast)) return ast.types.some((member) => takes(member, inside));
   if (SchemaAST.isSuspend(ast)) {
     return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
@@ -519,13 +525,16 @@ const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean 
   return false;
 };
 
-/** The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`. */
+/**
+ * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
+ * and nothing is a `never`.
+ */
 const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> => {
   if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, inside));
   if (SchemaAST.isSuspend(ast) && !inside.has(ast)) {
     return alternatives(ast.thunk(), new Set(inside).add(ast));
   }
-  return SchemaAST.isUndefined(ast) ? [] : [shapeOf(ast, inside)];
+  return SchemaAST.isUndefined(ast) || SchemaAST.isNever(ast) ? [] : [shapeOf(ast, inside)];
 };
 
 /** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
