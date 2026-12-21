@@ -26,6 +26,7 @@ import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
   type InRun,
   invoke,
+  payloadShape,
   skip,
   sleep,
   step,
@@ -2477,6 +2478,30 @@ it.effect("a watcher is sent the runs again when one changes", () =>
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("a payload's shape reads through its identifier and keyed records, as a start reads it", () => {
+  const named = Schema.Struct({ note: Schema.optional(Schema.String) });
+  // A schema with an identifier is a reference to its definition, escaped as a JSON Pointer.
+  assert.equal(payloadShape(named.annotate({ identifier: "Payload" })), "{ note?: string }");
+  assert.equal(
+    payloadShape(Schema.Struct({ issue: Schema.Number }).annotate({ identifier: "input/v1" })),
+    "{ issue: number }",
+  );
+  assert.equal(
+    payloadShape(Schema.Record(Schema.TemplateLiteral(["a", Schema.String]), Schema.Number)),
+    "{ [key: string]: number }",
+  );
+  assert.isUndefined(payloadShape(Schema.Struct({})));
+  // A start checks the payload as the workflow reads it: a number here, not its string form.
+  assert.equal(
+    payloadShape(Schema.Struct({ count: Schema.FiniteFromString })),
+    "{ count: number }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ opt: Schema.optional(Schema.Null) })),
+    "{ opt?: null }",
+  );
+});
 
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
   Effect.gen(function* () {

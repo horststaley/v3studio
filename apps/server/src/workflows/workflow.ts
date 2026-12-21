@@ -500,6 +500,27 @@ const isJsonArray = (value: Schema.Json | undefined): value is Schema.JsonArray 
 const jsonObject = (value: Schema.Json | undefined): Schema.JsonObject | undefined =>
   typeof value === "object" && value !== null && !isJsonArray(value) ? value : undefined;
 
+/** The definition a local `$ref` names, its JSON Pointer token unescaped. */
+const definitionName = (ref: string) => {
+  const token = ref.replace(/^#\/\$defs\//, "");
+  let decoded = token;
+  try {
+    decoded = decodeURIComponent(token);
+  } catch {
+    // Not percent-encoded after all: read as written.
+  }
+  return decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+};
+
+/** `node` itself, or what its `$ref` names, up to a few references deep. */
+const resolved = (json: Schema.Json | undefined, definitions: Schema.JsonObject) => {
+  let node = jsonObject(json);
+  for (let depth = 0; depth < 4 && typeof node?.["$ref"] === "string"; depth++) {
+    node = jsonObject(definitions[definitionName(node["$ref"])]);
+  }
+  return node;
+};
+
 /** A JSON Schema read as a type, in short: `{ issue: number; note?: string }`. */
 const shapeOf = (
   json: Schema.Json | undefined,
@@ -510,7 +531,7 @@ const shapeOf = (
   if (node === undefined) return "JSON";
   const ref = node["$ref"];
   if (typeof ref === "string") {
-    const name = ref.replace(/^#\/\$defs\//, "");
+    const name = definitionName(ref);
     return depth > 3 ? name : shapeOf(definitions[name], definitions, depth + 1);
   }
   const members = node["anyOf"] ?? node["oneOf"];
@@ -530,12 +551,13 @@ const shapeOf = (
       const optional = !(isJsonArray(required) && required.includes(key));
       const shown = shapeOf(value, definitions, depth);
       // An optional field is left out, not sent as null.
-      const members = optional ? shown.split(" | ").filter((member) => member !== "null") : [];
+      const members = shown.split(" | ").filter((member) => member !== "null");
       const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
-      return optional ? `${name}?: ${members.join(" | ")}` : `${name}: ${shown}`;
+      return optional ? `${name}?: ${members.join(" | ") || "null"}` : `${name}: ${shown}`;
     });
     if (fields.length > 0) return `{ ${fields.join("; ")} }`;
-    const rest = jsonObject(node["additionalProperties"]);
+    const patterned = Object.values(jsonObject(node["patternProperties"]) ?? {})[0];
+    const rest = jsonObject(patterned ?? node["additionalProperties"]);
     return rest === undefined ? "{}" : `{ [key: string]: ${shapeOf(rest, definitions, depth)} }`;
   }
   if (type === "array") {
@@ -553,14 +575,19 @@ const shapeOf = (
  * payload has no fields or keys to fill.
  */
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
-  const { $defs, ...schema } = jsonSchemaOf(payload);
+  // A start checks a payload as the workflow reads it, so that side is the one shown.
+  const { $defs, ...schema } = jsonSchemaOf(Schema.toType(payload));
+  const definitions = jsonObject($defs) ?? {};
+  // A payload schema with an identifier is a `$ref` to its definition.
+  const root = resolved(schema, definitions) ?? {};
   const keyed =
-    Object.keys(jsonObject(schema["properties"]) ?? {}).length > 0 ||
-    jsonObject(schema["additionalProperties"]) !== undefined;
+    Object.keys(jsonObject(root["properties"]) ?? {}).length > 0 ||
+    Object.keys(jsonObject(root["patternProperties"]) ?? {}).length > 0 ||
+    jsonObject(root["additionalProperties"]) !== undefined;
   // Once per definition, as its list entry is made: what a start sends without a payload.
   const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
   if (!keyed && Exit.isSuccess(encode({}))) return undefined;
-  const shape = shapeOf(schema, jsonObject($defs) ?? {}, 0);
+  const shape = shapeOf(schema, definitions, 0);
   return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
 };
 

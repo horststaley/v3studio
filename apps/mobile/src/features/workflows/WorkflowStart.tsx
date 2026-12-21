@@ -69,6 +69,7 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
           title={name}
           subtitle={gt`Start a run`}
           onCancel={() => navigation.goBack()}
+          dismissDisabled={busy}
           confirm={{
             label: gt({ context: "verb, starts a workflow run" })`Start`,
             onPress: () => void submit(),

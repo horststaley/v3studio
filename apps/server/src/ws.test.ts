@@ -5180,6 +5180,12 @@ it.effect("a session that steers runs starts one under a key of its own", () =>
       idempotencyKey: "tap-1",
     });
     yield* client[WS_METHODS.workflowsStart]({ workflow: "nightly", idempotencyKey: "tap-2" });
+    // JSON's null is a payload of its own, not a missing one.
+    yield* client[WS_METHODS.workflowsStart]({
+      workflow: "nullable",
+      payload: null,
+      idempotencyKey: "tap-3",
+    });
     assert.equal(started.runId, "run-2");
     // A client's key is set apart from those triggers use, so it cannot take a trigger's run,
     // and the run is named for how it started, not by that key.
@@ -5198,6 +5204,14 @@ it.effect("a session that steers runs starts one under a key of its own", () =>
         options: {
           idempotencyKey: "client:tap-2",
           title: "nightly, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+      {
+        start: "nullable",
+        input: null,
+        options: {
+          idempotencyKey: "client:tap-3",
+          title: "nullable, started by hand at 1970-01-01 00:00 UTC",
         },
       },
     ]);

@@ -335,6 +335,7 @@ export function WorkflowsPage() {
             )}
             {environmentId === null || editing ? null : (
               <WorkflowStartMenu
+                key={environmentId}
                 environmentId={environmentId}
                 onStarted={(runId) => go({ ...env, run: runId })}
               />
