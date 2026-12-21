@@ -1,4 +1,8 @@
-import { editWorkflowStartDraft, workflowStartInput } from "@t3tools/client-runtime/workflows";
+import {
+  editWorkflowStartDraft,
+  workflowStartInput,
+  workflowStartRefused,
+} from "@t3tools/client-runtime/workflows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -47,6 +51,9 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState<string | null>(null);
+  // Held from the tap until the run's screen replaces the sheet, which happens a frame after the
+  // start returns; only the replacement itself may take the sheet away.
+  const locked = busy || started !== null;
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   // Leaving mid-start (swipe, header, Android back) would drop the key a retry needs.
@@ -73,6 +80,7 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
       setStarted(result.value.runId);
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
+      if (workflowStartRefused(failure)) setDraft({ text: draft.text, key: uuidv4() });
       setProblem(thrownErrorMessage(failure, m) ?? String(failure));
     }
   };
@@ -83,11 +91,11 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
           title={name}
           subtitle={gt`Start a run`}
           onCancel={() => navigation.goBack()}
-          dismissDisabled={busy}
+          dismissDisabled={locked}
           confirm={{
             label: gt({ context: "verb, starts a workflow run" })`Start`,
             onPress: () => void submit(),
-            disabled: !canStart,
+            disabled: !canStart || started !== null,
             loading: busy,
           }}
         />
@@ -110,7 +118,7 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
         multiline
         autoFocus
         // The text in flight goes with its key: an edit mid-start would make a new one.
-        editable={!busy}
+        editable={!locked}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}

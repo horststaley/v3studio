@@ -1,8 +1,9 @@
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
 
 /**
- * The keys one-tap starts go under, one per workflow: a retry after a failure, or a second tap,
- * reuses it, so it is the same run; a run that started retires it, so the next tap starts another.
+ * The keys one-tap starts go under, one per workflow: a retry after a lost reply, or a second tap,
+ * reuses it, so it is the same run; a run that started, or a start the server turned down, retires
+ * it, so the next tap starts another.
  */
 export function workflowStartKeys(newKey: () => string) {
   const keys = new Map<string, string>();
@@ -12,7 +13,7 @@ export function workflowStartKeys(newKey: () => string) {
       keys.set(workflow, held);
       return held;
     },
-    started: (workflow: string) => {
+    retire: (workflow: string) => {
       keys.delete(workflow);
     },
   };

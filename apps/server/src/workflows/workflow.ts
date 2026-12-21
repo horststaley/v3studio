@@ -496,14 +496,25 @@ const SHAPE_LENGTH = 300;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const JSON_VALUE = Schema.Json.ast;
 
-/** Whether a value of `ast` has fields or keys to fill, in any of its alternatives. */
-const keyed = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
+// `Schema.Json`, annotated or not: an annotation makes a new node but keeps its check.
+const isJsonValue = (ast: SchemaAST.AST) =>
+  SchemaAST.isDeclaration(ast) && SchemaAST.isDeclaration(JSON_VALUE) && ast.run === JSON_VALUE.run;
+
+/**
+ * Whether a person has something to give `ast`, in any of its alternatives: fields or keys a JSON
+ * value can fill, or any JSON at all. `Void` takes a value only to drop it, so it asks for none.
+ */
+const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
   if (SchemaAST.isObjects(ast)) {
-    return ast.propertySignatures.length > 0 || ast.indexSignatures.length > 0;
+    return (
+      ast.indexSignatures.length > 0 ||
+      ast.propertySignatures.some((field) => alternatives(field.type, inside).length > 0)
+    );
   }
-  if (SchemaAST.isUnion(ast)) return ast.types.some((member) => keyed(member, inside));
+  if (SchemaAST.isUnknown(ast) || SchemaAST.isAny(ast) || isJsonValue(ast)) return true;
+  if (SchemaAST.isUnion(ast)) return ast.types.some((member) => takes(member, inside));
   if (SchemaAST.isSuspend(ast)) {
-    return !inside.has(ast) && keyed(ast.thunk(), new Set(inside).add(ast));
+    return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
   }
   return false;
 };
@@ -514,7 +525,7 @@ const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): A
   if (SchemaAST.isSuspend(ast) && !inside.has(ast)) {
     return alternatives(ast.thunk(), new Set(inside).add(ast));
   }
-  return SchemaAST.isUndefined(ast) || SchemaAST.isVoid(ast) ? [] : [shapeOf(ast, inside)];
+  return SchemaAST.isUndefined(ast) ? [] : [shapeOf(ast, inside)];
 };
 
 /** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
@@ -575,14 +586,15 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
       return "string";
     case "Declaration":
       // Named for what it is: a date, a URL or a class isn't something JSON can carry.
-      return ast === JSON_VALUE
+      return isJsonValue(ast)
         ? "JSON"
         : String(ast.annotations?.["identifier"] ?? ast.annotations?.["expected"] ?? "unknown");
+    // `Void` takes any value and drops it.
     case "Unknown":
     case "Any":
+    case "Void":
       return "JSON";
     case "Undefined":
-    case "Void":
       return "undefined";
     case "UniqueSymbol":
       return "symbol";
@@ -595,7 +607,7 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
 
 /**
  * What a person starting a run by hand gives, in short; undefined when `{}` will do and the
- * payload has no fields or keys to fill.
+ * payload has nothing a person could give it.
  */
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
   let shape: string;
@@ -604,7 +616,7 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
     const ast = Schema.toType(payload).ast;
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
-    if (!keyed(ast, new Set()) && Exit.isSuccess(encode({}))) return undefined;
+    if (!takes(ast, new Set()) && Exit.isSuccess(encode({}))) return undefined;
     shape = shapeOf(ast, new Set());
   } catch {
     // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.

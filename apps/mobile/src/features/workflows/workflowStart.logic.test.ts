@@ -14,7 +14,7 @@ describe("starting a workflow from the phone", () => {
     expect(keys.key("nightly")).toBe("key-1");
     expect(keys.key("nightly")).toBe("key-1");
     expect(keys.key("triage")).toBe("key-2");
-    keys.started("nightly");
+    keys.retire("nightly");
     expect(keys.key("nightly")).toBe("key-3");
     expect(keys.key("triage")).toBe("key-2");
   });

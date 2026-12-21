@@ -1,5 +1,6 @@
 import {
   applyWorkflowRunsUpdate,
+  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowStep,
@@ -29,6 +30,7 @@ import {
   workflowOneLine,
   workflowSaidStart,
   workflowStartInput,
+  workflowStartRefused,
   workflowStartStep,
   workflowTriggerLine,
 } from "./workflows.ts";
@@ -443,6 +445,13 @@ describe("readWorkflowQuestion", () => {
 });
 
 describe("starting a run by hand", () => {
+  it("takes a new key after the server turns a start down, and keeps it after a lost reply", () => {
+    expect(
+      workflowStartRefused(new WorkflowRequestError({ message: "The payload does not fit" })),
+    ).toBe(true);
+    expect(workflowStartRefused(new Error("socket closed"))).toBe(false);
+  });
+
   it("asks only to confirm a workflow that takes nothing, and for its payload otherwise", () => {
     expect(workflowStartStep({ name: "nightly", version: 1, triggers: [] })).toBe("confirm");
     expect(

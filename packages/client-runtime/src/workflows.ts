@@ -17,6 +17,7 @@ import {
   type WorkflowSummary,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -111,6 +112,14 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.J
 /** How a person starts a run of `workflow`: after a confirm, or by first typing what it takes. */
 export function workflowStartStep(workflow: WorkflowSummary): "confirm" | "payload" {
   return workflow.payload === undefined ? "confirm" : "payload";
+}
+
+/**
+ * Whether the server turned a start down itself: it started nothing under the key, and would give
+ * the same answer to it again, so the next try takes a new key. A lost reply keeps the key.
+ */
+export function workflowStartRefused(failure: unknown): boolean {
+  return Predicate.isTagged(failure, "WorkflowRequestError");
 }
 
 /**

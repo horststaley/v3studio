@@ -8,16 +8,21 @@ import {
   workflowRunLists,
   workflowRunNow,
   workflowRunState,
+  workflowStartRefused,
   workflowStartStep,
   type WorkflowListTab,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -170,15 +175,22 @@ function WorkflowStartList(props: {
       input: { workflow, idempotencyKey: keys.key(workflow) },
     });
     setStarting(null);
-    if (result._tag !== "Success") return reportFailure(gt`Could not start the run`, result);
-    keys.started(workflow);
+    if (result._tag !== "Success") {
+      if (
+        !isAtomCommandInterrupted(result) &&
+        workflowStartRefused(squashAtomCommandFailure(result))
+      ) {
+        keys.retire(workflow);
+      }
+      return reportFailure(gt`Could not start the run`, result);
+    }
+    keys.retire(workflow);
     navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
   };
   const ask = (workflow: WorkflowSummary) => {
     if (workflowStartStep(workflow) === "payload") {
-      return navigation.dispatch(
-        StackActions.push("WorkflowStart", { environmentId, workflow: workflow.name }),
-      );
+      // Not a push: a second tap before the sheet is up finds it rather than stacking another.
+      return navigation.navigate("WorkflowStart", { environmentId, workflow: workflow.name });
     }
     Dialog.alert(gt`Start ${{ name: workflow.name }}?`, gt`A new run of it starts now.`, [
       { text: gt`Cancel`, style: "cancel" },

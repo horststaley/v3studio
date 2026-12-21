@@ -2533,6 +2533,15 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     "[string, number?]",
   );
   assert.equal(payloadShape(Schema.Tuple([])), "[]");
+  // Any JSON at all is something to give, though `{}` fits; `Void` drops what it's given.
+  assert.equal(payloadShape(Schema.Json), "JSON");
+  assert.equal(payloadShape(Schema.Json.annotate({ description: "anything" })), "JSON");
+  assert.equal(payloadShape(Schema.Unknown), "JSON");
+  assert.equal(payloadShape(Schema.NullOr(Schema.Json)), "JSON | null");
+  assert.isUndefined(payloadShape(Schema.Void));
+  assert.equal(payloadShape(Schema.Struct({ note: Schema.Void })), "{ note: JSON }");
+  // A field no JSON value can fill is nothing to give.
+  assert.isUndefined(payloadShape(Schema.Struct({ ignored: Schema.optional(Schema.Undefined) })));
   // What JSON can't carry is named for what it is, not shown as the text it's sent as.
   assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
