@@ -788,7 +788,7 @@ its destination; entries don't repeat that.
   reachability check runs every 5 minutes while a managed tunnel is configured.
 - **Data sent:** account sign-in with Clerk, and on mobile with the identity provider the user
   picks: Apple, or Google through its native SDK in builds with the Google client IDs, contacted
-  from the phone (`apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx:56`,
+  from the phone (`apps/mobile/src/features/cloud/AccountView.tsx:46`,
   `apps/mobile/app.config.ts:395`, `:506`; SDK behaviour, not observed); environment ID, signing
   keys, link and tunnel requests to the relay; the tunnel hostname to Cloudflare's DNS; client
   traffic to the environment goes through the Cloudflare tunnel; webhook requests for scheduled
@@ -1448,7 +1448,7 @@ its destination; entries don't repeat that.
 #### C11. Open VSX theme search
 
 - **Component:** web.
-- **Code:** `apps/web/src/openVsxThemes.ts:16`, `:283`.
+- **Code:** `packages/shared/src/openVsxThemes.ts:20`, `:297`, used by `apps/web/src/components/settings/ThemeSearchSection.tsx`.
 - **Destination:** `open-vsx.org`.
 - **Trigger:** the user searches for or installs an editor theme.
 - **Data sent:** the search text and the extension name.
@@ -1631,7 +1631,7 @@ its destination; entries don't repeat that.
   at `:39`); sent from `apps/web/src/components/chat/useComposerSend.ts:905`, `:919` and
   `apps/mobile/src/state/use-thread-composer-state.ts:796`, `:809`; handled at
   `apps/server/src/ws.ts:2661`, `:2692`; `feedback/upload` with `classification: "bug"` and
-  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:9771`.
+  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:10885`.
 - **Destination:** OpenAI, through the Codex CLI and its sign-in.
 - **Trigger:** the user types `/feedback [reason]` in a Codex thread; there is no confirmation
   step.
@@ -1855,7 +1855,7 @@ its destination; entries don't repeat that.
   `apps/web/src/components/chat/TimelineToolActivityIcon.tsx:96` (tool favicons, sent with
   `referrerPolicy="no-referrer"` at `:215`), `:110` (provider-supplied logos); provider logos
   from Claude MCP connectors' `icon_url`
-  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:4983`,
+  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:5012`,
   `packages/provider-core/src/server/mcpToolPresentation.ts:52`) and Codex app logos and page
   favicons (`apps/server/src/provider/CodexToolPresentation.ts:114`, `:159`); mobile tool icons
   `apps/mobile/src/features/threads/thread-work-log.tsx:1705`, `:1718`; the mobile gate
@@ -1973,7 +1973,7 @@ its destination; entries don't repeat that.
 - **Category:** other.
 - **Risk:** low: Google learns which sites the user's chats, files and PRs link to, and when.
   Provider-supplied logos (O2) can point at the same service (a recorded Claude connector logo does,
-  `apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
+  `apps/server/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
   so removing `faviconUrlForOrigin` does not stop every request to it.
 - **Recommendation:** remove under GEN-1: use `<origin>/favicon.ico` as O2 does, or no icon.
   Done by #5, with no icon: Markdown links show a globe, or the forge's own icon for a known forge
@@ -2054,8 +2054,8 @@ its destination; entries don't repeat that.
   `apps/server/src/http.ts:214`; web `apps/web/src/components/chat/McpAppFrame.tsx:84`, `:507`,
   from `apps/web/src/components/chat/TimelineAssistantRows.tsx:392`; mobile
   `apps/mobile/src/features/threads/McpAppWebView.tsx:499`, `:572`; providers
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1135`, `:9686`,
-  `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:8698`.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:10338`, `:10362`,
+  `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:5407`, `:5454`.
 - **Destination:** the origins an MCP server declares for its app (`resourceDomains`,
   `connectDomains`, `frameDomains`); with none declared, only inline, `data:` and `blob:`
   resources load and `connect-src` is `'none'`.
