@@ -2523,6 +2523,25 @@ it("a payload's shape reads through its identifier and keyed records, as a start
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 
+it("a recursive payload's shape shows its first level and stops where it repeats", () => {
+  interface Tree {
+    readonly n: number;
+    readonly children: ReadonlyArray<Tree>;
+  }
+  const Tree: Schema.Codec<Tree> = Schema.Struct({
+    n: Schema.Number,
+    children: Schema.Array(Schema.suspend(() => Tree)),
+  });
+  assert.equal(payloadShape(Tree), "{ n: number; children: { n: number; children: …[] }[] }");
+  // A union that names itself, with no object between: once looped until the stack ran out.
+  const Filter: Schema.Codec<string | null> = Schema.suspend(() =>
+    Schema.Union([Schema.String, Schema.NullOr(Filter)]),
+  );
+  assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
+  // Checking `{}` against it alone runs Effect out of stack; the list reads "JSON" instead.
+  assert.equal(payloadShape(Filter), "JSON");
+});
+
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();

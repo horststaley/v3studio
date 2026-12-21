@@ -512,54 +512,65 @@ const definitionName = (ref: string) => {
   return decoded.replaceAll("~1", "/").replaceAll("~0", "~");
 };
 
-/** `node` itself, or what its `$ref` names, up to a few references deep. */
-const resolved = (json: Schema.Json | undefined, definitions: Schema.JsonObject) => {
-  let node = jsonObject(json);
-  for (let depth = 0; depth < 4 && typeof node?.["$ref"] === "string"; depth++) {
-    node = jsonObject(definitions[definitionName(node["$ref"])]);
-  }
-  return node;
-};
-
 /** Whether a value of `json` has fields or keys to fill, in any of its alternatives. */
-const keyedNode = (json: Schema.Json | undefined, definitions: Schema.JsonObject): boolean => {
-  const node = resolved(json, definitions);
+const keyedNode = (
+  json: Schema.Json | undefined,
+  definitions: Schema.JsonObject,
+  inside: ReadonlySet<string>,
+): boolean => {
+  const node = jsonObject(json);
   if (node === undefined) return false;
+  const ref = node["$ref"];
+  if (typeof ref === "string") {
+    const name = definitionName(ref);
+    // A definition met again inside itself has nothing new to say.
+    return (
+      !inside.has(name) && keyedNode(definitions[name], definitions, new Set([...inside, name]))
+    );
+  }
   // Fields and records are objects; an empty struct is only "not null".
   if (node["type"] === "object") return true;
   const members = node["anyOf"] ?? node["oneOf"];
-  return isJsonArray(members) && members.some((member) => keyedNode(member, definitions));
+  return isJsonArray(members) && members.some((member) => keyedNode(member, definitions, inside));
 };
+
+// How JSON writes a number that isn't finite; a start, which checks the workflow's side, takes none.
+const NOT_FINITE = '"Infinity" | "-Infinity" | "NaN"';
 
 /** A JSON Schema read as a type, in short: `{ issue: number; note?: string }`. */
 const shapeOf = (
   json: Schema.Json | undefined,
   definitions: Schema.JsonObject,
-  depth: number,
+  inside: ReadonlySet<string>,
 ): string => {
   const node = jsonObject(json);
   if (node === undefined) return "JSON";
   const ref = node["$ref"];
   if (typeof ref === "string") {
     const name = definitionName(ref);
-    return depth > 3 ? name : shapeOf(definitions[name], definitions, depth + 1);
+    // A recursive payload shows its first level, then "…" where it repeats.
+    return inside.has(name)
+      ? "…"
+      : shapeOf(definitions[name], definitions, new Set([...inside, name]));
   }
   const members = node["anyOf"] ?? node["oneOf"];
   if (isJsonArray(members)) {
-    return [...new Set(members.map((member) => shapeOf(member, definitions, depth)))].join(" | ");
+    const shown = new Set(members.map((member) => shapeOf(member, definitions, inside)));
+    if (shown.has("number")) shown.delete(NOT_FINITE);
+    return [...shown].join(" | ");
   }
   const values = node["enum"];
   if (isJsonArray(values)) return values.map((value) => JSON.stringify(value)).join(" | ");
   if ("const" in node) return JSON.stringify(node["const"]);
   const type = node["type"];
   if (isJsonArray(type)) {
-    return type.map((each) => shapeOf({ ...node, type: each }, definitions, depth)).join(" | ");
+    return type.map((each) => shapeOf({ ...node, type: each }, definitions, inside)).join(" | ");
   }
   if (type === "object") {
     const required = node["required"];
     const fields = Object.entries(jsonObject(node["properties"]) ?? {}).map(([key, value]) => {
       const optional = !(isJsonArray(required) && required.includes(key));
-      const shown = shapeOf(value, definitions, depth);
+      const shown = shapeOf(value, definitions, inside);
       const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
       if (!optional) return `${name}: ${shown}`;
       // `optional` adds a null for the missing value, which is left out rather than sent; a
@@ -578,18 +589,18 @@ const shapeOf = (
     // A record of anything drops its value schema, so no keyword is left to say it's open.
     if (rest === undefined)
       return node["additionalProperties"] === false ? "{}" : "{ [key: string]: JSON }";
-    return `{ [key: string]: ${shapeOf(rest, definitions, depth)} }`;
+    return `{ [key: string]: ${shapeOf(rest, definitions, inside)} }`;
   }
   if (type === "array") {
     const item = node["items"];
     const leading = node["prefixItems"];
     if (isJsonArray(leading)) {
-      const shown = leading.map((each) => shapeOf(each, definitions, depth));
-      if (jsonObject(item) !== undefined) shown.push(`...${shapeOf(item, definitions, depth)}[]`);
+      const shown = leading.map((each) => shapeOf(each, definitions, inside));
+      if (jsonObject(item) !== undefined) shown.push(`...${shapeOf(item, definitions, inside)}[]`);
       return `[${shown.join(", ")}]`;
     }
     if (item === undefined) return "JSON[]";
-    const shown = shapeOf(item, definitions, depth);
+    const shown = shapeOf(item, definitions, inside);
     return shown.includes(" | ") ? `(${shown})[]` : `${shown}[]`;
   }
   if (type === "integer") return "number";
@@ -601,13 +612,19 @@ const shapeOf = (
  * payload has no fields or keys to fill.
  */
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
-  // A start checks a payload as the workflow reads it, so that side is the one shown.
-  const { $defs, ...schema } = jsonSchemaOf(Schema.toType(payload));
-  const definitions = jsonObject($defs) ?? {};
-  // Once per definition, as its list entry is made: what a start sends without a payload.
-  const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
-  if (!keyedNode(schema, definitions) && Exit.isSuccess(encode({}))) return undefined;
-  const shape = shapeOf(schema, definitions, 0);
+  let shape: string;
+  try {
+    // A start checks a payload as the workflow reads it, so that side is the one shown.
+    const { $defs, ...schema } = jsonSchemaOf(Schema.toType(payload));
+    const definitions = jsonObject($defs) ?? {};
+    // Once per definition, as its list entry is made: what a start sends without a payload.
+    const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
+    if (!keyedNode(schema, definitions, new Set()) && Exit.isSuccess(encode({}))) return undefined;
+    shape = shapeOf(schema, definitions, new Set());
+  } catch {
+    // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
+    return "JSON";
+  }
   return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
 };
 
