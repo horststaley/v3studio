@@ -1,8 +1,9 @@
 name: iOS TestFlight
 
 # Builds the iPhone app for the App Store on GitHub's macOS runner and uploads it to TestFlight
-# under the owner's Apple team. Started by hand only, from main. Its job is the only one that runs
-# in the `apple-testflight` environment, which holds the App Store Connect key Xcode signs through:
+# under the owner's Apple team. Started by hand only, from main, or from horststaley/workflows-loop
+# until that branch merges (see the ref check). Its job is the only one that runs in the
+# `apple-testflight` environment, which holds the App Store Connect key Xcode signs through:
 # Xcode registers what the app needs and signs with Apple's cloud-managed distribution
 # certificate, so no certificate or provisioning profile is stored in the repository or in
 # GitHub; what Xcode makes on the runner goes with it. See docs/operations/03_release.md.
@@ -52,7 +53,10 @@ jobs:
           HAS_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+          # The workflows-loop exception is for trying that branch on TestFlight before it merges;
+          # the branch's merge into main must remove it.
+          if [[ "$GITHUB_REF" != refs/heads/main \
+            && "$GITHUB_REF" != refs/heads/horststaley/workflows-loop ]]; then
             echo "::error::TestFlight builds are made from main, not $GITHUB_REF."
             exit 1
           fi
