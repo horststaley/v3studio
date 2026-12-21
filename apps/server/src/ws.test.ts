@@ -5181,14 +5181,25 @@ it.effect("a session that steers runs starts one under a key of its own", () =>
     });
     yield* client[WS_METHODS.workflowsStart]({ workflow: "nightly", idempotencyKey: "tap-2" });
     assert.equal(started.runId, "run-2");
-    // A client's key is set apart from those triggers use, so it cannot take a trigger's run.
+    // A client's key is set apart from those triggers use, so it cannot take a trigger's run,
+    // and the run is named for how it started, not by that key.
     assert.deepEqual(calls, [
       {
         start: "release",
         input: { version: "1.2" },
-        options: { idempotencyKey: "client:tap-1" },
+        options: {
+          idempotencyKey: "client:tap-1",
+          title: "release, started by hand at 1970-01-01 00:00 UTC",
+        },
       },
-      { start: "nightly", input: {}, options: { idempotencyKey: "client:tap-2" } },
+      {
+        start: "nightly",
+        input: {},
+        options: {
+          idempotencyKey: "client:tap-2",
+          title: "nightly, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
     ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

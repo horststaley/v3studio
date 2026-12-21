@@ -2497,9 +2497,12 @@ it.effect("the list says what each workflow takes, so a person can start one by 
 
         // A start by hand is a start like any other: its retry is the same run, and a payload
         // that does not fit starts none and says why.
-        const first = yield* workflows.start("reading", {}, { idempotencyKey: "client:tap-1" });
-        const again = yield* workflows.start("reading", {}, { idempotencyKey: "client:tap-1" });
+        const byHand = { idempotencyKey: "client:tap-1", title: "reading, started by hand" };
+        const first = yield* workflows.start("reading", {}, byHand);
+        const again = yield* workflows.start("reading", {}, byHand);
         assert.deepStrictEqual(again, first);
+        // The run is named as the start asked, not by its key, until the workflow names it.
+        assert.equal((yield* workflows.get(first.runId)).run.title, "reading, started by hand");
         const misfit = yield* workflows
           .start("review", { timeout: "1 hour" }, { idempotencyKey: "client:tap-2" })
           .pipe(Effect.flip);

@@ -91,6 +91,8 @@ export class Workflows extends Context.Service<
         readonly version?: number;
         /** What a new run is about. A start that finds its run already there leaves it be. */
         readonly subject?: WorkflowStore.ReferenceInput;
+        /** What a new run shows until it names itself. Without it, its workflow and key. */
+        readonly title?: string;
       },
     ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /**
