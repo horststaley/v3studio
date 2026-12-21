@@ -3,18 +3,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  workflowStartDrafts,
-  workflowStartInput,
-  workflowStartStep,
-} from "@t3tools/client-runtime/workflows";
+import { workflowStartInput, workflowStartStep } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlayIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { randomUUID } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -31,9 +26,7 @@ import {
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { WorkflowChip } from "./WorkflowRunFeed";
-
-/** This app's starts by hand not yet settled, kept past the dialog they began in. */
-const startDrafts = workflowStartDrafts(randomUUID);
+import { startDrafts } from "./workflowStartDrafts";
 
 /** Start, beside Definitions: each workflow the server has, started after a confirm or a payload. */
 export function WorkflowStartMenu({

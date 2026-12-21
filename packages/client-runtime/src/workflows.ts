@@ -144,11 +144,15 @@ export interface WorkflowStartDraft {
  * follow an earlier try that went through. One per app.
  */
 export function workflowStartDrafts(newKey: () => string) {
-  const drafts = new Map<string, WorkflowStartDraft>();
-  const id = (environmentId: string, workflow: string) => JSON.stringify([environmentId, workflow]);
+  const drafts = new Map<string, Map<string, WorkflowStartDraft>>();
+  const of = (environmentId: string) => {
+    const held = drafts.get(environmentId) ?? new Map<string, WorkflowStartDraft>();
+    drafts.set(environmentId, held);
+    return held;
+  };
   const read = (environmentId: string, workflow: string): WorkflowStartDraft => {
-    const held = drafts.get(id(environmentId, workflow)) ?? { text: "", key: newKey() };
-    drafts.set(id(environmentId, workflow), held);
+    const held = of(environmentId).get(workflow) ?? { text: "", key: newKey() };
+    of(environmentId).set(workflow, held);
     return held;
   };
   return {
@@ -157,7 +161,7 @@ export function workflowStartDrafts(newKey: () => string) {
       const held = read(environmentId, workflow);
       if (text === held.text) return held;
       const draft = { text, key: newKey() };
-      drafts.set(id(environmentId, workflow), draft);
+      of(environmentId).set(workflow, draft);
       return draft;
     },
     /**
@@ -165,9 +169,13 @@ export function workflowStartDrafts(newKey: () => string) {
      * moved on to new text leaves the newer draft be.
      */
     started: (environmentId: string, workflow: string, key: string) => {
-      if (drafts.get(id(environmentId, workflow))?.key === key) {
-        drafts.delete(id(environmentId, workflow));
+      if (drafts.get(environmentId)?.get(workflow)?.key === key) {
+        drafts.get(environmentId)?.delete(workflow);
       }
+    },
+    /** The environment was removed: what was typed for it goes with it. */
+    forget: (environmentId: string) => {
+      drafts.delete(environmentId);
     },
   };
 }

@@ -477,6 +477,18 @@ describe("starting a run by hand", () => {
     expect(drafts.read("env", "triage")).toBe(newer);
   });
 
+  it("forgets an environment's drafts when it's removed, and only that one's", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const gone = drafts.edit("env", "triage", '{"issue": 7}');
+    const other = drafts.edit("other", "triage", '{"issue": 8}');
+    drafts.forget("env");
+    const fresh = drafts.read("env", "triage");
+    expect(fresh.text).toBe("");
+    expect(fresh.key).not.toBe(gone.key);
+    expect(drafts.read("other", "triage")).toBe(other);
+  });
+
   it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {
     expect(workflowStartInput("triage", ' { "issue": 7 } ', "k1")).toEqual({
       input: { workflow: "triage", payload: { issue: 7 }, idempotencyKey: "k1" },
