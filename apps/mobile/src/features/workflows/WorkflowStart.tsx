@@ -14,7 +14,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -77,7 +77,7 @@ function WorkflowStartForm({
   });
   const shown = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a start settling after a Start for another workflow took the sheet over must not replace that workflow's sheet
-  useEffect(() => {
+  useLayoutEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;

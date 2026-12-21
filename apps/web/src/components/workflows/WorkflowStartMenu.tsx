@@ -8,7 +8,7 @@ import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlayIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -117,7 +117,7 @@ function WorkflowStartDialog({
   const [busy, setBusy] = useState(false);
   const shown = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a start settling after its dialog closed, or after a switch to another environment, must not open its run over what the person moved to
-  useEffect(() => {
+  useLayoutEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
