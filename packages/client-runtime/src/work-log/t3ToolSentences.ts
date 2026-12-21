@@ -1991,4 +1991,21 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Search\nSearching\nSearched\nT3 tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching T3 tools",
+            completed: "Searched T3 tools",
+            failed: "Failed to search T3 tools",
+            declined: "Declined to search T3 tools",
+            stopped: "Stopped searching T3 tools",
+            other: "Searching T3 tools",
+          },
+        )}`,
+    },
+  ],
 ]);

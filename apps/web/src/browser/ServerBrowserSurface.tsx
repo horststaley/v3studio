@@ -34,7 +34,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { type M, getMessages, msg, T, useGT, useMessages } from "gt-react";
 
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
 import { CommandBlock } from "~/components/CommandBlock";
@@ -49,7 +49,6 @@ import {
 } from "~/components/preview/useInstallHeadlessBrowser";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -163,6 +162,7 @@ const historyDeltaOf = (button: number): -1 | 1 | null =>
 
 /** Browsers may refuse a write that arrives after the key press; a toast button is a fresh gesture. */
 async function copyPageText(text: string) {
+  const m = await getMessages();
   try {
     await writeTextToClipboard(text);
   } catch {
@@ -180,7 +180,7 @@ async function copyPageText(text: string) {
   }
 }
 
-function offerDownload(download: PreviewStreamDownload) {
+function offerDownload(download: PreviewStreamDownload, m: M) {
   const id = toastManager.add({
     type: "info",
     title: m(msg`Downloaded ${{ fileName: download.fileName }}`),
@@ -262,7 +262,7 @@ export function ServerBrowserSurface(props: {
           toastManager.add({
             type: "error",
             title: gt`Could not send the files to the page`,
-            description: thrownErrorMessage(cause, m) ?? undefined,
+            description: thrownErrorMessage(cause, resolve) ?? undefined,
           }),
       )
       .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
@@ -297,6 +297,9 @@ export function ServerBrowserSurface(props: {
   const touchRef = useRef<TouchGesture | null>(null);
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
+  const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
+    offerDownload(download, resolve),
+  );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
   const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
@@ -568,7 +571,7 @@ export function ServerBrowserSurface(props: {
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
-        onDownload: offerDownload,
+        onDownload: (download) => downloadReady(download),
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
@@ -1226,7 +1229,7 @@ export function ServerBrowserSurface(props: {
                     toastManager.add({
                       type: "error",
                       title: gt`Could not download the browser`,
-                      description: thrownErrorMessage(cause, m) ?? undefined,
+                      description: thrownErrorMessage(cause, resolve) ?? undefined,
                     }),
                 );
               }}

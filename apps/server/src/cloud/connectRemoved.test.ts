@@ -49,15 +49,15 @@ it.effect("refuses T3 Connect in the running server's policy", () =>
   }).pipe(Effect.provide(ManagedPolicy.layer.pipe(Layer.provide(NodeServices.layer)))),
 );
 
-it("has no connect command", () => {
-  const names = (
-    makeCli() as unknown as {
-      subcommands: ReadonlyArray<{ commands: ReadonlyArray<{ readonly name: string }> }>;
-    }
-  ).subcommands.flatMap((group) => group.commands.map((command) => command.name));
-  assert.include(names, "pair");
-  assert.notInclude(names, "connect");
-});
+it.effect("has no connect command", () =>
+  Effect.gen(function* () {
+    // Fully loaded, as the CLI is for `--help` and for each command it runs.
+    const cli = yield* makeCli();
+    const names = cli.subcommands.flatMap((group) => group.commands.map((command) => command.name));
+    assert.include(names, "pair");
+    assert.notInclude(names, "connect");
+  }),
+);
 
 // A data folder that still holds a link, as a failed startup unlink or a copy would leave it.
 const linkedSecrets = Layer.succeed(

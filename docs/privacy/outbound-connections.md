@@ -478,16 +478,20 @@ its destination; entries don't repeat that.
   (`apps/web/src/components/ServerUpdateAction.tsx:294`, `:331`;
   `apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx:147`, `:166`).
 - **Data sent:** the request for the release feed, and before a download, GETs for the release's
-  `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. The updater never downloads on its own
-  (`setAutoDownload(false)`); a download starts when the user, on the desktop or from a paired
-  client, chooses to update. Installing a `.deb` update runs `dpkg` or `apt`, falling back to
+  `SHA256SUMS`, `SHA256SUMS.sig` and the `latest*.yml` they list. electron-updater never downloads on
+  its own (`setAutoDownload(false)`). Until GEN-129, a download started only when the user, on the
+  desktop or from a paired client, chose to update. Since that upstream sync, an automatic check
+  that finds a release also downloads it in advance, without installing it
+  (`apps/desktop/src/updates/DesktopUpdates.ts:1369`, `pollForUpdates`), so with **Automatic update
+  checks** on, a download can start without the user asking; with the switch off, there is none. Installing a `.deb` update runs `dpkg` or `apt`, falling back to
   `apt-get install -f -y`, which can reach the distribution's package mirrors
   (`apps/desktop/src/electron/ElectronUpdater.ts:98`).
 - **User's control:** **Automatic update checks** (off by default since GEN-36);
   `T3CODE_DISABLE_AUTO_UPDATE`, which turns the updater off entirely and wins over the switch; the
   update channel in Settings; a managed policy's feed URL or channel block.
 - **Category:** update check.
-- **Risk:** low: a plain feed request to the fork's own releases, with no automatic download.
+- **Risk:** low: a plain feed request to the fork's own releases. A download without the user asking
+  happens only after they turn on automatic checks, and goes to the same releases.
 - **Recommendation:** keep; confirm the fork's release builds set the fork's repository.
 
 #### U2. Model manifest
@@ -660,7 +664,10 @@ its destination; entries don't repeat that.
 - **Trigger:** opening the update track dialog; running `v3studio update`; a client's Update server or
   Update everything action; `v3studio service install`, `v3studio up` or `v3studio connect`, which download the
   runtime only when this version's isn't already pinned
-  (`apps/server/src/cloud/pinnedRuntime.ts:557`). Not in the background.
+  (`apps/server/src/cloud/pinnedRuntime.ts:557`). Not in the background: the upstream sync in GEN-129
+  brought a background service's hourly lookup and download of the newest release
+  (`apps/server/src/cloud/selfUpdate.ts:327`, `stageLatest`), which the fork keeps off
+  (`STAGES_UPDATES_IN_BACKGROUND`, `apps/server/src/cloud/selfUpdate.ts:61`; the privacy check guards it).
 - **Data sent:** the version or channel. `v3studio update` sends a GitHub token to `api.github.com`
   when the user passes one, and otherwise `GH_TOKEN` or `GITHUB_TOKEN` from the environment if
   set (`apps/server/src/cli/update.ts:87`).
@@ -781,7 +788,7 @@ its destination; entries don't repeat that.
   reachability check runs every 5 minutes while a managed tunnel is configured.
 - **Data sent:** account sign-in with Clerk, and on mobile with the identity provider the user
   picks: Apple, or Google through its native SDK in builds with the Google client IDs, contacted
-  from the phone (`apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx:56`,
+  from the phone (`apps/mobile/src/features/cloud/AccountView.tsx:46`,
   `apps/mobile/app.config.ts:395`, `:506`; SDK behaviour, not observed); environment ID, signing
   keys, link and tunnel requests to the relay; the tunnel hostname to Cloudflare's DNS; client
   traffic to the environment goes through the Cloudflare tunnel; webhook requests for scheduled
@@ -1441,7 +1448,7 @@ its destination; entries don't repeat that.
 #### C11. Open VSX theme search
 
 - **Component:** web.
-- **Code:** `apps/web/src/openVsxThemes.ts:16`, `:283`.
+- **Code:** `packages/shared/src/openVsxThemes.ts:20`, `:297`, used by `apps/web/src/components/settings/ThemeSearchSection.tsx`.
 - **Destination:** `open-vsx.org`.
 - **Trigger:** the user searches for or installs an editor theme.
 - **Data sent:** the search text and the extension name.
@@ -1624,7 +1631,7 @@ its destination; entries don't repeat that.
   at `:39`); sent from `apps/web/src/components/chat/useComposerSend.ts:905`, `:919` and
   `apps/mobile/src/state/use-thread-composer-state.ts:796`, `:809`; handled at
   `apps/server/src/ws.ts:2661`, `:2692`; `feedback/upload` with `classification: "bug"` and
-  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:9771`.
+  `includeLogs: true` at `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:10885`.
 - **Destination:** OpenAI, through the Codex CLI and its sign-in.
 - **Trigger:** the user types `/feedback [reason]` in a Codex thread; there is no confirmation
   step.
@@ -1848,7 +1855,7 @@ its destination; entries don't repeat that.
   `apps/web/src/components/chat/TimelineToolActivityIcon.tsx:96` (tool favicons, sent with
   `referrerPolicy="no-referrer"` at `:215`), `:110` (provider-supplied logos); provider logos
   from Claude MCP connectors' `icon_url`
-  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:4983`,
+  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:5012`,
   `packages/provider-core/src/server/mcpToolPresentation.ts:52`) and Codex app logos and page
   favicons (`apps/server/src/provider/CodexToolPresentation.ts:114`, `:159`); mobile tool icons
   `apps/mobile/src/features/threads/thread-work-log.tsx:1705`, `:1718`; the mobile gate
@@ -1966,7 +1973,7 @@ its destination; entries don't repeat that.
 - **Category:** other.
 - **Risk:** low: Google learns which sites the user's chats, files and PRs link to, and when.
   Provider-supplied logos (O2) can point at the same service (a recorded Claude connector logo does,
-  `apps/server/src/orchestration-v2/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
+  `apps/server/testkit/fixtures/claude_mcp_tool_presentation/output.ts:42`),
   so removing `faviconUrlForOrigin` does not stop every request to it.
 - **Recommendation:** remove under GEN-1: use `<origin>/favicon.ico` as O2 does, or no icon.
   Done by #5, with no icon: Markdown links show a globe, or the forge's own icon for a known forge
@@ -2047,8 +2054,8 @@ its destination; entries don't repeat that.
   `apps/server/src/http.ts:214`; web `apps/web/src/components/chat/McpAppFrame.tsx:84`, `:507`,
   from `apps/web/src/components/chat/TimelineAssistantRows.tsx:392`; mobile
   `apps/mobile/src/features/threads/McpAppWebView.tsx:499`, `:572`; providers
-  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1135`, `:9686`,
-  `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:8698`.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:10338`, `:10362`,
+  `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:5407`, `:5454`.
 - **Destination:** the origins an MCP server declares for its app (`resourceDomains`,
   `connectDomains`, `frameDomains`); with none declared, only inline, `data:` and `blob:`
   resources load and `connect-src` is `'none'`.
