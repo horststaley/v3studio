@@ -1,4 +1,4 @@
-import { workflowStartInput, workflowStartRefused } from "@t3tools/client-runtime/workflows";
+import { workflowStartInput } from "@t3tools/client-runtime/workflows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -55,6 +55,8 @@ function WorkflowStartForm({
   const m = useMessages();
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const summary = live.data?.workflows.find((workflow) => workflow.name === name);
+  // A definition changed since the sheet opened may no longer take one: its draft isn't sent.
+  const takesPayload = summary === undefined || summary.payload !== undefined;
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
   const start = useAtomCommand(serverEnvironment.startWorkflowRun, {
     label: "workflow start",
@@ -62,7 +64,7 @@ function WorkflowStartForm({
   });
   const [draft, setDraft] = useState(() => startDrafts.read(environmentId, name));
   const [problem, setProblem] = useState<string | null>(null);
-  // From the tap until the start is turned down, or the run's screen takes the sheet's place.
+  // From the tap until the start fails, or the run's screen takes the sheet's place.
   const [busy, setBusy] = useState(false);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
@@ -81,7 +83,7 @@ function WorkflowStartForm({
   }, []);
   const submit = async () => {
     if (acting.current) return;
-    const request = workflowStartInput(name, draft.text, draft.key, m);
+    const request = workflowStartInput(name, takesPayload ? draft.text : "", draft.key, m);
     if ("problem" in request) return setProblem(request.problem);
     acting.current = true;
     setBusy(true);
@@ -101,9 +103,6 @@ function WorkflowStartForm({
     setBusy(false);
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    if (workflowStartRefused(failure)) {
-      setDraft(startDrafts.refused(environmentId, name, request.input.idempotencyKey));
-    }
     setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (
@@ -126,34 +125,38 @@ function WorkflowStartForm({
       keyboardShouldPersistTaps="handled"
       contentContainerClassName="gap-3 px-5 pt-4"
     >
-      <View className="gap-1">
-        <Text className="font-t3-medium text-sm text-foreground">
-          <T>Payload</T>
-        </Text>
-        {summary?.payload === undefined ? null : (
-          <Text selectable className="font-mono text-xs text-foreground-muted">
-            {summary.payload}
-          </Text>
-        )}
-      </View>
-      <TextInput
-        multiline
-        autoFocus
-        // The text in flight goes with its key: an edit mid-start would make a new one.
-        editable={!busy}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        accessibilityLabel={gt`Payload, as JSON`}
-        value={draft.text}
-        onChangeText={(text) => {
-          setDraft(startDrafts.edit(environmentId, name, text));
-          setProblem(null);
-        }}
-        placeholder="{}"
-        textAlignVertical="top"
-        className="min-h-32 rounded-xl bg-subtle px-4 py-3 font-mono text-sm"
-      />
+      {takesPayload ? (
+        <>
+          <View className="gap-1">
+            <Text className="font-t3-medium text-sm text-foreground">
+              <T>Payload</T>
+            </Text>
+            {summary?.payload === undefined ? null : (
+              <Text selectable className="font-mono text-xs text-foreground-muted">
+                {summary.payload}
+              </Text>
+            )}
+          </View>
+          <TextInput
+            multiline
+            autoFocus
+            // The text in flight goes with its key: an edit mid-start would make a new one.
+            editable={!busy}
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            accessibilityLabel={gt`Payload, as JSON`}
+            value={draft.text}
+            onChangeText={(text) => {
+              setDraft(startDrafts.edit(environmentId, name, text));
+              setProblem(null);
+            }}
+            placeholder="{}"
+            textAlignVertical="top"
+            className="min-h-32 rounded-xl bg-subtle px-4 py-3 font-mono text-sm"
+          />
+        </>
+      ) : null}
       {problem === null ? (
         <Text className="text-xs text-foreground-muted">
           <T>The workflow checks what you give it before the run starts.</T>

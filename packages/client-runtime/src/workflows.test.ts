@@ -1,6 +1,5 @@
 import {
   applyWorkflowRunsUpdate,
-  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowStep,
@@ -29,7 +28,6 @@ import {
   workflowOneLine,
   workflowSaidStart,
   workflowStartInput,
-  workflowStartRefused,
   workflowStartDrafts,
   workflowStartStep,
   workflowTriggerLine,
@@ -445,13 +443,6 @@ describe("readWorkflowQuestion", () => {
 });
 
 describe("starting a run by hand", () => {
-  it("takes a new key after the server turns a start down, and keeps it after a lost reply", () => {
-    expect(
-      workflowStartRefused(new WorkflowRequestError({ message: "The payload does not fit" })),
-    ).toBe(true);
-    expect(workflowStartRefused(new Error("socket closed"))).toBe(false);
-  });
-
   it("asks only to confirm a workflow that takes nothing, and for its payload otherwise", () => {
     expect(workflowStartStep({ name: "nightly", version: 1, triggers: [] })).toBe("confirm");
     expect(
@@ -459,7 +450,7 @@ describe("starting a run by hand", () => {
     ).toBe("payload");
   });
 
-  it("keeps a start's key, past closing, until it goes through, is turned down or its text changes", () => {
+  it("keeps a start's key, past closing and failures, until it goes through or its text changes", () => {
     let next = 0;
     const drafts = workflowStartDrafts(() => `key-${++next}`);
     const first = drafts.read("env", "triage");
@@ -472,12 +463,8 @@ describe("starting a run by hand", () => {
     const typed = drafts.edit("env", "triage", '{"issue": 7}');
     expect(typed).toEqual({ text: '{"issue": 7}', key: "key-4" });
     expect(drafts.read("env", "triage")).toBe(typed);
-    expect(drafts.refused("env", "triage", "key-4")).toEqual({
-      text: '{"issue": 7}',
-      key: "key-5",
-    });
-    drafts.started("env", "triage", "key-5");
-    expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-6" });
+    drafts.started("env", "triage", "key-4");
+    expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-5" });
   });
 
   it("leaves a newer start's draft be when an older one settles", () => {
@@ -486,7 +473,6 @@ describe("starting a run by hand", () => {
     drafts.edit("env", "triage", '{"issue": 7}');
     // Sent under key-1, then edited while it was out: key-2 is the start now being made.
     const newer = drafts.edit("env", "triage", '{"issue": 8}');
-    expect(drafts.refused("env", "triage", "key-1")).toBe(newer);
     drafts.started("env", "triage", "key-1");
     expect(drafts.read("env", "triage")).toBe(newer);
   });

@@ -6,7 +6,6 @@ import {
 import {
   workflowStartDrafts,
   workflowStartInput,
-  workflowStartRefused,
   workflowStartStep,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
@@ -148,9 +147,6 @@ function WorkflowStartDialog({
     }
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    if (workflowStartRefused(failure)) {
-      setDraft(startDrafts.refused(environmentId, workflow.name, request.input.idempotencyKey));
-    }
     setProblem(thrownErrorMessage(failure, m) ?? String(failure));
   };
   return (

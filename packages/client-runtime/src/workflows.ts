@@ -17,7 +17,6 @@ import {
   type WorkflowSummary,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -115,14 +114,6 @@ export function workflowStartStep(workflow: WorkflowSummary): "confirm" | "paylo
 }
 
 /**
- * Whether the server turned a start down itself: it started nothing under the key, and would give
- * the same answer to it again, so the next try takes a new key. A lost reply keeps the key.
- */
-export function workflowStartRefused(failure: unknown): boolean {
-  return Predicate.isTagged(failure, "WorkflowRequestError");
-}
-
-/**
  * What starts a run of `workflow` with the JSON a person typed, sent under `idempotencyKey` so a
  * retry is the same run. Blank text sends no payload, which the server takes as `{}`; the server
  * checks the rest against the workflow.
@@ -147,10 +138,10 @@ export interface WorkflowStartDraft {
 }
 
 /**
- * The starts by hand not yet settled, one per environment and workflow, kept past the sheet,
- * dialog or confirm they began in: reopened after a lost reply, the same text goes under the same
- * key, so it is the same run. Other text is a new start with a new key, and so is the next start
- * after one went through or the server turned one down. One per app.
+ * The starts by hand not yet settled, per environment and workflow, kept past the sheet, dialog or
+ * confirm they began in: the same text goes under the same key, so a retry is the same run. New
+ * text, or a start that went through, takes a new key; a failure keeps it, since a refusal can
+ * follow an earlier try that went through. One per app.
  */
 export function workflowStartDrafts(newKey: () => string) {
   const drafts = new Map<string, WorkflowStartDraft>();
@@ -164,27 +155,21 @@ export function workflowStartDrafts(newKey: () => string) {
     drafts.set(id(environmentId, workflow), draft);
     return draft;
   };
-  // A start settling after its draft moved on (new text, a newer try) leaves the newer one be.
-  const current = (environmentId: string, workflow: string, key: string) =>
-    drafts.get(id(environmentId, workflow))?.key === key;
   return {
     read,
     edit: (environmentId: string, workflow: string, text: string) => {
       const held = read(environmentId, workflow);
       return text === held.text ? held : write(environmentId, workflow, { text, key: newKey() });
     },
-    /** The start sent under `key` went through: the next is a new one. */
+    /**
+     * The start sent under `key` went through: the next is a new one. One settling after its draft
+     * moved on to new text leaves the newer draft be.
+     */
     started: (environmentId: string, workflow: string, key: string) => {
-      if (current(environmentId, workflow, key)) drafts.delete(id(environmentId, workflow));
+      if (drafts.get(id(environmentId, workflow))?.key === key) {
+        drafts.delete(id(environmentId, workflow));
+      }
     },
-    /** The server turned down the start sent under `key`: its text stays, to fix, under a new key. */
-    refused: (environmentId: string, workflow: string, key: string) =>
-      current(environmentId, workflow, key)
-        ? write(environmentId, workflow, {
-            text: read(environmentId, workflow).text,
-            key: newKey(),
-          })
-        : read(environmentId, workflow),
   };
 }
 

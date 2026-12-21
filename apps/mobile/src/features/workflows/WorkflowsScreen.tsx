@@ -8,23 +8,18 @@ import {
   workflowRunLists,
   workflowRunNow,
   workflowRunState,
-  workflowStartRefused,
   workflowStartStep,
   type WorkflowListTab,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -42,6 +37,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { reportFailure } from "./WorkflowStepCard";
 import { workflowStartSections } from "./workflowStart.logic";
@@ -167,21 +163,17 @@ function WorkflowStartList(props: {
     reportFailure: false,
   });
   const [starting, setStarting] = useState<string | null>(null);
+  // Tab panes stay mounted when hidden: a start settling after a switch away leaves it be.
+  const tab = use(NativeWorkspaceTabActivityContext);
   const run = async (workflow: string, idempotencyKey: string) => {
     setStarting(workflow);
     const result = await start({ environmentId, input: { workflow, idempotencyKey } });
     setStarting(null);
-    if (result._tag !== "Success") {
-      if (
-        !isAtomCommandInterrupted(result) &&
-        workflowStartRefused(squashAtomCommandFailure(result))
-      ) {
-        startDrafts.refused(environmentId, workflow, idempotencyKey);
-      }
-      return reportFailure(gt`Could not start the run`, result);
-    }
+    if (result._tag !== "Success") return reportFailure(gt`Could not start the run`, result);
     startDrafts.started(environmentId, workflow, idempotencyKey);
-    navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
+    if (navigation.isFocused() && (tab === null || tab.isActive())) {
+      navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
+    }
   };
   const ask = (workflow: WorkflowSummary) => {
     if (workflowStartStep(workflow) === "payload") {

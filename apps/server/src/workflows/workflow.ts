@@ -530,11 +530,20 @@ const enter = (walk: Walk, ast: SchemaAST.AST): Walk => ({
   budget: walk.budget,
 });
 
+/** Spends one of the nodes the walk may read: false once they're gone, past what the hint shows. */
+const spend = (walk: Walk) => {
+  if (walk.budget.left <= 0) return false;
+  walk.budget.left--;
+  return true;
+};
+
 /**
  * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
  * and nothing is a `never`.
  */
 const alternatives = (ast: SchemaAST.AST, walk: Walk): Array<string> => {
+  // Unions sharing members would otherwise be read once per path, as fields sharing a schema.
+  if ((SchemaAST.isUnion(ast) || SchemaAST.isSuspend(ast)) && !spend(walk)) return ["…"];
   if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, walk));
   if (SchemaAST.isSuspend(ast) && !walk.inside.has(ast)) {
     return alternatives(ast.thunk(), enter(walk, ast));
@@ -567,9 +576,7 @@ const grouped = (ast: SchemaAST.AST, walk: Walk) => {
  * person typing it, best effort: what a start takes is the workflow's own check of it.
  */
 const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
-  // Past what the hint could show anyway.
-  if (walk.budget.left <= 0) return "…";
-  walk.budget.left--;
+  if (!spend(walk)) return "…";
   switch (ast._tag) {
     case "Union":
       return readAs(ast, walk) ?? "undefined";

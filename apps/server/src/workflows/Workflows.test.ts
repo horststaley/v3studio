@@ -2624,6 +2624,17 @@ it("a recursive payload's shape shows its first level and stops where it repeats
   assert.isTrue(
     sharedShape !== undefined && sharedShape.length <= 300 && sharedShape.includes("…"),
   );
+  // And unions sharing members, even ones only `undefined` fills.
+  let union: Schema.Codec<string> = Schema.String;
+  let unfilled: Schema.Codec<undefined> = Schema.Undefined;
+  for (let level = 0; level < 40; level++) {
+    union = Schema.Union([union, union]);
+    unfilled = Schema.Union([unfilled, unfilled]);
+  }
+  const unionShape = payloadShape(union);
+  assert.isTrue(unionShape !== undefined && unionShape.length <= 300);
+  const unfilledShape = payloadShape(Schema.Struct({ b: Schema.String, u: unfilled }));
+  assert.isTrue(unfilledShape !== undefined && unfilledShape.length <= 300);
   // A schema that can't be read reads "JSON", rather than stop the list it's in.
   const Broken: Schema.Codec<string> = Schema.suspend(() => {
     throw new Error("not yet defined");
