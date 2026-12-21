@@ -56,6 +56,10 @@ import {
 
 const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 
+// V3 Studio's servers look for and download updates only when a user asks (privacy audit U4), so
+// upstream's hourly staging of the newest release stays off.
+const STAGES_UPDATES_IN_BACKGROUND = false;
+
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
@@ -310,6 +314,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const channel = cliReleaseChannelOf(packageJson.version);
   if (
+    STAGES_UPDATES_IN_BACKGROUND &&
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&

@@ -922,6 +922,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     ],
   },
   {
+    what: "the server's hourly update staging switched off",
+    change: [
+      edit(
+        "apps/server/src/cloud/selfUpdate.ts",
+        "const STAGES_UPDATES_IN_BACKGROUND = false;",
+        "const STAGES_UPDATES_IN_BACKGROUND = true;",
+      ),
+    ],
+  },
+  {
     what: "the fork as the CLI's release repository",
     change: [
       edit("packages/shared/src/cliRelease.ts", `"horststaley/v3studio"`, `"pingdotgg/t3code"`),

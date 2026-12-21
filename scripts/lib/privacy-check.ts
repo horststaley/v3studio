@@ -1449,6 +1449,13 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     kind: "present",
     audit: "U4",
+    what: "the server's hourly update staging switched off",
+    in: "apps/server/src/cloud/selfUpdate.ts",
+    pattern: /^const STAGES_UPDATES_IN_BACKGROUND = false;$/m,
+  },
+  {
+    kind: "present",
+    audit: "U4",
     what: "the fork as the CLI's release repository",
     in: "packages/shared/src/cliRelease.ts",
     pattern: /^export const CLI_RELEASE_REPOSITORY = "horststaley\/v3studio";$/m,

@@ -414,44 +414,20 @@ it.layer(selfUpdateLayer)("server self update", (it) => {
     }),
   );
 
-  it.effect(
-    "an update during a background mirror download shares the archive and restarts once",
-    () =>
-      Effect.gen(function* () {
-        const downloading = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const transfers: string[] = [];
-        const { selfUpdate, order } = yield* makeHarness({
-          policy: {
-            schemaVersion: 1,
-            organization: "Example Corp",
-            limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
-          },
-          httpClient: releaseHttpClient(
-            transfers,
-            [],
-            Deferred.succeed(downloading, undefined).pipe(Effect.andThen(Deferred.await(release))),
-          ).pipe(
-            HttpClient.transform((response, request) =>
-              request.url.startsWith("https://updates.example.com/latest")
-                ? Effect.succeed(
-                    HttpClientResponse.fromWeb(request, new Response("version: 1.1.0")),
-                  )
-                : response,
-            ),
-          ),
-        });
-        yield* TestClock.adjust("1 minute");
-        yield* Deferred.await(downloading);
-        expect(order).toEqual([]);
-        const install = yield* Effect.forkChild(selfUpdate.update({ targetVersion: "1.1.0" }), {
-          startImmediately: true,
-        });
-        yield* Deferred.succeed(release, undefined);
-        expect((yield* Fiber.join(install)).updateId).toBe("launcher-id");
-        expect(transfers).toEqual(["download"]);
-        expect(order).toEqual(["extract", "preflight", "preflight", "accept"]);
-      }),
+  // V3 Studio keeps upstream's hourly background staging off (privacy audit U4).
+  it.effect("looks for and downloads no release by itself, even under an auto-update policy", () =>
+    Effect.gen(function* () {
+      const { order, urls } = yield* makeHarness({
+        policy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
+        },
+      });
+      yield* TestClock.adjust("2 hours");
+      expect(urls).toEqual([]);
+      expect(order).toEqual([]);
+    }),
   );
 
   it.effect("keeps preparing after the progress stream closes", () =>

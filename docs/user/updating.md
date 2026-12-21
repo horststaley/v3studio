@@ -4,7 +4,7 @@ V3 Studio clients and servers can run on different machines and must share a com
 
 ## Update everything at once
 
-The desktop app and servers running as a V3 Studio background service download updates for their current track in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day.
+With **Automatic update checks** on (see [Check for updates](#check-for-updates)), the desktop app downloads a release it finds for its current track in advance. Preparing an update leaves the app running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day. Servers running as a V3 Studio background service don't look for updates by themselves: they download one when you update them.
 
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
@@ -14,7 +14,7 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 
 ## Check for updates
 
-The desktop app doesn't look for a new release by itself: it looks when you press **Check for Updates** in **Settings → About** or **Check for a newer version** in the window shown when it could not start, switch the update track, or a paired device asks it to update. Turn on **Automatic update checks** there to have it look on GitHub shortly after it starts, every hour, and when your computer wakes. Either way it downloads and installs a release only when you ask, and only one signed with this fork's release key. Setting `T3CODE_DISABLE_AUTO_UPDATE` turns its updater off entirely.
+The desktop app doesn't look for a new release by itself: it looks when you press **Check for Updates** in **Settings → About** or **Check for a newer version** in the window shown when it could not start, switch the update track, or a paired device asks it to update. Turn on **Automatic update checks** there to have it look on GitHub shortly after it starts, every hour, and when your computer wakes. It installs a release only when you ask, and only one signed with this fork's release key; with automatic checks off, it downloads one only when you ask too. Setting `T3CODE_DISABLE_AUTO_UPDATE` turns its updater off entirely.
 
 Agents are the same: **Settings → Maintenance → Provider update checks** is off by default, so the server doesn't ask npm, the agents' vendors or their package managers for newer versions by itself. Press **Check agents now** in **Settings → Providers** (on mobile, **Settings → Environments**, then the environment) to have it ask once, for each enabled, installed agent: the sidebar then marks one it found behind as outdated, and **Update now** and **Update all** appear for it. Until you check or turn the setting on, you get no notice of new agent versions or security fixes.
 
