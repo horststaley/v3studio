@@ -151,15 +151,14 @@ export function workflowStartDrafts(newKey: () => string) {
     drafts.set(id(environmentId, workflow), held);
     return held;
   };
-  const write = (environmentId: string, workflow: string, draft: WorkflowStartDraft) => {
-    drafts.set(id(environmentId, workflow), draft);
-    return draft;
-  };
   return {
     read,
     edit: (environmentId: string, workflow: string, text: string) => {
       const held = read(environmentId, workflow);
-      return text === held.text ? held : write(environmentId, workflow, { text, key: newKey() });
+      if (text === held.text) return held;
+      const draft = { text, key: newKey() };
+      drafts.set(id(environmentId, workflow), draft);
+      return draft;
     },
     /**
      * The start sent under `key` went through: the next is a new one. One settling after its draft
