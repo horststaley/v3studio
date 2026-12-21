@@ -287,6 +287,8 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
+      /** What the run shows until it names itself. Without it, its workflow and key. */
+      readonly title?: string | undefined;
     }) => Effect.Effect<void>;
     readonly runStatus: (
       runId: string,
@@ -1031,7 +1033,7 @@ export const make = Effect.gen(function* () {
             parent_run_id, parent_wait, started_at, updated_at
           ) VALUES (
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
-            ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
+            ${run.idempotencyKey}, ${run.title ?? `${run.workflow} ${run.idempotencyKey}`}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
             ${at}, ${at}
           )

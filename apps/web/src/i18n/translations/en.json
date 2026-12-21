@@ -23088,5 +23088,12 @@
   "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
   "454bb336dd9f898e": "Go back",
   "0cba1f5dd57f69fe": "I understand",
-  "7fb7ec3e37bcad13": "Couldn't save. Try again."
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
+  "959cc60e5e07e367": "This is not valid JSON.",
+  "b78f3a8693ba6fa5": "Start",
+  "e23ed4273edc44c1": ["Start ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Give the run its payload, as JSON. The workflow checks it before the run starts.",
+  "574f4b324660d781": "A new run of it starts now.",
+  "285d2d0940e99f45": "Payload, as JSON",
+  "7f3774703c608668": "Start"
 }

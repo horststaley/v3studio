@@ -13590,5 +13590,16 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Non lu"
+  "21b356f469c39669": "Non lu",
+  "959cc60e5e07e367": "Ce n’est pas du JSON valide.",
+  "86425552e2cde1bd": "Démarrer une exécution",
+  "b78f3a8693ba6fa5": "Démarrer",
+  "285d2d0940e99f45": "Payload, en JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "Le workflow vérifie ce que tu lui donnes avant que l’exécution démarre.",
+  "26fa6c6946916a05": "Impossible de démarrer l’exécution",
+  "e23ed4273edc44c1": ["Démarrer ", ["name"], " ?"],
+  "574f4b324660d781": "Une nouvelle exécution démarre maintenant.",
+  "75cb64fdfbce23da": ["Démarrer une exécution sur ", ["environment"]],
+  "c85769280573010d": ["Démarrer ", ["name"]]
 }

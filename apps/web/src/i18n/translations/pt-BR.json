@@ -23397,5 +23397,12 @@
   "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
-  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
+  "959cc60e5e07e367": "Isto não é um JSON válido.",
+  "b78f3a8693ba6fa5": "Iniciar",
+  "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Informe o payload da execução, em JSON. O workflow o verifica antes de a execução começar.",
+  "574f4b324660d781": "Uma nova execução começa agora.",
+  "285d2d0940e99f45": "Payload, em JSON",
+  "7f3774703c608668": "Iniciar"
 }

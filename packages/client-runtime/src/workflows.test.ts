@@ -27,6 +27,9 @@ import {
   workflowRunState,
   workflowOneLine,
   workflowSaidStart,
+  workflowStartInput,
+  workflowStartDrafts,
+  workflowStartStep,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -436,6 +439,66 @@ describe("readWorkflowQuestion", () => {
     } finally {
       URL.parse = parse;
     }
+  });
+});
+
+describe("starting a run by hand", () => {
+  it("asks only to confirm a workflow that takes nothing, and for its payload otherwise", () => {
+    expect(workflowStartStep({ name: "nightly", version: 1, triggers: [] })).toBe("confirm");
+    expect(
+      workflowStartStep({ name: "triage", version: 1, triggers: [], payload: "{ issue: number }" }),
+    ).toBe("payload");
+  });
+
+  it("keeps a start's key, past closing and failures, until it goes through or its text changes", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const first = drafts.read("env", "triage");
+    expect(first).toEqual({ text: "", key: "key-1" });
+    // A second tap, or the sheet opened again after a lost reply: the same start.
+    expect(drafts.read("env", "triage")).toBe(first);
+    expect(drafts.edit("env", "triage", "")).toBe(first);
+    expect(drafts.read("env", "nightly").key).toBe("key-2");
+    expect(drafts.read("other", "triage").key).toBe("key-3");
+    const typed = drafts.edit("env", "triage", '{"issue": 7}');
+    expect(typed).toEqual({ text: '{"issue": 7}', key: "key-4" });
+    expect(drafts.read("env", "triage")).toBe(typed);
+    drafts.started("env", "triage", "key-4");
+    expect(drafts.read("env", "triage")).toEqual({ text: "", key: "key-5" });
+  });
+
+  it("leaves a newer start's draft be when an older one settles", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    drafts.edit("env", "triage", '{"issue": 7}');
+    // Sent under key-1, then edited while it was out: key-2 is the start now being made.
+    const newer = drafts.edit("env", "triage", '{"issue": 8}');
+    drafts.started("env", "triage", "key-1");
+    expect(drafts.read("env", "triage")).toBe(newer);
+  });
+
+  it("forgets an environment's drafts when it's removed, and only that one's", () => {
+    let next = 0;
+    const drafts = workflowStartDrafts(() => `key-${++next}`);
+    const gone = drafts.edit("env", "triage", '{"issue": 7}');
+    const other = drafts.edit("other", "triage", '{"issue": 8}');
+    drafts.forget("env");
+    const fresh = drafts.read("env", "triage");
+    expect(fresh.text).toBe("");
+    expect(fresh.key).not.toBe(gone.key);
+    expect(drafts.read("other", "triage")).toBe(other);
+  });
+
+  it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {
+    expect(workflowStartInput("triage", ' { "issue": 7 } ', "k1")).toEqual({
+      input: { workflow: "triage", payload: { issue: 7 }, idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "  \n", "k1")).toEqual({
+      input: { workflow: "triage", idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "{ issue: 7 }", "k1")).toEqual({
+      problem: "This is not valid JSON.",
+    });
   });
 });
 

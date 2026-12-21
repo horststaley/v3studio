@@ -26,6 +26,7 @@ import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
   type InRun,
   invoke,
+  payloadShape,
   skip,
   sleep,
   step,
@@ -2457,6 +2458,8 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           name: "inbound",
           version: 1,
           triggers: ["webhook push"],
+          payload:
+            "{ method: string; headers: { [key: string]: string }; query: string; body: string }",
         });
         const { runId } = yield* workflows.start(
           "review",
@@ -2471,6 +2474,253 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           Option.getOrThrow(seen).runs.map((run) => run.runId),
           [runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const DryRun = Schema.Struct({
+  dry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  name: Schema.String,
+});
+// What a start checks a payload with.
+const encodeDryRun = Schema.encodeUnknownExit(Schema.toCodecJson(DryRun));
+
+it("a payload's shape reads through its identifier and keyed records, as a start reads it", () => {
+  const named = Schema.Struct({ note: Schema.optional(Schema.String) });
+  assert.equal(payloadShape(named.annotate({ identifier: "Payload" })), "{ note?: string }");
+  assert.equal(
+    payloadShape(Schema.Struct({ issue: Schema.Number }).annotate({ identifier: "input/v1" })),
+    "{ issue: number }",
+  );
+  assert.equal(
+    payloadShape(Schema.Record(Schema.TemplateLiteral(["a", Schema.String]), Schema.Number)),
+    "{ [key: string]: number }",
+  );
+  assert.equal(
+    payloadShape(Schema.Record(Schema.String, Schema.Unknown)),
+    "{ [key: string]: JSON }",
+  );
+  assert.isUndefined(payloadShape(Schema.Struct({})));
+  // A start checks the payload as the workflow reads it: a number here, not its string form.
+  assert.equal(
+    payloadShape(Schema.Struct({ count: Schema.FiniteFromString })),
+    "{ count: number }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ opt: Schema.optional(Schema.Null) })),
+    "{ opt?: null }",
+  );
+  // A null the field takes is shown; `undefined`, which JSON can't send, isn't.
+  assert.equal(
+    payloadShape(Schema.Struct({ a: Schema.optional(Schema.NullOr(Schema.String)) })),
+    "{ a?: string | null }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ b: Schema.optionalKey(Schema.NullOr(Schema.String)) })),
+    "{ b?: string | null }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ c: Schema.UndefinedOr(Schema.Number) })),
+    "{ c: number }",
+  );
+  assert.equal(payloadShape(Schema.UndefinedOr(Schema.String)), "string");
+  // The types forbid a literal `undefined`; a definition loaded without them can still hold one.
+  const literalUndefined = Schema.Literal(undefined as never);
+  assert.equal(payloadShape(literalUndefined), "undefined");
+  assert.equal(
+    payloadShape(Schema.Struct({ v: literalUndefined, n: Schema.Number })),
+    "{ n: number }",
+  );
+  // Other values the types forbid read by their kind, and an enum with no members as nothing fits.
+  assert.equal(
+    payloadShape(
+      Schema.Struct({
+        s: Schema.Union([Schema.Literal(Symbol("x") as never), Schema.String]),
+        e: Schema.Enum({ A: 1n, B: undefined } as never),
+        f: Schema.Array(Schema.Literal((() => 1) as never)),
+        none: Schema.Enum({}),
+      }),
+    ),
+    "{ s: symbol | string; e: 1n | undefined; f: function[]; none: never }",
+  );
+  // A union with a branch of fields takes a payload, even when `{}` fits it.
+  assert.equal(
+    payloadShape(Schema.NullOr(Schema.Struct({ tag: Schema.optional(Schema.String) }))),
+    "{ tag?: string } | null",
+  );
+  assert.equal(
+    payloadShape(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number])),
+    "[string, ...number[]]",
+  );
+  assert.equal(payloadShape(Schema.Tuple([Schema.String, Schema.Number])), "[string, number]");
+  assert.equal(
+    payloadShape(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Number)])),
+    "[string, number?]",
+  );
+  assert.equal(payloadShape(Schema.Tuple([])), "[]");
+  // Only `Void` and an object with nothing in it skip the payload field. Anything else gets it,
+  // even where `{}` fits: blank sends `{}`, and the start's own check decides.
+  assert.isUndefined(payloadShape(Schema.Void));
+  assert.equal(payloadShape(Schema.Json), "JSON");
+  assert.equal(payloadShape(Schema.Json.annotate({ description: "anything" })), "JSON");
+  assert.equal(payloadShape(Schema.Unknown), "JSON");
+  assert.equal(payloadShape(Schema.NullOr(Schema.Json)), "JSON | null");
+  assert.equal(payloadShape(Schema.Struct({ note: Schema.Void })), "{ note: JSON }");
+  assert.equal(payloadShape(Schema.ObjectKeyword), "object");
+  assert.equal(payloadShape(Schema.NullOr(Schema.Struct({}))), "{} | null");
+  assert.equal(
+    payloadShape(Schema.Union([Schema.Struct({}), Schema.Array(Schema.String)])),
+    "{} | string[]",
+  );
+  assert.equal(payloadShape(Schema.UndefinedOr(Schema.Struct({}))), "{}");
+  // A field or key only `undefined` or `never` could fill isn't shown: JSON can't give it.
+  assert.equal(
+    payloadShape(
+      Schema.Struct({
+        issue: Schema.Number,
+        gone: Schema.optional(Schema.Undefined),
+        legacy: Schema.optional(Schema.Never),
+        rest: Schema.Record(Schema.String, Schema.Never),
+      }),
+    ),
+    "{ issue: number; rest: {} }",
+  );
+  // What JSON can't carry is named for what it is, not shown as the text it's sent as.
+  assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
+  assert.equal(payloadShape(Schema.Struct({ u: Schema.optional(Schema.URL) })), "{ u?: URL }");
+  assert.equal(
+    payloadShape(Schema.Struct({ n: Schema.optional(Schema.BigInt) })),
+    "{ n?: bigint }",
+  );
+  // A field with a decoding default may be left out, though the workflow always reads one.
+  assert.equal(payloadShape(DryRun), "{ dry?: boolean; name: string }");
+  assert.isTrue(Exit.isSuccess(encodeDryRun({ name: "x" })));
+  // And keeps its `?` under a struct, array or union that has an encoding of its own.
+  const Defaulted = DryRun.pipe(Schema.withDecodingDefault(Effect.succeed({ name: "x" })));
+  assert.equal(
+    payloadShape(Schema.Struct({ cfg: Defaulted })),
+    "{ cfg?: { dry?: boolean; name: string } }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ list: Schema.Array(Defaulted) })),
+    "{ list: { dry?: boolean; name: string }[] }",
+  );
+  assert.equal(
+    payloadShape(Schema.Struct({ cfg: Schema.NullOr(Defaulted) })),
+    "{ cfg: { dry?: boolean; name: string } | null }",
+  );
+  assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
+});
+
+it("a recursive payload's shape shows its first level and stops where it repeats", () => {
+  interface Tree {
+    readonly n: number;
+    readonly children: ReadonlyArray<Tree>;
+  }
+  const Tree: Schema.Codec<Tree> = Schema.Struct({
+    n: Schema.Number,
+    children: Schema.Array(Schema.suspend(() => Tree)),
+  });
+  assert.equal(payloadShape(Tree), "{ n: number; children: { n: number; children: …[] }[] }");
+  // A union that names itself, with no object between: once looped until the stack ran out.
+  const Filter: Schema.Codec<string | null> = Schema.suspend(() =>
+    Schema.Union([Schema.String, Schema.NullOr(Filter)]),
+  );
+  assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
+  assert.equal(payloadShape(Filter), "string | … | null");
+  // Each level is read once: forty levels deep reads at once, not after 2^40 reads.
+  let deep: Schema.Top = Schema.Number;
+  for (let level = 0; level < 40; level++) deep = Schema.Struct({ a: deep });
+  assert.equal(
+    payloadShape(deep as Schema.Codec<unknown>),
+    `${"{ a: ".repeat(40)}number${" }".repeat(40)}`,
+  );
+  // Fields sharing a schema: reading each path in full would take 2^40 reads.
+  let shared: Schema.Top = Schema.Number;
+  for (let level = 0; level < 40; level++) shared = Schema.Struct({ a: shared, b: shared });
+  const sharedShape = payloadShape(shared as Schema.Codec<unknown>);
+  assert.isTrue(
+    sharedShape !== undefined && sharedShape.length <= 300 && sharedShape.includes("…"),
+  );
+  // And unions sharing members, even ones only `undefined` fills.
+  let union: Schema.Codec<string> = Schema.String;
+  let unfilled: Schema.Codec<undefined> = Schema.Undefined;
+  for (let level = 0; level < 40; level++) {
+    union = Schema.Union([union, union]);
+    unfilled = Schema.Union([unfilled, unfilled]);
+  }
+  const unionShape = payloadShape(union);
+  assert.isTrue(unionShape !== undefined && unionShape.length <= 300);
+  const unfilledShape = payloadShape(Schema.Struct({ b: Schema.String, u: unfilled }));
+  assert.isTrue(unfilledShape !== undefined && unfilledShape.length <= 300);
+  // A schema that can't be read reads "JSON", rather than stop the list it's in.
+  const Broken: Schema.Codec<string> = Schema.suspend(() => {
+    throw new Error("not yet defined");
+  });
+  assert.equal(payloadShape(Schema.Struct({ broken: Broken })), "JSON");
+  // Two unions naming each other stop where they come round again, beside a struct either side.
+  const Even: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Odd]));
+  const Odd: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Even]));
+  const either = Schema.Struct({ a: Schema.String });
+  assert.equal(payloadShape(Schema.Union([Even, either])), "string | … | { a: string }");
+  assert.equal(payloadShape(Schema.Union([either, Even])), "{ a: string } | string | …");
+  // A lazy field that isn't a repeat is shown in full.
+  const Rule = Schema.suspend(() => Schema.Struct({ field: Schema.String }));
+  assert.equal(
+    payloadShape(Schema.suspend(() => Schema.Struct({ rule: Rule, n: Schema.Number }))),
+    "{ rule: { field: string }; n: number }",
+  );
+});
+
+it("an array of alternatives reads as one", () => {
+  assert.equal(
+    payloadShape(Schema.Array(Schema.suspend(() => Schema.Union([Schema.String, Schema.Number])))),
+    "(string | number)[]",
+  );
+  assert.equal(payloadShape(Schema.Array(Schema.Enum({ A: "a", B: "b" }))), '("a" | "b")[]');
+  assert.equal(payloadShape(Schema.Array(Schema.UndefinedOr(Schema.String))), "string[]");
+});
+
+it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { workflows: listed } = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const takes = (name: string) => listed.find((entry) => entry.name === name)?.payload;
+        assert.equal(takes("review"), "{ change: string; timeout?: string }");
+        assert.equal(takes("land"), "{ url: string }");
+        assert.equal(takes("morning"), "{ scheduledAt: string }");
+        // An empty struct takes nothing: the run is given `{}`.
+        assert.isTrue(listed.some((entry) => entry.name === "reading"));
+        assert.isUndefined(takes("reading"));
+
+        // A start by hand is a start like any other: its retry is the same run, and a payload
+        // that does not fit starts none and says why.
+        const byHand = { idempotencyKey: "client:tap-1", title: "reading, started by hand" };
+        const first = yield* workflows.start("reading", {}, byHand);
+        const again = yield* workflows.start("reading", {}, byHand);
+        assert.deepStrictEqual(again, first);
+        // The run is named as the start asked, not by its key, until the workflow names it.
+        assert.equal((yield* workflows.get(first.runId)).run.title, "reading, started by hand");
+        const misfit = yield* workflows
+          .start("review", { timeout: "1 hour" }, { idempotencyKey: "client:tap-2" })
+          .pipe(Effect.flip);
+        assert.equal(misfit._tag, "WorkflowInputError");
+        assert.include(misfit.message, "The payload does not fit workflow review");
+        const runs = yield* workflows.list();
+        assert.isFalse(runs.some((run) => run.workflow === "review"));
+        const fitting = yield* workflows.start(
+          "review",
+          { change: "c1" },
+          { idempotencyKey: "client:tap-2" },
+        );
+        assert.notEqual(fitting.runId, first.runId);
+        assert.equal((yield* workflows.get(fitting.runId)).run.workflow, "review");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

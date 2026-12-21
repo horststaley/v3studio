@@ -4930,6 +4930,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
 const workflowTags = [
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
+  WS_METHODS.workflowsStart,
   WS_METHODS.workflowsResume,
   WS_METHODS.workflowsCancel,
 ] as const;
@@ -5010,6 +5011,8 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
           : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
+      start: (workflow, input, options) =>
+        Effect.sync(() => (calls.push({ start: workflow, input, options }), { runId: "run-2" })),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),
@@ -5149,14 +5152,69 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
         asking: "asking-1",
         choice: "yes",
       }).pipe(Effect.flip),
+      client[WS_METHODS.workflowsStart]({ workflow: "release", idempotencyKey: "k" }).pipe(
+        Effect.flip,
+      ),
       client[WS_METHODS.workflowsResume]({ runId: "run-1" }).pipe(Effect.flip),
       client[WS_METHODS.workflowsCancel]({ runId: "run-1" }).pipe(Effect.flip),
     ]);
     assert.deepEqual(
       refused.map((error) => error._tag),
-      Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
+      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("a session that steers runs starts one under a key of its own", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const client = yield* makeWorkflowClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+    );
+
+    const started = yield* client[WS_METHODS.workflowsStart]({
+      workflow: "release",
+      payload: { version: "1.2" },
+      idempotencyKey: "tap-1",
+    });
+    yield* client[WS_METHODS.workflowsStart]({ workflow: "nightly", idempotencyKey: "tap-2" });
+    // JSON's null is a payload of its own, not a missing one.
+    yield* client[WS_METHODS.workflowsStart]({
+      workflow: "nullable",
+      payload: null,
+      idempotencyKey: "tap-3",
+    });
+    assert.equal(started.runId, "run-2");
+    // A client's key is set apart from those triggers use, so it cannot take a trigger's run,
+    // and the run is named for how it started, not by that key.
+    assert.deepEqual(calls, [
+      {
+        start: "release",
+        input: { version: "1.2" },
+        options: {
+          idempotencyKey: "client:tap-1",
+          title: "release, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+      {
+        start: "nightly",
+        input: {},
+        options: {
+          idempotencyKey: "client:tap-2",
+          title: "nightly, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+      {
+        start: "nullable",
+        input: null,
+        options: {
+          idempotencyKey: "client:tap-3",
+          title: "nullable, started by hand at 1970-01-01 00:00 UTC",
+        },
+      },
+    ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 

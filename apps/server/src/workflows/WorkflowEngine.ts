@@ -54,6 +54,7 @@ import {
   engineTag,
   engineWorkflow,
   layerDefinition,
+  payloadShape,
   text,
   wakeOf,
   type Woke,
@@ -412,6 +413,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         idempotencyKey: options.idempotencyKey,
         input: payload.input,
         parent: options.parent,
+        title: options.title,
       });
       // The key is unique, so the row holding it is the run, even one another version started.
       const holder = yield* store.runByKey(name, options.idempotencyKey);
@@ -1061,6 +1063,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         : ""
     }`;
   };
+  const payloadField = (payload: WorkflowDefinition["payload"]) => {
+    const shape = payloadShape(payload);
+    return shape === undefined ? {} : { payload: shape };
+  };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
     (name) => {
       const found = latest(name);
@@ -1071,6 +1077,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               name,
               version: found[0].version,
               triggers: found[0].triggers.map(triggerText),
+              ...payloadField(found[0].payload),
               ...(Object.keys(found[0].asks).length === 0
                 ? {}
                 : {

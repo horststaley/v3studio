@@ -8,23 +8,26 @@ import {
   workflowRunLists,
   workflowRunNow,
   workflowRunState,
+  workflowStartStep,
   type WorkflowListTab,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId, WorkflowRunsSnapshot, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -34,7 +37,11 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { reportFailure } from "./WorkflowStepCard";
+import { workflowStartSections } from "./workflowStart.logic";
+import { startDrafts } from "./workflowStartDrafts";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -138,6 +145,93 @@ function RunRow(props: {
         </Text>
       </View>
     </Pressable>
+  );
+}
+
+/** One environment's workflows, each with Start: at a tap after a confirm, or in the payload sheet. */
+function WorkflowStartList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly workflows: ReadonlyArray<WorkflowSummary>;
+}) {
+  const { environmentId } = props;
+  const navigation = useNavigation();
+  const gt = useGT();
+  const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
+  const start = useAtomCommand(serverEnvironment.startWorkflowRun, {
+    label: "workflow start",
+    reportFailure: false,
+  });
+  const [starting, setStarting] = useState<string | null>(null);
+  // Tab panes stay mounted when hidden: a start settling after a switch away leaves it be.
+  const tab = use(NativeWorkspaceTabActivityContext);
+  const run = async (workflow: string, idempotencyKey: string) => {
+    setStarting(workflow);
+    const result = await start({ environmentId, input: { workflow, idempotencyKey } });
+    setStarting(null);
+    if (result._tag !== "Success") return reportFailure(gt`Could not start the run`, result);
+    startDrafts.started(environmentId, workflow, idempotencyKey);
+    if (navigation.isFocused() && (tab === null || tab.isActive())) {
+      navigation.navigate("WorkflowRun", { environmentId, runId: result.value.runId });
+    }
+  };
+  const ask = (workflow: WorkflowSummary) => {
+    if (workflowStartStep(workflow) === "payload") {
+      // Not a push: a second tap before the sheet is up finds it rather than stacking another.
+      return navigation.navigate("WorkflowStart", { environmentId, workflow: workflow.name });
+    }
+    // Taken as the confirm opens, not as it's answered: two confirms open at once send one key.
+    const { key } = startDrafts.read(environmentId, workflow.name);
+    Dialog.alert(gt`Start ${{ name: workflow.name }}?`, gt`A new run of it starts now.`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt({ context: "verb, starts a workflow run" })`Start`,
+        onPress: () => void run(workflow.name, key),
+      },
+    ]);
+  };
+  return (
+    <View>
+      <Text className="px-5 pb-1 pt-5 font-t3-medium text-xs text-foreground-muted">
+        {props.label === null
+          ? gt`Start a run`
+          : gt`Start a run on ${{ environment: props.label }}`}
+      </Text>
+      {props.workflows.map((workflow) => (
+        <View
+          key={workflow.name}
+          className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
+        >
+          <WorkflowChip name={workflow.name} />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
+              {workflow.name}
+            </Text>
+            {workflow.payload === undefined ? (
+              workflow.triggers.length === 0 ? null : (
+                <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                  {workflow.triggers.join(", ")}
+                </Text>
+              )
+            ) : (
+              <Text className="font-mono text-xs text-foreground-muted" numberOfLines={1}>
+                {workflow.payload}
+              </Text>
+            )}
+          </View>
+          {canStart ? (
+            <Button
+              label={gt({ context: "verb, starts a workflow run" })`Start`}
+              accessibilityLabel={gt`Start ${{ name: workflow.name }}`}
+              size="compact"
+              loading={starting === workflow.name}
+              disabled={starting !== null}
+              onPress={() => ask(workflow)}
+            />
+          ) : null}
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -269,6 +363,15 @@ export function WorkflowsScreen() {
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
+  const startable = workflowStartSections(sections);
+  const starts = startable.map(({ environment, workflows }) => (
+    <WorkflowStartList
+      key={`start:${environment.environmentId}`}
+      environmentId={environment.environmentId}
+      label={environments.length > 1 ? environment.label : null}
+      workflows={workflows}
+    />
+  ));
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
   // Open on the most pressing list any environment has.
   const opening =
@@ -322,7 +425,7 @@ export function WorkflowsScreen() {
             : [],
       )}
       {withRuns.length === 0 ? (
-        settled ? (
+        starts.length > 0 ? null : settled ? (
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}
@@ -375,6 +478,8 @@ export function WorkflowsScreen() {
           ))}
         </>
       )}
+      {/* Here whether or not there are runs: the first run must not remount it mid-start. */}
+      {starts}
     </ScreenScrollView>
   );
 }

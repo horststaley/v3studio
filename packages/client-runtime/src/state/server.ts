@@ -2605,6 +2605,16 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.runId, input.name, input.asking]),
       },
     }),
+    // One start per workflow and key at a time: a double tap waits on the first, and gets the same run.
+    startWorkflowRun: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:start",
+      tag: WS_METHODS.workflowsStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.workflow, input.idempotencyKey]),
+      },
+    }),
     resumeWorkflowRun: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:resume",
       tag: WS_METHODS.workflowsResume,

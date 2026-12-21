@@ -13579,5 +13579,16 @@
   "86542df2932ed704": "Ganzes Wischen löst die erste Taste aus. Bei „Zurückstellen“ wählst du eine Uhrzeit.",
   "a244ed9424fae977": "Wischaktionen zurücksetzen",
   "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
-  "21b356f469c39669": "Ungelesen"
+  "21b356f469c39669": "Ungelesen",
+  "959cc60e5e07e367": "Das ist kein gültiges JSON.",
+  "86425552e2cde1bd": "Ausführung starten",
+  "b78f3a8693ba6fa5": "Starten",
+  "285d2d0940e99f45": "Payload als JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "Der Workflow prüft deine Eingabe, bevor die Ausführung startet.",
+  "26fa6c6946916a05": "Die Ausführung konnte nicht gestartet werden",
+  "e23ed4273edc44c1": [["name"], " starten?"],
+  "574f4b324660d781": "Eine neue Ausführung startet sofort.",
+  "75cb64fdfbce23da": ["Ausführung auf ", ["environment"], " starten"],
+  "c85769280573010d": [["name"], " starten"]
 }

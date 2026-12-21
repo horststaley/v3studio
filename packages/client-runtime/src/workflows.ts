@@ -10,6 +10,7 @@ import {
   type WorkflowRun,
   type WorkflowRunDetail,
   type WorkflowRunReference,
+  type WorkflowRunStartInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -102,6 +103,80 @@ export function workflowAnswerInput(question: WorkflowQuestion, choice: string, 
     asking: question.asking ?? "",
     choice,
     ...(reason === "" ? {} : { reason }),
+  };
+}
+
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** How a person starts a run of `workflow`: after a confirm, or by first typing what it takes. */
+export function workflowStartStep(workflow: WorkflowSummary): "confirm" | "payload" {
+  return workflow.payload === undefined ? "confirm" : "payload";
+}
+
+/**
+ * What starts a run of `workflow` with the JSON a person typed, sent under `idempotencyKey` so a
+ * retry is the same run. Blank text sends no payload, which the server takes as `{}`; the server
+ * checks the rest against the workflow.
+ */
+export function workflowStartInput(
+  workflow: string,
+  text: string,
+  idempotencyKey: string,
+  resolve: M = mFallback,
+): { readonly input: WorkflowRunStartInput } | { readonly problem: string } {
+  if (text.trim() === "") return { input: { workflow, idempotencyKey } };
+  const payload = decodeJsonText(text);
+  return Option.isSome(payload)
+    ? { input: { workflow, payload: payload.value, idempotencyKey } }
+    : { problem: resolve(msg("This is not valid JSON.")) };
+}
+
+/** A start being made: what was typed, and the key each try of it is sent under. */
+export interface WorkflowStartDraft {
+  readonly text: string;
+  readonly key: string;
+}
+
+/**
+ * The starts by hand not yet settled, per environment and workflow, kept past the sheet, dialog or
+ * confirm they began in: the same text goes under the same key, so a retry is the same run. New
+ * text, or a start that went through, takes a new key; a failure keeps it, since a refusal can
+ * follow an earlier try that went through. One per app.
+ */
+export function workflowStartDrafts(newKey: () => string) {
+  const drafts = new Map<string, Map<string, WorkflowStartDraft>>();
+  const of = (environmentId: string) => {
+    const held = drafts.get(environmentId) ?? new Map<string, WorkflowStartDraft>();
+    drafts.set(environmentId, held);
+    return held;
+  };
+  const read = (environmentId: string, workflow: string): WorkflowStartDraft => {
+    const held = of(environmentId).get(workflow) ?? { text: "", key: newKey() };
+    of(environmentId).set(workflow, held);
+    return held;
+  };
+  return {
+    read,
+    edit: (environmentId: string, workflow: string, text: string) => {
+      const held = read(environmentId, workflow);
+      if (text === held.text) return held;
+      const draft = { text, key: newKey() };
+      of(environmentId).set(workflow, draft);
+      return draft;
+    },
+    /**
+     * The start sent under `key` went through: the next is a new one. One settling after its draft
+     * moved on to new text leaves the newer draft be.
+     */
+    started: (environmentId: string, workflow: string, key: string) => {
+      if (drafts.get(environmentId)?.get(workflow)?.key === key) {
+        drafts.get(environmentId)?.delete(workflow);
+      }
+    },
+    /** The environment was removed: what was typed for it goes with it. */
+    forget: (environmentId: string) => {
+      drafts.delete(environmentId);
+    },
   };
 }
 

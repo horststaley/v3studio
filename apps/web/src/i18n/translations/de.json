@@ -23462,5 +23462,12 @@
   "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
   "454bb336dd9f898e": "Zurück",
   "0cba1f5dd57f69fe": "Verstanden",
-  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal."
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+  "959cc60e5e07e367": "Das ist kein gültiges JSON.",
+  "b78f3a8693ba6fa5": "Starten",
+  "e23ed4273edc44c1": [["name"], " starten?"],
+  "0fc0b4fbacc16f67": "Gib der Ausführung ihren Payload als JSON. Der Workflow prüft ihn, bevor die Ausführung startet.",
+  "574f4b324660d781": "Eine neue Ausführung startet sofort.",
+  "285d2d0940e99f45": "Payload als JSON",
+  "7f3774703c608668": "Starten"
 }

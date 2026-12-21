@@ -13545,5 +13545,16 @@
   "86542df2932ed704": "Al deslizar hasta el final se activa el primer botón. Posponer abre el selector de hora.",
   "a244ed9424fae977": "Restablecer acciones al deslizar",
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
-  "21b356f469c39669": "No leído"
+  "21b356f469c39669": "No leído",
+  "959cc60e5e07e367": "Esto no es JSON válido.",
+  "86425552e2cde1bd": "Iniciar una ejecución",
+  "b78f3a8693ba6fa5": "Iniciar",
+  "285d2d0940e99f45": "Payload, en JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "El flujo de trabajo comprueba lo que le des antes de que empiece la ejecución.",
+  "26fa6c6946916a05": "No se pudo iniciar la ejecución",
+  "e23ed4273edc44c1": ["¿Iniciar ", ["name"], "?"],
+  "574f4b324660d781": "Se inicia una nueva ejecución ahora.",
+  "75cb64fdfbce23da": ["Iniciar una ejecución en ", ["environment"]],
+  "c85769280573010d": ["Iniciar ", ["name"]]
 }

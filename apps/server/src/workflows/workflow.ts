@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -489,6 +490,186 @@ export const jsonSchemaOf = (schema: Schema.Top, closed = false): Record<string,
     closed ? { onExcessProperty: "error" } : undefined,
   );
   return { ...document.schema, $defs: document.definitions } as Record<string, Schema.Json>;
+};
+
+const SHAPE_LENGTH = 300;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+const JSON_VALUE = Schema.Json.ast;
+
+// `Schema.Json`, annotated or not: an annotation makes a new node but keeps its check.
+const isJsonValue = (ast: SchemaAST.AST) =>
+  SchemaAST.isDeclaration(ast) && SchemaAST.isDeclaration(JSON_VALUE) && ast.run === JSON_VALUE.run;
+
+// A field with a decoding default is optional only on its encoded side, and a start takes it left out.
+const optional = (ast: SchemaAST.AST) =>
+  SchemaAST.isOptional(ast) ||
+  (ast.encoding !== undefined && SchemaAST.isOptional(SchemaAST.toEncoded(ast)));
+
+/**
+ * Whether a start surely needs no payload: `Void`, which drops what it's given, or an object with
+ * no fields or keys. Anything else gets the payload field, where blank still sends `{}`: a field
+ * shown that wasn't needed costs nothing, one hidden that was would leave the run unstartable.
+ */
+const needsNothing = (ast: SchemaAST.AST) =>
+  SchemaAST.isVoid(ast) ||
+  (SchemaAST.isObjects(ast) &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0);
+
+/**
+ * A shape being read: the recursions it's inside, and what's left of the nodes it may read. A
+ * payload whose fields share a schema would otherwise read it once per path, twice per level.
+ */
+interface Walk {
+  readonly inside: ReadonlySet<SchemaAST.AST>;
+  readonly budget: { left: number };
+}
+
+const enter = (walk: Walk, ast: SchemaAST.AST): Walk => ({
+  inside: new Set(walk.inside).add(ast),
+  budget: walk.budget,
+});
+
+/** Spends one of the nodes the walk may read: false once they're gone, past what the hint shows. */
+const spend = (walk: Walk) => {
+  if (walk.budget.left <= 0) return false;
+  walk.budget.left--;
+  return true;
+};
+
+/**
+ * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
+ * and nothing is a `never`.
+ */
+const alternatives = (ast: SchemaAST.AST, walk: Walk): Array<string> => {
+  // Unions sharing members would otherwise be read once per path, as fields sharing a schema.
+  if ((SchemaAST.isUnion(ast) || SchemaAST.isSuspend(ast)) && !spend(walk)) return ["…"];
+  if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, walk));
+  if (SchemaAST.isSuspend(ast) && !walk.inside.has(ast)) {
+    return alternatives(ast.thunk(), enter(walk, ast));
+  }
+  // A literal `undefined` the types forbid, in a definition loaded without them, is as unsendable.
+  const unsendable =
+    SchemaAST.isUndefined(ast) ||
+    SchemaAST.isNever(ast) ||
+    (SchemaAST.isLiteral(ast) && ast.literal === undefined);
+  return unsendable ? [] : [shapeOf(ast, walk)];
+};
+
+/**
+ * `ast` read as its alternatives, each once; undefined when JSON can give it none. Read once per
+ * member, since reading a member reads all it holds.
+ */
+const readAs = (ast: SchemaAST.AST, walk: Walk): string | undefined => {
+  const shown = [...new Set(alternatives(ast, walk))];
+  return shown.length === 0 ? undefined : shown.join(" | ");
+};
+
+/** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
+const choice = (ast: SchemaAST.AST, walk: Walk): boolean =>
+  SchemaAST.isUnion(ast) ||
+  (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
+  (SchemaAST.isSuspend(ast) && !walk.inside.has(ast) && choice(ast.thunk(), enter(walk, ast)));
+
+const grouped = (ast: SchemaAST.AST, walk: Walk) => {
+  const shown = shapeOf(ast, walk);
+  return choice(ast, walk) && shown.includes(" | ") ? `(${shown})` : shown;
+};
+
+/** A literal or enum value as written; one the types forbid, in an unchecked definition, by its kind. */
+const valueText = (value: unknown): string =>
+  typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? typeof value);
+
+/**
+ * A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. A hint for the
+ * person typing it, best effort: what a start takes is the workflow's own check of it.
+ */
+const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
+  if (!spend(walk)) return "…";
+  switch (ast._tag) {
+    case "Union":
+      return readAs(ast, walk) ?? "undefined";
+    // A recursive payload shows its first level, then "…" where it repeats.
+    case "Suspend":
+      return walk.inside.has(ast) ? "…" : shapeOf(ast.thunk(), enter(walk, ast));
+    case "Objects": {
+      // A member only `undefined` or `never` could fill is one JSON can't give.
+      const fields = ast.propertySignatures.flatMap((field) => {
+        if (typeof field.name === "symbol") return [];
+        const shown = readAs(field.type, walk);
+        if (shown === undefined) return [];
+        const key = String(field.name);
+        const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
+        return [`${name}${optional(field.type) ? "?" : ""}: ${shown}`];
+      });
+      const keys = ast.indexSignatures.flatMap((index) => {
+        const shown = readAs(index.type, walk);
+        return shown === undefined ? [] : [`[key: string]: ${shown}`];
+      });
+      const members = [...fields, ...keys];
+      return members.length === 0 ? "{}" : `{ ${members.join("; ")} }`;
+    }
+    case "Arrays": {
+      const [rest, ...after] = ast.rest;
+      if (ast.elements.length === 0 && rest !== undefined && after.length === 0) {
+        return `${grouped(rest, walk)}[]`;
+      }
+      const shown = [
+        ...ast.elements.map(
+          (element) => `${shapeOf(element, walk)}${optional(element) ? "?" : ""}`,
+        ),
+        ...(rest === undefined ? [] : [`...${grouped(rest, walk)}[]`]),
+        ...after.map((element) => shapeOf(element, walk)),
+      ];
+      return `[${shown.join(", ")}]`;
+    }
+    case "Literal":
+      return valueText(ast.literal);
+    case "Enum":
+      return ast.enums.length === 0
+        ? "never"
+        : ast.enums.map(([, value]) => valueText(value)).join(" | ");
+    case "TemplateLiteral":
+      return "string";
+    case "Declaration":
+      // Named for what it is: a date, a URL or a class isn't something JSON can carry.
+      return isJsonValue(ast)
+        ? "JSON"
+        : String(ast.annotations?.["identifier"] ?? ast.annotations?.["expected"] ?? "unknown");
+    // `Void` takes any value and drops it.
+    case "Unknown":
+    case "Any":
+    case "Void":
+      return "JSON";
+    case "Undefined":
+      return "undefined";
+    case "UniqueSymbol":
+      return "symbol";
+    case "ObjectKeyword":
+      return "object";
+    default:
+      return ast._tag.toLowerCase();
+  }
+};
+
+/**
+ * What a person starting a run by hand gives, in short; undefined only when a start surely needs
+ * nothing.
+ */
+export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
+  try {
+    // A node reads as the workflow reads it, the side a start checks; its encoded side hangs off
+    // it, and says whether a field with a decoding default may be left out.
+    const ast = payload.ast;
+    // Once per definition, as its list entry is made: what a start sends without a payload.
+    const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
+    if (needsNothing(ast) && Exit.isSuccess(encode({}))) return undefined;
+    const shape = shapeOf(ast, { inside: new Set(), budget: { left: SHAPE_LENGTH } });
+    return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
+  } catch {
+    // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
+    return "JSON";
+  }
 };
 
 /** `wait`, also as the question a person answers: `request` is what an inbox shows them. */
