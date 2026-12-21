@@ -4545,6 +4545,7 @@ describe("syncReport", () => {
           'const { fetch: requiredFetch } = require("undici");',
           "requiredFetch(url);",
           'import { fetch as undiciFetch } from "undici";',
+          "Socket.layerWebSocket(url.toString(), { headers });",
           "",
         ].join("\n"),
       );
@@ -4635,6 +4636,10 @@ describe("syncReport", () => {
       assert.include(report, "`apps/server/src/a.ts:28` `httpGet(endpoint);");
       assert.include(report, "`apps/server/src/a.ts:30` `await undiciFetch(endpoint);");
       assert.include(report, "`apps/server/src/a.ts:32` `requiredFetch(url);");
+      assert.include(
+        report,
+        "`apps/server/src/a.ts:34` `Socket.layerWebSocket(url.toString(), { headers });",
+      );
       assert.include(report, "**T3CODE_MOVED_FROM_SCRIPT** `apps/server/src/a.ts:26`");
       assert.include(report, "**mirror.vendor.io** (not listed yet)");
       assert.notInclude(report, "kept.vendor.io");
