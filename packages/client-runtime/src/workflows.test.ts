@@ -12,6 +12,7 @@ import {
   buildWorkflowTimeline,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
+  editWorkflowStartDraft,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
@@ -27,6 +28,8 @@ import {
   workflowRunState,
   workflowOneLine,
   workflowSaidStart,
+  workflowStartInput,
+  workflowStartStep,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -436,6 +439,37 @@ describe("readWorkflowQuestion", () => {
     } finally {
       URL.parse = parse;
     }
+  });
+});
+
+describe("starting a run by hand", () => {
+  it("asks only to confirm a workflow that takes nothing, and for its payload otherwise", () => {
+    expect(workflowStartStep({ name: "nightly", version: 1, triggers: [] })).toBe("confirm");
+    expect(
+      workflowStartStep({ name: "triage", version: 1, triggers: [], payload: "{ issue: number }" }),
+    ).toBe("payload");
+  });
+
+  it("keeps a start's key while its text stays and takes a new one when it changes", () => {
+    let next = 1;
+    const newKey = () => `key-${++next}`;
+    const draft = { text: "", key: "key-1" };
+    expect(editWorkflowStartDraft(draft, "", newKey)).toBe(draft);
+    const edited = editWorkflowStartDraft(draft, '{"issue": 7}', newKey);
+    expect(edited).toEqual({ text: '{"issue": 7}', key: "key-2" });
+    expect(editWorkflowStartDraft(edited, '{"issue": 7}', newKey)).toBe(edited);
+  });
+
+  it("sends what was typed as JSON, nothing for blank text, and refuses text that is not JSON", () => {
+    expect(workflowStartInput("triage", ' { "issue": 7 } ', "k1")).toEqual({
+      input: { workflow: "triage", payload: { issue: 7 }, idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "  \n", "k1")).toEqual({
+      input: { workflow: "triage", idempotencyKey: "k1" },
+    });
+    expect(workflowStartInput("triage", "{ issue: 7 }", "k1")).toEqual({
+      problem: "This is not valid JSON.",
+    });
   });
 });
 

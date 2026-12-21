@@ -3095,6 +3095,13 @@ export const layerWsRpc = (
             ),
             Effect.mapError(toWorkflowRequestError),
           ),
+        // A client's key never names a run a trigger or another workflow started.
+        [WS_METHODS.workflowsStart]: (input) =>
+          workflows
+            .start(input.workflow, input.payload ?? {}, {
+              idempotencyKey: `client:${input.idempotencyKey}`,
+            })
+            .pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsResume]: (input) =>
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>

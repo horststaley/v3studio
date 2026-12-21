@@ -13533,5 +13533,16 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Não lida"
+  "21b356f469c39669": "Não lida",
+  "959cc60e5e07e367": "Isto não é um JSON válido.",
+  "86425552e2cde1bd": "Iniciar uma execução",
+  "b78f3a8693ba6fa5": "Iniciar",
+  "285d2d0940e99f45": "Payload, em JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "O workflow verifica o que você informar antes de a execução começar.",
+  "26fa6c6946916a05": "Não foi possível iniciar a execução",
+  "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],
+  "574f4b324660d781": "Uma nova execução começa agora.",
+  "75cb64fdfbce23da": ["Iniciar uma execução em ", ["environment"]],
+  "c85769280573010d": ["Iniciar ", ["name"]]
 }

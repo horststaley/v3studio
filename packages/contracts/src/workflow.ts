@@ -205,6 +205,8 @@ export const WorkflowSummary = Schema.Struct({
   triggers: Schema.Array(Schema.String),
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
+  /** What a run takes, in short, as in `{ issue: number; note?: string }`. Absent when nothing. */
+  payload: Schema.optional(Schema.String),
 });
 export type WorkflowSummary = typeof WorkflowSummary.Type;
 
@@ -449,6 +451,18 @@ export const WorkflowAnswerInput = Schema.Struct({
 });
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
+
+/**
+ * A run of a registered workflow, started by a person. A second start with the same key is the
+ * same run. Without `payload`, the run is given `{}`.
+ */
+export const WorkflowRunStartInput = Schema.Struct({
+  workflow: Schema.String,
+  payload: Schema.optionalKey(Schema.Json),
+  idempotencyKey: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+});
+export type WorkflowRunStartInput = typeof WorkflowRunStartInput.Type;
+export const WorkflowRunStartResult = Schema.Struct({ runId: Schema.String });
 
 export const WorkflowRunCancelInput = Schema.Struct({
   runId: Schema.String,

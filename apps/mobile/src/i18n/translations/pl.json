@@ -14637,5 +14637,16 @@
   "86542df2932ed704": "Przesunięcie do końca uruchamia pierwszy przycisk. Opcja „Uśpij” otwiera wybór godziny.",
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
-  "21b356f469c39669": "Nieczytane"
+  "21b356f469c39669": "Nieczytane",
+  "959cc60e5e07e367": "To nie jest poprawny JSON.",
+  "86425552e2cde1bd": "Rozpocznij uruchomienie",
+  "b78f3a8693ba6fa5": "Uruchom",
+  "285d2d0940e99f45": "Payload jako JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "Workflow sprawdzi, co podasz, zanim uruchomienie wystartuje.",
+  "26fa6c6946916a05": "Nie udało się rozpocząć uruchomienia",
+  "e23ed4273edc44c1": ["Uruchomić ", ["name"], "?"],
+  "574f4b324660d781": "Nowe uruchomienie wystartuje teraz.",
+  "75cb64fdfbce23da": ["Rozpocznij uruchomienie na ", ["environment"]],
+  "c85769280573010d": ["Uruchom ", ["name"]]
 }

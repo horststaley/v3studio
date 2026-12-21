@@ -23232,5 +23232,12 @@
   "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
-  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen."
+  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
+  "959cc60e5e07e367": "Det här är inte giltig JSON.",
+  "b78f3a8693ba6fa5": "Starta",
+  "e23ed4273edc44c1": ["Starta ", ["name"], "?"],
+  "0fc0b4fbacc16f67": "Ge körningen dess payload som JSON. Arbetsflödet kontrollerar den innan körningen startar.",
+  "574f4b324660d781": "En ny körning startar nu.",
+  "285d2d0940e99f45": "Payload som JSON",
+  "7f3774703c608668": "Starta"
 }

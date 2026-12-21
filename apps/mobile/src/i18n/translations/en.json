@@ -13333,5 +13333,16 @@
   "86542df2932ed704": "A full swipe runs the first button. Snooze opens a time picker.",
   "a244ed9424fae977": "Reset swipe actions",
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
-  "21b356f469c39669": "Unread"
+  "21b356f469c39669": "Unread",
+  "959cc60e5e07e367": "This is not valid JSON.",
+  "86425552e2cde1bd": "Start a run",
+  "b78f3a8693ba6fa5": "Start",
+  "285d2d0940e99f45": "Payload, as JSON",
+  "2970390abad24cf6": "Payload",
+  "2bc52b1aee01ba2e": "The workflow checks what you give it before the run starts.",
+  "26fa6c6946916a05": "Could not start the run",
+  "e23ed4273edc44c1": ["Start ", ["name"], "?"],
+  "574f4b324660d781": "A new run of it starts now.",
+  "75cb64fdfbce23da": ["Start a run on ", ["environment"]],
+  "c85769280573010d": ["Start ", ["name"]]
 }

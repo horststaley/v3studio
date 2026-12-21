@@ -10,6 +10,7 @@ import {
   type WorkflowRun,
   type WorkflowRunDetail,
   type WorkflowRunReference,
+  type WorkflowRunStartInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -103,6 +104,46 @@ export function workflowAnswerInput(question: WorkflowQuestion, choice: string, 
     choice,
     ...(reason === "" ? {} : { reason }),
   };
+}
+
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** How a person starts a run of `workflow`: after a confirm, or by first typing what it takes. */
+export function workflowStartStep(workflow: WorkflowSummary): "confirm" | "payload" {
+  return workflow.payload === undefined ? "confirm" : "payload";
+}
+
+/**
+ * What starts a run of `workflow` with the JSON a person typed, sent under `idempotencyKey` so a
+ * retry is the same run. Blank text sends no payload, which the server takes as `{}`; the server
+ * checks the rest against the workflow.
+ */
+export function workflowStartInput(
+  workflow: string,
+  text: string,
+  idempotencyKey: string,
+  resolve: M = mFallback,
+): { readonly input: WorkflowRunStartInput } | { readonly problem: string } {
+  if (text.trim() === "") return { input: { workflow, idempotencyKey } };
+  const payload = decodeJsonText(text);
+  return Option.isSome(payload)
+    ? { input: { workflow, payload: payload.value, idempotencyKey } }
+    : { problem: resolve(msg("This is not valid JSON.")) };
+}
+
+/** A start being made: what was typed, and the key each try of it is sent under. */
+export interface WorkflowStartDraft {
+  readonly text: string;
+  readonly key: string;
+}
+
+/** A retry of the same text is the same start and keeps its key; other text is a new start. */
+export function editWorkflowStartDraft(
+  draft: WorkflowStartDraft,
+  text: string,
+  newKey: () => string,
+): WorkflowStartDraft {
+  return text === draft.text ? draft : { text, key: newKey() };
 }
 
 /**

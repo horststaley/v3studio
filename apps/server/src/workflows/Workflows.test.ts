@@ -2457,6 +2457,8 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           name: "inbound",
           version: 1,
           triggers: ["webhook push"],
+          payload:
+            "{ method: string; headers: { [key: string]: string }; query: string; body: string }",
         });
         const { runId } = yield* workflows.start(
           "review",
@@ -2471,6 +2473,44 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           Option.getOrThrow(seen).runs.map((run) => run.runId),
           [runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the list says what each workflow takes, so a person can start one by hand", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { workflows: listed } = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const takes = (name: string) => listed.find((entry) => entry.name === name)?.payload;
+        assert.equal(takes("review"), "{ change: string; timeout?: string }");
+        assert.equal(takes("land"), "{ url: string }");
+        assert.equal(takes("morning"), "{ scheduledAt: string }");
+        // An empty struct takes nothing: the run is given `{}`.
+        assert.isTrue(listed.some((entry) => entry.name === "reading"));
+        assert.isUndefined(takes("reading"));
+
+        // A start by hand is a start like any other: its retry is the same run, and a payload
+        // that does not fit starts none and says why.
+        const first = yield* workflows.start("reading", {}, { idempotencyKey: "client:tap-1" });
+        const again = yield* workflows.start("reading", {}, { idempotencyKey: "client:tap-1" });
+        assert.deepStrictEqual(again, first);
+        const misfit = yield* workflows
+          .start("review", { timeout: "1 hour" }, { idempotencyKey: "client:tap-2" })
+          .pipe(Effect.flip);
+        assert.equal(misfit._tag, "WorkflowInputError");
+        assert.include(misfit.message, "The payload does not fit workflow review");
+        const fitting = yield* workflows.start(
+          "review",
+          { change: "c1" },
+          { idempotencyKey: "client:tap-2" },
+        );
+        assert.notEqual(fitting.runId, first.runId);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

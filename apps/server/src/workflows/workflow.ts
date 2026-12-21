@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -489,6 +490,78 @@ export const jsonSchemaOf = (schema: Schema.Top, closed = false): Record<string,
     closed ? { onExcessProperty: "error" } : undefined,
   );
   return { ...document.schema, $defs: document.definitions } as Record<string, Schema.Json>;
+};
+
+const SHAPE_LENGTH = 300;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+const isJsonArray = (value: Schema.Json | undefined): value is Schema.JsonArray =>
+  Array.isArray(value);
+const jsonObject = (value: Schema.Json | undefined): Schema.JsonObject | undefined =>
+  typeof value === "object" && value !== null && !isJsonArray(value) ? value : undefined;
+
+/** A JSON Schema read as a type, in short: `{ issue: number; note?: string }`. */
+const shapeOf = (
+  json: Schema.Json | undefined,
+  definitions: Schema.JsonObject,
+  depth: number,
+): string => {
+  const node = jsonObject(json);
+  if (node === undefined) return "JSON";
+  const ref = node["$ref"];
+  if (typeof ref === "string") {
+    const name = ref.replace(/^#\/\$defs\//, "");
+    return depth > 3 ? name : shapeOf(definitions[name], definitions, depth + 1);
+  }
+  const members = node["anyOf"] ?? node["oneOf"];
+  if (isJsonArray(members)) {
+    return [...new Set(members.map((member) => shapeOf(member, definitions, depth)))].join(" | ");
+  }
+  const values = node["enum"];
+  if (isJsonArray(values)) return values.map((value) => JSON.stringify(value)).join(" | ");
+  if ("const" in node) return JSON.stringify(node["const"]);
+  const type = node["type"];
+  if (isJsonArray(type)) {
+    return type.map((each) => shapeOf({ ...node, type: each }, definitions, depth)).join(" | ");
+  }
+  if (type === "object") {
+    const required = node["required"];
+    const fields = Object.entries(jsonObject(node["properties"]) ?? {}).map(([key, value]) => {
+      const optional = !(isJsonArray(required) && required.includes(key));
+      const shown = shapeOf(value, definitions, depth);
+      // An optional field is left out, not sent as null.
+      const members = optional ? shown.split(" | ").filter((member) => member !== "null") : [];
+      const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
+      return optional ? `${name}?: ${members.join(" | ")}` : `${name}: ${shown}`;
+    });
+    if (fields.length > 0) return `{ ${fields.join("; ")} }`;
+    const rest = jsonObject(node["additionalProperties"]);
+    return rest === undefined ? "{}" : `{ [key: string]: ${shapeOf(rest, definitions, depth)} }`;
+  }
+  if (type === "array") {
+    const item = node["items"];
+    if (item === undefined) return "JSON[]";
+    const shown = shapeOf(item, definitions, depth);
+    return shown.includes(" | ") ? `(${shown})[]` : `${shown}[]`;
+  }
+  if (type === "integer") return "number";
+  return typeof type === "string" ? type : "JSON";
+};
+
+/**
+ * What a person starting a run by hand gives, in short; undefined when `{}` will do and the
+ * payload has no fields or keys to fill.
+ */
+export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
+  const { $defs, ...schema } = jsonSchemaOf(payload);
+  const keyed =
+    Object.keys(jsonObject(schema["properties"]) ?? {}).length > 0 ||
+    jsonObject(schema["additionalProperties"]) !== undefined;
+  // Once per definition, as its list entry is made: what a start sends without a payload.
+  const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
+  if (!keyed && Exit.isSuccess(encode({}))) return undefined;
+  const shape = shapeOf(schema, jsonObject($defs) ?? {}, 0);
+  return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
 };
 
 /** `wait`, also as the question a person answers: `request` is what an inbox shows them. */
