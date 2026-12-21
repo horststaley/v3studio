@@ -6,10 +6,10 @@ Ask any agent to make a widget for your phone, such as "a widget with my open PR
 
 ## What a widget can hold
 
-Ask for interactive pieces and the agent adds them:
+Ask for interactive pieces and the agent adds them, though no V3 Studio app can show or use them yet:
 
 - **Buttons** open a web page, send a message to the thread that made the widget (handy for "Refresh"), or run one of your scheduled tasks.
-- **Checklists** you can tick off and **counters** with − and +.
+- **Checklists** to tick off and **counters** to step with − and +.
 
 ## Keep it up to date
 

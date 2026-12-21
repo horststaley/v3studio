@@ -23,7 +23,7 @@ const shared = {
 
 const WidgetSetTool = Tool.make("t3_widget_set", {
   ...shared,
-  description: `Create or update a phone Home Screen widget, saved to this environment. No ${PRODUCT_NAME} app can show or place one yet, so tell the user. Without \`id\`, creates one; with \`id\`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. The user can change a \`toggleable\` list and a \`counter\`, so call \`t3_widget_list\` before rewriting one.`,
+  description: `Create or update a phone Home Screen widget, saved to this environment. No ${PRODUCT_NAME} app can show or place one yet, so tell the user. Without \`id\`, creates one; with \`id\`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. A client of this server's widget API can tick a \`toggleable\` list or step a \`counter\`, though no ${PRODUCT_NAME} app does yet, so call \`t3_widget_list\` before rewriting one.`,
   parameters: Schema.Struct({
     id: Schema.optionalKey(HomeWidgetId.annotate({ description: "Update this widget." })),
     ...HomeWidgetContent.fields,
