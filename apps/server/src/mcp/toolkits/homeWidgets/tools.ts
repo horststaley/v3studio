@@ -23,7 +23,7 @@ const shared = {
 
 const WidgetSetTool = Tool.make("t3_widget_set", {
   ...shared,
-  description: `Create or update a Home Screen widget, shown as a card in this thread in the web and desktop apps. ${PRODUCT_NAME}'s mobile app can't place it on a phone yet. Without \`id\`, creates one; with \`id\`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. The user can change a \`toggleable\` list and a \`counter\`, so call \`t3_widget_list\` before rewriting one.`,
+  description: `Create or update a phone Home Screen widget, saved to this environment. No ${PRODUCT_NAME} app can show or place one yet, so tell the user. Without \`id\`, creates one; with \`id\`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled task. Buttons open an https URL, send a prompt to this thread, or run a scheduled task. The user can change a \`toggleable\` list and a \`counter\`, so call \`t3_widget_list\` before rewriting one.`,
   parameters: Schema.Struct({
     id: Schema.optionalKey(HomeWidgetId.annotate({ description: "Update this widget." })),
     ...HomeWidgetContent.fields,
@@ -35,7 +35,7 @@ const WidgetSetTool = Tool.make("t3_widget_set", {
 
 const WidgetListTool = Tool.make("t3_widget_list", {
   ...shared,
-  description: "List this environment's phone Home Screen widgets with their ids and content.",
+  description: "List this environment's saved Home Screen widgets with their ids and content.",
   success: Schema.Struct({ widgets: Schema.Array(HomeWidget) }),
 })
   .annotate(Tool.Title, "List Home Screen widgets")
@@ -45,7 +45,7 @@ const WidgetListTool = Tool.make("t3_widget_list", {
 
 const WidgetDeleteTool = Tool.make("t3_widget_delete", {
   ...shared,
-  description: "Delete a phone Home Screen widget, only when the user asks.",
+  description: "Delete a saved Home Screen widget, only when the user asks.",
   parameters: Schema.Struct({ id: HomeWidgetId }),
   success: Schema.Struct({ id: HomeWidgetId }),
 })

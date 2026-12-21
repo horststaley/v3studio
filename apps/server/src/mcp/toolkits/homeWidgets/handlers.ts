@@ -6,8 +6,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { HomeWidgetToolkit } from "./tools.ts";
 
-// Upstream's widget-placing mobile app isn't part of this fork, so the widget lives in its thread.
-const PLACEMENT = `Saved. The web and desktop apps show it as a card in this thread. ${PRODUCT_NAME}'s mobile app can't place Home Screen widgets yet, so don't tell the user to add it to their phone.`;
+// Upstream's widget-placing mobile app isn't part of this fork, so no app shows a saved widget.
+const PLACEMENT = `Saved to this environment. No ${PRODUCT_NAME} app can show or place Home Screen widgets yet, so tell the user it won't appear on their phone.`;
 
 const toFailure = (error: HomeWidgetError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });

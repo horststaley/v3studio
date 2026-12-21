@@ -8,7 +8,7 @@ const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means
 
 // Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
 // `home_widgets` feature flag serve `t3_widget_set`, so only they carry it.
-const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code. Code only for a widget their project's app ships.
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code, and pass on what its reply says about placing it. Code only for a widget their project's app ships.
 `;
 
 export interface T3CodeOrchestrationOptions {

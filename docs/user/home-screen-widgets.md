@@ -2,7 +2,7 @@
 
 > Home Screen widgets are in preview, and V3 Studio's mobile app can't place them yet. Start the V3 Studio server with `T3CODE_FEATURE_FLAGS=home_widgets` to give agents the widget tools. The app that places widgets on a phone's Home Screen is a newer mobile app of upstream T3 Code's that V3 Studio doesn't ship, so in V3 Studio's mobile app a widget's card says "Home Screen widgets aren't supported in this app."
 
-Ask any agent to make a widget for your phone, such as "a widget with my open PRs and which ones fail CI" or "a scoreboard for tonight's game". The agent gathers the data and lays it out as text, gauges and checklists, and saves the widget to that environment. The web and desktop apps show it as a card in the thread that made it.
+Ask any agent to make a widget for your phone, such as "a widget with my open PRs and which ones fail CI" or "a scoreboard for tonight's game". The agent gathers the data, lays it out as text, gauges and checklists, and saves the widget to that environment. No V3 Studio app shows a saved widget yet: in the web and desktop apps, the thread that made it says Home Screen widgets aren't supported yet.
 
 ## What a widget can hold
 
