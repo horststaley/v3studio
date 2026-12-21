@@ -2532,6 +2532,18 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     payloadShape(Schema.Struct({ v: literalUndefined, n: Schema.Number })),
     "{ n: number }",
   );
+  // Other values the types forbid read by their kind, and an enum with no members as nothing fits.
+  assert.equal(
+    payloadShape(
+      Schema.Struct({
+        s: Schema.Union([Schema.Literal(Symbol("x") as never), Schema.String]),
+        e: Schema.Enum({ A: 1n, B: undefined } as never),
+        f: Schema.Array(Schema.Literal((() => 1) as never)),
+        none: Schema.Enum({}),
+      }),
+    ),
+    "{ s: symbol | string; e: 1n | undefined; f: function[]; none: never }",
+  );
   // A union with a branch of fields takes a payload, even when `{}` fits it.
   assert.equal(
     payloadShape(Schema.NullOr(Schema.Struct({ tag: Schema.optional(Schema.String) }))),

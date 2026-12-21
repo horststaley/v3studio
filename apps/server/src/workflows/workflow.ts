@@ -576,6 +576,10 @@ const grouped = (ast: SchemaAST.AST, walk: Walk) => {
   return choice(ast, walk) && shown.includes(" | ") ? `(${shown})` : shown;
 };
 
+/** A literal or enum value as written; one the types forbid, in an unchecked definition, by its kind. */
+const valueText = (value: unknown): string =>
+  typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? typeof value);
+
 /**
  * A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. A hint for the
  * person typing it, best effort: what a start takes is the workflow's own check of it.
@@ -620,10 +624,11 @@ const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
       return `[${shown.join(", ")}]`;
     }
     case "Literal":
-      if (ast.literal === undefined) return "undefined";
-      return typeof ast.literal === "bigint" ? `${ast.literal}n` : JSON.stringify(ast.literal);
+      return valueText(ast.literal);
     case "Enum":
-      return ast.enums.map(([, value]) => JSON.stringify(value)).join(" | ");
+      return ast.enums.length === 0
+        ? "never"
+        : ast.enums.map(([, value]) => valueText(value)).join(" | ");
     case "TemplateLiteral":
       return "string";
     case "Declaration":
