@@ -2525,6 +2525,13 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     "{ c: number }",
   );
   assert.equal(payloadShape(Schema.UndefinedOr(Schema.String)), "string");
+  // The types forbid a literal `undefined`; a definition loaded without them can still hold one.
+  const literalUndefined = Schema.Literal(undefined as never);
+  assert.equal(payloadShape(literalUndefined), "undefined");
+  assert.equal(
+    payloadShape(Schema.Struct({ v: literalUndefined, n: Schema.Number })),
+    "{ n: number }",
+  );
   // A union with a branch of fields takes a payload, even when `{}` fits it.
   assert.equal(
     payloadShape(Schema.NullOr(Schema.Struct({ tag: Schema.optional(Schema.String) }))),

@@ -548,7 +548,12 @@ const alternatives = (ast: SchemaAST.AST, walk: Walk): Array<string> => {
   if (SchemaAST.isSuspend(ast) && !walk.inside.has(ast)) {
     return alternatives(ast.thunk(), enter(walk, ast));
   }
-  return SchemaAST.isUndefined(ast) || SchemaAST.isNever(ast) ? [] : [shapeOf(ast, walk)];
+  // A literal `undefined` the types forbid, in a definition loaded without them, is as unsendable.
+  const unsendable =
+    SchemaAST.isUndefined(ast) ||
+    SchemaAST.isNever(ast) ||
+    (SchemaAST.isLiteral(ast) && ast.literal === undefined);
+  return unsendable ? [] : [shapeOf(ast, walk)];
 };
 
 /**
@@ -615,6 +620,7 @@ const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
       return `[${shown.join(", ")}]`;
     }
     case "Literal":
+      if (ast.literal === undefined) return "undefined";
       return typeof ast.literal === "bigint" ? `${ast.literal}n` : JSON.stringify(ast.literal);
     case "Enum":
       return ast.enums.map(([, value]) => JSON.stringify(value)).join(" | ");
@@ -646,7 +652,6 @@ const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
  * nothing.
  */
 export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | undefined => {
-  let shape: string;
   try {
     // A node reads as the workflow reads it, the side a start checks; its encoded side hangs off
     // it, and says whether a field with a decoding default may be left out.
@@ -654,12 +659,12 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
     if (needsNothing(ast) && Exit.isSuccess(encode({}))) return undefined;
-    shape = shapeOf(ast, { inside: new Set(), budget: { left: SHAPE_LENGTH } });
+    const shape = shapeOf(ast, { inside: new Set(), budget: { left: SHAPE_LENGTH } });
+    return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
   } catch {
     // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
     return "JSON";
   }
-  return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
 };
 
 /** `wait`, also as the question a person answers: `request` is what an inbox shows them. */
