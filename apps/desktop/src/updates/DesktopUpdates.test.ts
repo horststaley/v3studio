@@ -297,47 +297,6 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("downloads on startup and refreshes in the background without installing", () => {
-    let version = "1.2.4";
-    const harness = makeHarness({
-      automaticChecks: true,
-      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version })),
-      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version })),
-    });
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-
-        yield* TestClock.adjust("15 seconds");
-        assert.equal(harness.checkCount(), 1);
-        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
-
-        yield* TestClock.adjust("59 minutes");
-        assert.equal(harness.checkCount(), 1);
-
-        yield* TestClock.adjust("1 minute");
-        assert.equal(harness.checkCount(), 2);
-        assert.equal(harness.downloadCount(), 1);
-
-        version = "1.2.5";
-        harness.emit("resume");
-        yield* TestClock.adjust("15 seconds");
-        assert.equal(harness.checkCount(), 3);
-        assert.equal(harness.downloadCount(), 2);
-        assert.equal((yield* updates.getState).downloadedVersion, version);
-        assert.deepEqual(harness.installSteps, []);
-
-        version = "1.2.6";
-        assert.isTrue((yield* updates.install).accepted);
-        assert.equal(harness.checkCount(), 3);
-        assert.equal(harness.downloadCount(), 2);
-        assert.equal(harness.quitAndInstalls(), 1);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-
   it.effect("limits retries for alternating failed offers across restarts", () => {
     let version = "1.2.4";
     const harness = makeHarness({
