@@ -18,6 +18,7 @@ const runtimeVersionPolicy =
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
 const androidVersionCode = parseAndroidVersionCode(repoEnv.T3CODE_ANDROID_VERSION_CODE);
+const iosBuildNumber = parseIosBuildNumber(repoEnv.T3CODE_IOS_BUILD_NUMBER);
 // The fork has no Apple team of its own: a build with one names it here, and without one Xcode
 // signs with the team chosen there. A Personal Team build never names one.
 const appleTeamId = isIosPersonalTeamBuild
@@ -117,6 +118,16 @@ function parseAndroidVersionCode(value: string | undefined): number | undefined 
     throw new Error("T3CODE_ANDROID_VERSION_CODE must be a whole number from 1 to 2100000000.");
   }
   return code;
+}
+
+// TestFlight takes each upload of a version only with a higher build number; the extensions must
+// match the app's. .github/workflows/ios-testflight.yml sets one.
+function parseIosBuildNumber(value: string | undefined): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (!/^[1-9][0-9]*$/.test(value) || Number(value) > 2_147_483_647) {
+    throw new Error("T3CODE_IOS_BUILD_NUMBER must be a whole number from 1 to 2147483647.");
+  }
+  return value;
 }
 
 function parseAppleTeamId(value: string | undefined): string | undefined {
@@ -260,6 +271,7 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
+    ...(iosBuildNumber === undefined ? {} : { buildNumber: iosBuildNumber }),
     // A Personal Team can't sign App Groups, Apple sign-in or push entitlements, so a full build
     // names a paid team; T3CODE_IOS_PERSONAL_TEAM=1 builds without them.
     ...(appleTeamId === undefined ? {} : { appleTeamId }),

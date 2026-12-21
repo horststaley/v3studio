@@ -2,7 +2,8 @@ name: Fork release
 
 # Makes a V3 Studio release as a draft, for the owner to check, sign and publish. Started by hand
 # only, from main, by someone who can write to the repository. It builds every file on GitHub's own
-# runners (release-build.yml), attests their provenance, and creates the draft. A draft has no git
+# runners (release-build.yml), signing and notarizing the macOS builds with the `apple-release`
+# environment's Developer ID when it has one, attests their provenance, and creates the draft. A draft has no git
 # tag and nobody can download it, and the install scripts, the server and the desktop updater
 # accept no release until the owner has signed its SHA256SUMS with the release key on their own
 # machine (scripts/sign-release.sh). See docs/operations/03_release.md.
@@ -85,13 +86,25 @@ jobs:
     with:
       version: ${{ needs.preflight.outputs.version }}
       ref: ${{ needs.preflight.outputs.ref }}
-    # Only the APK is signed in CI; the desktop builds get no secrets. With none of these set, the
-    # release leaves the APK out; with only some, the build fails.
+      # The macOS jobs sign with the Developer ID and notarization key in the `apple-release`
+      # environment. With none of it there, they build ad hoc signed as before; with only some, the
+      # build fails.
+      apple_signing: true
     secrets:
+      # The APK's key. With none of these set, the release leaves the APK out; with only some, the
+      # build fails.
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # The Apple material lives only in `apple-release`, so these are empty here. GitHub still
+      # needs each one passed by name: a called job that names the environment gets the
+      # environment's value only for a secret its caller passed, and an empty string otherwise.
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
   # Runs none of the repository's code: no checkout, no install.
   draft:
@@ -137,11 +150,14 @@ jobs:
           TAG: ${{ needs.preflight.outputs.tag }}
           REF: ${{ needs.preflight.outputs.ref }}
           APK: ${{ needs.build.outputs.apk }}
+          MAC: ${{ needs.build.outputs.mac }}
         run: |
           set -euo pipefail
+          skipped=()
+          [[ "$APK" == signed ]] || skipped+=("This release has no Android APK: the repository has no Android signing key (the ANDROID_* secrets) yet.")
+          [[ "$MAC" == signed ]] || skipped+=("This release's macOS builds aren't signed with a Developer ID or notarized, and don't update themselves: no Apple signing material reached the build.")
           notes=()
-          skipped="This release has no Android APK: the repository has no Android signing key (the ANDROID_* secrets) yet."
-          [[ "$APK" == signed ]] || notes=(--notes "$skipped")
+          [[ ${#skipped[@]} -eq 0 ]] || notes=(--notes "$(printf '%s\n\n' "${skipped[@]}")")
           gh release create "$TAG" release-assets/* \
             --draft \
             --target "$REF" \
@@ -150,7 +166,7 @@ jobs:
           {
             echo "### Draft $TAG created"
             echo
-            [[ "$APK" == signed ]] || printf '%s\n\n' "$skipped"
+            [[ ${#skipped[@]} -eq 0 ]] || printf '%s\n\n' "${skipped[@]}"
             echo "Check it, then sign and publish it on your own machine:"
             echo
             echo '```sh'
