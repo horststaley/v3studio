@@ -528,6 +528,15 @@ const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): A
   return SchemaAST.isUndefined(ast) || SchemaAST.isNever(ast) ? [] : [shapeOf(ast, inside)];
 };
 
+/**
+ * `ast` read as its alternatives, each once; undefined when JSON can give it none. Read once per
+ * member, since reading a member reads all it holds.
+ */
+const readAs = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string | undefined => {
+  const shown = [...new Set(alternatives(ast, inside))];
+  return shown.length === 0 ? undefined : shown.join(" | ");
+};
+
 /** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
 const choice = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean =>
   SchemaAST.isUnion(ast) ||
@@ -545,28 +554,25 @@ const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
  */
 const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
   switch (ast._tag) {
-    case "Union": {
-      const shown = [...new Set(alternatives(ast, inside))];
-      return shown.length === 0 ? "undefined" : shown.join(" | ");
-    }
+    case "Union":
+      return readAs(ast, inside) ?? "undefined";
     // A recursive payload shows its first level, then "…" where it repeats.
     case "Suspend":
       return inside.has(ast) ? "…" : shapeOf(ast.thunk(), new Set(inside).add(ast));
     case "Objects": {
       // A member only `undefined` or `never` could fill is one JSON can't give.
       const fields = ast.propertySignatures.flatMap((field) => {
-        if (typeof field.name === "symbol" || alternatives(field.type, inside).length === 0) {
-          return [];
-        }
+        if (typeof field.name === "symbol") return [];
+        const shown = readAs(field.type, inside);
+        if (shown === undefined) return [];
         const key = String(field.name);
         const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
-        return [`${name}${optional(field.type) ? "?" : ""}: ${shapeOf(field.type, inside)}`];
+        return [`${name}${optional(field.type) ? "?" : ""}: ${shown}`];
       });
-      const keys = ast.indexSignatures.flatMap((index) =>
-        alternatives(index.type, inside).length === 0
-          ? []
-          : [`[key: string]: ${shapeOf(index.type, inside)}`],
-      );
+      const keys = ast.indexSignatures.flatMap((index) => {
+        const shown = readAs(index.type, inside);
+        return shown === undefined ? [] : [`[key: string]: ${shown}`];
+      });
       const members = [...fields, ...keys];
       return members.length === 0 ? "{}" : `{ ${members.join("; ")} }`;
     }

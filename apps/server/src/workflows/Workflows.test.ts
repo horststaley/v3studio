@@ -2610,6 +2610,13 @@ it("a recursive payload's shape shows its first level and stops where it repeats
   );
   assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
   assert.equal(payloadShape(Filter), "string | … | null");
+  // Each level is read once: forty levels deep reads at once, not after 2^40 reads.
+  let deep: Schema.Top = Schema.Number;
+  for (let level = 0; level < 40; level++) deep = Schema.Struct({ a: deep });
+  assert.equal(
+    payloadShape(deep as Schema.Codec<unknown>),
+    `${"{ a: ".repeat(40)}number${" }".repeat(40)}`,
+  );
   // A schema that can't be read reads "JSON", rather than stop the list it's in.
   const Broken: Schema.Codec<string> = Schema.suspend(() => {
     throw new Error("not yet defined");
