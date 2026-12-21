@@ -2491,6 +2491,10 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     payloadShape(Schema.Record(Schema.TemplateLiteral(["a", Schema.String]), Schema.Number)),
     "{ [key: string]: number }",
   );
+  assert.equal(
+    payloadShape(Schema.Record(Schema.String, Schema.Unknown)),
+    "{ [key: string]: JSON }",
+  );
   assert.isUndefined(payloadShape(Schema.Struct({})));
   // A start checks the payload as the workflow reads it: a number here, not its string form.
   assert.equal(
@@ -2501,6 +2505,22 @@ it("a payload's shape reads through its identifier and keyed records, as a start
     payloadShape(Schema.Struct({ opt: Schema.optional(Schema.Null) })),
     "{ opt?: null }",
   );
+  // A null the field takes is kept; the one `optional` adds for a missing value isn't.
+  assert.equal(
+    payloadShape(Schema.Struct({ a: Schema.optional(Schema.NullOr(Schema.String)) })),
+    "{ a?: string | null }",
+  );
+  // A union with a branch of fields takes a payload, even when `{}` fits it.
+  assert.equal(
+    payloadShape(Schema.NullOr(Schema.Struct({ tag: Schema.optional(Schema.String) }))),
+    "{ tag?: string } | null",
+  );
+  assert.equal(
+    payloadShape(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number])),
+    "[string, ...number[]]",
+  );
+  assert.equal(payloadShape(Schema.Tuple([Schema.String, Schema.Number])), "[string, number]");
+  assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 
 it.effect("the list says what each workflow takes, so a person can start one by hand", () =>

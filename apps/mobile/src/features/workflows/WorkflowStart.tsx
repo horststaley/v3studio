@@ -6,9 +6,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  StackActions,
+  useNavigation,
+  usePreventRemove,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -41,8 +46,19 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
   const [draft, setDraft] = useState(() => ({ text: "", key: uuidv4() }));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [started, setStarted] = useState<string | null>(null);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
+  // Leaving mid-start (swipe, header, Android back) would drop the key a retry needs.
+  usePreventRemove(busy, () => {});
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the router to the started run once usePreventRemove has let go, which the start handler can't wait for
+  useEffect(() => {
+    if (started === null) return;
+    const frame = requestAnimationFrame(() =>
+      navigation.dispatch(StackActions.replace("WorkflowRun", { environmentId, runId: started })),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [started, navigation, environmentId]);
   const submit = async () => {
     if (acting.current) return;
     const request = workflowStartInput(name, draft.text, draft.key, m);
@@ -54,9 +70,7 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
     acting.current = false;
     setBusy(false);
     if (result._tag === "Success") {
-      navigation.dispatch(
-        StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
-      );
+      setStarted(result.value.runId);
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setProblem(thrownErrorMessage(failure, m) ?? String(failure));

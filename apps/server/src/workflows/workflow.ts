@@ -521,6 +521,16 @@ const resolved = (json: Schema.Json | undefined, definitions: Schema.JsonObject)
   return node;
 };
 
+/** Whether a value of `json` has fields or keys to fill, in any of its alternatives. */
+const keyedNode = (json: Schema.Json | undefined, definitions: Schema.JsonObject): boolean => {
+  const node = resolved(json, definitions);
+  if (node === undefined) return false;
+  // Fields and records are objects; an empty struct is only "not null".
+  if (node["type"] === "object") return true;
+  const members = node["anyOf"] ?? node["oneOf"];
+  return isJsonArray(members) && members.some((member) => keyedNode(member, definitions));
+};
+
 /** A JSON Schema read as a type, in short: `{ issue: number; note?: string }`. */
 const shapeOf = (
   json: Schema.Json | undefined,
@@ -550,18 +560,34 @@ const shapeOf = (
     const fields = Object.entries(jsonObject(node["properties"]) ?? {}).map(([key, value]) => {
       const optional = !(isJsonArray(required) && required.includes(key));
       const shown = shapeOf(value, definitions, depth);
-      // An optional field is left out, not sent as null.
-      const members = shown.split(" | ").filter((member) => member !== "null");
       const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
-      return optional ? `${name}?: ${members.join(" | ") || "null"}` : `${name}: ${shown}`;
+      if (!optional) return `${name}: ${shown}`;
+      // `optional` adds a null for the missing value, which is left out rather than sent; a
+      // second null is the field's own.
+      const alternatives = jsonObject(value)?.["anyOf"];
+      const nulls = isJsonArray(alternatives)
+        ? alternatives.filter((member) => jsonObject(member)?.["type"] === "null").length
+        : 0;
+      const members = shown.split(" | ").filter((member) => member !== "null");
+      if (nulls > 1 || members.length === 0) members.push("null");
+      return `${name}?: ${members.join(" | ")}`;
     });
     if (fields.length > 0) return `{ ${fields.join("; ")} }`;
     const patterned = Object.values(jsonObject(node["patternProperties"]) ?? {})[0];
     const rest = jsonObject(patterned ?? node["additionalProperties"]);
-    return rest === undefined ? "{}" : `{ [key: string]: ${shapeOf(rest, definitions, depth)} }`;
+    // A record of anything drops its value schema, so no keyword is left to say it's open.
+    if (rest === undefined)
+      return node["additionalProperties"] === false ? "{}" : "{ [key: string]: JSON }";
+    return `{ [key: string]: ${shapeOf(rest, definitions, depth)} }`;
   }
   if (type === "array") {
     const item = node["items"];
+    const leading = node["prefixItems"];
+    if (isJsonArray(leading)) {
+      const shown = leading.map((each) => shapeOf(each, definitions, depth));
+      if (jsonObject(item) !== undefined) shown.push(`...${shapeOf(item, definitions, depth)}[]`);
+      return `[${shown.join(", ")}]`;
+    }
     if (item === undefined) return "JSON[]";
     const shown = shapeOf(item, definitions, depth);
     return shown.includes(" | ") ? `(${shown})[]` : `${shown}[]`;
@@ -578,15 +604,9 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
   // A start checks a payload as the workflow reads it, so that side is the one shown.
   const { $defs, ...schema } = jsonSchemaOf(Schema.toType(payload));
   const definitions = jsonObject($defs) ?? {};
-  // A payload schema with an identifier is a `$ref` to its definition.
-  const root = resolved(schema, definitions) ?? {};
-  const keyed =
-    Object.keys(jsonObject(root["properties"]) ?? {}).length > 0 ||
-    Object.keys(jsonObject(root["patternProperties"]) ?? {}).length > 0 ||
-    jsonObject(root["additionalProperties"]) !== undefined;
   // Once per definition, as its list entry is made: what a start sends without a payload.
   const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
-  if (!keyed && Exit.isSuccess(encode({}))) return undefined;
+  if (!keyedNode(schema, definitions) && Exit.isSuccess(encode({}))) return undefined;
   const shape = shapeOf(schema, definitions, 0);
   return shape.length > SHAPE_LENGTH ? `${shape.slice(0, SHAPE_LENGTH - 1)}…` : shape;
 };
