@@ -423,9 +423,7 @@ export function WorkflowsScreen() {
             : [],
       )}
       {withRuns.length === 0 ? (
-        starts.length > 0 ? (
-          starts
-        ) : settled ? (
+        starts.length > 0 ? null : settled ? (
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}
@@ -476,9 +474,10 @@ export function WorkflowsScreen() {
               kind={kind}
             />
           ))}
-          {starts}
         </>
       )}
+      {/* Here whether or not there are runs: the first run must not remount it mid-start. */}
+      {starts}
     </ScreenScrollView>
   );
 }

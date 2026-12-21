@@ -156,6 +156,8 @@ function WorkflowStartDialog({
                     autoFocus
                     spellCheck={false}
                     rows={6}
+                    // The text in flight goes with its key: an edit mid-start would make a new one.
+                    readOnly={busy}
                     aria-label={gt`Payload, as JSON`}
                     placeholder="{}"
                     value={draft.text}

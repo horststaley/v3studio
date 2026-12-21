@@ -109,6 +109,8 @@ export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartPar
       <TextInput
         multiline
         autoFocus
+        // The text in flight goes with its key: an edit mid-start would make a new one.
+        editable={!busy}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
