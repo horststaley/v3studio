@@ -13,7 +13,8 @@ export default Alchemy.Stack(
   "T3TaskCache",
   {
     providers: Axiom.providers().pipe(Layer.provideMerge(Cloudflare.providers())),
-    // Secrets are sealed client-side under infra/state-key's KMS key before they reach the store.
+    // Secrets are sealed client-side under upstream's state KMS key before they reach the store; V3 Studio keeps
+    // out the stack that provisions it.
     state: Cloudflare.state().pipe(
       Layer.provide(AWS.stateEncryption({ kmsKeyId: "alias/t3code-alchemy-state" })),
     ),

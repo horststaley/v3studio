@@ -161,9 +161,6 @@
         "src/preload.mjs",
       ],
     },
-    "infra/state-key": {
-      "entry": ["alchemy.run.ts!"],
-    },
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
