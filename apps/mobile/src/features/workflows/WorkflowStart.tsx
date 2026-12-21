@@ -31,11 +31,28 @@ export type WorkflowStartParams = {
 
 /** What a run of a workflow that takes a payload is started with, typed as JSON. */
 export function WorkflowStartSheet({ route }: StaticScreenProps<WorkflowStartParams>) {
+  const { environmentId, workflow } = route.params;
+  // A Start for another workflow while the sheet is up gives this route new params: its draft,
+  // problem and busy state are that workflow's, not the last one's.
+  return (
+    <WorkflowStartForm
+      key={JSON.stringify([environmentId, workflow])}
+      environmentId={EnvironmentId.make(environmentId)}
+      name={workflow}
+    />
+  );
+}
+
+function WorkflowStartForm({
+  environmentId,
+  name,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+}) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
-  const environmentId = EnvironmentId.make(route.params.environmentId);
-  const name = route.params.workflow;
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const summary = live.data?.workflows.find((workflow) => workflow.name === name);
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));

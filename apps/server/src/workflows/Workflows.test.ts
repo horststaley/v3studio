@@ -2479,6 +2479,13 @@ it.effect("a watcher is sent the runs again when one changes", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const DryRun = Schema.Struct({
+  dry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  name: Schema.String,
+});
+// What a start checks a payload with.
+const encodeDryRun = Schema.encodeUnknownExit(Schema.toCodecJson(DryRun));
+
 it("a payload's shape reads through its identifier and keyed records, as a start reads it", () => {
   const named = Schema.Struct({ note: Schema.optional(Schema.String) });
   assert.equal(payloadShape(named.annotate({ identifier: "Payload" })), "{ note?: string }");
@@ -2567,6 +2574,15 @@ it("a payload's shape reads through its identifier and keyed records, as a start
   assert.isUndefined(payloadShape(Schema.UndefinedOr(Schema.Struct({}))));
   // What JSON can't carry is named for what it is, not shown as the text it's sent as.
   assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
+  // Left out is all a person can do with it, as with no payload.
+  assert.isUndefined(payloadShape(Schema.Struct({ u: Schema.optional(Schema.URL) })));
+  assert.equal(
+    payloadShape(Schema.Struct({ n: Schema.Number, u: Schema.optional(Schema.URL) })),
+    "{ n: number; u?: URL }",
+  );
+  // A field with a decoding default may be left out, though the workflow always reads one.
+  assert.equal(payloadShape(DryRun), "{ dry?: boolean; name: string }");
+  assert.isTrue(Exit.isSuccess(encodeDryRun({ name: "x" })));
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
 });
 

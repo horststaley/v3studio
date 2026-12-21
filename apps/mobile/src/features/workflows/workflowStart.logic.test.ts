@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { workflowStartSections } from "./workflowStart.logic";
 
 describe("starting a workflow from the phone", () => {
-  it("lists the workflows of each environment that has any, runs or none", () => {
+  it("lists the workflows of each environment that has any and has them on, runs or none", () => {
     const snapshot = (
       names: ReadonlyArray<string>,
       runs: WorkflowRunsSnapshot["runs"] = [],
@@ -31,10 +31,12 @@ describe("starting a workflow from the phone", () => {
       endedAt: null,
     } as const;
     const sections = workflowStartSections([
-      { environmentId: "a", snapshot: snapshot(["nightly", "triage"]) },
-      { environmentId: "b", snapshot: snapshot([]) },
-      { environmentId: "c", snapshot: null },
-      { environmentId: "d", snapshot: snapshot(["nightly"], [run]) },
+      { environmentId: "a", off: false, snapshot: snapshot(["nightly", "triage"]) },
+      { environmentId: "b", off: false, snapshot: snapshot([]) },
+      { environmentId: "c", off: false, snapshot: null },
+      { environmentId: "d", off: false, snapshot: snapshot(["nightly"], [run]) },
+      // Turned off since its list was read: a start there would only be turned down.
+      { environmentId: "e", off: true, snapshot: snapshot(["nightly"]) },
     ]);
     expect(sections.map((section) => [section.environmentId, section.workflows.length])).toEqual([
       ["a", 2],
