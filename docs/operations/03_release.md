@@ -234,17 +234,29 @@ certificate's private key, if it leaks, by asking Apple to revoke the certificat
 
 The `iOS TestFlight` workflow builds the iPhone app for the App Store on GitHub's macOS runner and
 uploads it to TestFlight. It goes in `apple-testflight`, apart from the Mac release builds, because
-its key needs the **Admin** role: Xcode signs through it, registering the app's identifiers, its
-App Group and its capabilities, making the App Store provisioning profiles and signing the upload
-with Apple's cloud-managed distribution certificate. No certificate or profile is stored in the
-repository or in GitHub; what Xcode makes on the runner goes with it.
+its key needs the **Admin** role: Xcode signs through it, making the App Store provisioning
+profiles and signing the upload with Apple's cloud-managed distribution certificate. No certificate
+or profile is stored in the repository or in GitHub; what Xcode makes on the runner goes with it.
 The Developer role can upload builds but not sign them this way.
 
 Once:
 
-1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list), register an
-   App ID with the bundle ID `io.github.horststaley.v3studio`. Xcode registers the widget and share
-   extensions' (`….widgets`, `….sharing`) and the App Group itself.
+1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list), make the
+   app's identifiers by hand. Xcode doesn't register the widgets extension or the App Group through
+   the key, and its archive fails without them:
+   1. Register an App ID with the bundle ID `io.github.horststaley.v3studio`.
+   2. Register an App Group with the ID `group.io.github.horststaley.v3studio`.
+   3. Register an App ID with the bundle ID `io.github.horststaley.v3studio.widgets`, and one with
+      `io.github.horststaley.v3studio.sharing` if it isn't there yet.
+   4. In each of the three App IDs (the app, `….widgets` and `….sharing`), enable App Groups and
+      assign it the group. In the app and `….widgets`, enable Push Notifications too.
+
+   These names come from `apps/mobile/app.config.ts`: the widgets plugin's `groupIdentifier`
+   (`group.<bundle id>`), `bundleIdentifier` (`<bundle id>.widgets`) and
+   `enablePushNotifications`, and the sharing plugin's `extensionBundleIdentifier`
+   (`<bundle id>.sharing`) and `appGroupId` (`group.<bundle id>`). If any of them changes there,
+   change these steps too.
+
 2. In App Store Connect, under Apps, add a new iOS app with that bundle ID. Its name must be free on
    the App Store; testers see it in TestFlight. Any SKU will do.
 3. Add a team key with the **Admin** role, as in step 2 above, and give `apple-testflight` its
