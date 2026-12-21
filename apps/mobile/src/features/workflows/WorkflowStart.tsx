@@ -10,6 +10,7 @@ import {
   StackActions,
   useNavigation,
   usePreventRemove,
+  useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -51,6 +52,7 @@ function WorkflowStartForm({
   readonly name: string;
 }) {
   const navigation = useNavigation();
+  const route = useRoute();
   const gt = useGT();
   const m = useMessages();
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -91,11 +93,14 @@ function WorkflowStartForm({
     const result = await start({ environmentId, input: request.input });
     if (result._tag === "Success") {
       startDrafts.started(environmentId, name, request.input.idempotencyKey);
-      // An untargeted replace would take whichever sheet is up now.
+      // This sheet's route, not whatever is on top now: a screen opened over it stays. Not once
+      // another workflow's form has the route.
       if (shown.current) {
-        navigation.dispatch(
-          StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
-        );
+        navigation.dispatch({
+          ...StackActions.replace("WorkflowRun", { environmentId, runId: result.value.runId }),
+          source: route.key,
+          target: navigation.getState()?.key,
+        });
       }
       return;
     }
