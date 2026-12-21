@@ -123,7 +123,9 @@ function WorkflowStartDialog({
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (busy) return;
-    const request = workflowStartInput(workflow.name, draft.text, draft.key, m);
+    // A draft's text outlives its field: a workflow that no longer takes a payload sends none.
+    const text = takesPayload ? draft.text : "";
+    const request = workflowStartInput(workflow.name, text, draft.key, m);
     if ("problem" in request) return setProblem(request.problem);
     setBusy(true);
     setProblem(null);

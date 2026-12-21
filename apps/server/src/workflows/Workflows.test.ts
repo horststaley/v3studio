@@ -2546,6 +2546,25 @@ it("a payload's shape reads through its identifier and keyed records, as a start
   assert.isUndefined(payloadShape(Schema.Struct({ a: Schema.optional(Schema.Never) })));
   assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Undefined)));
   assert.isUndefined(payloadShape(Schema.Record(Schema.String, Schema.Never)));
+  assert.equal(
+    payloadShape(
+      Schema.Struct({
+        issue: Schema.Number,
+        gone: Schema.optional(Schema.Undefined),
+        legacy: Schema.optional(Schema.Never),
+        rest: Schema.Record(Schema.String, Schema.Never),
+      }),
+    ),
+    "{ issue: number; rest: {} }",
+  );
+  // Where `{}` fits, another alternative is still something to give.
+  assert.equal(payloadShape(Schema.NullOr(Schema.Struct({}))), "{} | null");
+  assert.equal(
+    payloadShape(Schema.Union([Schema.Struct({}), Schema.Array(Schema.String)])),
+    "{} | string[]",
+  );
+  assert.equal(payloadShape(Schema.Union([Schema.Struct({}), Schema.String])), "{} | string");
+  assert.isUndefined(payloadShape(Schema.UndefinedOr(Schema.Struct({}))));
   // What JSON can't carry is named for what it is, not shown as the text it's sent as.
   assert.equal(payloadShape(Schema.Struct({ u: Schema.URL })), "{ u: URL }");
   assert.equal(payloadShape(Schema.Record(Schema.String, Schema.Json)), "{ [key: string]: JSON }");
@@ -2566,8 +2585,13 @@ it("a recursive payload's shape shows its first level and stops where it repeats
     Schema.Union([Schema.String, Schema.NullOr(Filter)]),
   );
   assert.equal(payloadShape(Schema.Struct({ filter: Filter })), "{ filter: string | … | null }");
-  // Checking `{}` against it alone runs Effect out of stack; the list reads "JSON" instead.
-  assert.equal(payloadShape(Filter), "JSON");
+  assert.equal(payloadShape(Filter), "string | … | null");
+  // With nothing else to give, `{}` is checked against it, which runs Effect out of stack; the
+  // list reads "JSON" instead.
+  const Nothing: Schema.Codec<undefined> = Schema.suspend(() =>
+    Schema.Union([Schema.Undefined, Nothing]),
+  );
+  assert.equal(payloadShape(Nothing), "JSON");
   // Two unions naming each other stop where they come round again, beside a struct either side.
   const Even: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Odd]));
   const Odd: Schema.Codec<string> = Schema.suspend(() => Schema.Union([Schema.String, Even]));

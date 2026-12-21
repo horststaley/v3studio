@@ -502,27 +502,30 @@ const isJsonValue = (ast: SchemaAST.AST) =>
 
 /**
  * Whether a person has something to give `ast`, in any of its alternatives: fields or keys a JSON
- * value can fill, or any JSON at all. `Void` takes a value only to drop it, so it asks for none.
+ * value can fill, or any value JSON can carry. `Void` takes a value only to drop it, so it asks for
+ * none; JSON has no `undefined`, symbol or class to send.
  */
 const takes = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean => {
-  if (SchemaAST.isObjects(ast)) {
-    return [...ast.propertySignatures, ...ast.indexSignatures].some(
-      (member) => alternatives(member.type, inside).length > 0,
-    );
+  switch (ast._tag) {
+    case "Objects":
+      return [...ast.propertySignatures, ...ast.indexSignatures].some(
+        (member) => alternatives(member.type, inside).length > 0,
+      );
+    case "Union":
+      return ast.types.some((member) => takes(member, inside));
+    case "Suspend":
+      return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
+    case "Declaration":
+      return isJsonValue(ast);
+    case "Void":
+    case "Undefined":
+    case "Never":
+    case "Symbol":
+    case "UniqueSymbol":
+      return false;
+    default:
+      return true;
   }
-  if (
-    SchemaAST.isUnknown(ast) ||
-    SchemaAST.isAny(ast) ||
-    SchemaAST.isObjectKeyword(ast) ||
-    isJsonValue(ast)
-  ) {
-    return true;
-  }
-  if (SchemaAST.isUnion(ast)) return ast.types.some((member) => takes(member, inside));
-  if (SchemaAST.isSuspend(ast)) {
-    return !inside.has(ast) && takes(ast.thunk(), new Set(inside).add(ast));
-  }
-  return false;
 };
 
 /**
@@ -559,15 +562,20 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
     case "Suspend":
       return inside.has(ast) ? "…" : shapeOf(ast.thunk(), new Set(inside).add(ast));
     case "Objects": {
+      // A member only `undefined` or `never` could fill is one JSON can't give.
       const fields = ast.propertySignatures.flatMap((field) => {
-        if (typeof field.name === "symbol") return [];
+        if (typeof field.name === "symbol" || alternatives(field.type, inside).length === 0) {
+          return [];
+        }
         const key = String(field.name);
         const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
         const optional = field.type.context?.isOptional === true;
         return [`${name}${optional ? "?" : ""}: ${shapeOf(field.type, inside)}`];
       });
-      const keys = ast.indexSignatures.map(
-        (index) => `[key: string]: ${shapeOf(index.type, inside)}`,
+      const keys = ast.indexSignatures.flatMap((index) =>
+        alternatives(index.type, inside).length === 0
+          ? []
+          : [`[key: string]: ${shapeOf(index.type, inside)}`],
       );
       const members = [...fields, ...keys];
       return members.length === 0 ? "{}" : `{ ${members.join("; ")} }`;
