@@ -13,7 +13,7 @@ import type { EnvironmentId, WorkflowSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, PlayIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -123,6 +123,14 @@ function WorkflowStartDialog({
   const [draft, setDraft] = useState(() => startDrafts.read(environmentId, workflow.name));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const shown = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a start settling after its dialog closed, or after a switch to another environment, must not open its run over what the person moved to
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const submit = async () => {
     if (busy) return;
     // A draft's text outlives its field: a workflow that no longer takes a payload sends none.
@@ -135,7 +143,8 @@ function WorkflowStartDialog({
     setBusy(false);
     if (result._tag === "Success") {
       startDrafts.started(environmentId, workflow.name, request.input.idempotencyKey);
-      return onStarted(result.value.runId);
+      if (shown.current) onStarted(result.value.runId);
+      return;
     }
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);

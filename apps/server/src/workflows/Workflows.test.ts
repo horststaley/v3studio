@@ -2617,6 +2617,13 @@ it("a recursive payload's shape shows its first level and stops where it repeats
     payloadShape(deep as Schema.Codec<unknown>),
     `${"{ a: ".repeat(40)}number${" }".repeat(40)}`,
   );
+  // Fields sharing a schema: reading each path in full would take 2^40 reads.
+  let shared: Schema.Top = Schema.Number;
+  for (let level = 0; level < 40; level++) shared = Schema.Struct({ a: shared, b: shared });
+  const sharedShape = payloadShape(shared as Schema.Codec<unknown>);
+  assert.isTrue(
+    sharedShape !== undefined && sharedShape.length <= 300 && sharedShape.includes("…"),
+  );
   // A schema that can't be read reads "JSON", rather than stop the list it's in.
   const Broken: Schema.Codec<string> = Schema.suspend(() => {
     throw new Error("not yet defined");

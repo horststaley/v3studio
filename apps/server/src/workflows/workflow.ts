@@ -517,60 +517,77 @@ const needsNothing = (ast: SchemaAST.AST) =>
     ast.indexSignatures.length === 0);
 
 /**
+ * A shape being read: the recursions it's inside, and what's left of the nodes it may read. A
+ * payload whose fields share a schema would otherwise read it once per path, twice per level.
+ */
+interface Walk {
+  readonly inside: ReadonlySet<SchemaAST.AST>;
+  readonly budget: { left: number };
+}
+
+const enter = (walk: Walk, ast: SchemaAST.AST): Walk => ({
+  inside: new Set(walk.inside).add(ast),
+  budget: walk.budget,
+});
+
+/**
  * The alternatives `ast` reads as, nested unions flattened; JSON has no way to send `undefined`,
  * and nothing is a `never`.
  */
-const alternatives = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): Array<string> => {
-  if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, inside));
-  if (SchemaAST.isSuspend(ast) && !inside.has(ast)) {
-    return alternatives(ast.thunk(), new Set(inside).add(ast));
+const alternatives = (ast: SchemaAST.AST, walk: Walk): Array<string> => {
+  if (SchemaAST.isUnion(ast)) return ast.types.flatMap((member) => alternatives(member, walk));
+  if (SchemaAST.isSuspend(ast) && !walk.inside.has(ast)) {
+    return alternatives(ast.thunk(), enter(walk, ast));
   }
-  return SchemaAST.isUndefined(ast) || SchemaAST.isNever(ast) ? [] : [shapeOf(ast, inside)];
+  return SchemaAST.isUndefined(ast) || SchemaAST.isNever(ast) ? [] : [shapeOf(ast, walk)];
 };
 
 /**
  * `ast` read as its alternatives, each once; undefined when JSON can give it none. Read once per
  * member, since reading a member reads all it holds.
  */
-const readAs = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string | undefined => {
-  const shown = [...new Set(alternatives(ast, inside))];
+const readAs = (ast: SchemaAST.AST, walk: Walk): string | undefined => {
+  const shown = [...new Set(alternatives(ast, walk))];
   return shown.length === 0 ? undefined : shown.join(" | ");
 };
 
 /** Whether `ast` can read as alternatives, which an array's `[]` would otherwise bind to the last of. */
-const choice = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): boolean =>
+const choice = (ast: SchemaAST.AST, walk: Walk): boolean =>
   SchemaAST.isUnion(ast) ||
   (SchemaAST.isEnum(ast) && ast.enums.length > 1) ||
-  (SchemaAST.isSuspend(ast) && !inside.has(ast) && choice(ast.thunk(), new Set(inside).add(ast)));
+  (SchemaAST.isSuspend(ast) && !walk.inside.has(ast) && choice(ast.thunk(), enter(walk, ast)));
 
-const grouped = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>) => {
-  const shown = shapeOf(ast, inside);
-  return choice(ast, inside) && shown.includes(" | ") ? `(${shown})` : shown;
+const grouped = (ast: SchemaAST.AST, walk: Walk) => {
+  const shown = shapeOf(ast, walk);
+  return choice(ast, walk) && shown.includes(" | ") ? `(${shown})` : shown;
 };
 
 /**
  * A payload's type read as TypeScript, in short: `{ issue: number; note?: string }`. A hint for the
  * person typing it, best effort: what a start takes is the workflow's own check of it.
  */
-const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string => {
+const shapeOf = (ast: SchemaAST.AST, walk: Walk): string => {
+  // Past what the hint could show anyway.
+  if (walk.budget.left <= 0) return "…";
+  walk.budget.left--;
   switch (ast._tag) {
     case "Union":
-      return readAs(ast, inside) ?? "undefined";
+      return readAs(ast, walk) ?? "undefined";
     // A recursive payload shows its first level, then "…" where it repeats.
     case "Suspend":
-      return inside.has(ast) ? "…" : shapeOf(ast.thunk(), new Set(inside).add(ast));
+      return walk.inside.has(ast) ? "…" : shapeOf(ast.thunk(), enter(walk, ast));
     case "Objects": {
       // A member only `undefined` or `never` could fill is one JSON can't give.
       const fields = ast.propertySignatures.flatMap((field) => {
         if (typeof field.name === "symbol") return [];
-        const shown = readAs(field.type, inside);
+        const shown = readAs(field.type, walk);
         if (shown === undefined) return [];
         const key = String(field.name);
         const name = IDENTIFIER.test(key) ? key : JSON.stringify(key);
         return [`${name}${optional(field.type) ? "?" : ""}: ${shown}`];
       });
       const keys = ast.indexSignatures.flatMap((index) => {
-        const shown = readAs(index.type, inside);
+        const shown = readAs(index.type, walk);
         return shown === undefined ? [] : [`[key: string]: ${shown}`];
       });
       const members = [...fields, ...keys];
@@ -579,14 +596,14 @@ const shapeOf = (ast: SchemaAST.AST, inside: ReadonlySet<SchemaAST.AST>): string
     case "Arrays": {
       const [rest, ...after] = ast.rest;
       if (ast.elements.length === 0 && rest !== undefined && after.length === 0) {
-        return `${grouped(rest, inside)}[]`;
+        return `${grouped(rest, walk)}[]`;
       }
       const shown = [
         ...ast.elements.map(
-          (element) => `${shapeOf(element, inside)}${optional(element) ? "?" : ""}`,
+          (element) => `${shapeOf(element, walk)}${optional(element) ? "?" : ""}`,
         ),
-        ...(rest === undefined ? [] : [`...${grouped(rest, inside)}[]`]),
-        ...after.map((element) => shapeOf(element, inside)),
+        ...(rest === undefined ? [] : [`...${grouped(rest, walk)}[]`]),
+        ...after.map((element) => shapeOf(element, walk)),
       ];
       return `[${shown.join(", ")}]`;
     }
@@ -630,7 +647,7 @@ export const payloadShape = (payload: Schema.Codec<unknown, unknown>): string | 
     // Once per definition, as its list entry is made: what a start sends without a payload.
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(payload));
     if (needsNothing(ast) && Exit.isSuccess(encode({}))) return undefined;
-    shape = shapeOf(ast, new Set());
+    shape = shapeOf(ast, { inside: new Set(), budget: { left: SHAPE_LENGTH } });
   } catch {
     // The engine reads this as it starts: a schema it can't describe mustn't stop every workflow.
     return "JSON";
