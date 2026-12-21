@@ -61,7 +61,8 @@ export const HomeWidgetList = Schema.Struct({
   items: Schema.Array(HomeWidgetListItem).check(Schema.isMaxLength(8)),
   toggleable: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Tapping an item on the phone checks it off; the change syncs back.",
+      description:
+        "Checkable in an app that shows the widget, which sends the change back; no app shows widgets yet.",
     }),
   ),
 });
