@@ -13539,6 +13539,7 @@
   "b78f3a8693ba6fa5": "Iniciar",
   "285d2d0940e99f45": "Payload, em JSON",
   "2970390abad24cf6": "Payload",
+  "ad282eab4a5bdd48": "Entrada",
   "2bc52b1aee01ba2e": "O workflow verifica o que você informar antes de a execução começar.",
   "26fa6c6946916a05": "Não foi possível iniciar a execução",
   "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],

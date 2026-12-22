@@ -196,6 +196,7 @@ export const ticket = workflow(
   WORKFLOW,
   {
     version: 1,
+    description: "Builds one ticket's change, has it reviewed, and merges its pull request.",
     payload: TicketRun,
     asks: cards.ASKS,
     onEnd: cleanup,
@@ -534,6 +535,7 @@ workflow(
   "loop-intake",
   {
     version: 1,
+    description: "Starts a loop-ticket run for each new ticket opened with the loop's labels.",
     payload: Issue,
     // One trigger for each project and labels, however many entries share them.
     triggers: [
@@ -565,10 +567,17 @@ workflow(
   }),
 );
 
+const sweep = settings?.sweep ?? "15 minutes";
+
 /** Starts the ticket run for every open loop ticket, so one intake missed still runs. */
 workflow(
   "loop-sweep",
-  { version: 1, payload: Tick, triggers: [every(span(settings?.sweep ?? "15 minutes"))] },
+  {
+    version: 1,
+    description: `Every ${sweep}, starts a loop-ticket run for any open loop ticket that has none.`,
+    payload: Tick,
+    triggers: [every(span(sweep))],
+  },
   Effect.fn(function* () {
     return yield* step(
       "start",

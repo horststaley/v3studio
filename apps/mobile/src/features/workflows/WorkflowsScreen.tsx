@@ -207,15 +207,9 @@ function WorkflowStartList(props: {
             <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
               {workflow.name}
             </Text>
-            {workflow.payload === undefined ? (
-              workflow.triggers.length === 0 ? null : (
-                <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                  {workflow.triggers.join(", ")}
-                </Text>
-              )
-            ) : (
-              <Text className="font-mono text-xs text-foreground-muted" numberOfLines={1}>
-                {workflow.payload}
+            {workflow.description === undefined ? null : (
+              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                {workflow.description}
               </Text>
             )}
           </View>

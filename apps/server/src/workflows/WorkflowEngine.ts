@@ -1076,6 +1076,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             {
               name,
               version: found[0].version,
+              ...(found[0].description === undefined ? {} : { description: found[0].description }),
               triggers: found[0].triggers.map(triggerText),
               ...payloadField(found[0].payload),
               ...(Object.keys(found[0].asks).length === 0

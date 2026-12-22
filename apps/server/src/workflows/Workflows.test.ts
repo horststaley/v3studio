@@ -211,6 +211,7 @@ const definitions = (
       "review",
       {
         version: 1,
+        description: "  Checks a change, then waits for a verdict on it. ",
         payload: Schema.Struct({ change: Schema.String, timeout: Schema.optional(Schema.String) }),
         returns: Schema.String,
       },
@@ -2461,6 +2462,19 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           payload:
             "{ method: string; headers: { [key: string]: string }; query: string; body: string }",
         });
+        // A description goes with its definition, trimmed; one without has none at all.
+        assert.deepInclude(first.workflows, {
+          name: "review",
+          version: 1,
+          description: "Checks a change, then waits for a verdict on it.",
+          triggers: [],
+          payload: "{ change: string; timeout?: string }",
+        });
+        assert.isFalse(
+          first.workflows.some(
+            (workflow) => workflow.name !== "review" && "description" in workflow,
+          ),
+        );
         const { runId } = yield* workflows.start(
           "review",
           { change: "c9", timeout: "1 hour" },

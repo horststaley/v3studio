@@ -147,6 +147,11 @@ it.effect(
           'T3.workflow("misspelt", { version: 1, payload: Schema.Struct({}), retries: 2 }, () => Effect.void);\n',
         );
         assert.include(misspelt.problems[0]?.message ?? "", "does not take `retries`");
+        const described = yield* definitions.save(
+          "described.ts",
+          'T3.workflow("described", { version: 1, payload: Schema.Struct({}), description: ["a"] }, () => Effect.void);\n',
+        );
+        assert.include(described.problems[0]?.message ?? "", "`description` must be a string");
         const late = yield* definitions.save(
           "late.ts",
           'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
