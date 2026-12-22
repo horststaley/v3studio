@@ -354,6 +354,8 @@ export default defineConfig({
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
+      // Aristotle's specs, committed exactly as loopd writes them.
+      "**/aristotle-spec.md",
       ".alchemy",
       "dist",
       "dist-electron",

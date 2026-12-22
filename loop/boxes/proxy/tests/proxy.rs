@@ -1850,7 +1850,11 @@ fn an_error_answer_that_ends_at_the_host_s_close_is_charged_its_reservation() {
 fn fireworks_rig(port: u16) -> Rig {
     let mut config: serde_json::Value =
         serde_json::from_str(include_str!("../config.example.json")).unwrap();
-    config["routes"]["fireworks"]["upstream"] = format!("http://127.0.0.1:{port}/inference").into();
+    let fireworks: serde_json::Value =
+        serde_json::from_str(include_str!("../config.fireworks.example.json")).unwrap();
+    let mut route = fireworks["routes"]["fireworks"].clone();
+    route["upstream"] = format!("http://127.0.0.1:{port}/inference").into();
+    config["routes"]["fireworks"] = route;
     config["allowlists"]["example"]["routes"]
         .as_array_mut()
         .unwrap()
@@ -1887,6 +1891,7 @@ fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
         ("POST", "/v1/messages?beta=true"),
         ("POST", "/v1/messages/count_tokens"),
         ("GET", "/v1/models"),
+        ("GET", "/v1/models/kimi-k3p1-pro"),
     ] {
         let mut c = r.connect();
         c.write_all(fireworks_request(method, path).as_bytes())
@@ -1894,11 +1899,12 @@ fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
         let answer = read_all(c);
         assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
     }
-    let heads: Vec<String> = (0..3).map(|n| head_sent(&seen, n)).collect();
+    let heads: Vec<String> = (0..4).map(|n| head_sent(&seen, n)).collect();
     for (head, line) in heads.iter().zip([
         "POST /inference/v1/messages?beta=true HTTP/1.1",
         "POST /inference/v1/messages/count_tokens HTTP/1.1",
         "GET /inference/v1/models HTTP/1.1",
+        "GET /inference/v1/models/kimi-k3p1-pro HTTP/1.1",
     ]) {
         assert!(head.starts_with(&format!("{line}\r\n")), "{head}");
         // The route's key in Fireworks' header, and neither of the box's placeholders.
@@ -1919,8 +1925,8 @@ fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
     }
     // Each was reserved first; the model request is charged its usage at the table's prices
     // for Fireworks' name, the count and the list nothing.
-    assert_eq!(r.spending.reserved.lock().unwrap().len(), 3);
-    let settled = settled(&r, 3);
+    assert_eq!(r.spending.reserved.lock().unwrap().len(), 4);
+    let settled = settled(&r, 4);
     assert_eq!(
         settled[0].1,
         Charge {
@@ -1931,7 +1937,8 @@ fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
     );
     assert_eq!(settled[1].1.basis, Basis::Unbilled);
     assert_eq!(settled[2].1.basis, Basis::Unbilled);
-    for line in logged(&r, 6) {
+    assert_eq!(settled[3].1.basis, Basis::Unbilled);
+    for line in logged(&r, 8) {
         assert!(!line.contains(PROMPT) && !line.contains(FIREWORKS_KEY) && !line.contains("/v1/"));
     }
 }
@@ -1947,6 +1954,15 @@ fn a_prefixed_model_route_reaches_no_other_path_on_its_host() {
         ("POST", "/v1/messages/batches", "403"),
         ("GET", "/v1/accounts/fireworks/models", "403"),
         ("GET", "/v1/models/a/b", "403"),
+        // A Fireworks model's own name is more than one segment.
+        (
+            "GET",
+            "/v1/models/accounts/fireworks/models/kimi-k3p1-pro",
+            "403",
+        ),
+        ("GET", "/v1/models/..", "400"),
+        ("GET", "/v1/models/%2e%2e", "400"),
+        ("GET", "/v1/models/accounts%2ffireworks", "400"),
         ("POST", "/v1/files", "403"),
         // The prefix named again, or a path that would climb out of it.
         ("POST", "/inference/v1/messages", "403"),

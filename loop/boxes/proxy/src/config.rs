@@ -223,6 +223,13 @@ impl Config {
             }
             let upstream =
                 upstream(&route.upstream).map_err(|e| format!("routes.{name}.upstream: {e}"))?;
+            if !upstream.base_path.is_empty() && under(&upstream, &["anthropic.com", "openai.com"])
+            {
+                return Err(format!(
+                    "routes.{name}.upstream: Anthropic's and OpenAI's APIs are at their host's \
+                     root, so a route to one names no path"
+                ));
+            }
             let credential = match route.credential {
                 None => None,
                 Some(c) => Some(
@@ -382,16 +389,15 @@ fn under(upstream: &Upstream, domains: &[&str]) -> bool {
 }
 
 /// Why a model route's upstream can't have the path it names, if it can't: only an Anthropic
-/// API served under a fixed prefix of plain segments (Fireworks' `/inference`) has one, never
-/// Anthropic's or OpenAI's own, which serve theirs at the host's root.
+/// API served under a fixed prefix of plain segments (Fireworks' `/inference`) has one.
 fn model_path_prefix(upstream: &Upstream, api: Api) -> Result<(), String> {
     if upstream.base_path.is_empty() {
         return Ok(());
     }
-    if api != Api::Anthropic || under(upstream, &["anthropic.com", "openai.com"]) {
+    if api != Api::Anthropic {
         return Err(
             "a model API's route names its host alone, with no path, but for an Anthropic \
-             API served under a prefix on another host"
+             API served under a prefix"
                 .into(),
         );
     }
@@ -922,15 +928,27 @@ mod tests {
         assert!(build("anthropic", "https://notanthropic.com", false).is_ok());
     }
 
+    /// The example with the Fireworks example's route and allowlist entries added to it, as the
+    /// README says to.
+    fn with_fireworks() -> serde_json::Value {
+        let mut file: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let more: serde_json::Value =
+            serde_json::from_str(include_str!("../config.fireworks.example.json")).unwrap();
+        for (name, route) in more["routes"].as_object().unwrap() {
+            file["routes"][name] = route.clone();
+        }
+        for (name, list) in more["allowlists"].as_object().unwrap() {
+            let routes = file["allowlists"][name]["routes"].as_array_mut().unwrap();
+            routes.extend(list["routes"].as_array().unwrap().iter().cloned());
+        }
+        file
+    }
+
     #[test]
     fn an_anthropic_api_on_another_host_may_sit_under_a_path_prefix() {
         let build = |edit: &dyn Fn(&mut serde_json::Value)| {
-            let mut file: serde_json::Value =
-                serde_json::from_str(include_str!("../config.example.json")).unwrap();
-            file["allowlists"]["example"]["routes"]
-                .as_array_mut()
-                .unwrap()
-                .push("fireworks".into());
+            let mut file = with_fireworks();
             edit(&mut file["routes"]["fireworks"]);
             Config::build(serde_json::from_value(file).unwrap(), fake_read)
         };
@@ -1020,6 +1038,42 @@ mod tests {
         assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(38))).is_ok());
         assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(39))).is_err());
         assert!(priced("accounts/fireworks/models/a b").is_err());
+        // Two names the warden would read as one.
+        let both = build(&|r| {
+            r["usage"]["prices"] =
+                serde_json::json!({"a/b": {"input": 1, "output": 1}, "a:b": {"input": 2, "output": 2}});
+        })
+        .unwrap_err();
+        assert!(both.contains("one name to the warden"), "{both}");
+    }
+
+    #[test]
+    fn a_route_to_anthropic_or_openai_names_no_path() {
+        let build = |route: &str, upstream: &str, usage: bool| {
+            let mut file: serde_json::Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            file["routes"][route]["upstream"] = upstream.into();
+            if !usage {
+                let route = file["routes"][route].as_object_mut().unwrap();
+                route.remove("usage");
+                route.remove("credential");
+            }
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        for usage in [true, false] {
+            for (route, upstream) in [
+                ("anthropic", "https://api.anthropic.com/v1"),
+                ("anthropic", "https://anthropic.com/inference"),
+                ("openai", "https://api.openai.com/v1"),
+                ("openai", "https://eu.api.openai.com/x"),
+            ] {
+                let refused = build(route, upstream, usage).unwrap_err();
+                assert!(refused.contains("names no path"), "{upstream}: {refused}");
+            }
+        }
+        // Another host, unmetered, keeps its path as before.
+        assert!(build("anthropic", "https://api.example.com/v1", false).is_ok());
+        assert!(build("anthropic", "https://notanthropic.com/v1", false).is_ok());
     }
 
     #[test]

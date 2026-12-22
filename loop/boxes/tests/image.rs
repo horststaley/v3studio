@@ -604,10 +604,12 @@ fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str)
         &[],
         "cat /etc/loop-box-role; echo \"model=$ANTHROPIC_BASE_URL\"",
     );
-    let said = text(&out);
+    assert!(out.status.success(), "{}", text(&out));
     assert_eq!(
-        said, "reviewer\nmodel=http://fireworks.loop.internal\n",
-        "{said}"
+        String::from_utf8_lossy(&out.stdout),
+        "reviewer\nmodel=http://fireworks.loop.internal\n",
+        "{}",
+        text(&out)
     );
 
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))

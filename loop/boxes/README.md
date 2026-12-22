@@ -272,9 +272,9 @@ box's run and step, so a box can't have another ticket's project charged.
   OpenAI's or Fireworks' (`anthropic.com`, `openai.com`, `fireworks.ai` or a name under one)
   unless the route has `usage`, and a route with `usage` adds its own credential and rewrites
   nothing. It names its host with no path, but for an `anthropic` API another host serves under
-  a fixed prefix of plain segments (letters, digits, `.`, `_` and `-`): never on Anthropic's or
-  OpenAI's own hosts, whose APIs are at the root. A route to any other model API needs `usage`
-  too: name it in the config.
+  a fixed prefix of plain segments (letters, digits, `.`, `_` and `-`). No route to Anthropic's or
+  OpenAI's own hosts names a path, metered or not: their APIs are at the root. A route to any
+  other model API needs `usage` too: name it in the config.
 - **What's logged:** the warden's record, and the proxy's lines, name the run, step, project,
   amounts, the reservation and the price table's name for the model (in the warden's, each `/`
   written `:`, as the warden takes a model's name); never a path, a header, a prompt, an answer
@@ -284,12 +284,19 @@ box's run and step, so a box can't have another ticket's project charged.
 
 Fireworks serves an Anthropic API under `https://api.fireworks.ai/inference`, which Claude Code
 speaks as it speaks Anthropic's, with Fireworks' names for the models
-(`accounts/fireworks/models/NAME`). `proxy/config.example.json` has a `fireworks` route for it:
+(`accounts/fireworks/models/NAME`). `proxy/config.fireworks.example.json` has a `fireworks` route
+for it, kept out of `proxy/config.example.json` so a proxy set up without a Fireworks key still
+starts (the proxy reads every route's credential at start): add its route to the config's
+`routes`, and its name to the project's allowlist.
 
 - `upstream` `https://api.fireworks.ai/inference`; a `credential` of `authorization`, prefix
   `Bearer `, from a file holding a Fireworks API key; and `usage` with `api` `anthropic`, a
   reservation, and `prices` by Fireworks' whole model names, as its answers name them. A model
-  the table doesn't price is charged its reservation.
+  the table doesn't price is charged its reservation. No two names in a table may be one name
+  to the warden (`a/b` and `a:b`).
+- The route takes the paths every `anthropic` route takes, under the prefix. A model's id in
+  `GET /v1/models/<id>` is one segment, so asking for one of Fireworks' models by its whole name
+  is refused; the list, `GET /v1/models`, isn't.
 - The project's allowlist names the route, and its reviewer image is built to reach its model
   there (see "The image"); its builder image keeps Anthropic's.
 - The step names the model, as V3 Studio's provider settings do outside a box.

@@ -1,0 +1,28 @@
+{
+  "routes": {
+    "fireworks": {
+      "upstream": "https://api.fireworks.ai/inference",
+      "credential": {
+        "header": "authorization",
+        "prefix": "Bearer ",
+        "file": "/var/lib/loop-proxy/credentials/fireworks"
+      },
+      "usage": {
+        "api": "anthropic",
+        "reserve_usd_micros": 2000000,
+        "prices": {
+          "accounts/fireworks/models/example-model": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 100000
+          }
+        }
+      }
+    }
+  },
+  "allowlists": {
+    "example": {
+      "routes": ["fireworks"]
+    }
+  }
+}

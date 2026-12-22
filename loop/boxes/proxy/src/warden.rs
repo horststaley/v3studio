@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::secret::wipe;
-use crate::usage::Charge;
+use crate::usage::{Charge, warden_name};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REPLY: u64 = 64 * 1024;
@@ -196,7 +196,7 @@ impl Spending for SocketWarden<'_> {
         reservation: u64,
         charge: &Charge,
     ) -> Result<(), String> {
-        let model = charge.model.as_deref().map(warden_model);
+        let model = charge.model.as_deref().map(warden_name);
         let reply = self.ask(&Usage {
             op: "usage",
             run,
@@ -208,12 +208,6 @@ impl Spending for SocketWarden<'_> {
         })?;
         report_of(reply)
     }
-}
-
-/// A price table's model name as the warden takes one, which holds no `/`: each written `:`,
-/// so `accounts/fireworks/models/NAME` is `accounts:fireworks:models:NAME`.
-fn warden_model(name: &str) -> String {
-    name.replace('/', ":")
 }
 
 /// A ledger kept in memory, for tests: it reserves while `refuse` is unset, and keeps every
@@ -381,11 +375,11 @@ mod tests {
                 "accounts:fireworks:models:kimi-k3p1-pro",
             ),
         ] {
-            assert_eq!(warden_model(name), sent);
-            assert!(takes(&warden_model(name)), "{name}");
+            assert_eq!(warden_name(name), sent);
+            assert!(takes(&warden_name(name)), "{name}");
         }
         let longest = format!("accounts/fireworks/models/{}", "x".repeat(38));
-        assert!(takes(&warden_model(&longest)));
+        assert!(takes(&warden_name(&longest)));
     }
 
     #[test]
