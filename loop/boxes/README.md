@@ -287,7 +287,7 @@ speaks as it speaks Anthropic's, with Fireworks' names for the models
 (`accounts/fireworks/models/NAME`). `proxy/config.fireworks.example.json` has a `fireworks` route
 for it, kept out of `proxy/config.example.json` so a proxy set up without a Fireworks key still
 starts (the proxy reads every route's credential at start): add its route to the config's
-`routes`, and its name to the project's allowlist.
+`routes`, and append `"fireworks"` to the `routes` of the project's allowlist.
 
 - `upstream` `https://api.fireworks.ai/inference`; a `credential` of `authorization`, prefix
   `Bearer `, from a file holding a Fireworks API key; and `usage` with `api` `anthropic`, a

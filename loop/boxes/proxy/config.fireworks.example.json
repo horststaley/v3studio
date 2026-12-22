@@ -19,10 +19,5 @@
         }
       }
     }
-  },
-  "allowlists": {
-    "example": {
-      "routes": ["fireworks"]
-    }
   }
 }

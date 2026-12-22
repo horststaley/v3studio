@@ -93,7 +93,7 @@ pub struct UsageRequest {
     pub usd_micros: u64,
     /// How the cost was read.
     pub basis: UsageBasis,
-    /// The model, as the proxy's price table names it.
+    /// The model, as the proxy reports it: its price table's name, each `/` written `:`.
     #[serde(default)]
     pub model: Option<String>,
 }

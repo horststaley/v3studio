@@ -928,8 +928,8 @@ mod tests {
         assert!(build("anthropic", "https://notanthropic.com", false).is_ok());
     }
 
-    /// The example with the Fireworks example's route and allowlist entries added to it, as the
-    /// README says to.
+    /// The example with the Fireworks example's route added to its routes and its allowlist, as
+    /// the README says to.
     fn with_fireworks() -> serde_json::Value {
         let mut file: serde_json::Value =
             serde_json::from_str(include_str!("../config.example.json")).unwrap();
@@ -937,10 +937,10 @@ mod tests {
             serde_json::from_str(include_str!("../config.fireworks.example.json")).unwrap();
         for (name, route) in more["routes"].as_object().unwrap() {
             file["routes"][name] = route.clone();
-        }
-        for (name, list) in more["allowlists"].as_object().unwrap() {
-            let routes = file["allowlists"][name]["routes"].as_array_mut().unwrap();
-            routes.extend(list["routes"].as_array().unwrap().iter().cloned());
+            let routes = file["allowlists"]["example"]["routes"]
+                .as_array_mut()
+                .unwrap();
+            routes.push(name.clone().into());
         }
         file
     }
