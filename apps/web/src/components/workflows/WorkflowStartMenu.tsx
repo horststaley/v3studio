@@ -68,9 +68,9 @@ export function WorkflowStartMenu({
               <WorkflowChip name={workflow.name} />
               <span className="flex min-w-0 flex-col">
                 <MenuItemLabel>{workflow.name}</MenuItemLabel>
-                {workflow.payload === undefined ? null : (
-                  <span className="truncate font-mono text-muted-foreground text-xs">
-                    {workflow.payload}
+                {workflow.description === undefined ? null : (
+                  <span className="line-clamp-2 text-muted-foreground text-xs">
+                    {workflow.description}
                   </span>
                 )}
               </span>

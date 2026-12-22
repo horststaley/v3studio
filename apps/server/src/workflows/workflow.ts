@@ -1092,6 +1092,8 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly "~types"?: { readonly payload: (payload: P) => void; readonly returns: A };
   readonly name: string;
   readonly version: number;
+  /** What it does, in a sentence the lists show beside its name. */
+  readonly description: string | undefined;
   readonly payload: Schema.Codec<unknown, unknown>;
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
@@ -1209,6 +1211,8 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   name: string,
   options: {
     readonly version: number;
+    /** What it does, in a plain sentence the lists show beside its name. */
+    readonly description?: string;
     readonly payload: Schema.Codec<P, PI>;
     readonly returns?: Schema.Codec<A, AI>;
     readonly resumeAfter?: ReadonlyArray<Duration.Input>;
@@ -1236,6 +1240,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
 ): WorkflowDefinition<P, A> => {
   checkOptions(`workflow("${name}")`, options, [
     "version",
+    "description",
     "payload",
     "returns",
     "resumeAfter",
@@ -1249,6 +1254,9 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
     throw new Error(
       `workflow("${name}") needs a \`payload\` schema, as in { payload: Schema.Struct({}) }.`,
     );
+  }
+  if (options.description !== undefined && typeof options.description !== "string") {
+    throw new Error(`workflow("${name}")'s \`description\` must be a string.`);
   }
   if (options.returns !== undefined && !Schema.isSchema(options.returns)) {
     throw new Error(`workflow("${name}")'s \`returns\` must be a schema.`);
@@ -1271,6 +1279,7 @@ const definitionOf = <P, PI, A, AI, EndError>(
 ): WorkflowDefinition<P, A> => ({
   name,
   version: options.version,
+  description: options.description?.trim() || undefined,
   // Erased here, once: the registry holds workflows of every payload and result type.
   payload: options.payload as Schema.Codec<unknown, unknown>,
   // Without a schema the result is whatever JSON the body returned: dropping it would be a
