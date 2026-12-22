@@ -14643,6 +14643,7 @@
   "b78f3a8693ba6fa5": "Uruchom",
   "285d2d0940e99f45": "Payload jako JSON",
   "2970390abad24cf6": "Payload",
+  "ad282eab4a5bdd48": "Dane wejściowe",
   "2bc52b1aee01ba2e": "Workflow sprawdzi, co podasz, zanim uruchomienie wystartuje.",
   "26fa6c6946916a05": "Nie udało się rozpocząć uruchomienia",
   "e23ed4273edc44c1": ["Uruchomić ", ["name"], "?"],

@@ -15,8 +15,9 @@ import {
 } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useLayoutEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -66,6 +67,7 @@ function WorkflowStartForm({
   });
   const [draft, setDraft] = useState(() => startDrafts.read(environmentId, name));
   const [problem, setProblem] = useState<string | null>(null);
+  const [showsInput, setShowsInput] = useState(false);
   // From the tap until the start fails, or the run's screen takes the sheet's place.
   const [busy, setBusy] = useState(false);
   // Taken in the handler itself: a second tap can land before the busy state renders.
@@ -137,9 +139,30 @@ function WorkflowStartForm({
               <T>Payload</T>
             </Text>
             {summary?.payload === undefined ? null : (
-              <Text selectable className="font-mono text-xs text-foreground-muted">
-                {summary.payload}
-              </Text>
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: showsInput }}
+                  onPress={() => setShowsInput((shown) => !shown)}
+                  className="flex-row items-center gap-1 self-start py-1"
+                >
+                  <SymbolView
+                    name={showsInput ? "chevron.down" : "chevron.right"}
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                  <Text className="text-xs text-foreground-muted">
+                    <T context="disclosure, shows the shape of the payload a workflow takes">
+                      Input
+                    </T>
+                  </Text>
+                </Pressable>
+                {showsInput ? (
+                  <Text selectable className="font-mono text-xs text-foreground-muted">
+                    {summary.payload}
+                  </Text>
+                ) : null}
+              </>
             )}
           </View>
           <TextInput
