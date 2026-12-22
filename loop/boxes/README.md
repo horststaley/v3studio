@@ -121,8 +121,9 @@ request it does one of two things, or refuses it:
   dropped first, on every route, so the box's placeholder never reaches the host, and the box
   never holds the real key. So are headers that name a host or URL in place of `Host`
   (`forwarded`, `x-forwarded-*`, `x-host`, `x-original-host`, `x-original-uri`, `x-original-url`,
-  `x-rewrite-url`). The image points Claude Code at `anthropic`, Codex at `openai`,
-  git and gh at `github` and `github-api`, npm at `npm` and cargo at `crates-index`.
+  `x-rewrite-url`). The image points Claude Code at `anthropic` (or the route its build names,
+  see "The image"), Codex at `openai`, git and gh at `github` and `github-api`, npm at `npm` and
+  cargo at `crates-index`.
 - **V3 Studio's MCP endpoint** (`http://127.0.0.1:PORT/PATH`, as the allowlist names it): that
   path and the paths under it, passed on as they are, with the box's own MCP credential, which V3 Studio gave it.
   That credential carries the step's role, and V3 Studio answers it with the role's tools alone
@@ -201,7 +202,10 @@ box's run and step, so a box can't have another ticket's project charged.
   /v1/messages/count_tokens`, `POST /v1/responses/input_tokens`) and model lists (`GET
   /v1/models[/<id>]`), each with any query. Anything else (a batch, a file, a job, another
   version's path) is refused with a `403` before anything is asked or sent: the proxy can't read
-  what it costs. Then the proxy reserves the route's `reserve_usd_micros` for the request. When
+  what it costs. A route whose API sits under a path on its host (Fireworks' under `/inference`)
+  sends these to that path followed by the box's, and nothing else: the box names the API's own
+  paths, never the prefix, and can't climb out of it (see "Requests on a route"). Then the proxy
+  reserves the route's `reserve_usd_micros` for the request. When
   the project's day has no room for it, the box gets a `403` that says so, with the warden's
   reasons; when the warden can't be asked, or made no record, a `503`. Either way the host is
   never dialled.
@@ -264,13 +268,38 @@ box's run and step, so a box can't have another ticket's project charged.
   charge leaves the reservation settled.
 - **No other way:** a box's only way out is the proxy, where `CONNECT`, a host that's no route
   and every header naming another are refused (above), and each connection carries one request.
-  The proxy won't start with a route that adds its own credential to a host of Anthropic's or
-  OpenAI's (`anthropic.com`, `openai.com` or a name under either) unless the route has `usage`,
-  and a route with `usage` adds its own credential, names its host with no path, and rewrites
-  nothing. A route to any other model API needs `usage` too: name it in the config.
+  The proxy won't start with a route that adds its own credential to a host of Anthropic's,
+  OpenAI's or Fireworks' (`anthropic.com`, `openai.com`, `fireworks.ai` or a name under one)
+  unless the route has `usage`, and a route with `usage` adds its own credential and rewrites
+  nothing. It names its host with no path, but for an `anthropic` API another host serves under
+  a fixed prefix of plain segments (letters, digits, `.`, `_` and `-`). No route to Anthropic's or
+  OpenAI's own hosts names a path, metered or not: their APIs are at the root. A route to any
+  other model API needs `usage` too: name it in the config.
 - **What's logged:** the warden's record, and the proxy's lines, name the run, step, project,
-  amounts, the reservation and the price table's name for the model; never a path, a header, a
-  prompt, an answer or a credential.
+  amounts, the reservation and the price table's name for the model (in the warden's, each `/`
+  written `:`, as the warden takes a model's name); never a path, a header, a prompt, an answer
+  or a credential.
+
+#### Fireworks' models
+
+Fireworks serves an Anthropic API under `https://api.fireworks.ai/inference`, which Claude Code
+speaks as it speaks Anthropic's, with Fireworks' names for the models
+(`accounts/fireworks/models/NAME`). `proxy/config.fireworks.example.json` has a `fireworks` route
+for it, kept out of `proxy/config.example.json` so a proxy set up without a Fireworks key still
+starts (the proxy reads every route's credential at start): add its route to the config's
+`routes`, and append `"fireworks"` to the `routes` of the project's allowlist.
+
+- `upstream` `https://api.fireworks.ai/inference`; a `credential` of `authorization`, prefix
+  `Bearer `, from a file holding a Fireworks API key; and `usage` with `api` `anthropic`, a
+  reservation, and `prices` by Fireworks' whole model names, as its answers name them. A model
+  the table doesn't price is charged its reservation. No two names in a table may be one name
+  to the warden (`a/b` and `a:b`).
+- The route takes the paths every `anthropic` route takes, under the prefix. A model's id in
+  `GET /v1/models/<id>` is one segment, so asking for one of Fireworks' models by its whole name
+  is refused; the list, `GET /v1/models`, isn't.
+- The project's allowlist names the route, and its reviewer image is built to reach its model
+  there (see "The image"); its builder image keeps Anthropic's.
+- The step names the model, as V3 Studio's provider settings do outside a box.
 
 ### How a box reaches it
 
@@ -318,7 +347,8 @@ private project or registry, stay on the machine.
   of them, and the proxy resolves and dials the route's own host for them, never the name. A
   route's `upstream` can't be under `.localhost` or `.loop.internal`.
 - `usage`, on a model API's route (see "Model routes and spending"): its `api` (`anthropic` or
-  `openai`), `reserve_usd_micros`, and `prices` by model name, each matching that model and its
+  `openai`), `reserve_usd_micros`, and `prices` by model name (letters, digits, `.`, `_`, `:`,
+  `-` and `/`, 64 at most), each matching that model and its
   dated snapshots (a day of the calendar, `-20250101` or `-2025-01-01`, after the name) and no
   other, so a model the table doesn't name is charged its reservation: `input` and `output`, and
   `cache_write`, `cache_write_1h`, `cache_read` where the API has them, in millionths of a US dollar
@@ -343,6 +373,15 @@ podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder
 podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:reviewer .
 ```
 
+A reviewer image whose Claude Code reaches its model on Fireworks' route (see "Fireworks'
+models") adds the route as the model's base URL:
+
+```sh
+podman build --build-arg ROLE=reviewer \
+  --build-arg ANTHROPIC_BASE_URL=http://fireworks.loop.internal \
+  -f image/Containerfile -t loop-box:reviewer-fireworks .
+```
+
 - **Roles:** `image/roles/<role>/` holds `managed-settings.json` (deny rules: a reviewer edits,
   commits and pushes nothing; neither merges, marks a pull request ready, or force-pushes, by
   `--force`, `--force-with-lease`, `-f` or a `+` refspec, wherever on the line),
@@ -365,7 +404,9 @@ podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:review
   place of the registry's host in tarballs' URLs too), and `/.cargo/config.toml` replaces
   crates.io with its index's route, whose answers name the download route.
 - **The model:** `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` name the proxy's routes, and the
-  `*_API_KEY` variables hold a placeholder the proxy drops.
+  `*_API_KEY` variables hold a placeholder the proxy drops. `ANTHROPIC_BASE_URL` is the build's
+  argument of that name, `http://anthropic.loop.internal` unless named, and must be a route's
+  own URL, `http://<route>.loop.internal`, with no path: the route adds its own.
 
 ## The box's checkout
 

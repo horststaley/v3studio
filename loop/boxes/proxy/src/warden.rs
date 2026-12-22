@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::secret::wipe;
-use crate::usage::Charge;
+use crate::usage::{Charge, warden_name};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REPLY: u64 = 64 * 1024;
@@ -196,6 +196,7 @@ impl Spending for SocketWarden<'_> {
         reservation: u64,
         charge: &Charge,
     ) -> Result<(), String> {
+        let model = charge.model.as_deref().map(warden_name);
         let reply = self.ask(&Usage {
             op: "usage",
             run,
@@ -203,7 +204,7 @@ impl Spending for SocketWarden<'_> {
             reservation,
             usd_micros: charge.usd_micros,
             basis: charge.basis.name(),
-            model: charge.model.as_deref(),
+            model: model.as_deref(),
         })?;
         report_of(reply)
     }
@@ -356,6 +357,29 @@ mod tests {
             b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
         );
         assert!(!broken.unwrap_err().contains("audit"));
+    }
+
+    #[test]
+    fn names_each_priced_model_as_the_warden_takes_it() {
+        // The warden's rule for a usage report's model (loop/warden/src/request.rs).
+        let takes = |m: &str| {
+            !m.is_empty()
+                && m.len() <= 64
+                && m.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        };
+        for (name, sent) in [
+            ("example-model", "example-model"),
+            (
+                "accounts/fireworks/models/kimi-k3p1-pro",
+                "accounts:fireworks:models:kimi-k3p1-pro",
+            ),
+        ] {
+            assert_eq!(warden_name(name), sent);
+            assert!(takes(&warden_name(name)), "{name}");
+        }
+        let longest = format!("accounts/fireworks/models/{}", "x".repeat(38));
+        assert!(takes(&warden_name(&longest)));
     }
 
     #[test]

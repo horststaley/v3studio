@@ -87,10 +87,16 @@ impl Metering {
         if self.reserve_usd_micros == 0 || self.reserve_usd_micros > MAX_CHARGE {
             return Err(format!("reserve_usd_micros must be from 1 to {MAX_CHARGE}"));
         }
+        let mut reported = BTreeMap::new();
         for name in self.prices.keys() {
             if !model_name(name) {
                 return Err(format!(
-                    "prices: {name:?} isn't 1 to {MAX_MODEL} letters, digits, '.', '_', ':' or '-'"
+                    "prices: {name:?} isn't 1 to {MAX_MODEL} letters, digits, '.', '_', ':', '-' or '/'"
+                ));
+            }
+            if let Some(other) = reported.insert(warden_name(name), name) {
+                return Err(format!(
+                    "prices: {other:?} and {name:?} are one name to the warden, which reads '/' as ':'"
                 ));
             }
         }
@@ -150,12 +156,19 @@ fn snapshot_date(rest: &str) -> bool {
     year > 0 && (1..=days).contains(&day)
 }
 
+/// A price table's model name as the warden takes one, which holds no `/`: each written `:`,
+/// so `accounts/fireworks/models/NAME` is `accounts:fireworks:models:NAME`.
+pub fn warden_name(name: &str) -> String {
+    name.replace('/', ":")
+}
+
+/// A price table's model name: Fireworks' hold `/` (`accounts/fireworks/models/NAME`).
 fn model_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_MODEL
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
 
 /// The tokens and searches an answer says it used.

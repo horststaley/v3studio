@@ -198,7 +198,8 @@ routes and spending"), in two steps:
   reservation stays as it was. It asks V3 Studio nothing,
   so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
   (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
-  digits, `.`, `_`, `:` and `-` alone; both go in the record's reason, and nothing else of the
+  digits, `.`, `_`, `:` and `-` alone (the proxy writes a `/` in a table's name, as in Fireworks'
+  `accounts/fireworks/models/NAME`, as `:`); both go in the record's reason, and nothing else of the
   request does.
 
 At start the warden adds up the day from the log: allowed spends and reservations made that day,

@@ -19,6 +19,7 @@ use loop_proxy::usage::{Basis, Charge};
 use loop_proxy::warden::{MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
+const FIREWORKS_KEY: &str = "fw-real-0123456789abcdef";
 
 /// Resolves names from a table, and dials every address to one local server.
 struct FakeNet {
@@ -139,6 +140,8 @@ fn rig_from(text: &str) -> Rig {
     let config = Config::build(file, |path: &Path| {
         Ok(if path.ends_with("anthropic") {
             format!("{KEY}\n").into_bytes()
+        } else if path.ends_with("fireworks") {
+            FIREWORKS_KEY.as_bytes().to_vec()
         } else {
             b"sk-openai-0123456789".to_vec()
         })
@@ -1839,5 +1842,198 @@ fn an_error_answer_that_ends_at_the_host_s_close_is_charged_its_reservation() {
     assert_eq!(
         (charge.usd_micros, charge.basis),
         (2_000_000, Basis::Reserved)
+    );
+}
+
+/// The example config with the `fireworks` route sent to a stand-in for Fireworks on this
+/// machine at `port`, under Fireworks' own prefix.
+fn fireworks_rig(port: u16) -> Rig {
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    let fireworks: serde_json::Value =
+        serde_json::from_str(include_str!("../config.fireworks.example.json")).unwrap();
+    let mut route = fireworks["routes"]["fireworks"].clone();
+    route["upstream"] = format!("http://127.0.0.1:{port}/inference").into();
+    config["routes"]["fireworks"] = route;
+    config["allowlists"]["example"]["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push("fireworks".into());
+    rig_from(&config.to_string())
+}
+
+/// A request as Claude Code sends one to Fireworks' route, with the box's placeholders for both
+/// of Anthropic's credentials.
+fn fireworks_request(method: &str, path: &str) -> String {
+    let body = format!(
+        r#"{{"model":"accounts/fireworks/models/example-model","max_tokens":64,"messages":[{{"role":"user","content":"{PROMPT}"}}]}}"#
+    );
+    format!(
+        "{method} http://fireworks.loop.internal{path} HTTP/1.1\r\nx-api-key: added-by-the-loop-proxy\r\nauthorization: Bearer added-by-the-loop-proxy\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The request line and head the stand-in was sent.
+fn head_sent(seen: &Arc<Mutex<Vec<Vec<u8>>>>, n: usize) -> String {
+    let sent = String::from_utf8_lossy(&seen.lock().unwrap()[n]).into_owned();
+    sent.split("\r\n\r\n").next().unwrap().to_owned()
+}
+
+#[test]
+fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
+    let (port, seen) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 246\r\n\r\n\
+{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"accounts/fireworks/models/example-model\",\"content\":[{\"type\":\"text\",\"text\":\"No findings.\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":1000,\"output_tokens\":100}}",
+    );
+    let r = fireworks_rig(port);
+    for (method, path) in [
+        ("POST", "/v1/messages?beta=true"),
+        ("POST", "/v1/messages/count_tokens"),
+        ("GET", "/v1/models"),
+        ("GET", "/v1/models/kimi-k3p1-pro"),
+    ] {
+        let mut c = r.connect();
+        c.write_all(fireworks_request(method, path).as_bytes())
+            .unwrap();
+        let answer = read_all(c);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+    }
+    let heads: Vec<String> = (0..4).map(|n| head_sent(&seen, n)).collect();
+    for (head, line) in heads.iter().zip([
+        "POST /inference/v1/messages?beta=true HTTP/1.1",
+        "POST /inference/v1/messages/count_tokens HTTP/1.1",
+        "GET /inference/v1/models HTTP/1.1",
+        "GET /inference/v1/models/kimi-k3p1-pro HTTP/1.1",
+    ]) {
+        assert!(head.starts_with(&format!("{line}\r\n")), "{head}");
+        // The route's key in Fireworks' header, and neither of the box's placeholders.
+        let lower = head.to_ascii_lowercase();
+        assert!(
+            head.contains(&format!("\r\nauthorization: Bearer {FIREWORKS_KEY}")),
+            "{head}"
+        );
+        assert_eq!(lower.matches("\r\nauthorization:").count(), 1, "{head}");
+        assert!(
+            !lower.contains("x-api-key") && !head.contains("added-by"),
+            "{head}"
+        );
+        assert!(
+            head.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")),
+            "{head}"
+        );
+    }
+    // Each was reserved first; the model request is charged its usage at the table's prices
+    // for Fireworks' name, the count and the list nothing.
+    assert_eq!(r.spending.reserved.lock().unwrap().len(), 4);
+    let settled = settled(&r, 4);
+    assert_eq!(
+        settled[0].1,
+        Charge {
+            usd_micros: 1_500,
+            basis: Basis::Usage,
+            model: Some("accounts/fireworks/models/example-model".into()),
+        }
+    );
+    assert_eq!(settled[1].1.basis, Basis::Unbilled);
+    assert_eq!(settled[2].1.basis, Basis::Unbilled);
+    assert_eq!(settled[3].1.basis, Basis::Unbilled);
+    for line in logged(&r, 8) {
+        assert!(!line.contains(PROMPT) && !line.contains(FIREWORKS_KEY) && !line.contains("/v1/"));
+    }
+}
+
+#[test]
+fn a_prefixed_model_route_reaches_no_other_path_on_its_host() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+    let r = fireworks_rig(port);
+    for (method, path, status) in [
+        // Fireworks' other APIs on the same host, and Anthropic's that can't be counted.
+        ("POST", "/v1/chat/completions", "403"),
+        ("POST", "/v1/completions", "403"),
+        ("POST", "/v1/messages/batches", "403"),
+        ("GET", "/v1/accounts/fireworks/models", "403"),
+        ("GET", "/v1/models/a/b", "403"),
+        // A Fireworks model's own name is more than one segment.
+        (
+            "GET",
+            "/v1/models/accounts/fireworks/models/kimi-k3p1-pro",
+            "403",
+        ),
+        ("GET", "/v1/models/..", "400"),
+        ("GET", "/v1/models/%2e%2e", "400"),
+        ("GET", "/v1/models/accounts%2ffireworks", "400"),
+        ("POST", "/v1/files", "403"),
+        // The prefix named again, or a path that would climb out of it.
+        ("POST", "/inference/v1/messages", "403"),
+        ("POST", "/", "403"),
+        ("POST", "/v1/../v1/messages", "400"),
+        ("POST", "/v1/messages/../../v1/chat/completions", "400"),
+        ("POST", "/%2e%2e/v1/messages", "400"),
+        ("POST", "/v1%2fmessages", "400"),
+        ("GET", "/v1/messages", "403"),
+    ] {
+        let mut c = r.connect();
+        c.write_all(fireworks_request(method, path).as_bytes())
+            .unwrap();
+        let answer = read_all(c);
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{method} {path}: {answer}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(r.spending.reserved.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_fireworks_stream_is_charged_by_its_usage() {
+    let (port, seen) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\n\r\n\
+event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_0\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"accounts/fireworks/models/example-model\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1000,\"output_tokens\":1,\"cache_read_input_tokens\":1000}}}\n\n\
+event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
+event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"No findings.\"}}\n\n\
+event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\
+event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":100}}\n\n\
+event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let r = fireworks_rig(port);
+    let mut c = r.connect();
+    c.write_all(fireworks_request("POST", "/v1/messages").as_bytes())
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.contains("No findings."), "{answer}");
+    assert!(head_sent(&seen, 0).starts_with("POST /inference/v1/messages HTTP/1.1\r\n"));
+    // 1000 input at 1,000,000, 1000 cached at 100,000 and 100 out at 5,000,000 a million.
+    let (_, charge) = &settled(&r, 1)[0];
+    assert_eq!(
+        (charge.usd_micros, charge.basis, charge.model.as_deref()),
+        (
+            1_600,
+            Basis::Usage,
+            Some("accounts/fireworks/models/example-model")
+        )
+    );
+}
+
+#[test]
+fn a_fireworks_model_the_table_doesn_t_price_is_charged_its_reservation() {
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 129\r\n\r\n\
+{\"type\":\"message\",\"model\":\"accounts/fireworks/models/example-model-2\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}",
+    );
+    let r = fireworks_rig(port);
+    let mut c = r.connect();
+    c.write_all(fireworks_request("POST", "/v1/messages").as_bytes())
+        .unwrap();
+    assert!(read_all(c).starts_with("HTTP/1.1 200"));
+    assert_eq!(
+        settled(&r, 1)[0].1,
+        Charge {
+            usd_micros: 2_000_000,
+            basis: Basis::Reserved,
+            model: None,
+        }
     );
 }
