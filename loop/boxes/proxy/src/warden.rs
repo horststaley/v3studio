@@ -196,6 +196,7 @@ impl Spending for SocketWarden<'_> {
         reservation: u64,
         charge: &Charge,
     ) -> Result<(), String> {
+        let model = charge.model.as_deref().map(warden_model);
         let reply = self.ask(&Usage {
             op: "usage",
             run,
@@ -203,10 +204,16 @@ impl Spending for SocketWarden<'_> {
             reservation,
             usd_micros: charge.usd_micros,
             basis: charge.basis.name(),
-            model: charge.model.as_deref(),
+            model: model.as_deref(),
         })?;
         report_of(reply)
     }
+}
+
+/// A price table's model name as the warden takes one, which holds no `/`: each written `:`,
+/// so `accounts/fireworks/models/NAME` is `accounts:fireworks:models:NAME`.
+fn warden_model(name: &str) -> String {
+    name.replace('/', ":")
 }
 
 /// A ledger kept in memory, for tests: it reserves while `refuse` is unset, and keeps every
@@ -356,6 +363,29 @@ mod tests {
             b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable: writing /srv/w/audit.jsonl\"]}\n",
         );
         assert!(!broken.unwrap_err().contains("audit"));
+    }
+
+    #[test]
+    fn names_each_priced_model_as_the_warden_takes_it() {
+        // The warden's rule for a usage report's model (loop/warden/src/request.rs).
+        let takes = |m: &str| {
+            !m.is_empty()
+                && m.len() <= 64
+                && m.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        };
+        for (name, sent) in [
+            ("example-model", "example-model"),
+            (
+                "accounts/fireworks/models/kimi-k3p1-pro",
+                "accounts:fireworks:models:kimi-k3p1-pro",
+            ),
+        ] {
+            assert_eq!(warden_model(name), sent);
+            assert!(takes(&warden_model(name)), "{name}");
+        }
+        let longest = format!("accounts/fireworks/models/{}", "x".repeat(38));
+        assert!(takes(&warden_model(&longest)));
     }
 
     #[test]

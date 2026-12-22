@@ -5,6 +5,11 @@
 #   podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder .
 #   podman build --build-arg ROLE=reviewer -f image/Containerfile -t loop-box:reviewer .
 #
+# ANTHROPIC_BASE_URL picks the route Claude Code reaches its model by, Anthropic's unless named:
+# a reviewer image for Fireworks' models adds
+#
+#   --build-arg ANTHROPIC_BASE_URL=http://fireworks.loop.internal
+#
 # and name each image in the launcher's config by the digest podman prints.
 
 # The dev container's base (.devcontainer/devcontainer.json), pinned by its index's digest.
@@ -53,7 +58,13 @@ RUN CARGO_HOME=/tmp/cargo cargo build --release --locked --bin loop-box-relay
 
 FROM tools
 ARG ROLE
-RUN case "${ROLE:-}" in builder|reviewer) ;; *) echo "ROLE must be builder or reviewer" >&2; exit 1 ;; esac
+# A route of the proxy's, by its name alone: the proxy adds the route's path, if it has one.
+ARG ANTHROPIC_BASE_URL=http://anthropic.loop.internal
+RUN case "${ROLE:-}" in builder|reviewer) ;; *) echo "ROLE must be builder or reviewer" >&2; exit 1 ;; esac; \
+    route="$(printf '%s' "${ANTHROPIC_BASE_URL}" | grep -Ex 'http://[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\.loop\.internal' || true)"; \
+    if [ -z "${route}" ] || [ "${route}" != "${ANTHROPIC_BASE_URL}" ]; then \
+      echo "ANTHROPIC_BASE_URL must be http://<route>.loop.internal" >&2; exit 1; \
+    fi
 COPY --from=relay --chown=root:root --chmod=0755 /src/target/release/loop-box-relay /usr/local/libexec/loop-box/relay
 COPY --chown=root:root --chmod=0755 image/git-credential-loop /usr/local/libexec/loop-box/git-credential-loop
 COPY --chown=root:root --chmod=0644 image/gitconfig /etc/gitconfig
@@ -83,7 +94,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     NO_PROXY= \
     no_proxy= \
     GH_HOST=github.localhost \
-    ANTHROPIC_BASE_URL=http://anthropic.loop.internal \
+    ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL} \
     ANTHROPIC_API_KEY=added-by-the-loop-proxy \
     OPENAI_BASE_URL=http://openai.loop.internal/v1 \
     OPENAI_API_KEY=added-by-the-loop-proxy \

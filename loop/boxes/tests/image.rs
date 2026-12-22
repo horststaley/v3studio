@@ -325,7 +325,7 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
                /etc/claude-code/.claude/skills /usr/local/bin/claude /usr/local/lib/codex/bin/codex \
                /usr/local/libexec/loop-box/relay /usr/local/libexec/loop-box/git-credential-loop /etc/gitconfig \
                /usr/local/etc/npmrc /.cargo /.cargo/config.toml; \
-             echo \"proxy=$HTTPS_PROXY\"",
+             echo \"proxy=$HTTPS_PROXY\"; echo \"model=$ANTHROPIC_BASE_URL\"",
         );
         let said = text(&out);
         assert!(out.status.success(), "{said}");
@@ -352,6 +352,10 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
             assert_eq!(bits & 0o022, 0, "{line}");
         }
         assert!(said.contains("proxy=http://127.0.0.1:3128"), "{said}");
+        assert!(
+            said.contains("model=http://anthropic.loop.internal\n"),
+            "{said}"
+        );
 
         // Even with the root writable, the agent's user can't change the role's rules or tools.
         let mut out = Command::new(&podman);
@@ -415,6 +419,9 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         assert_eq!(out.status.code(), Some(3), "{}", text(&out));
 
         a_box_commits_in_its_own_checkout(&podman, &tag, role);
+        if role == "reviewer" {
+            a_fireworks_reviewer_reviews_through_its_route(&podman, &tag);
+        }
 
         run_within(
             Command::new(&podman).args(["rmi", "--force", &tag]),
@@ -554,6 +561,301 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
         "{role}: gh never sent the session's token to GitHub's API route: {firsts:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+const FIREWORKS_MODEL: &str = "accounts/fireworks/models/kimi-k3p1-pro";
+const REVIEW: &str = "Reviewed in the box: No findings.";
+
+/// A reviewer image built with Fireworks' route as its model's base URL, from the reviewer
+/// image's cached layers: Claude Code in it reviews through that route alone, answered as
+/// Fireworks answers. An image naming anything but a route of the proxy's isn't built.
+fn a_fireworks_reviewer_reviews_through_its_route(podman: &Path, reviewer: &str) {
+    let build = |tag: &str, url: &str| {
+        run_within(
+            Command::new(podman)
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args(["build", "--pull=missing", "--build-arg=ROLE=reviewer"])
+                .arg(format!("--build-arg=ANTHROPIC_BASE_URL={url}"))
+                .args(["-f", "image/Containerfile", "-t", tag, "."]),
+            b"",
+            BUILD_LIMIT,
+        )
+    };
+    for url in [
+        "https://api.fireworks.ai/inference",
+        "http://fireworks.loop.internal/inference",
+        "http://fireworks.loop.internal.example",
+    ] {
+        let tag = format!("{reviewer}-bad");
+        let built = build(&tag, url);
+        assert!(!built.status.success(), "{url} was built");
+        assert!(
+            text(&built).contains("ANTHROPIC_BASE_URL must be http://<route>.loop.internal"),
+            "{url}: {}",
+            common::show(&built)
+        );
+    }
+    let tag = format!("{reviewer}-fireworks");
+    let built = build(&tag, "http://fireworks.loop.internal");
+    assert!(built.status.success(), "{}", common::show(&built));
+    let out = sh(
+        podman,
+        &tag,
+        &[],
+        "cat /etc/loop-box-role; echo \"model=$ANTHROPIC_BASE_URL\"",
+    );
+    let said = text(&out);
+    assert_eq!(
+        said, "reviewer\nmodel=http://fireworks.loop.internal\n",
+        "{said}"
+    );
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("image-fireworks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README"), "a change to review\n").unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "README"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let socket = root.join("proxy.sock");
+    let asked = stand_in_fireworks(&socket);
+    let limits = loop_box::config::Limits::default();
+    let program_args: Vec<std::ffi::OsString> = [
+        "-p",
+        "Review the change in this checkout.",
+        "--model",
+        FIREWORKS_MODEL,
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let args = loop_box::podman::run_args(&loop_box::podman::Box {
+        name: &format!("loop-box-image-fireworks-{}", std::process::id()),
+        run: "image-test",
+        step: "review",
+        checkout: "/w/proj/wt-1",
+        objects: &repo.join(".git/objects"),
+        limits: &limits,
+        image: &tag,
+        proxy_socket: &socket,
+        program: "claude",
+        caller: 0,
+        // SAFETY: getuid and getgid can't fail.
+        user: unsafe { (libc::getuid(), libc::getgid()) },
+        args: &program_args,
+    });
+    let out = run_within(
+        Command::new(podman)
+            .args(args)
+            .env("GH_TOKEN", "ghs_imagetest0123")
+            .env("T3CODE_WORKFLOW_RUN_ID", "image-test")
+            .env("T3CODE_WORKFLOW_STEP", "review")
+            .env("LOOP_BOX_COMMIT", &commit)
+            .env("LOOP_BOX_BRANCH", "loop/image-test")
+            .env("LOOP_BOX_REPO", "o/r"),
+        b"",
+        RUN_LIMIT,
+    );
+    let asked = asked.lock().unwrap().clone();
+    assert!(
+        out.status.success(),
+        "{}\nasked: {asked:#?}",
+        common::show(&out)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(REVIEW),
+        "{}\nasked: {asked:#?}",
+        common::show(&out)
+    );
+    // Claude Code asked Fireworks' route for the review, by Fireworks' name for the model, and
+    // never Anthropic's route.
+    assert!(
+        asked.iter().any(|(first, model)| first
+            .starts_with("POST http://fireworks.loop.internal/v1/messages")
+            && model.as_deref() == Some(FIREWORKS_MODEL)),
+        "{asked:#?}"
+    );
+    assert!(
+        asked
+            .iter()
+            .all(|(first, _)| !first.contains("anthropic.loop.internal")),
+        "{asked:#?}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    run_within(
+        Command::new(podman).args(["rmi", "--force", &tag]),
+        b"",
+        RUN_LIMIT,
+    );
+}
+
+/// Each request a stand-in was asked: its first line, and the model its body names.
+type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// Serves the box's proxy socket at `path` as the proxy would with a stand-in for Fireworks
+/// behind its route: Fireworks' route answers each model request as Fireworks' Anthropic API
+/// does, streamed or whole, with `REVIEW`, and every other request is refused. Each request's
+/// first line and the model its body names are recorded.
+fn stand_in_fireworks(path: &Path) -> Asked {
+    let listener = UnixListener::bind(path).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { return };
+            let record = Arc::clone(&record);
+            std::thread::spawn(move || {
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(30)));
+                let Some((head, body)) = read_request(&mut conn) else {
+                    return;
+                };
+                let first = head.lines().next().unwrap_or("").to_owned();
+                let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let model = request["model"].as_str().map(str::to_owned);
+                record.lock().unwrap().push((first.clone(), model.clone()));
+                let target = first.split(' ').nth(1).unwrap_or("");
+                let path = target
+                    .strip_prefix("http://fireworks.loop.internal")
+                    .map(|p| p.split('?').next().unwrap_or(""));
+                let (kind, body) = match (first.split(' ').next(), path) {
+                    (Some("POST"), Some("/v1/messages")) => {
+                        let model = model.unwrap_or_default();
+                        if request["stream"] == serde_json::Value::Bool(true) {
+                            ("text/event-stream", fireworks_stream(&model))
+                        } else {
+                            ("application/json", fireworks_message(&model).to_string())
+                        }
+                    }
+                    (Some("POST"), Some("/v1/messages/count_tokens")) => {
+                        ("application/json", r#"{"input_tokens":10}"#.to_owned())
+                    }
+                    _ => {
+                        let _ = conn.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        );
+                        return;
+                    }
+                };
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(answer.as_bytes());
+            });
+        }
+    });
+    asked
+}
+
+/// A request's head and its body, by its length or its chunks.
+fn read_request(conn: &mut impl Read) -> Option<(String, Vec<u8>)> {
+    let mut got = Vec::new();
+    // Reads more into `got`, or says the request ended first.
+    let mut more = |got: &mut Vec<u8>| {
+        let mut buf = [0u8; 8192];
+        match conn.read(&mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(n) => {
+                got.extend_from_slice(&buf[..n]);
+                Some(())
+            }
+        }
+    };
+    let end = loop {
+        if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i;
+        }
+        more(&mut got)?;
+    };
+    let head = String::from_utf8_lossy(&got[..end]).into_owned();
+    let lower = head.to_ascii_lowercase();
+    let mut rest = got.split_off(end + 4);
+    if lower.contains("\r\ntransfer-encoding: chunked") {
+        // Chunks until the last, whose size is 0.
+        let mut body = Vec::new();
+        loop {
+            let Some(line) = rest.windows(2).position(|w| w == b"\r\n") else {
+                more(&mut rest)?;
+                continue;
+            };
+            let size = String::from_utf8_lossy(&rest[..line]).into_owned();
+            let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
+            while rest.len() < line + 2 + size + 2 {
+                more(&mut rest)?;
+            }
+            if size == 0 {
+                return Some((head, body));
+            }
+            body.extend_from_slice(&rest[line + 2..line + 2 + size]);
+            rest.drain(..line + 2 + size + 2);
+        }
+    }
+    let length = lower
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    while rest.len() < length {
+        more(&mut rest)?;
+    }
+    rest.truncate(length);
+    Some((head, rest))
+}
+
+/// A whole message as Fireworks' Anthropic API answers one.
+fn fireworks_message(model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": "msg_image_test",
+        "type": "message",
+        "role": "assistant",
+        "model": model,
+        "content": [{"type": "text", "text": REVIEW}],
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "usage": {"input_tokens": 10, "output_tokens": 8}
+    })
+}
+
+/// The same message as Fireworks streams it.
+fn fireworks_stream(model: &str) -> String {
+    let events = [
+        (
+            "message_start",
+            serde_json::json!({"type": "message_start", "message": {
+                "id": "msg_image_test", "type": "message", "role": "assistant", "model": model,
+                "content": [], "stop_reason": null, "stop_sequence": null,
+                "usage": {"input_tokens": 10, "output_tokens": 1}
+            }}),
+        ),
+        (
+            "content_block_start",
+            serde_json::json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+        ),
+        (
+            "content_block_delta",
+            serde_json::json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": REVIEW}}),
+        ),
+        (
+            "content_block_stop",
+            serde_json::json!({"type": "content_block_stop", "index": 0}),
+        ),
+        (
+            "message_delta",
+            serde_json::json!({"type": "message_delta",
+                "delta": {"stop_reason": "end_turn", "stop_sequence": null},
+                "usage": {"output_tokens": 8}}),
+        ),
+        ("message_stop", serde_json::json!({"type": "message_stop"})),
+    ];
+    events
+        .iter()
+        .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
+        .collect()
 }
 
 /// Serves the box's proxy socket at `path` as the proxy would refuse every request, but asks

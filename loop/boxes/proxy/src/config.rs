@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::addr;
 use crate::links::Links;
 use crate::secret::{Secret, wipe};
-use crate::usage::Metering;
+use crate::usage::{Api, Metering};
 
 const MAX_CONFIG: u64 = 1024 * 1024;
 const MAX_CREDENTIAL: u64 = 8 * 1024;
@@ -251,12 +251,14 @@ impl Config {
                 usage
                     .check()
                     .map_err(|e| format!("routes.{name}.usage: {e}"))?;
-                if credential.is_none() || !upstream.base_path.is_empty() || route.rewrite_urls {
+                if credential.is_none() || route.rewrite_urls {
                     return Err(format!(
-                        "routes.{name}: a model API's route adds its own credential, names the \
-                         API's host alone, with no path, and rewrites nothing"
+                        "routes.{name}: a model API's route adds its own credential and rewrites \
+                         nothing"
                     ));
                 }
+                model_path_prefix(&upstream, usage.api)
+                    .map_err(|e| format!("routes.{name}.upstream: {e}"))?;
             } else if credential.is_some() && model_api(&upstream) {
                 return Err(format!(
                     "routes.{name}: a route that adds its credential to a model API needs usage, \
@@ -363,15 +365,50 @@ fn passes_box_credential(upstream: &Upstream) -> bool {
     upstream.tls && (host == "github.com" || host == "api.github.com" || ghe)
 }
 
-/// Whether `upstream` is a model provider's, whose requests cost money: a host of Anthropic's or
-/// OpenAI's.
+/// Whether `upstream` is a model provider's, whose requests cost money: a host of Anthropic's,
+/// OpenAI's or Fireworks'.
 fn model_api(upstream: &Upstream) -> bool {
+    under(upstream, &["anthropic.com", "openai.com", "fireworks.ai"])
+}
+
+/// Whether `upstream` names one of `domains`, or a host under one.
+fn under(upstream: &Upstream, domains: &[&str]) -> bool {
     let UpstreamHost::Name(host) = &upstream.host else {
         return false;
     };
-    ["anthropic.com", "openai.com"]
+    domains
         .iter()
         .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
+}
+
+/// Why a model route's upstream can't have the path it names, if it can't: only an Anthropic
+/// API served under a fixed prefix of plain segments (Fireworks' `/inference`) has one, never
+/// Anthropic's or OpenAI's own, which serve theirs at the host's root.
+fn model_path_prefix(upstream: &Upstream, api: Api) -> Result<(), String> {
+    if upstream.base_path.is_empty() {
+        return Ok(());
+    }
+    if api != Api::Anthropic || under(upstream, &["anthropic.com", "openai.com"]) {
+        return Err(
+            "a model API's route names its host alone, with no path, but for an Anthropic \
+             API served under a prefix on another host"
+                .into(),
+        );
+    }
+    let plain = upstream.base_path[1..].split('/').all(|seg| {
+        !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && seg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    });
+    if !plain {
+        return Err(
+            "a model API's path prefix is segments of letters, digits, '.', '_' and '-'".into(),
+        );
+    }
+    Ok(())
 }
 
 impl Upstream {
@@ -883,6 +920,106 @@ mod tests {
         assert!(build("anthropic", "https://api.example.com", false).is_ok());
         assert!(build("anthropic", "http://127.0.0.1:8080", false).is_ok());
         assert!(build("anthropic", "https://notanthropic.com", false).is_ok());
+    }
+
+    #[test]
+    fn an_anthropic_api_on_another_host_may_sit_under_a_path_prefix() {
+        let build = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut file: serde_json::Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            file["allowlists"]["example"]["routes"]
+                .as_array_mut()
+                .unwrap()
+                .push("fireworks".into());
+            edit(&mut file["routes"]["fireworks"]);
+            Config::build(serde_json::from_value(file).unwrap(), fake_read)
+        };
+        let upstream_is =
+            |url: &'static str| move |r: &mut serde_json::Value| r["upstream"] = url.into();
+        let config = build(&|_| {}).unwrap();
+        let list = config.allowlist("owner/repo").unwrap();
+        let route = &list.routes["fireworks"];
+        assert_eq!(route.upstream.base_path, "/inference");
+        assert_eq!(route.url(), "http://fireworks.loop.internal");
+        assert_eq!(route.credential.as_ref().unwrap().header, "authorization");
+        // An answer naming a URL under the prefix names the route; one outside it, nothing.
+        assert_eq!(
+            list.links()
+                .url(b"https://api.fireworks.ai/inference/v1/models"),
+            Some(b"http://fireworks.loop.internal/v1/models".to_vec())
+        );
+        assert_eq!(
+            list.links().url(b"https://api.fireworks.ai/v1/models"),
+            None
+        );
+        for url in [
+            "https://api.fireworks.ai/inference/",
+            "https://us.api.fireworks.ai/inference",
+            "https://api.example.com/a/b-c/v_2.0",
+            "http://127.0.0.1:8080/inference",
+            "https://api.fireworks.ai",
+        ] {
+            assert!(build(&upstream_is(url)).is_ok(), "{url}");
+        }
+        for url in [
+            // Anthropic's and OpenAI's own APIs are at their hosts' roots.
+            "https://api.anthropic.com/inference",
+            "https://anthropic.com/v1",
+            "https://eu.api.openai.com/inference",
+            // A prefix is plain segments.
+            "https://api.fireworks.ai/in~ference",
+            "https://api.fireworks.ai/a;b",
+            "https://api.fireworks.ai/a//b",
+            "https://api.fireworks.ai/a/./b",
+            "https://api.fireworks.ai/a/%2e%2e",
+            "https://api.fireworks.ai/inference?x=1",
+        ] {
+            let refused = build(&upstream_is(url));
+            assert!(refused.is_err(), "{url} was taken");
+        }
+        // An OpenAI API's route names its host alone.
+        let openai = build(&|r| r["usage"]["api"] = "openai".into()).unwrap_err();
+        assert!(openai.contains("no path"), "{openai}");
+        assert!(
+            build(&|r| {
+                r["usage"]["api"] = "openai".into();
+                r["upstream"] = "https://api.fireworks.ai".into();
+            })
+            .is_ok()
+        );
+        // With a prefix, a model route still adds its own credential, is metered and rewrites
+        // nothing; and Fireworks is a model API, whose key goes only on a metered route.
+        let unmetered = build(&|r| {
+            r.as_object_mut().unwrap().remove("usage");
+        })
+        .unwrap_err();
+        assert!(unmetered.contains("needs usage"), "{unmetered}");
+        let keyless = build(&|r| {
+            r.as_object_mut().unwrap().remove("credential");
+        })
+        .unwrap_err();
+        assert!(keyless.contains("adds its own credential"), "{keyless}");
+        assert!(build(&|r| r["rewrite_urls"] = true.into()).is_err());
+        assert!(
+            build(&|r| {
+                r.as_object_mut().unwrap().remove("usage");
+                r["upstream"] = "https://us.api.fireworks.ai/inference".into();
+            })
+            .unwrap_err()
+            .contains("needs usage")
+        );
+        // A price table names Fireworks' models by their whole names, 64 bytes at most.
+        let priced = |name: &str| {
+            let name = name.to_owned();
+            build(&move |r| {
+                r["usage"]["prices"] =
+                    serde_json::json!({ name.clone(): {"input": 1, "output": 1} });
+            })
+        };
+        assert!(priced("accounts/fireworks/models/deepseek-v4p1-flash-1214").is_ok());
+        assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(38))).is_ok());
+        assert!(priced(&format!("accounts/fireworks/models/{}", "x".repeat(39))).is_err());
+        assert!(priced("accounts/fireworks/models/a b").is_err());
     }
 
     #[test]

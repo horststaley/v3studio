@@ -90,7 +90,7 @@ impl Metering {
         for name in self.prices.keys() {
             if !model_name(name) {
                 return Err(format!(
-                    "prices: {name:?} isn't 1 to {MAX_MODEL} letters, digits, '.', '_', ':' or '-'"
+                    "prices: {name:?} isn't 1 to {MAX_MODEL} letters, digits, '.', '_', ':', '-' or '/'"
                 ));
             }
         }
@@ -150,12 +150,13 @@ fn snapshot_date(rest: &str) -> bool {
     year > 0 && (1..=days).contains(&day)
 }
 
+/// A price table's model name: Fireworks' hold `/` (`accounts/fireworks/models/NAME`).
 fn model_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_MODEL
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
 }
 
 /// The tokens and searches an answer says it used.
