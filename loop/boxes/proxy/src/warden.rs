@@ -338,7 +338,6 @@ impl SocketWarden<'_> {
     }
 }
 
-/// A key or token as the text the warden takes.
 /// Connects to the Unix socket at `path`, waiting `within` at most: a blocking connect waits as
 /// long as the listener's backlog is full, and a request held up there would hold its box's
 /// connection past the session's end.
@@ -391,6 +390,7 @@ fn connect_within(path: &Path, within: Duration) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
+/// A key or token as the text the warden takes.
 fn text(secret: &Secret) -> Result<&str, String> {
     std::str::from_utf8(secret.expose()).map_err(|_| "a key or token that isn't text".to_owned())
 }

@@ -66,8 +66,7 @@ pub struct Record {
     pub prev: String,
 }
 
-/// A token handed out, as the log keeps it: never the token, only its repo, role and expiry. Its
-/// proxy ticket expires with it.
+/// A token handed out, as the log keeps it: never the token, only its repo, role and expiry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     pub repo: String,
