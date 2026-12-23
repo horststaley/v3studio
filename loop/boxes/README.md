@@ -37,8 +37,11 @@ nothing under another name.
    arguments again (the role and its image among them), as `loop-agent`, against the root-owned
    config.
 5. It pulls the role's image unless podman has it, so a box that can't start doesn't spend its
-   ticket. Last, the inner half hands the proxy ticket to the egress proxy's control socket and
-   gets the box's own socket back (see "How a box reaches it"), then becomes `podman run` with options it
+   ticket; a podman that fails to say whether it has the image stops the launch with what podman
+   said, and pulls nothing. Every podman the inner half starts works in `/`: the folder sudo
+   leaves it in is the step's worktree, in the owner's home, which `loop-agent` can't enter.
+   Last, the inner half hands the proxy ticket to the egress proxy's control socket and gets the
+   box's own socket back (see "How a box reaches it"), then becomes `podman run` with options it
    builds itself. The image's entrypoint, the relay, starts the provider's program, which is the
    first argument after the image; the provider's arguments follow it, where podman reads none
    of them as its own.
@@ -613,7 +616,10 @@ config in a test folder:
   another folder, a link, a file, the control socket, or another name is never mounted; and the
   ticket is in neither the box's environment nor podman's, nor any argument. A box's mounts are
   its own checkout at the worktree's path, the project's objects read-only and its socket, and
-  it is told the worktree's commit, branch and repo.
+  it is told the worktree's commit, branch and repo. Started in a folder it can't enter (the
+  stand-in podman, like rootless podman, refuses one), the inner half runs every podman in `/`
+  and starts the box; a podman that fails to say whether it has the image, exit 1 with a reason
+  or any other failure, stops the launch with its reason, pulls nothing and spends no ticket.
 - `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
   reaches the box under its own names and sudo gets nothing else, with the worktree's commit and
   branch; refused or hung up, nothing starts.
@@ -627,7 +633,8 @@ config in a test folder:
   owner's worktree and repository stay as they were; the objects read-only; nothing else of the
   host; read-only root, only loopback, the limits, no capabilities, its own proxy socket and not
   the proxy's folder, no ticket in its environment or its init's), a signal, the checkout gone
-  with its box, the time limit, `clean` (the checkout too), and an image podman can't get.
+  with its box, the time limit, `clean` (the checkout too), a box started from a folder its user
+  can't enter, and an image podman can't get.
 - `relay`: the image's entrypoint makes the box's checkout (the branch or a detached HEAD at the
   commit, `origin` the project's repo on GitHub), where the box commits while the project's
   `.git` stays as it was, and runs no program when the folder isn't empty or a name is wrong;

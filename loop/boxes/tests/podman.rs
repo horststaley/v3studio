@@ -202,6 +202,31 @@ fn a_first_run_s_stderr_is_the_program_s_alone() {
 }
 
 #[test]
+fn a_real_box_starts_from_a_folder_the_agents_user_can_t_enter() {
+    let _watch = watch(PODMAN_TEST_LIMIT, None);
+    let Some(podman) = podman() else { return };
+    let _image = shared_image();
+    let bed = bed("shut", podman.clone(), 600);
+    let shut = Shut::new(&bed.root);
+    // As sudo leaves it: the inner half in the caller's folder, which it can't enter by its path.
+    let run = run_id("shut");
+    let out = run_with(shut.start_in(&mut bed.inner_run_as(&run, &[])), b"in");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(out.stdout, b"in");
+    assert_eq!(stderr, "to stderr\n");
+    let out = run_with(
+        shut.start_in(
+            bed.admin(&["inner", "clean", &run])
+                .env("SUDO_UID", me_uid().to_string()),
+        ),
+        b"",
+    );
+    assert!(out.status.success(), "{}", show(&out));
+    assert_eq!(boxes_of(&podman, &run), "");
+}
+
+#[test]
 fn a_real_box_sees_its_own_checkout_and_nothing_else() {
     let _watch = watch(PODMAN_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };

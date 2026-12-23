@@ -250,17 +250,24 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     format!("can't start {}: {e}", config.podman.display())
 }
 
-/// Pulls `image` unless podman has it. Its output is podman's, on stderr; nothing on stdout,
-/// which is the program's.
+/// Pulls `image` unless podman has it. Pull's output is podman's, on stderr; nothing on stdout,
+/// which is the program's. A podman that fails is reported as such, never as a missing image.
 fn have_image(config: &Config, image: &str) -> Result<(), String> {
+    // Errors alone: a warning on stderr would read as a failure.
     let exists = podman_command(config)
-        .args(["image", "exists", image])
+        .args(["--log-level=error", "image", "exists", image])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .output()
         .map_err(|e| format!("can't start {}: {e}", config.podman.display()))?;
-    if exists.success() {
-        return Ok(());
+    match image_check(exists.status.code(), &exists.stderr) {
+        ImageCheck::Present => return Ok(()),
+        ImageCheck::Absent => {}
+        ImageCheck::Failed(said) => {
+            return Err(format!(
+                "can't tell whether podman has the image {image}: podman image exists failed: {}{said}",
+                exists.status
+            ));
+        }
     }
     let pulled = podman_command(config)
         .args(["pull", "--quiet", image])
@@ -273,6 +280,28 @@ fn have_image(config: &Config, image: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// What `podman image exists` said.
+#[derive(Debug, PartialEq, Eq)]
+enum ImageCheck {
+    Present,
+    Absent,
+    /// Podman failed; what it said, as `": ..."`, or nothing.
+    Failed(String),
+}
+
+/// Podman says an image is absent by exiting 1 and saying nothing. It exits 1 for some failures
+/// of its own too (one that can't enter its working folder), but says why.
+fn image_check(code: Option<i32>, stderr: &[u8]) -> ImageCheck {
+    let said = String::from_utf8_lossy(stderr);
+    let said = said.trim();
+    match code {
+        Some(0) => ImageCheck::Present,
+        Some(1) if said.is_empty() => ImageCheck::Absent,
+        _ if said.is_empty() => ImageCheck::Failed(String::new()),
+        _ => ImageCheck::Failed(format!(": {said}")),
+    }
 }
 
 /// `inner clean RUN`: removes every box of the run, running or not.
@@ -350,10 +379,11 @@ fn caller(config: &Config) -> Result<u32, String> {
     Ok(uid)
 }
 
-/// Podman with only what rootless podman needs of the environment.
+/// Podman with only what rootless podman needs of the environment, working in `/`: the caller's
+/// working folder is the step's worktree, in the owner's home, which the agents' user can't enter.
 fn podman_command(config: &Config) -> Command {
     let mut podman = Command::new(&config.podman);
-    podman.env_clear().env("PATH", PATH);
+    podman.env_clear().env("PATH", PATH).current_dir("/");
     // SAFETY: getuid can't fail.
     let uid = unsafe { libc::getuid() };
     if let Ok(home) = home_of(uid) {
@@ -528,4 +558,39 @@ pub fn uid_of(user: &str) -> Result<u32, String> {
 
 fn home_of(uid: u32) -> Result<PathBuf, String> {
     passwd(None, uid).map(|(_, home)| home)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_silent_exit_1_is_a_missing_image() {
+        assert_eq!(image_check(Some(0), b""), ImageCheck::Present);
+        assert_eq!(image_check(Some(1), b""), ImageCheck::Absent);
+        assert_eq!(image_check(Some(1), b" \n"), ImageCheck::Absent);
+        let chdir = b"cannot chdir to /home/o/wt: Permission denied\n";
+        assert_eq!(
+            image_check(Some(1), chdir),
+            ImageCheck::Failed(": cannot chdir to /home/o/wt: Permission denied".into())
+        );
+        assert_eq!(
+            image_check(Some(125), b"Error: database is locked"),
+            ImageCheck::Failed(": Error: database is locked".into())
+        );
+        assert_eq!(
+            image_check(Some(125), b""),
+            ImageCheck::Failed(String::new())
+        );
+        assert_eq!(image_check(None, b""), ImageCheck::Failed(String::new()));
+    }
+
+    #[test]
+    fn podman_works_in_a_folder_anyone_can_enter() {
+        let config: Config = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        assert_eq!(
+            podman_command(&config).get_current_dir(),
+            Some(Path::new("/"))
+        );
+    }
 }
