@@ -518,7 +518,8 @@ fn git_gh_and_a_model_stream_work_past_the_first_grant() {
 
 #[test]
 fn a_token_renewed_past_is_revoked_only_once_no_request_carries_it() {
-    let r = start("held", 4, 60, 4, None, Duration::from_secs(5), quick());
+    // A first grant of 6 s, so no renewal is due for the first 2.
+    let r = start("held", 6, 60, 4, None, Duration::from_secs(5), quick());
     // A GitHub request that takes 5 s, carrying the first token across its renewal.
     let slow = {
         let port = r.box_port;
@@ -532,11 +533,23 @@ fn a_token_renewed_past_is_revoked_only_once_no_request_carries_it() {
             answer
         })
     };
+    // It reached GitHub with the first token, before any renewal.
+    let until = Instant::now() + Duration::from_secs(2);
+    while !r.upstream.tokens.lock().unwrap().iter().any(|t| t == FIRST) {
+        assert!(
+            Instant::now() < until,
+            "the slow request never reached GitHub"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(r.ledger.lock().unwrap().renewals, 0);
     let until = Instant::now() + Duration::from_secs(10);
-    while r.ledger.lock().unwrap().renewals < 2 {
+    while r.ledger.lock().unwrap().renewals < 1 {
         assert!(Instant::now() < until, "no renewals");
         thread::sleep(Duration::from_millis(50));
     }
+    // The keeper looks again a few times.
+    thread::sleep(Duration::from_millis(300));
     // Renewed past, but the slow request still carries it.
     assert!(!r.ledger.lock().unwrap().revoked.iter().any(|t| t == FIRST));
     let answer = slow.join().unwrap();

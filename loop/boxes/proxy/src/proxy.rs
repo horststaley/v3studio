@@ -196,9 +196,10 @@ impl Proxy {
         let head_by = now().saturating_add(HEAD_TIMEOUT.as_secs());
         let mut reading = Input::new(Timed {
             inner: conn,
-            // A session that has ended already still gets its refusal, after the head.
+            // A session that has ended already, as a connection is taken while it ends, still
+            // gets its refusal if its head comes within a second or so, and is closed if not.
             until: if session.expired() {
-                Until::fixed(head_by)
+                Until::fixed(head_by.min(now().saturating_add(SLICE.as_secs())))
             } else {
                 Until::session(session).sooner(head_by)
             },

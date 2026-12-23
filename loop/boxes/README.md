@@ -189,7 +189,8 @@ What it holds to:
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
   drops its connection, not the proxy; and everything ends when the box's session does: no read
   or write, of the box or the host, in a request or an answer, waits past the session's end, as
-  renewals move it, none starts after it; a connection or TLS handshake that completes after it carries nothing;
+  renewals move it, none starts after it, save a connection taken as it ends, whose head is waited
+  for a second or so to be refused; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
 
 ### Model routes and spending
@@ -241,7 +242,7 @@ box's run and step, so a box can't have another ticket's project charged.
     chunks (a provider bills no refused request), or the path is free;
   - otherwise the reservation, or the usage read so far if that comes to more: a request cut once
     some of it was written, an answer with no usage, a stream cut short (by the host, the box, or
-    the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count that isn't
+    the session's end) before the usage that ends it, a body or event past 8 MiB, a count that isn't
     a whole number, a part of usage details past the total it splits (OpenAI's cached input past the
     input, or Anthropic's thinking past the output, among them), a count in the usage or its details, or a field of any shape in the usage, of
     a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a kind not
@@ -727,11 +728,11 @@ config in a test folder:
   reaches it with no last chunk, as a cut answer; a compressed one on a route with a credential of its own is refused; a body framed
   two ways, a `..` path or an upgrade is refused before the host is dialled; a box's `Expect: 100-continue` is met; a malformed or oversized head refused and logged;
   a route with no credential of its own still drops the box's; a box that stops reading an
-  answer keeps nothing open past the ticket; a host that stops reading
-  until after the ticket ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
-  path alone is reached; nothing after the ticket expires, or when the log can't be written (not
-  even a connection); a request body still coming when the ticket ends goes no further; and a
-  dial or a TLS handshake that completes after the ticket ends sends nothing, the credential
+  answer keeps nothing open past the session; a host that stops reading
+  until after the session ends gets nothing of the request past that point, the credential included; V3 Studio's MCP
+  path alone is reached; nothing after the session ends, or when the log can't be written (not
+  even a connection); a request body still coming when the session ends goes no further; and a
+  dial or a TLS handshake that completes after the session ends sends nothing, the credential
   included; a session that ends mid-handshake cuts it within a second, and one renewed
   mid-handshake lets it finish. A route over real TLS, to a host with a test certificate, gets the credential.
 - `online`: with `LOOP_PROXY_ONLINE` or `LOOP_BOX_CI` set, the proxy on this machine's network

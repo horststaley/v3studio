@@ -1611,11 +1611,32 @@ fn a_renewal_moves_the_session_s_end_either_way_and_an_ended_one_stays_ended() {
 }
 
 #[test]
+fn a_connection_taken_as_the_session_ends_waits_a_second_or_so_for_its_head() {
+    // Taken once the session has ended: a whole head gets its refusal, one that never ends is
+    // closed in about a second, not the head's 30.
+    let r = rig(1, 1);
+    let session = Arc::new(r.session(now() + 3600));
+    session.finish();
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    let mut c = r.connect_to(Arc::clone(&session));
+    let started = Instant::now();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(started.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
 fn a_renewal_mid_handshake_lets_it_finish() {
-    // The handshake takes 3 s; the session would end 2 s in, but is renewed a second in.
+    // The handshake takes 4 s; the session would end 2 to 3 s in, but is renewed a second in.
     let r = tls_rig();
-    tls_upstream(&r, || thread::sleep(Duration::from_secs(3)));
-    let session = Arc::new(r.session(now() + 2));
+    tls_upstream(&r, || thread::sleep(Duration::from_secs(4)));
+    let session = Arc::new(r.session(now() + 3));
     let mut c = r.connect_to(Arc::clone(&session));
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();

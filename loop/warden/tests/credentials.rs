@@ -1926,6 +1926,18 @@ fn a_held_token_that_is_text_the_record_holds_is_revoked() {
         reply.reasons
     );
     assert_eq!(s.github.state().revoked, [token]);
+    // Taken from the session that held it too: its end has nothing of it left to revoke.
+    let end = json!({"op": "end", "session": key_of(&first), "token": token});
+    let ended = ask(&w, end, Some(PROXY));
+    assert!(
+        ended
+            .reasons
+            .iter()
+            .any(|r| r == "the token named isn't one of the session's live tokens"),
+        "{:?}",
+        ended.reasons
+    );
+    assert_eq!(s.github.state().revoked, [token]);
 }
 
 /// Sends `request` over `stream` as one line and reads the one-line answer.

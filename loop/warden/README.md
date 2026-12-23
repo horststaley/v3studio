@@ -167,8 +167,8 @@ config error names the field, not a refused URL.
 ## A box's session
 
 The egress proxy holds a box's GitHub token, and the box never does. These requests are the
-proxy's alone (a uid in `proxies`), and each is recorded under its op with the run and step,
-never a ticket, key or token.
+proxy's alone (a uid in `proxies`), and each is recorded under its op, with the run and step
+once its ticket or key names a session, never a ticket, key or token.
 
 - `ticket` claims a ticket as the proxy opens the box's socket: `{"op":"ticket","ticket":"wpt_…"}`.
   Each ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The

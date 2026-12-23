@@ -994,15 +994,23 @@ impl Warden {
             Err(NotAdded::Held) => {
                 record.reasons =
                     vec!["GitHub's token is one a box session holds already".to_owned()];
-                let mut stamped = record.clone();
-                lock(&self.audit).stamp(&mut stamped);
-                if holds(&stamped, &minted.token) {
-                    record
-                        .reasons
-                        .push("and is text the record holds, so it was revoked".to_owned());
-                    revoke_into(service, &minted.token, &mut record.reasons);
-                    scrub(&mut record.reasons, &[&minted.token]);
+                // Checked and written under one hold of the log, so the line checked is the
+                // line written, its chain digest included.
+                let mut audit = lock(&self.audit);
+                audit.stamp(&mut record);
+                if !holds(&record, &minted.token) {
+                    return append_to(&mut audit, record).0;
                 }
+                drop(audit);
+                // Revoked before it's written, so the line spells out no live token, and taken from
+                // the session that held it, which renews past it or ends with nothing left to
+                // revoke.
+                service.forget_token(&minted.token, false);
+                record
+                    .reasons
+                    .push("and is text the record holds, so it was revoked".to_owned());
+                revoke_into(service, &minted.token, &mut record.reasons);
+                scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
             Err(NotAdded::Refused(why)) => {
