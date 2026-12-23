@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   type GitCommandError,
   MessageId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
@@ -51,6 +52,7 @@ import {
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -77,6 +79,8 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Commands the orchestrator turns away, as it does a workspace change a busy session vetoes. */
+  readonly refuse?: (command: OrchestrationV2ServerCommand) => boolean;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -147,8 +151,27 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     Layer.provide(NodeCrypto.layer),
     Layer.provide(layerDb),
   );
-  const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
-    Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
+  const layerThreadManagement = Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.map(ThreadManagement.ThreadManagementService, (threads) => ({
+      ...threads,
+      dispatch: (command: OrchestrationV2ServerCommand) =>
+        options.refuse?.(command) === true
+          ? Effect.fail(
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "The current session is still running background agents or commands.",
+              }),
+            )
+          : threads.dispatch(command),
+    })),
+  ).pipe(
+    Layer.provide(
+      Layer.fresh(ThreadManagement.layer).pipe(
+        Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
+      ),
+    ),
   );
   const layerWorktreeSetup = WorktreeSetupTracker.layer;
   const layerExternal = Layer.mergeAll(
@@ -1143,6 +1166,58 @@ it.live("a step whose last try's checkout can't be removed keeps it the last try
         assert.equal(thirdSettled.runs[0]?.status, "starting");
         assert.deepEqual(noticeOf(thirdSettled), [
           `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a checkout its last try won't let go of stays where it is, on the kept branch", () =>
+  withGitRepo("launch-step-held-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "the first try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+        refuse: (command) =>
+          command.type === "thread.metadata.update" &&
+          command.threadId === "thread:try-1" &&
+          command.worktreePath === null,
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.deepEqual(failureOf(secondSettled), []);
+        assert.equal(secondSettled.runs[0]?.status, "starting");
+        assert.equal(secondSettled.thread.branch, stepBranch);
+        assert.notEqual(secondSettled.thread.worktreePath, firstWorktree);
+        // The first try's checkout is where it was, on the kept branch, and its thread follows.
+        const kept = `${stepBranch}-kept`;
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), kept);
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, kept);
+        assert.deepEqual(noticeOf(secondSettled), [
+          `The last try of this step left the checkout ${firstWorktree}, which its try still holds on branch ${stepBranch}. They are kept on branch ${kept}. This try starts from the base.`,
         ]);
       }).pipe(Effect.provide(fixture.layer));
     }),

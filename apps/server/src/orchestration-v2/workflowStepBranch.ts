@@ -200,56 +200,95 @@ export const make = Effect.gen(function* () {
       if (yield* holdsChanges(worktree.path)) changed.add(worktree.real);
     }
 
-    // Checked as late as can be: an earlier try started again once it lets go of its checkout,
-    // below, no longer reuses that checkout.
+    const busy = (thread: ProjectionStore.ProjectionThreadCheckout) =>
+      Effect.map(threads.getThreadRecords(thread.threadId, ["runs"]), ({ runs }) =>
+        runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status)),
+      );
+    const stillRuns = (thread: ProjectionStore.ProjectionThreadCheckout) =>
+      taken(
+        `the earlier try's thread ${thread.threadId} still has a turn queued or running. The step did not start.`,
+      );
     for (const thread of others) {
-      const { runs } = yield* threads.getThreadRecords(thread.threadId, ["runs"]);
-      if (runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status))) {
-        return yield* taken(
-          `the earlier try's thread ${thread.threadId} still has a turn queued or running. The step did not start.`,
-        );
-      }
+      if (yield* busy(thread)) return yield* stillRuns(thread);
     }
 
     // Nothing can stop this between a checkout going and the branch moving, which would leave a
     // branch no try can show is its own, nor before the threads and the run are told.
     yield* Effect.gen(function* () {
-      // A checkout with changes stays where it is, on the kept branch; the rest go first, so a
-      // removal that fails leaves the branch as it was.
-      for (const worktree of checkouts) {
-        if (changed.has(worktree.real)) continue;
-        // Its try lets go of it first, so it can't take up whatever is made at its path next.
-        const holders = others.filter(
-          (thread) => thread.worktreePath !== null && thread.real === worktree.real,
-        );
-        yield* Effect.forEach(holders, (thread) =>
-          bind(thread, "release", {
-            worktreePath: null,
-            branch: null,
-            expectedWorktreePath: thread.worktreePath,
-          }),
-        );
-        yield* git.removeWorktree({ cwd, path: worktree.path, force: true }).pipe(
-          Effect.tapError(() =>
-            Effect.forEach(holders, (thread) =>
-              bind(thread, "restore", {
-                worktreePath: thread.worktreePath,
-                branch: thread.branch,
-                expectedWorktreePath: null,
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not give an earlier try its checkout back", {
-                    threadId: thread.threadId,
-                    cause,
-                  }),
-                ),
-              ),
+      const giveBack = (holders: ReadonlyArray<ProjectionStore.ProjectionThreadCheckout>) =>
+        Effect.forEach(holders, (thread) =>
+          bind(thread, "restore", {
+            worktreePath: thread.worktreePath,
+            branch: thread.branch,
+            expectedWorktreePath: null,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not give an earlier try its checkout back", {
+                threadId: thread.threadId,
+                cause,
+              }),
             ),
           ),
         );
+      // A clean checkout's try lets go of it first, so the try can't take up whatever is made at
+      // its path next. One its try won't let go of stays where it is, as one with changes does.
+      const held = new Set<string>();
+      const leaving: Array<{
+        readonly worktree: (typeof checkouts)[number];
+        readonly holders: ReadonlyArray<ProjectionStore.ProjectionThreadCheckout>;
+      }> = [];
+      for (const worktree of checkouts) {
+        if (changed.has(worktree.real)) continue;
+        const holders = others.filter(
+          (thread) => thread.worktreePath !== null && thread.real === worktree.real,
+        );
+        const released: Array<ProjectionStore.ProjectionThreadCheckout> = [];
+        for (const thread of holders) {
+          const freed = yield* bind(thread, "release", {
+            worktreePath: null,
+            branch: null,
+            expectedWorktreePath: thread.worktreePath,
+          }).pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.as(
+                Effect.logWarning("An earlier try could not let go of its checkout", {
+                  threadId: thread.threadId,
+                  cause,
+                }),
+                false,
+              ),
+            ),
+          );
+          if (!freed) break;
+          released.push(thread);
+        }
+        if (released.length < holders.length) {
+          yield* giveBack(released);
+          held.add(worktree.real);
+        } else {
+          leaving.push({ worktree, holders });
+        }
       }
+      // A try started again before it let go has its turn by now; after, it no longer reuses the
+      // checkout.
+      const letGo = leaving.flatMap((entry) => entry.holders);
+      yield* Effect.forEach(letGo, (thread) =>
+        Effect.flatMap(busy(thread), (runs) =>
+          runs ? Effect.fail(stillRuns(thread)) : Effect.void,
+        ),
+      ).pipe(Effect.tapError(() => giveBack(letGo)));
+      // A removal that fails leaves the branch as it was.
+      for (const [index, { worktree }] of leaving.entries()) {
+        yield* git
+          .removeWorktree({ cwd, path: worktree.path, force: true })
+          .pipe(
+            Effect.tapError(() => giveBack(leaving.slice(index).flatMap((entry) => entry.holders))),
+          );
+      }
+      const stays = (real: string | null) => real !== null && (changed.has(real) || held.has(real));
       const kept =
-        ahead > 0 || changed.size > 0
+        ahead > 0 || changed.size > 0 || held.size > 0
           ? (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
               .branch
           : null;
@@ -258,8 +297,7 @@ export const make = Effect.gen(function* () {
       // The earlier tries whose checkout stayed follow it to the kept branch.
       if (kept !== null) {
         for (const thread of others) {
-          if (thread.worktreePath === null || thread.real === null) continue;
-          if (!changed.has(thread.real)) continue;
+          if (thread.worktreePath === null || !stays(thread.real)) continue;
           yield* bind(thread, "kept", { branch: kept }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not update an earlier try's thread", {
@@ -279,6 +317,14 @@ export const make = Effect.gen(function* () {
                 .filter((worktree) => changed.has(worktree.real))
                 .map((worktree) => worktree.path)
                 .join(", ")}`,
+            ]
+          : []),
+        ...(held.size > 0
+          ? [
+              `the checkout ${checkouts
+                .filter((worktree) => held.has(worktree.real))
+                .map((worktree) => worktree.path)
+                .join(", ")}, which its try still holds`,
             ]
           : []),
       ].join(" and ");
