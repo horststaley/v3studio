@@ -381,6 +381,46 @@ fn a_gate_token_too_short_lived_to_keep_is_revoked_and_never_used() {
 }
 
 #[test]
+fn the_gate_takes_githubs_stateless_tokens() {
+    let Some(pem) = key() else {
+        eprintln!("skipped: no openssl here");
+        return;
+    };
+    // `ghs_<app>_<JWT>`, its JWT made up here but with the header of the JWT the gate sent.
+    let Some((url, seen)) = serve(Box::new(|seen| match seen.path.as_str() {
+        "/app/installations/7/access_tokens" => {
+            let header = seen.authorization["Bearer ".len()..].split('.').next();
+            let signature = "c2lnbmVkLWJ5LWdpdGh1Yg-_".repeat(19);
+            let token = format!("ghs_42_{}.eyJmYWtlIjp7fX0.{signature}", header.unwrap());
+            let mut answer: Value =
+                serde_json::from_str(&token_answer(gate_permissions())).unwrap();
+            answer["token"] = json!(token);
+            (201, vec![], answer.to_string())
+        }
+        "/repos/o/r/pulls/7" => (
+            200,
+            vec![],
+            json!({"state": "open", "merged": false, "head": {"sha": HEAD},
+                   "base": {"ref": "main"}, "labels": []})
+            .to_string(),
+        ),
+        _ => (404, vec![], "{}".into()),
+    })) else {
+        return;
+    };
+    let client = app(&url, pem);
+    let pull = client.pull(&PrRef::parse("o/r#7").unwrap()).unwrap();
+    assert_eq!(pull.head, HEAD);
+    let seen = seen.lock().unwrap();
+    let read = seen
+        .iter()
+        .find(|s| s.path == "/repos/o/r/pulls/7")
+        .unwrap();
+    assert!(read.authorization.starts_with("Bearer ghs_42_eyJ"));
+    assert!(!seen.iter().any(|s| s.method == "DELETE"));
+}
+
+#[test]
 fn a_github_answer_quoting_the_gate_token_is_refused_and_the_token_revoked() {
     // As it is, and with every character `\u`-escaped, which hides it from the bytes.
     let escaped: String = TOKEN.bytes().map(|b| format!("\\u{b:04x}")).collect();

@@ -55,6 +55,13 @@ fn the_credential_helper_gives_the_session_s_token_to_github_s_route_alone() {
         String::from_utf8(out.stdout).unwrap(),
         "username=x-access-token\npassword=ghs_0123456789abcdef\n"
     );
+    // GitHub's stateless shape, `ghs_<app>_<JWT>`, made up here.
+    let stateless = "ghs_42_eyJhbGciOiJSUzI1NiJ9.eyJmYWtlIjp7fX0.c2lnbmVk-_c2ln";
+    let out = helper("get", asked, Some(stateless));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("username=x-access-token\npassword={stateless}\n")
+    );
     for (input, token) in [
         // Another host or route, another protocol, GitHub's own host, which no box reaches but
         // through the route, or a host that only starts like the route's.
@@ -93,6 +100,8 @@ fn the_credential_helper_gives_the_session_s_token_to_github_s_route_alone() {
         ),
         // A token that would add a line to the answer, or none.
         (asked, "ghs_x\npassword=other"),
+        (asked, "ghs_x\rpassword=other"),
+        (asked, "ghs_x password=other"),
         (asked, ""),
     ] {
         let out = helper("get", input, Some(token));

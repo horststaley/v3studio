@@ -780,6 +780,70 @@ fn the_apps_jwt_given_back_as_the_token_is_refused() {
     let state = s.github.state();
     assert_eq!(state.revoked, state.minted);
     assert_eq!(state.revoked.len(), 1);
+    drop(state);
+
+    // A token that holds the whole JWT, its claims and signature, which the public header
+    // rebuilds, or its signature alone, is refused as the JWT, and revoked as another token.
+    for (n, mode) in [
+        Mode::JwtInToken,
+        Mode::JwtClaimsInToken,
+        Mode::JwtSignatureInToken,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.github.set(mode);
+        let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{mode:?}");
+        assert!(reply.credentials.is_none());
+        assert!(
+            reply.reasons[0].contains("App's JWT") && reply.reasons[0].contains("revoked"),
+            "{mode:?}: {:?}",
+            reply.reasons
+        );
+        let state = s.github.state();
+        assert_eq!(state.revoked, state.minted);
+        assert_eq!(state.revoked.len(), n + 2);
+        let jwt = state.jwts.last().unwrap();
+        let signature = jwt.rsplit('.').next().unwrap();
+        assert!(state.revoked[n + 1].ends_with(signature), "{mode:?}");
+        assert!(!s.audit().contains(&jwt[jwt.len() - 32..]));
+    }
+}
+
+#[test]
+fn grants_githubs_stateless_tokens_and_its_short_ones() {
+    let s = setup("stateless");
+    let w = s.warden();
+    // GitHub's tokens before October 2026: 40 characters.
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let token = reply
+        .credentials
+        .as_ref()
+        .unwrap()
+        .token
+        .expose_str()
+        .unwrap();
+    assert_eq!(token.len(), 40);
+
+    // And since: `ghs_<app>_<JWT>`, a JWT of GitHub's whose header is the App's JWT's.
+    s.github.set(Mode::Stateless);
+    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    let token = reply
+        .credentials
+        .as_ref()
+        .unwrap()
+        .token
+        .expose_str()
+        .unwrap();
+    let state = s.github.state();
+    assert_eq!(state.minted.last().map(String::as_str), Some(token));
+    let header = state.jwts.last().unwrap().split('.').next().unwrap();
+    assert!(token.starts_with(&format!("ghs_42_{header}.")));
+    assert!(token.len() > 500, "{}", token.len());
+    assert!(state.revoked.is_empty());
 }
 
 #[test]
