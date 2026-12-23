@@ -502,8 +502,9 @@ export const layer = Layer.effect(
         }),
         read: Effect.fn("WorkflowForge.issues.read")(function* (issue) {
           const ref = yield* issueRef(issue);
+          // A step decides from what it reads, so never from the clients' shared recent read.
           const detail = yield* issues
-            .detail(ref)
+            .detail({ ...ref, refresh: true })
             .pipe(
               Effect.mapError(
                 (cause) => new WorkflowForgeError({ reason: "Could not read the issue", cause }),

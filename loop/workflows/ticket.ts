@@ -14,7 +14,7 @@ import {
   type SendBack,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
-import { afterReviews, branchOf, notOurs, prName } from "./lib/decide.ts";
+import { afterReviews, branchOf, movesToStarted, notOurs, prName } from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import {
@@ -292,6 +292,19 @@ export const ticket = workflow(
           );
         }
       }
+    }
+
+    // Picked up: moved once, before the build. A tracker that still refuses after the retries
+    // leaves its reason in the step's result, and the build goes on.
+    const started = p.started;
+    if (started !== undefined) {
+      yield* step.try(
+        "started",
+        { returns: Schema.Void, retry: { times: 3, schedule: Schedule.exponential("1 second") } },
+        Effect.flatMap(issues.read(issue), (detail) =>
+          movesToStarted(detail, started, p.done) ? issues.setState(issue, started) : Effect.void,
+        ),
+      );
     }
 
     const branch = branchOf(issue);

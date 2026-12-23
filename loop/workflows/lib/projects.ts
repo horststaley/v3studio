@@ -35,6 +35,8 @@ const Entry = Schema.Struct({
   labels: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
   /** The tracker state a merged ticket moves to. */
   done: Schema.String,
+  /** The tracker state a ticket moves to once the loop picks it up; without it, none. */
+  started: Schema.optional(Schema.String),
   /** The folder holding `dispatch.md`, `builder.md` and `reviewer.md`. */
   briefs: Schema.String,
   dispatch: Schema.optional(Model),
@@ -114,6 +116,9 @@ const problems = (settings: Settings): ReadonlyArray<string> => [
         ? []
         : [`${name}: each reviewer needs a model of its own`]),
       ...(new Set(names).size === names.length ? [] : [`${name}: two reviewers share a name`]),
+      ...(entry.started === entry.done
+        ? [`${name}: started and done name one state, ${entry.done}`]
+        : []),
       // The warden's gate config and the PR names it reads are lowercase.
       ...(entry.repo === entry.repo.toLowerCase()
         ? []

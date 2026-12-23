@@ -55,7 +55,7 @@ describe("the ticket run", () => {
     const ended = await runTicket(scenario({}));
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
-    expect(ended.world.ticketStates).toEqual(["Done"]);
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
     // Each agent step carries its role, so V3 Studio can start the right box.
     expect(ended.world.turns.map((turn) => [turn.step, turn.role, turn.thread])).toEqual([
       ["dispatch", "dispatch", undefined],
@@ -297,7 +297,7 @@ describe("the ticket run", () => {
       data: { body: "Lint is failure" },
     });
     expect(merges(ended.world)).toEqual([]);
-    expect(ended.world.ticketStates).toEqual([]);
+    expect(ended.world.ticketStates).toEqual(["In Progress"]);
   });
 
   it("stops when the owner holds the merge", async () => {
@@ -366,6 +366,7 @@ describe("the ticket run", () => {
     expect(ended.world.wardenRequests.filter((request) => request["op"] === "permit")).toEqual([
       { op: "permit", run: ended.run.runId, question: "permit/pickup" },
     ]);
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
   });
 
   it("stops without building when the owner declines the pickup", async () => {
@@ -377,6 +378,7 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("stopped");
     expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch"]);
+    expect(ended.world.ticketStates).toEqual([]);
   });
 
   it("on a linked machine, sends work back in a new builder thread, never a continued one", async () => {
@@ -417,7 +419,7 @@ describe("the ticket run", () => {
       }),
     );
     expect(ended.run.status).toBe("completed");
-    expect(ended.world.ticketStates).toEqual(["Done"]);
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
   });
 
   it("stops on a PR from another branch than the one the loop named", async () => {
@@ -517,5 +519,172 @@ describe("the ticket run", () => {
     const ended = await runTicket(scenario({ sweep: true, listed: [issue] }));
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toHaveLength(1);
+  });
+});
+
+/** `ticket.ts` as it was before it had the `started` step, beside a copy of `lib`. */
+const withoutStarted = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  const source = NodeFS.readFileSync(NodePath.join(here, "ticket.ts"), "utf8");
+  const before = source.replace(/\n {4}\/\/ Picked up: moved once[\s\S]*?\n {4}}\n/, "\n");
+  if (before === source || before.includes('"started"')) {
+    throw new Error("ticket.ts's started step is no longer where this test takes it out.");
+  }
+  NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), before);
+  return folder;
+};
+
+describe("picking the ticket up", () => {
+  it("moves the ticket to the started state under a permit, before the build agent starts", async () => {
+    const base = agents();
+    let atBuild: ReadonlyArray<string> = [];
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          if (turn.step === "build") atBuild = [...world.ticketStates];
+          return base(turn, world);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(atBuild).toEqual(["In Progress"]);
+    expect(steps(ended).indexOf("started")).toBeLessThan(steps(ended).indexOf("build"));
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+  });
+
+  it("moves it once the owner says Build", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+  });
+
+  it("doesn't move a ticket the dispatcher declines", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: () => ({ decision: "decline", plan: "", reason: "It is unclear." }),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.ticketStates).toEqual([]);
+    expect(steps(ended)).not.toContain("started");
+  });
+
+  it("moves the ticket once when the step runs again after a move whose reply was lost", async () => {
+    const ended = await runTicket(scenario({ losesReply: ["In Progress"] }));
+    expect(ended.run.status).toBe("completed");
+    // Done on its retry, which found the ticket already there.
+    expect(ended.steps.find((step) => step.name === "started")?.result).toEqual({
+      outcome: "done",
+      value: null,
+    });
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+  });
+
+  it.each(["In Progress", "In Review", "Done", "Canceled"])(
+    "leaves a ticket already in %s where it is",
+    async (state) => {
+      const base = agents();
+      const ended = await runTicket(
+        scenario({
+          agent: (turn, world) => {
+            if (turn.step === "dispatch") world.ticketStates.push(state);
+            return base(turn, world);
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.ticketStates).toEqual(state === "Done" ? ["Done"] : [state, "Done"]);
+    },
+  );
+
+  it("moves nothing without the setting", async () => {
+    const ended = await runTicket(scenario({ project: { started: undefined } }));
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).not.toContain("started");
+    expect(ended.world.ticketStates).toEqual(["Done"]);
+  });
+
+  it("builds on when the tracker refuses the move, and says why in the run", async () => {
+    const ended = await runTicket(scenario({ refuses: ["In Progress"] }));
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toHaveLength(1);
+    // Tried once and retried three times.
+    expect(ended.world.refusedMoves).toEqual(Array(4).fill("In Progress"));
+    expect(ended.steps.find((step) => step.name === "started")?.result).toEqual({
+      outcome: "failed",
+      reason: "The tracker refused In Progress.",
+    });
+    expect(ended.world.ticketStates).toEqual(["Done"]);
+  });
+
+  it("a run waiting to be picked up when the step lands moves the ticket and builds once", async () => {
+    const before = withoutStarted();
+    try {
+      const ended = await runTicket(
+        scenario({
+          warden: { permitted: false },
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "pickup" },
+          answer: (name) => (name === "pickup" ? "Build" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.turns.map((turn) => turn.step)).toEqual([
+        "dispatch",
+        "build",
+        "review/1/first",
+        "review/1/second",
+      ]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+      expect(steps(ended).indexOf("started")).toBeLessThan(steps(ended).indexOf("build"));
+      expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  it("a run past its build when the step lands neither fails nor builds again", async () => {
+    const before = withoutStarted();
+    let gates = 0;
+    try {
+      const ended = await runTicket(
+        scenario({
+          warden: {
+            gate: () =>
+              ++gates === 1
+                ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+                : { allow: true, reasons: ["the owner answered merge"] },
+          },
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: `merge/${H1}` },
+          answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+      expect(ended.world.turns.map((turn) => turn.step)).toEqual([
+        "dispatch",
+        "build",
+        "review/1/first",
+        "review/1/second",
+      ]);
+      // No agent was started again, and the run went on from the merge question it waited at.
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual([`merge/${H1}`]);
+      expect(steps(ended).filter((name) => name.startsWith("gate/"))).toEqual([
+        "gate/1/1",
+        "gate/1/2",
+      ]);
+      expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 });

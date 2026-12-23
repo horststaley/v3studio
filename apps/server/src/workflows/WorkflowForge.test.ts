@@ -12,10 +12,22 @@ import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
+const issueReads: Array<{ readonly refresh?: boolean | undefined }> = [];
 const forge = WorkflowForge.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(IssueService.IssueService)({ comment: () => Effect.void }),
+      Layer.mock(IssueService.IssueService)({
+        comment: () => Effect.void,
+        detail: (input) =>
+          Effect.sync(() => {
+            issueReads.push(input);
+            return {
+              title: "Minutes wrap",
+              url: "https://github.com/me/app/issues/3",
+              state: { category: "open", name: "Open" },
+            } as never;
+          }),
+      }),
       Layer.mock(PullRequestService.PullRequestService)({
         runAction: () => Effect.void as never,
         detail: () =>
@@ -82,5 +94,23 @@ it.effect("what a step does through the forge is kept against it, one key per th
       repository: "me/app",
       number: 7,
     });
+  }).pipe(Effect.provide(forge)),
+);
+
+it.effect("a step reads an issue from the tracker, never from a recent shared read", () =>
+  Effect.gen(function* () {
+    const { issues } = yield* WorkflowForge.WorkflowForge;
+    issueReads.length = 0;
+    yield* issues.read({
+      projectId,
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+    });
+    assert.deepStrictEqual(
+      issueReads.map((input) => input.refresh),
+      [true],
+    );
   }).pipe(Effect.provide(forge)),
 );

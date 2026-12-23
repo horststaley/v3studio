@@ -6,6 +6,7 @@ import {
   ciOf,
   gateDescription,
   gateStatusProblem,
+  movesToStarted,
   notOurs,
 } from "../lib/decide.ts";
 import type { Pull, Verdict } from "../lib/schemas.ts";
@@ -209,5 +210,39 @@ describe("gateStatusProblem", () => {
     expect(want.length).toBeGreaterThan(120);
     expect([...want].length).toBeLessThanOrEqual(120);
     expect(gateStatusProblem([status({ description: want })], wide)).toBeUndefined();
+  });
+});
+
+describe("movesToStarted", () => {
+  const states = [
+    { category: "open", name: "Backlog" },
+    { category: "open", name: "Todo" },
+    { category: "open", name: "In Progress" },
+    { category: "open", name: "In Review" },
+    { category: "closed", name: "Done" },
+    { category: "closed", name: "Canceled" },
+  ];
+  const at = (name: string) => ({
+    state: states.find((state) => state.name === name) ?? { category: "open", name },
+    states,
+  });
+  it("moves forward from a state before it", () => {
+    expect(movesToStarted(at("Backlog"), "In Progress", "Done")).toBe(true);
+    expect(movesToStarted(at("Todo"), "In Progress", "Done")).toBe(true);
+  });
+  it("never moves back, nor from the state itself, done or a closed state", () => {
+    for (const name of ["In Progress", "In Review", "Done", "Canceled"]) {
+      expect(movesToStarted(at(name), "In Progress", "Done")).toBe(false);
+    }
+    // Done by name, wherever the tracker lists it.
+    expect(movesToStarted(at("Todo"), "In Progress", "Todo")).toBe(false);
+  });
+  it("leaves a state the list doesn't place, and never moves to a closed state", () => {
+    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Blocked"), "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Todo"), "Canceled", "Done")).toBe(false);
+  });
+  it("leaves a started state the list lacks to the tracker to refuse", () => {
+    expect(movesToStarted(at("Todo"), "Doing", "Done")).toBe(true);
   });
 });
