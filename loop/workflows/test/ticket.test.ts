@@ -577,7 +577,17 @@ describe("picking the ticket up", () => {
     expect(steps(ended)).not.toContain("started");
   });
 
-  // Also a run whose step moved the ticket, then crashed before its result was kept.
+  it("moves the ticket once when the step runs again after a move whose reply was lost", async () => {
+    const ended = await runTicket(scenario({ losesReply: ["In Progress"] }));
+    expect(ended.run.status).toBe("completed");
+    // Done on its retry, which found the ticket already there.
+    expect(ended.steps.find((step) => step.name === "started")?.result).toEqual({
+      outcome: "done",
+      value: null,
+    });
+    expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
+  });
+
   it.each(["In Progress", "In Review", "Done", "Canceled"])(
     "leaves a ticket already in %s where it is",
     async (state) => {

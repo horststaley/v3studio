@@ -146,6 +146,8 @@ export interface Scenario {
   readonly pruned?: ReadonlyArray<string>;
   /** Tracker states the tracker refuses to move the ticket to. */
   readonly refuses?: ReadonlyArray<string>;
+  /** Tracker states whose first move goes through but whose reply is lost. */
+  readonly losesReply?: ReadonlyArray<string>;
   /**
    * Started under the workflow file `from`; the server restarts onto `ticket.ts` once the run
    * first waits at the question `at`, as an update that lands while a run is in flight.
@@ -575,6 +577,7 @@ export const runTicket = async (scenario: Scenario) => {
       return yield* Effect.succeed("ended" as const);
     }),
   });
+  const lostReplies = new Set<string>();
   const forge = WorkflowForge.of({
     ...unavailable,
     issues: {
@@ -584,10 +587,14 @@ export const runTicket = async (scenario: Scenario) => {
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
       setState: (_, name) =>
         Effect.suspend(() => {
-          if (!scenario.refuses?.includes(name))
-            return Effect.sync(() => void world.ticketStates.push(name));
-          world.refusedMoves.push(name);
-          return Effect.fail(new WorkflowForgeError({ reason: `The tracker refused ${name}.` }));
+          if (scenario.refuses?.includes(name)) {
+            world.refusedMoves.push(name);
+            return Effect.fail(new WorkflowForgeError({ reason: `The tracker refused ${name}.` }));
+          }
+          world.ticketStates.push(name);
+          if (!scenario.losesReply?.includes(name) || lostReplies.has(name)) return Effect.void;
+          lostReplies.add(name);
+          return Effect.fail(new WorkflowForgeError({ reason: `The reply to ${name} was lost.` }));
         }),
     },
   });
