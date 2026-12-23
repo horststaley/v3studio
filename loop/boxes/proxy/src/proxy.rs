@@ -155,6 +155,9 @@ fn time_limit(expires_at: u64) -> Duration {
 
 /// Why a request is refused once the box's session is over.
 const ENDED: &str = "the box's session has ended or expired";
+/// Logged for a request allowed whose session ended as its host was dialled or its TLS begun.
+const ENDED_ON_THE_WAY: &str =
+    "the box's session ended as the host was reached, so the request carried nothing";
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -404,7 +407,7 @@ impl Proxy {
                     return;
                 }
             };
-            let _ = forward(
+            if let Err(Cut::Ended) = forward(
                 input,
                 &mut out,
                 req,
@@ -416,7 +419,9 @@ impl Proxy {
                 None,
                 None,
                 Until::session(s),
-            );
+            ) {
+                let _ = self.record(s, &o, "deny", ENDED_ON_THE_WAY);
+            }
             return;
         }
         let host = addr::authority(authority, 80).ok();
@@ -663,7 +668,7 @@ impl Proxy {
             links: &links,
             rewrite_body: route.rewrite_urls,
         };
-        if let Err(Cut::Quoted) = forward(
+        match forward(
             input,
             &mut out,
             req,
@@ -679,12 +684,18 @@ impl Proxy {
             meter,
             Until::session(s),
         ) {
-            let _ = self.record(
-                s,
-                o,
-                "cut",
-                "the answer quoted a credential the proxy adds, so the box got none of what followed",
-            );
+            Err(Cut::Quoted) => {
+                let _ = self.record(
+                    s,
+                    o,
+                    "cut",
+                    "the answer quoted a credential the proxy adds, so the box got none of what followed",
+                );
+            }
+            Err(Cut::Ended) => {
+                let _ = self.record(s, o, "deny", ENDED_ON_THE_WAY);
+            }
+            _ => {}
         }
     }
 }
@@ -747,6 +758,8 @@ fn clean_path(path: &str) -> bool {
 enum Cut {
     /// The answer quoted the credential the proxy added.
     Quoted,
+    /// The session ended as the host was reached, before anything was sent to it.
+    Ended,
     Failed,
 }
 
@@ -887,7 +900,7 @@ fn forward(
             "Forbidden",
             &format!("loop-proxy: {ENDED}\n"),
         ));
-        return Err(Cut::Failed);
+        return Err(Cut::Ended);
     }
     // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
     // credential after the session ends. No write to the host waits past the session's end, and

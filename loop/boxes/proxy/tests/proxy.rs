@@ -1057,6 +1057,17 @@ fn a_dial_that_ends_after_the_ticket_sends_nothing() {
             .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
         "the host got the credential"
     );
+    // Logged as allowed before the dial, and then as refused.
+    let lines = r.lines();
+    assert!(lines[0].contains(r#""decision":"allow""#), "{lines:?}");
+    assert!(
+        lines.last().unwrap().contains(r#""decision":"deny""#)
+            && lines
+                .last()
+                .unwrap()
+                .contains("ended as the host was reached"),
+        "{lines:?}"
+    );
 }
 
 #[test]

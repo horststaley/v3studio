@@ -1002,14 +1002,17 @@ impl Warden {
                     return append_to(&mut audit, record).0;
                 }
                 drop(audit);
-                // Revoked before it's written, so the line spells out no live token, and taken from
-                // the session that held it, which renews past it or ends with nothing left to
-                // revoke.
-                service.forget_token(&minted.token, false);
-                record
-                    .reasons
-                    .push("and is text the record holds, so it was revoked".to_owned());
-                revoke_into(service, &minted.token, &mut record.reasons);
+                // Revoked before it's written, so the line spells out no live token. The record
+                // is written all the same, as every decision is: its text is the run's, step's or
+                // repo's, which the run's records held before this one. Once revoked, the token
+                // is taken from the session that held it, so its end has nothing of it left; if
+                // GitHub refused, it stays that session's, and its end tries again.
+                if revoke_into(service, &minted.token, &mut record.reasons) {
+                    service.forget_token(&minted.token, false);
+                    record
+                        .reasons
+                        .push("and is text the record holds, so it was revoked".to_owned());
+                }
                 scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
@@ -1843,13 +1846,22 @@ fn not_the_proxy(peer: Option<Peer>, what: &str) -> String {
     }
 }
 
-/// Revokes a token that won't be handed out, saying so in `reasons` if it fails.
-fn revoke_into(service: &Credentials, token: &crate::secret::Secret, reasons: &mut Vec<String>) {
-    if let Err(why) = service.github().revoke(token) {
-        reasons.push(clip(
-            &format!("revoking the unused token failed: {why}"),
-            MAX_REASON,
-        ));
+/// Revokes a token that won't be handed out, saying so in `reasons` if it fails: whether it was
+/// revoked.
+fn revoke_into(
+    service: &Credentials,
+    token: &crate::secret::Secret,
+    reasons: &mut Vec<String>,
+) -> bool {
+    match service.github().revoke(token) {
+        Ok(()) => true,
+        Err(why) => {
+            reasons.push(clip(
+                &format!("revoking the unused token failed: {why}"),
+                MAX_REASON,
+            ));
+            false
+        }
     }
 }
 

@@ -1903,6 +1903,36 @@ fn a_token_a_session_holds_already_is_refused_and_not_revoked() {
 }
 
 #[test]
+fn a_held_token_github_won_t_revoke_stays_its_session_s_to_be_revoked_at_its_end() {
+    let s = setup("held-unrevoked");
+    let w = s.warden();
+    let token = "run-held-0123456789";
+    s.github.state().chain = token.to_owned();
+    s.github.set(Mode::Chain);
+    let first = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(token_of(&first), token);
+    s.studio.set(token, "build", Ok(live(Some("o/r"))));
+    s.github.state().refuse_revokes = true;
+    let reply = claimed(&w, credentials(token, "build", "o/r"));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("revoking the unused token failed")),
+        "{:?}",
+        reply.reasons
+    );
+    assert!(s.github.state().revoked.is_empty());
+    // Still the first session's: its end revokes it.
+    s.github.state().refuse_revokes = false;
+    let end = json!({"op": "end", "session": key_of(&first), "token": token});
+    let ended = ask(&w, end, Some(PROXY));
+    assert_eq!(ended.decision, Verdict::Allow, "{:?}", ended.reasons);
+    assert_eq!(s.github.state().revoked, [token]);
+}
+
+#[test]
 fn a_held_token_that_is_text_the_record_holds_is_revoked() {
     let s = setup("held-and-written");
     let w = s.warden();

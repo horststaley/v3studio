@@ -207,7 +207,8 @@ revoked and taken from the session, a claim's session is ended too, since no one
 and the record says so under the op `undelivered`. A token GitHub answers with that a live
 session holds already is refused and not revoked, as it is that session's, unless it is text the
 refusal's record holds anyway (its run, step or repo), which would spell out a live token: that is
-revoked.
+revoked, and taken from the session that held it; if GitHub won't revoke it, it stays that
+session's, to be revoked at its end.
 
 ## Spending
 

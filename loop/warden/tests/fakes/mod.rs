@@ -110,6 +110,8 @@ pub struct State {
     pub bad_jwts: usize,
     /// The token `Mode::Chain` gives.
     pub chain: String,
+    /// Whether a revoke is answered HTTP 500, the token left live.
+    pub refuse_revokes: bool,
 }
 
 pub struct FakeGitHub {
@@ -360,6 +362,9 @@ fn github(
                     "repositories": repos,
                 }),
             )
+        }
+        ("DELETE", "/installation/token") if state.refuse_revokes => {
+            (500, json!({"message": "Server Error"}))
         }
         ("DELETE", "/installation/token") => {
             state.revoked.push(bearer);
