@@ -75,6 +75,10 @@ pub enum Mode {
     Stateless,
     /// A good answer whose token is the App's whole JWT in that shape.
     JwtInToken,
+    /// The same with the JWT's claims and signature, which the public header rebuilds.
+    JwtClaimsInToken,
+    /// The same with the JWT's signature alone.
+    JwtSignatureInToken,
     /// HTTP 401 that gives the App's JWT back as a token.
     RefuseEchoingJwt,
     /// A good answer whose token is `RUN_AS_TOKEN`, text a request can hold too.
@@ -248,6 +252,12 @@ fn github(
             let shaped = match mode {
                 Mode::Stateless => Some(stateless_token(&bearer, state.minted.len() + 1)),
                 Mode::JwtInToken => Some(format!("ghs_42_{bearer}")),
+                Mode::JwtClaimsInToken => bearer
+                    .split_once('.')
+                    .map(|(_, rest)| format!("ghs_42_{rest}")),
+                Mode::JwtSignatureInToken => bearer
+                    .rsplit_once('.')
+                    .map(|(_, signature)| format!("ghs_42_{signature}")),
                 _ => None,
             };
             if let Some(token) = shaped {

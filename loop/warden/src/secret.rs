@@ -34,11 +34,6 @@ impl Secret {
         self.matcher().found_in(text)
     }
 
-    /// Whether `text` holds the whole secret in a row. An empty secret is in nothing.
-    pub fn is_within(&self, text: &[u8]) -> bool {
-        !self.0.is_empty() && text.windows(self.0.len()).any(|w| w == self.0.as_slice())
-    }
-
     /// `Bearer ` and the secret, for an `Authorization` header: the warden's copy is a secret
     /// too, wiped when dropped, and sized so it never grows and leaves one behind.
     pub fn bearer(&self) -> Secret {
@@ -178,20 +173,6 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(!long.appears_in(&vec![b'z'; 256 * 1024]));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    }
-
-    #[test]
-    fn is_within_a_text_only_whole() {
-        let secret = Secret::new(b"eyJhbGci.payload.signature".to_vec());
-        assert!(secret.is_within(b"eyJhbGci.payload.signature"));
-        assert!(secret.is_within(b"ghs_1_eyJhbGci.payload.signature.."));
-        // A shared header, or all of it but one byte, isn't the secret.
-        assert!(!secret.is_within(b"ghs_1_eyJhbGci.other.sig"));
-        assert!(!secret.is_within(b"eyJhbGci.payload.signatur"));
-        assert!(!secret.is_within(b"yJhbGci.payload.signature"));
-        assert!(!secret.is_within(b""));
-        assert!(!Secret::new(Vec::new()).is_within(b"anything"));
-        assert!(!Secret::new(Vec::new()).is_within(b""));
     }
 
     #[test]

@@ -291,9 +291,9 @@ impl HttpGitHub {
         }
         let checked = check_token_for(answer.body.expose(), repo, permissions, now);
         // The App's own JWT handed back as the token, alone or inside it, would let the caller act
-        // as the App: it is refused. Only the whole JWT counts, since GitHub's tokens hold a JWT of
-        // their own whose header is the App's. The JWT itself isn't sent back to be revoked; a
-        // token that holds it is another token, and is.
+        // as the App: it is refused. The test is its signature, the one part no one could rebuild:
+        // GitHub's tokens hold a JWT of their own whose header is the App's. The JWT itself isn't
+        // sent back to be revoked; a token that holds it is another token, and is.
         let returned = match &checked {
             Ok(minted) => Some(minted.token.clone()),
             Err((_, Some(token))) => Some(token.clone()),
@@ -301,7 +301,7 @@ impl HttpGitHub {
         };
         let echoed = returned
             .as_ref()
-            .is_some_and(|token| jwt.is_within(token.expose()));
+            .is_some_and(|token| holds_signature(token.expose(), jwt.expose()));
         let other = returned.filter(|token| *token != jwt);
         drop(jwt);
         if echoed {
@@ -558,8 +558,15 @@ fn bearer(token: &Secret) -> Result<Secret, String> {
     }
 }
 
+/// Whether `text` holds the signature of `jwt`, its part after the last `.`: the whole JWT, or
+/// enough of it to rebuild the rest, as its header is fixed and its claims are guessable.
+fn holds_signature(text: &[u8], jwt: &[u8]) -> bool {
+    let signature = jwt.rsplit(|b| *b == b'.').next().unwrap_or_default();
+    !signature.is_empty() && text.windows(signature.len()).any(|w| w == signature)
+}
+
 /// 16 to 4096 printable ASCII characters without spaces, so a token can go in a header and
-/// nothing else. GitHub's are 40.
+/// nothing else. GitHub's were 40; its stateless ones, `ghs_<app>_<JWT>`, are about 520.
 fn is_token_text(text: &str) -> bool {
     (16..=4096).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
 }
@@ -940,6 +947,52 @@ mod tests {
                 "{wider}: the token should come back to revoke"
             );
         }
+    }
+
+    #[test]
+    fn an_echo_is_a_token_holding_the_jwts_signature() {
+        // Two throwaway keys: the App's, and one standing in for GitHub's.
+        let jwt = || {
+            let made = std::process::Command::new("openssl")
+                .args(["genrsa", "-traditional", "2048"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|made| made.status.success())?;
+            let app = HttpGitHub::new(
+                Base::parse("https://api.github.com").unwrap(),
+                "Iv1.test".into(),
+                BTreeMap::new(),
+                &Secret::new(made.stdout),
+            )
+            .unwrap();
+            Some(app.jwt(1_800_000_000).unwrap())
+        };
+        let (Some(ours), Some(githubs)) = (jwt(), jwt()) else {
+            eprintln!("skipped: no openssl here");
+            return;
+        };
+        let ours = ours.expose_str().unwrap();
+        let (header, rest) = ours.split_once('.').unwrap();
+        let (_, signature) = rest.split_once('.').unwrap();
+        for echo in [
+            ours.to_owned(),
+            format!("ghs_42_{ours}"),
+            format!("ghs_42_{rest}"),
+            format!("ghs_42_{signature}"),
+        ] {
+            assert!(holds_signature(echo.as_bytes(), ours.as_bytes()), "{echo}");
+        }
+        // GitHub's own token, signed with another key, shares the header and the claims' shape.
+        let githubs = format!("ghs_42_{}", githubs.expose_str().unwrap());
+        assert!(githubs.starts_with(&format!("ghs_42_{header}.")));
+        assert!(!holds_signature(githubs.as_bytes(), ours.as_bytes()));
+        assert!(!holds_signature(
+            format!("ghs_42_{header}.{}", &signature[1..]).as_bytes(),
+            ours.as_bytes()
+        ));
+        assert!(!holds_signature(b"anything", b""));
+        assert!(!holds_signature(b"", ours.as_bytes()));
     }
 
     #[test]

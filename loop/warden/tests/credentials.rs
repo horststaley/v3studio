@@ -782,22 +782,33 @@ fn the_apps_jwt_given_back_as_the_token_is_refused() {
     assert_eq!(state.revoked.len(), 1);
     drop(state);
 
-    // A token that holds the whole JWT is refused as the JWT, and revoked as another token.
-    s.github.set(Mode::JwtInToken);
-    let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
-    assert_eq!(reply.decision, Verdict::Deny);
-    assert!(reply.credentials.is_none());
-    assert!(
-        reply.reasons[0].contains("App's JWT") && reply.reasons[0].contains("revoked"),
-        "{:?}",
-        reply.reasons
-    );
-    let state = s.github.state();
-    assert_eq!(state.revoked, state.minted);
-    assert_eq!(state.revoked.len(), 2);
-    let jwt = state.jwts.last().unwrap();
-    assert!(state.revoked[1].ends_with(jwt.as_str()));
-    assert!(!s.audit().contains(&jwt[jwt.len() - 32..]));
+    // A token that holds the whole JWT, its claims and signature, which the public header
+    // rebuilds, or its signature alone, is refused as the JWT, and revoked as another token.
+    for (n, mode) in [
+        Mode::JwtInToken,
+        Mode::JwtClaimsInToken,
+        Mode::JwtSignatureInToken,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.github.set(mode);
+        let reply = ask(&w, credentials("run-1", "build", "o/r"), Some(LAUNCHER));
+        assert_eq!(reply.decision, Verdict::Deny, "{mode:?}");
+        assert!(reply.credentials.is_none());
+        assert!(
+            reply.reasons[0].contains("App's JWT") && reply.reasons[0].contains("revoked"),
+            "{mode:?}: {:?}",
+            reply.reasons
+        );
+        let state = s.github.state();
+        assert_eq!(state.revoked, state.minted);
+        assert_eq!(state.revoked.len(), n + 2);
+        let jwt = state.jwts.last().unwrap();
+        let signature = jwt.rsplit('.').next().unwrap();
+        assert!(state.revoked[n + 1].ends_with(signature), "{mode:?}");
+        assert!(!s.audit().contains(&jwt[jwt.len() - 32..]));
+    }
 }
 
 #[test]
