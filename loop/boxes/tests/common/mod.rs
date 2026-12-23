@@ -342,18 +342,26 @@ exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
 "#
             ),
         );
-        // podman: records its arguments; `run` starts the entrypoint with the variables named
-        // by --env, in --workdir; `ps` prints the bed's list; `rm` only records.
+        // podman: like rootless podman, refuses a working folder it can't enter by its path, then
+        // records its arguments and folder under its command's name; `run` starts the entrypoint
+        // with the variables named by --env, in --workdir; `ps` prints the bed's list; `rm` only
+        // records; `image exists` fails as `podman-fails` says, with its exit code.
         write_exec(
             &fakes.join("podman"),
             &format!(
                 r#"#!/bin/bash
-printf '%s\0' "$@" > {r}/podman-$1.args
+here=$(pwd -P)
+cd "$here" 2>/dev/null || {{ echo "cannot chdir to $here: Permission denied" >&2; exit 1; }}
+all=("$@")
+while [[ $1 == --* ]]; do shift; done
+printf '%s\0' "${{all[@]}}" > {r}/podman-$1.args
 env > {r}/podman-$1.env
+echo "$here" > {r}/podman-$1.cwd
 case $1 in
   ps) cat {control}/podman-ps.json 2>/dev/null || echo '[]'; exit 0 ;;
   rm) exit 0 ;;
-  image) [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
+  image) [[ -e {control}/podman-fails ]] && {{ echo "fake podman: storage is broken" >&2; exit "$(cat {control}/podman-fails)"; }}
+    [[ -e {control}/no-image ]] && exit 1; exit 0 ;;
   pull) [[ -e {control}/no-image ]] && {{ echo "fake podman: no such image" >&2; exit 125; }}; exit 0 ;;
   run) ;;
   *) exit 125 ;;
@@ -552,6 +560,47 @@ impl Drop for Bed {
         }
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::remove_dir_all(&self.proxy_dir);
+    }
+}
+
+/// A folder in one its user can't search, as the owner's home is to the agents' user: a command
+/// [`Shut::start_in`] starts works in it, but nothing it starts can enter it by its path.
+/// Opened again when dropped, so declare it after the bed whose folder holds it.
+pub struct Shut {
+    pub outer: PathBuf,
+    pub inner: PathBuf,
+}
+
+impl Shut {
+    pub fn new(root: &Path) -> Shut {
+        let outer = root.join("shut");
+        let inner = outer.join("in");
+        fs::create_dir_all(&inner).unwrap();
+        Shut { outer, inner }
+    }
+
+    /// Starts `command` in the inner folder, and shuts the outer one just before it runs.
+    pub fn start_in<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::process::CommandExt;
+        // Open, for the child to enter, if an earlier command shut it.
+        fs::set_permissions(&self.outer, fs::Permissions::from_mode(0o755)).unwrap();
+        let outer = std::ffi::CString::new(self.outer.as_os_str().as_bytes()).unwrap();
+        command.current_dir(&self.inner);
+        // SAFETY: chmod is async-signal-safe, and the closure owns the path it is given.
+        unsafe {
+            command.pre_exec(move || match libc::chmod(outer.as_ptr(), 0) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+        command
+    }
+}
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.outer, fs::Permissions::from_mode(0o755));
     }
 }
 
