@@ -142,13 +142,16 @@ export const make = Effect.gen(function* () {
       (worktree) => Effect.map(realPathOf(worktree.path), (real) => ({ ...worktree, real })),
     );
     // This try is among them: preparing again, it can hold a checkout of its own on the branch.
-    const others = yield* Effect.forEach(
-      yield* projections.getThreadCheckouts({
-        projectId: input.projectId,
-        branch,
-        worktreePaths: checkouts.map((worktree) => worktree.path),
-      }),
+    // A thread can name a checkout by another path, so every bound one is matched by real path.
+    const reals = new Set(checkouts.map((worktree) => worktree.real));
+    const others = (yield* Effect.forEach(
+      yield* projections.getThreadCheckouts({ projectId: input.projectId, branch }),
       (thread) => Effect.map(realPathOrNull(thread.worktreePath), (real) => ({ ...thread, real })),
+      { concurrency: 16 },
+    )).filter(
+      (thread) =>
+        (thread.real !== null && reals.has(thread.real)) ||
+        (thread.projectId === input.projectId && thread.branch === branch),
     );
     const ours = (thread: ProjectionStore.ProjectionThreadCheckout) =>
       thread.workflowRun?.environmentId === input.origin.environmentId &&
@@ -199,7 +202,17 @@ export const make = Effect.gen(function* () {
         allowNonZeroExit: true,
       });
       const fork = shared.exitCode === 0 ? shared.stdout.trim() : null;
-      if (fork === null || (yield* count(`${commit(input.start)}..${fork}`)) === 0) {
+      // Past the base means after it: a base the leftover doesn't build on shows nothing.
+      const pastBase =
+        fork !== null &&
+        (yield* driver.execute({
+          operation: "workflowStepBranch.isAncestor",
+          cwd,
+          args: ["merge-base", "--is-ancestor", commit(input.start), fork],
+          allowNonZeroExit: true,
+        })).exitCode === 0 &&
+        (yield* count(`${commit(input.start)}..${fork}`)) > 0;
+      if (!pastBase) {
         return yield* taken(
           `${pushed.remoteRefName} has commits no earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
         );

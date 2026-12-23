@@ -896,6 +896,8 @@ const stepRetried = <LeaveError = never, CheckError = never>(
   prefix: string,
   options: {
     readonly withOrigin?: boolean;
+    /** The second try's failure, when it is to stop. */
+    readonly stops?: string;
     readonly leave?: (ctx: {
       readonly worktree: string;
       readonly run: RunGit;
@@ -949,9 +951,16 @@ const stepRetried = <LeaveError = never, CheckError = never>(
         yield* options.leave?.({ worktree: firstWorktree!, run }) ?? Effect.void;
         const second = yield* launches.launch(stepTry("thread:try-2", origin, options.withOrigin));
         const secondSettled = yield* preparationSettled(second.threadId);
-        assert.deepEqual(failureOf(secondSettled), []);
-        assert.equal(secondSettled.runs[0]?.status, "starting");
-        assert.equal(secondSettled.thread.branch, stepBranch);
+        if (options.stops === undefined) {
+          assert.deepEqual(failureOf(secondSettled), []);
+          assert.equal(secondSettled.runs[0]?.status, "starting");
+          assert.equal(secondSettled.thread.branch, stepBranch);
+        } else {
+          assert.equal(secondSettled.runs[0]?.status, "failed");
+          assert.deepEqual(failureOf(secondSettled), [
+            `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and ${options.stops}`,
+          ]);
+        }
         const threads = yield* ThreadManagement.ThreadManagementService;
         yield* check({
           repo,
@@ -1116,6 +1125,71 @@ it.live("a step's second try starts from what its first try pushed", () =>
         assert.deepEqual(noticeOf(second), [
           `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from what the last try pushed to origin/${stepBranch}.`,
         ]);
+      }),
+  ),
+);
+
+it.live("a step stops on its last try's checkout when another thread names it by a link", () =>
+  stepRetried(
+    "launch-step-linked-",
+    {
+      stops: `thread thread:linked uses it, which is not an earlier try of step "build". The step did not start.`,
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.symlink(worktree, `${worktree}-link`);
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:linked"),
+            threadId: ThreadId.make("thread:linked"),
+            projectId,
+            title: "Linked",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "elsewhere",
+            worktreePath: `${worktree}-link`,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch when its base no longer leads to the leftover", () =>
+  stepRetried(
+    "launch-step-rebased-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          // Someone else's commit on the remote branch, on top of the empty leftover.
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "theirs"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          yield* run(worktree, ["reset", "--quiet", "--hard", "HEAD~1"]);
+          // And a base that shares no history with it.
+          const common = yield* run(worktree, [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+          ]);
+          const root = common.replace(/\/\.git$/, "");
+          yield* run(root, ["checkout", "--quiet", "--orphan", "unrelated"]);
+          yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "unrelated"]);
+          yield* run(root, ["branch", "-M", "unrelated", "main"]);
+          yield* run(root, ["push", "--quiet", "--force", "origin", "main"]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
       }),
   ),
 );
