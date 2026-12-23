@@ -1523,6 +1523,24 @@ fn a_session_that_ends_mid_handshake_cuts_it_within_a_second() {
 }
 
 #[test]
+fn a_renewal_moves_the_session_s_end_either_way_and_an_ended_one_stays_ended() {
+    let r = rig(1, 1);
+    let s = r.session(now() + 600);
+    let renewed = |n: u8| Secret::new(format!("ghs_renewed{n}").into_bytes());
+    // A token that ends sooner than the grant it replaces ends the session sooner.
+    assert!(s.renew(renewed(1), now() + 60).is_some());
+    assert!(s.end() <= now() + 60);
+    assert!(s.renew(renewed(2), now() + 3600).is_some());
+    assert!(s.end() > now() + 600);
+    assert_eq!(s.token().expose(), b"ghs_renewed2");
+    // Once ended, it takes no token: the one it held stays, for the warden's `end`.
+    s.finish();
+    assert!(s.renew(renewed(3), now() + 3600).is_none());
+    assert!(s.expired());
+    assert_eq!(s.token().expose(), b"ghs_renewed2");
+}
+
+#[test]
 fn a_renewal_mid_handshake_lets_it_finish() {
     // The handshake takes 3 s; the session would end 2 s in, but is renewed a second in.
     let r = tls_rig();
@@ -1532,7 +1550,11 @@ fn a_renewal_mid_handshake_lets_it_finish() {
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();
     thread::sleep(Duration::from_secs(1));
-    session.renew(Secret::new(GH_TOKEN.as_bytes().to_vec()), now() + 3600);
+    assert!(
+        session
+            .renew(Secret::new(GH_TOKEN.as_bytes().to_vec()), now() + 3600)
+            .is_some()
+    );
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }

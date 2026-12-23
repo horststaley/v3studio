@@ -14,8 +14,8 @@ use crate::answer::{
 use crate::audit::{self, AuditLog, Grant, Peer, Record, Reservation, Spent, Verdict};
 use crate::config::{GATE_CONTEXT, GateConfig};
 use crate::credentials::{
-    Credentials, Granted, MAX_RESERVATIONS, MAX_SESSION, ProxySession, RESERVATION_LIFE, SessionOf,
-    SpendState, push_random_hex, scrub, utc_day,
+    Credentials, Granted, MAX_RESERVATIONS, MAX_SESSION, NotAdded, ProxySession, RESERVATION_LIFE,
+    SessionOf, SpendState, push_random_hex, scrub, utc_day,
 };
 use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
@@ -979,22 +979,22 @@ impl Warden {
                 return self.record(record);
             }
         };
-        // A token a session holds already is that session's: refused, and not revoked, so
-        // revoking one session's token never takes another's.
-        if service.token_is_held(&minted.token) {
-            record.reasons = vec!["GitHub's token is one a box session holds already".to_owned()];
-            return self.record(record);
-        }
         let opened = match key {
             None => service
                 .open_session(of.clone(), &minted.token, now)
                 .map(Some),
-            Some(key) if service.add_token(key, &minted.token) => Ok(None),
-            Some(_) => Err("the session ended while GitHub answered".to_owned()),
+            Some(key) => service.add_token(key, &minted.token).map(|()| None),
         };
         let opened = match opened {
             Ok(opened) => opened,
-            Err(why) => {
+            // A token a session holds already is that session's: refused, and not revoked, so
+            // revoking one session's token never takes another's.
+            Err(NotAdded::Held) => {
+                record.reasons =
+                    vec!["GitHub's token is one a box session holds already".to_owned()];
+                return self.record(record);
+            }
+            Err(NotAdded::Refused(why)) => {
                 record.reasons = vec![why];
                 revoke_into(service, &minted.token, &mut record.reasons);
                 scrub(&mut record.reasons, &[&minted.token]);
@@ -1063,6 +1063,7 @@ impl Warden {
             });
             return reply;
         }
+        // The session opened here holds no token but this one, as no one has its key.
         match (&opened, key) {
             (Some(opened), _) => {
                 if let Some(opened) = opened.expose_str() {
@@ -1119,8 +1120,8 @@ impl Warden {
     }
 
     /// Ends a box's session, as the egress proxy does when the box's process exits, its time is
-    /// up, or its access ended: `token`, the session's last, is revoked if it's the session's,
-    /// and the session forgotten, so it renews nothing more.
+    /// up, or its access ended: every live token of the session is revoked, `token`, the one the
+    /// proxy last held, among them, and the session forgotten, so it renews nothing more.
     fn end(&self, mut record: Record, asked: &EndRequest, peer: Option<Peer>) -> Reply {
         record.policy_version = self.policy_version();
         let Some(service) = &self.credentials else {
@@ -1134,33 +1135,52 @@ impl Warden {
         let token = Secret::from_string(asked.token.clone());
         let key = Secret::from_string(asked.session.clone());
         let ours = service.take_token(&asked.session, &asked.token);
-        let closed = service.close_session(&asked.session);
-        if let Some(of) = &closed {
-            record.run = Some(of.run.clone());
-            record.step = Some(of.step.clone());
-            record.subject = Some(format!("the box session for {}", of.repo));
-            record.decision = Verdict::Allow;
-            record.reasons = vec!["the box session ended".to_owned()];
-        } else {
-            // Ended at once by another request: a token this one took is still revoked.
-            record.reasons = vec!["no box session matches".to_owned()];
-            if !ours {
-                return self.record(record);
+        let mut revoking = Vec::new();
+        if ours {
+            revoking.push(token.clone());
+        }
+        match service.close_session(&asked.session) {
+            Some((of, rest)) => {
+                record.run = Some(of.run.clone());
+                record.step = Some(of.step.clone());
+                record.subject = Some(format!("the box session for {}", of.repo));
+                record.reasons = vec!["the box session ended".to_owned()];
+                revoking.extend(rest);
+            }
+            None => {
+                // Ended at once by another request: a token this one took is still revoked.
+                record.reasons = vec!["no box session matches".to_owned()];
+                if !ours {
+                    return self.record(record);
+                }
             }
         }
         if !ours {
-            record.reasons.push(
-                "the token named isn't one of the session's live tokens: none revoked".into(),
-            );
-        } else if let Err(why) = service.github().revoke(&token) {
-            record.reasons.push(clip(
-                &format!("revoking its token failed: {why}"),
-                MAX_REASON,
-            ));
-        } else {
-            record.reasons.push("its token revoked".into());
+            record
+                .reasons
+                .push("the token named isn't one of the session's live tokens".into());
         }
-        scrub(&mut record.reasons, &[&token, &key]);
+        let mut failed = 0;
+        for live in &revoking {
+            if let Err(why) = service.github().revoke(live) {
+                failed += 1;
+                record
+                    .reasons
+                    .push(clip(&format!("revoking a token failed: {why}"), MAX_REASON));
+            }
+        }
+        // Allowed only once the token named is revoked, and every other the session held:
+        // anything less, the proxy logs as a token left to live out its hour.
+        if ours && failed == 0 {
+            record.decision = Verdict::Allow;
+        }
+        record.reasons.push(match revoking.len() - failed {
+            1 => "its token revoked".to_owned(),
+            n => format!("{n} of its tokens revoked"),
+        });
+        let mut secrets: Vec<&Secret> = vec![&token, &key];
+        secrets.extend(&revoking);
+        scrub(&mut record.reasons, &secrets);
         self.record(record)
     }
 
@@ -1171,7 +1191,7 @@ impl Warden {
             return;
         };
         let claim = session.key.is_some();
-        let Some(of) = service.forget_token(&session.token, claim) else {
+        let Some((of, rest)) = service.forget_token(&session.token, claim) else {
             return;
         };
         let mut record = Record::new(now, peer, "undelivered");
@@ -1183,21 +1203,27 @@ impl Warden {
             Some(seq) => format!("the reply to record {seq} wasn't delivered"),
             None => "a reply wasn't delivered".to_owned(),
         }];
-        match service.github().revoke(&session.token) {
-            Ok(()) => {
-                record.decision = Verdict::Allow;
-                record.reasons.push("its token revoked".into());
+        // A claim's session holds no other token, as no one had its key to renew it; any it
+        // did hold would be revoked with it.
+        let mut failed = false;
+        for live in std::iter::once(&session.token).chain(&rest) {
+            if let Err(why) = service.github().revoke(live) {
+                failed = true;
+                record
+                    .reasons
+                    .push(clip(&format!("revoking a token failed: {why}"), MAX_REASON));
             }
-            Err(why) => record.reasons.push(clip(
-                &format!("revoking its token failed: {why}"),
-                MAX_REASON,
-            )),
+        }
+        if !failed {
+            record.decision = Verdict::Allow;
+            record.reasons.push("its token revoked".into());
         }
         if claim {
             record.reasons.push("its session ended".into());
         }
         let mut secrets = vec![&session.token];
         secrets.extend(session.key.as_ref());
+        secrets.extend(&rest);
         scrub(&mut record.reasons, &secrets);
         let _ = self.record(record);
     }

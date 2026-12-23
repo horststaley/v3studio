@@ -75,19 +75,19 @@ impl Session {
         now() >= self.end()
     }
 
-    /// Takes a renewal: `token`, until `expires_at` or the deadline. The token it replaces is
-    /// returned, still shared with any request that carries it. A session that has ended stays
-    /// ended.
-    pub fn renew(&self, token: Secret, expires_at: u64) -> Arc<Secret> {
+    /// Takes a renewal: `token`, until `expires_at` or the deadline, sooner than the grant it
+    /// replaces if the token's end is. The token it replaces is returned, still shared with any
+    /// request that carries it. A session that has ended stays ended and takes no token: None,
+    /// and `token` is dropped, to be revoked with the session's end.
+    pub fn renew(&self, token: Secret, expires_at: u64) -> Option<Arc<Secret>> {
         let mut held = self.token.lock().unwrap_or_else(|e| e.into_inner());
-        let old = std::mem::replace(&mut *held, Arc::new(token));
         let until = expires_at.min(self.deadline);
-        let _ = self
-            .end
+        self.end
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |end| {
-                (end > now() && until > end).then_some(until)
-            });
-        old
+                (end > now()).then_some(until)
+            })
+            .ok()?;
+        Some(std::mem::replace(&mut *held, Arc::new(token)))
     }
 
     /// Ends the session now: every read and write through it stops within `SLICE`.
@@ -153,6 +153,9 @@ fn time_limit(expires_at: u64) -> Duration {
     IDLE_TIMEOUT.min(left).max(Duration::from_millis(1))
 }
 
+/// Why a request is refused once the box's session is over.
+const ENDED: &str = "the box's session has ended or expired";
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -217,13 +220,7 @@ impl Proxy {
             }
         };
         if session.expired() {
-            self.refuse(
-                &mut out,
-                session,
-                &NONE,
-                403,
-                "the box's proxy ticket has expired",
-            );
+            self.refuse(&mut out, session, &NONE, 403, ENDED);
             return;
         }
         let req = match Request::parse(&head) {
@@ -391,6 +388,11 @@ impl Proxy {
                     return;
                 }
             };
+            // As on a route: a session that has ended is neither logged as allowed nor dialled.
+            if s.expired() {
+                self.refuse(&mut out, s, &o, 403, ENDED);
+                return;
+            }
             if !self.allow(&mut out, s, &o, ALLOWED) {
                 return;
             }
@@ -499,6 +501,11 @@ impl Proxy {
             },
             UpstreamHost::Loopback(ip) => vec![std::net::SocketAddr::new(*ip, up.port)],
         };
+        // A name can take seconds to resolve: a session that ended meanwhile reserves nothing.
+        if s.expired() {
+            self.refuse(&mut out, s, &o, 403, ENDED);
+            return;
+        }
         let Some(mut meter) = metered else {
             self.reach(
                 input, out, s, req, route, path, framing, &addrs, &o, None, ALLOWED,
@@ -587,6 +594,11 @@ impl Proxy {
         reason: &str,
     ) {
         let up = &route.upstream;
+        // Nor is a request logged as allowed once the session has ended.
+        if s.expired() {
+            self.refuse(&mut out, s, o, 403, ENDED);
+            return;
+        }
         if !self.allow(&mut out, s, o, reason) {
             return;
         }
@@ -866,7 +878,7 @@ fn forward(
         let _ = out.write_all(&http::answer(
             403,
             "Forbidden",
-            "loop-proxy: the box's proxy ticket has expired\n",
+            &format!("loop-proxy: {ENDED}\n"),
         ));
         return Err(Cut::Failed);
     }

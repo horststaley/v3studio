@@ -167,7 +167,7 @@ impl Server {
                     route: None,
                     decision: "deny",
                     reason: &format!(
-                        "the warden wasn't shown the session's end, so its token lives out its hour: {failed}"
+                        "the warden wasn't shown the session's end, so its tokens live out their hour: {failed}"
                     ),
                 });
             }

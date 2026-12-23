@@ -21,7 +21,8 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(90);
 const RETIRE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY: u64 = 64 * 1024;
 /// Most connections the proxy holds to the warden at once, well inside the warden's 16, which
-/// the box launcher and the gate's clients share.
+/// the box launcher and the gate's clients share: half for boxes' sessions, whose mints can take
+/// a minute, and half for spending, which no slow mint holds up.
 const MAX_ASKING: usize = 8;
 
 /// The session a ticket was issued for, as the warden says.
@@ -170,37 +171,52 @@ struct Usage<'a> {
     model: Option<&'a str>,
 }
 
-/// Connections to the warden in use, of `MAX_ASKING`.
-static ASKING: Mutex<usize> = Mutex::new(0);
-static FREED: Condvar = Condvar::new();
+/// Connections to the warden in use for one kind of request, of its share of `MAX_ASKING`.
+struct Pool {
+    asking: Mutex<usize>,
+    freed: Condvar,
+}
 
-/// A connection's place among `MAX_ASKING`, given back when dropped.
-struct Turn;
+impl Pool {
+    const fn new() -> Pool {
+        Pool {
+            asking: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+}
+
+static SESSIONS: Pool = Pool::new();
+static SPENDING: Pool = Pool::new();
+
+/// A connection's place in its pool, given back when dropped.
+struct Turn(&'static Pool);
 
 impl Turn {
-    /// Waits up to `TIMEOUT` for a place.
-    fn take() -> Result<Turn, String> {
+    /// Waits up to `TIMEOUT` for a place in `pool`.
+    fn take(pool: &'static Pool) -> Result<Turn, String> {
         let until = Instant::now() + TIMEOUT;
-        let mut asking = ASKING.lock().unwrap_or_else(|e| e.into_inner());
-        while *asking >= MAX_ASKING {
+        let mut asking = pool.asking.lock().unwrap_or_else(|e| e.into_inner());
+        while *asking >= MAX_ASKING / 2 {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err("the warden is busy".into());
             }
-            asking = FREED
+            asking = pool
+                .freed
                 .wait_timeout(asking, left)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
         *asking += 1;
-        Ok(Turn)
+        Ok(Turn(pool))
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        *ASKING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-        FREED.notify_one();
+        *self.0.asking.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.freed.notify_one();
     }
 }
 
@@ -214,10 +230,15 @@ pub fn ticket_shape(ticket: &str) -> bool {
 }
 
 impl SocketWarden<'_> {
-    /// Sends `request` as one line and reads the warden's one-line reply, each read waiting
-    /// `within` at most.
-    fn ask(&self, request: &impl Serialize, within: Duration) -> Result<Reply, String> {
-        let _turn = Turn::take()?;
+    /// Sends `request` as one line, over a connection of `pool`'s, and reads the warden's
+    /// one-line reply, each read waiting `within` at most.
+    fn ask(
+        &self,
+        request: &impl Serialize,
+        pool: &'static Pool,
+        within: Duration,
+    ) -> Result<Reply, String> {
+        let _turn = Turn::take(pool)?;
         let mut stream = UnixStream::connect(self.socket)
             .map_err(|e| format!("can't reach the warden: {}", e.kind()))?;
         stream
@@ -244,6 +265,7 @@ impl Warden for SocketWarden<'_> {
                 op: "ticket",
                 ticket,
             },
+            &SESSIONS,
             MINT_TIMEOUT,
         )?)
     }
@@ -259,6 +281,7 @@ impl Warden for SocketWarden<'_> {
                     op: "renew",
                     session,
                 },
+                &SESSIONS,
                 MINT_TIMEOUT,
             )
             .map_err(|why| Refusal {
@@ -285,6 +308,7 @@ impl SocketWarden<'_> {
                 session: text(key)?,
                 token: text(token)?,
             },
+            &SESSIONS,
             RETIRE_TIMEOUT,
         )?;
         match reply.decision.as_str() {
@@ -313,6 +337,7 @@ impl Spending for SocketWarden<'_> {
                     usd_micros,
                     reserve: true,
                 },
+                &SPENDING,
                 TIMEOUT,
             )
             .map_err(|why| Refusal {
@@ -340,6 +365,7 @@ impl Spending for SocketWarden<'_> {
                 basis: charge.basis.name(),
                 model: model.as_deref(),
             },
+            &SPENDING,
             TIMEOUT,
         )?;
         report_of(reply)

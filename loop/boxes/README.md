@@ -345,8 +345,9 @@ waits follow the session's end as renewals move it, so a model stream that runs 
 goes on, and its spending is reserved and settled once, as any request's.
 
 The session ends, closing every connection through the box's socket and removing it, within a
-second of the first of these, and the proxy log says why (a dial to a host already under way
-finishes first, within its 10 seconds, and carries nothing):
+second of the first of these, and the proxy log says why (a request still resolving its host's
+name, reserving its spending or dialling finishes that first, within seconds, and then carries
+nothing and is logged as refused):
 
 - the warden refuses a renewal: the step has ended, the run is forbidden, V3 Studio names
   another role or repo, or GitHub's token isn't as asked;
@@ -357,7 +358,8 @@ finishes first, within its 10 seconds, and carries nothing):
   `podman run`. The proxy follows it by the pidfd the kernel gives for the control socket's
   caller, so a container or `conmon` that outlives podman has no network either.
 
-Then the proxy sends the warden `end` with the session's last token, which the warden revokes.
+Then the proxy sends the warden `end` with the session's last token, and the warden revokes every
+token the session still holds, that one and any renewed past and not revoked yet.
 
 **A restart of either service never leaves access open:**
 

@@ -84,14 +84,10 @@ fn is_key(text: &str, prefix: &str) -> bool {
 /// Longest GitHub token a revoke or end may name, in bytes.
 pub const MAX_TOKEN: usize = 8192;
 
-/// A GitHub token as a revoke or end names it: letters, digits, `_`, `-` and `.`, as GitHub's
-/// are, its stateless ones among them.
+/// A GitHub token as a revoke or end names it: printable ASCII with no space, as the warden
+/// takes GitHub's tokens to be, so any token it hands out can be named to revoke it.
 fn is_token(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= MAX_TOKEN
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    !text.is_empty() && text.len() <= MAX_TOKEN && text.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// The egress proxy's renewal of a box's session, by the key the warden gave it with the claim:
@@ -571,7 +567,7 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                 Ok(())
             } else {
                 Err(ParseError::Invalid(format!(
-                    "token must be 1 to {MAX_TOKEN} letters, digits, '_', '-' or '.'"
+                    "token must be 1 to {MAX_TOKEN} printable characters, no space"
                 )))
             }
         }

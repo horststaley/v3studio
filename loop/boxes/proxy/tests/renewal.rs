@@ -463,6 +463,7 @@ fn git_gh_and_a_model_stream_work_past_the_first_grant() {
         })
     };
     assert!(ran("git ls-remote", git.output()).contains("refs/heads/main"));
+    let early = r.upstream.tokens.lock().unwrap().len();
     // Past the first grant's end, and its token's.
     while now() <= first_end + 1 {
         thread::sleep(Duration::from_millis(100));
@@ -479,10 +480,11 @@ fn git_gh_and_a_model_stream_work_past_the_first_grant() {
     assert!(answer.ends_with("0\r\n\r\n"), "{answer}");
     assert_eq!(r.spending.reserved.lock().unwrap().len(), 1);
     assert_eq!(r.spending.settled.lock().unwrap().len(), 1);
-    // Each GitHub request carried a token live as it was sent: the first, then renewed ones.
+    // Each GitHub request carried a token live as it was sent (the stand-in takes no other),
+    // and those after the first token's end carried renewed ones.
     let tokens = r.upstream.tokens.lock().unwrap().clone();
-    assert_eq!(tokens.first().map(String::as_str), Some(FIRST));
-    assert!(tokens[1..].iter().all(|t| t != FIRST), "{tokens:?}");
+    assert!(tokens.len() > early, "{tokens:?}");
+    assert!(tokens[early..].iter().all(|t| t != FIRST), "{tokens:?}");
     let ledger = r.ledger.lock().unwrap();
     assert!(ledger.renewals >= 2, "{}", ledger.renewals);
     // Every token renewed past is revoked once nothing carries it: all but the newest, or the

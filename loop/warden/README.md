@@ -95,7 +95,7 @@ session's first token, adds it on GitHub's routes, and renews it while the box m
 box's session"). `role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`):
 `builder`, `reviewer` or `dispatch`. A request naming no role, or another, is refused as it's
 read. `time_limit_secs` is the box's time limit, at least 1: the session ends then, or four hours
-after the request, whichever is sooner (its `deadline`), and no token is minted for it past that.
+after the request, whichever is sooner (its `deadline`), and no renewal starts past that.
 The warden issues the ticket only when the first five of these hold, in this order, and mints
 the token, when the ticket is claimed and at each renewal, only when every one holds again:
 
@@ -175,8 +175,9 @@ never a ticket, key or token.
   warden mints the session's first token as "Credentials" says, every check made again, and
   answers with `"session":{"run","step","repo","expires_at","deadline","key","token"}` (Unix
   seconds): `expires_at` is when the token stops serving the box (its hour, or the deadline if
-  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. The warden keeps only
-  the key's SHA-256 and its tokens', in memory. A refusal spends the ticket; one whose record
+  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. The warden keeps the
+  key's SHA-256 alone, and each live token of the session, so that ending it revokes them all,
+  in memory alone and wiped as it's dropped. A refusal spends the ticket; one whose record
   couldn't be written leaves it as it was, to expire. A minted token that isn't handed out is
   revoked.
 - `renew`, `{"op":"renew","session":"wps_…"}`, mints the session's next token for the same run,
@@ -192,9 +193,12 @@ never a ticket, key or token.
   renewed past, once the requests that carried it are done. Only a live token of that session is
   revoked, once; it can only take access away.
 - `end`, `{"op":"end","session":"wps_…","token":"ghs_…"}`, ends the session as the box's access
-  ends (its process exits, its time is up, a renewal is refused or never came): its last token
-  is revoked if it is the session's, and the session renews nothing more. A session is kept an
-  hour past its deadline so it can still be ended; at most 10,000 at once.
+  ends (its process exits, its time is up, a renewal is refused or never came): every live token
+  of the session is revoked, the last one the proxy held, named in the request, among them, and
+  the session renews nothing more. It is allowed only once all are revoked; a token named that
+  isn't the session's, or a revoke GitHub refuses, ends the session with a deny, which the proxy
+  logs as a token left to live out its hour. A session is kept for GitHub's longest token life
+  (an hour and five minutes) past its deadline so it can still be ended; at most 10,000 at once.
 
 A session lasts at most four hours, and never past the box's time limit; each token is GitHub's
 hour, and none ever has more than the first grant's repo and role. A `ticket` or `renew` reply

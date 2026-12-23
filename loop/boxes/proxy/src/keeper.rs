@@ -133,7 +133,7 @@ pub fn keep(
         note(
             "deny",
             &format!(
-                "the warden wasn't shown the session's end, so its last token lives out its hour: {why}"
+                "the warden wasn't shown the session's end, so its tokens live out their hour: {why}"
             ),
         );
     }
@@ -183,7 +183,18 @@ fn renew_until_the_end(
         {
             match warden.renew(key) {
                 Ok(renewed) => {
-                    retired.push(session.renew(renewed.token, renewed.expires_at));
+                    // A renewal that comes once the process has ended, or the session has, is
+                    // dropped, not taken: the warden revokes it with the session's end.
+                    if exited.load(Ordering::SeqCst) {
+                        return "the box's process ended".to_owned();
+                    }
+                    let Some(old) = session.renew(renewed.token, renewed.expires_at) else {
+                        note("deny", "a renewal came after the session had ended");
+                        continue;
+                    };
+                    retired.push(old);
+                    // Asked again no sooner, should the token's end come early too.
+                    next_try = Instant::now() + timing.retry_every;
                     note("allow", &format!("renewed until {}", session.end()));
                 }
                 Err(Refusal {

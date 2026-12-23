@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -429,12 +429,16 @@ fn a_restarted_proxy_leaves_no_box_a_way_out() {
     // box that had one has no network from then on. Its ticket was claimed, so the warden opens
     // it no second session. (The first proxy still runs in this process; a stopped one's
     // listeners, connections and tokens end with its process, which no test here can stage.)
+    let control = rig.dir.join(CONTROL_SOCKET);
+    let first = std::fs::metadata(&control).unwrap().ino();
     let again = serve(rig.dir.clone(), &[me()]);
     // The first proxy's control socket answers too, so `serve` may return before the new one
-    // has looked.
-    within("the restarted proxy left the box's socket", || {
-        !socket.exists()
+    // has bound its own, which comes after it removes the stale sockets.
+    within("the restarted proxy never bound its control socket", || {
+        std::fs::metadata(&control).is_ok_and(|m| m.ino() != first)
+            && UnixStream::connect(&control).is_ok()
     });
+    assert!(!socket.exists());
     assert!(UnixStream::connect(&socket).is_err());
     // The new proxy serves other boxes.
     let reply = open(

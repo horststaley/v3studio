@@ -1457,21 +1457,54 @@ fn end_revokes_the_session_s_token_and_renews_nothing_more() {
     assert_eq!(ask(&w, end, Some(PROXY)).decision, Verdict::Deny);
     assert_eq!(s.github.state().minted.len(), 1);
     assert_eq!(s.github.state().revoked.len(), 1);
-    // An end naming a token that isn't the session's ends it all the same, revoking nothing.
+    // An end naming a token that isn't the session's ends it all the same, revoking every token
+    // the session holds, and says so with a deny, which the proxy logs as a token left to its
+    // hour.
     let claim = claimed(&w, credentials("run-1", "build", "o/r"));
-    let end = json!({"op": "end", "session": key_of(&claim), "token": "ghs_not_its_own"});
+    let end = json!({"op": "end", "session": key_of(&claim), "token": "ghs_not+its/own="});
     let reply = ask(&w, end, Some(PROXY));
-    assert_eq!(reply.decision, Verdict::Allow);
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.seq.is_some());
     assert!(
-        reply.reasons.iter().any(|r| r.contains("none revoked")),
+        reply
+            .reasons
+            .iter()
+            .any(|r| r == "the token named isn't one of the session's live tokens"),
         "{:?}",
         reply.reasons
     );
-    assert_eq!(s.github.state().revoked.len(), 1);
+    assert_eq!(s.github.state().revoked, [token, token_of(&claim)]);
     assert_eq!(
         ask(&w, renew(&key_of(&claim)), Some(PROXY)).decision,
         Verdict::Deny
     );
+}
+
+#[test]
+fn end_revokes_every_token_the_session_holds_not_just_the_one_named() {
+    let s = setup("end-all");
+    let w = s.warden();
+    let claim = claimed(&w, credentials("run-1", "build", "o/r"));
+    let key = key_of(&claim);
+    let renewed = ask(&w, renew(&key), Some(PROXY));
+    assert_eq!(renewed.decision, Verdict::Allow, "{:?}", renewed.reasons);
+    // The proxy names its last token; the first, not revoked yet, goes with it.
+    let end = json!({"op": "end", "session": key, "token": token_of(&renewed)});
+    let reply = ask(&w, end, Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(
+        reply.reasons.iter().any(|r| r == "2 of its tokens revoked"),
+        "{:?}",
+        reply.reasons
+    );
+    let mut revoked = s.github.state().revoked.clone();
+    revoked.sort();
+    let mut both = vec![token_of(&claim), token_of(&renewed)];
+    both.sort();
+    assert_eq!(revoked, both);
+    // No record spells out a token.
+    let log = s.audit();
+    assert!(!log.contains(&token_of(&claim)) && !log.contains(&token_of(&renewed)));
 }
 
 #[test]

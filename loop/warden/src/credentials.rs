@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::audit::Reservation;
 use crate::digest::sha256_hex;
-use crate::github::{GitHub, Permissions, RepoName, permissions_for};
+use crate::github::{GitHub, MAX_LIFETIME, Permissions, RepoName, permissions_for};
 use crate::secret::Secret;
 use crate::studio::{LookupError, StepView, Studio};
 
@@ -21,8 +21,15 @@ pub const TICKET_LIFE: u64 = 3600;
 pub const MAX_SESSION: u64 = 4 * 3600;
 /// Most box sessions live at once.
 pub const MAX_SESSIONS: usize = 10_000;
-/// The longest a GitHub installation token lasts, in seconds.
-pub const TOKEN_LIFE: u64 = 3600;
+
+/// Why a minted token isn't counted as a box session's.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotAdded {
+    /// A live session holds it already, so it's that session's, and isn't revoked.
+    Held,
+    /// No session took it, so it's revoked.
+    Refused(String),
+}
 
 /// What a session gets as it starts: a ticket the egress proxy takes for it. The proxy, not the
 /// box, gets the session's GitHub token, when it claims the ticket.
@@ -223,7 +230,12 @@ impl Credentials {
     }
 
     /// Opens a box's session for `of`, whose first token is `token`: the session's key.
-    pub fn open_session(&self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, String> {
+    pub fn open_session(
+        &self,
+        of: SessionOf,
+        token: &Secret,
+        now: u64,
+    ) -> Result<Secret, NotAdded> {
         lock(&self.sessions).open(of, token, now)
     }
 
@@ -247,17 +259,22 @@ impl Credentials {
             .map(|live| live.of.clone())
     }
 
-    /// Counts `token` as the session's, once minted for it: false if the session has ended since.
-    pub fn add_token(&self, key: &str, token: &Secret) -> bool {
-        match lock(&self.sessions)
-            .live
-            .get_mut(&sha256_hex(key.as_bytes()))
-        {
+    /// Counts `token` as the session `key`'s, once minted for it, unless a live session holds it
+    /// already or the session has ended since.
+    pub fn add_token(&self, key: &str, token: &Secret) -> Result<(), NotAdded> {
+        let mut sessions = lock(&self.sessions);
+        let digest = sha256_hex(token.expose());
+        if sessions.holds(&digest) {
+            return Err(NotAdded::Held);
+        }
+        match sessions.live.get_mut(&sha256_hex(key.as_bytes())) {
             Some(live) => {
-                live.tokens.insert(sha256_hex(token.expose()));
-                true
+                live.tokens.insert(digest, token.clone());
+                Ok(())
             }
-            None => false,
+            None => Err(NotAdded::Refused(
+                "the session ended while GitHub answered".to_owned(),
+            )),
         }
     }
 
@@ -267,42 +284,36 @@ impl Credentials {
         lock(&self.sessions)
             .live
             .get_mut(&sha256_hex(key.as_bytes()))
-            .is_some_and(|live| live.tokens.remove(&sha256_hex(token.as_bytes())))
-    }
-
-    /// Whether a live session holds `token` already.
-    pub fn token_is_held(&self, token: &Secret) -> bool {
-        let digest = sha256_hex(token.expose());
-        lock(&self.sessions)
-            .live
-            .values()
-            .any(|live| live.tokens.contains(&digest))
+            .is_some_and(|live| live.tokens.remove(&sha256_hex(token.as_bytes())).is_some())
     }
 
     /// Takes `token` from the session that holds it, and ends that session too if `close`: the
-    /// step it was for, or None if no session holds it.
-    pub fn forget_token(&self, token: &Secret, close: bool) -> Option<SessionOf> {
+    /// step it was for, and, if it ended, the session's other live tokens, to be revoked. None if
+    /// no session holds it.
+    pub fn forget_token(&self, token: &Secret, close: bool) -> Option<(SessionOf, Vec<Secret>)> {
         let digest = sha256_hex(token.expose());
         let mut sessions = lock(&self.sessions);
         let key = sessions
             .live
             .iter()
-            .find(|(_, live)| live.tokens.contains(&digest))
+            .find(|(_, live)| live.tokens.contains_key(&digest))
             .map(|(key, _)| key.clone())?;
-        if close {
-            return sessions.live.remove(&key).map(|live| live.of);
-        }
         let live = sessions.live.get_mut(&key)?;
         live.tokens.remove(&digest);
-        Some(live.of.clone())
+        if !close {
+            return Some((live.of.clone(), Vec::new()));
+        }
+        let live = sessions.live.remove(&key)?;
+        Some((live.of, live.tokens.into_values().collect()))
     }
 
-    /// Ends the session `key`: the step it was for, or None if it wasn't live.
-    pub fn close_session(&self, key: &str) -> Option<SessionOf> {
+    /// Ends the session `key`: the step it was for and its live tokens, to be revoked, or None if
+    /// it wasn't live.
+    pub fn close_session(&self, key: &str) -> Option<(SessionOf, Vec<Secret>)> {
         lock(&self.sessions)
             .live
             .remove(&sha256_hex(key.as_bytes()))
-            .map(|live| live.of)
+            .map(|live| (live.of, live.tokens.into_values().collect()))
     }
 
     #[cfg(test)]
@@ -353,7 +364,8 @@ impl Tickets {
 }
 
 /// Box sessions, by the SHA-256 of each one's key, so the keys aren't kept: the step each is for,
-/// and the SHA-256 of each token minted for it and not revoked, never the tokens.
+/// and each token minted for it and not revoked, by its SHA-256, so that ending the session
+/// revokes them all. The tokens are held in memory alone, wiped as they're dropped.
 #[derive(Default)]
 struct Sessions {
     live: HashMap<String, Live>,
@@ -361,35 +373,48 @@ struct Sessions {
 
 struct Live {
     of: SessionOf,
-    tokens: BTreeSet<String>,
+    tokens: BTreeMap<String, Secret>,
 }
 
 impl Sessions {
-    fn open(&mut self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, String> {
+    fn open(&mut self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, NotAdded> {
         self.prune(now);
+        let digest = sha256_hex(token.expose());
+        if self.holds(&digest) {
+            return Err(NotAdded::Held);
+        }
         if self.live.len() >= MAX_SESSIONS {
-            return Err(format!("{MAX_SESSIONS} box sessions are live already"));
+            return Err(NotAdded::Refused(format!(
+                "{MAX_SESSIONS} box sessions are live already"
+            )));
         }
         let mut text = String::with_capacity(4 + 64);
         text.push_str("wps_");
-        push_random_hex::<32>(&mut text)?;
+        push_random_hex::<32>(&mut text).map_err(NotAdded::Refused)?;
         let key = Secret::from_string(text);
         self.live.insert(
             sha256_hex(key.expose()),
             Live {
                 of,
-                tokens: BTreeSet::from([sha256_hex(token.expose())]),
+                tokens: BTreeMap::from([(digest, token.clone())]),
             },
         );
         Ok(key)
     }
 
-    /// Forgets the sessions whose every token has surely expired: an hour past the deadline,
-    /// as none is minted after it. Till then, a session past its deadline renews nothing, but
-    /// the proxy can still end it and have its tokens revoked.
+    /// Whether a live session holds the token whose SHA-256 is `digest`.
+    fn holds(&self, digest: &str) -> bool {
+        self.live
+            .values()
+            .any(|live| live.tokens.contains_key(digest))
+    }
+
+    /// Forgets the sessions whose every token has surely expired: GitHub's longest token life
+    /// past the deadline, as none is minted after it. Till then, a session past its deadline
+    /// renews nothing, but the proxy can still end it and have its tokens revoked.
     fn prune(&mut self, now: u64) {
         self.live
-            .retain(|_, live| live.of.deadline.saturating_add(TOKEN_LIFE) > now);
+            .retain(|_, live| live.of.deadline.saturating_add(MAX_LIFETIME) > now);
     }
 }
 
@@ -582,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_last_until_their_deadline_and_keep_digests_alone() {
+    fn sessions_last_until_their_tokens_are_dead_and_keep_no_key() {
         let mut sessions = Sessions::default();
         let token = Secret::from_string("ghs_first".into());
         let key = sessions.open(step(100), &token, 10).unwrap();
@@ -590,24 +615,36 @@ mod tests {
         assert!(text.starts_with("wps_") && text.len() == 68);
         let live = &sessions.live[&sha256_hex(key.expose())];
         assert_eq!(live.of, step(100));
-        assert!(live.tokens.contains(&sha256_hex(b"ghs_first")));
+        assert_eq!(live.tokens[&sha256_hex(b"ghs_first")], token);
         assert!(!sessions.live.contains_key(&text));
+        // A token a live session holds opens no other.
+        assert_eq!(
+            sessions.open(step(100), &token, 10).unwrap_err(),
+            NotAdded::Held
+        );
         // Past its deadline it renews nothing, but stays to be ended until its tokens are dead.
-        sessions.prune(100 + TOKEN_LIFE - 1);
+        sessions.prune(100 + MAX_LIFETIME - 1);
         assert_eq!(sessions.live.len(), 1);
-        sessions.prune(100 + TOKEN_LIFE);
+        sessions.prune(100 + MAX_LIFETIME);
         assert!(sessions.live.is_empty());
     }
 
     #[test]
     fn sessions_are_bounded_and_pruned() {
         let mut sessions = Sessions::default();
-        let token = Secret::from_string("ghs_t".into());
-        for _ in 0..MAX_SESSIONS {
-            sessions.open(step(50), &token, 10).unwrap();
+        let token = |n: usize| Secret::from_string(format!("ghs_t{n}"));
+        for n in 0..MAX_SESSIONS {
+            sessions.open(step(50), &token(n), 10).unwrap();
         }
-        assert!(sessions.open(step(50), &token, 10).is_err());
-        assert!(sessions.open(step(500), &token, 50 + TOKEN_LIFE).is_ok());
+        assert!(matches!(
+            sessions.open(step(50), &token(MAX_SESSIONS), 10),
+            Err(NotAdded::Refused(_))
+        ));
+        assert!(
+            sessions
+                .open(step(500), &token(0), 50 + MAX_LIFETIME)
+                .is_ok()
+        );
         assert_eq!(sessions.live.len(), 1);
     }
 
