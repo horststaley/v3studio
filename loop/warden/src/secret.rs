@@ -45,8 +45,8 @@ impl Secret {
     }
 
     /// The part of the secret a text must quote 8 bytes of to quote it: a JWT's signature, as
-    /// its header and claims, and GitHub's prefix, are shared by every token of that shape and
-    /// give no one the token; or all of anything else.
+    /// its header is fixed, its claims are readable and guessable, GitHub's prefix names only
+    /// the App, and none of them gives anyone the token; or all of anything else.
     fn scanned(&self) -> &[u8] {
         jwt_signature(&self.0).unwrap_or(&self.0)
     }
@@ -271,8 +271,8 @@ mod tests {
         assert!(secret.appears_in(format!("x{}x", &sig[100..108]).as_bytes()));
         assert!(secret.appears_in(&sig.as_bytes()[334..]));
         assert!(!secret.appears_in(format!("x{}x", &sig[100..107]).as_bytes()));
-        // What every RS256 JWT of that shape shares: the header, the claims' runs, GitHub's
-        // prefix, and where they meet the signature.
+        // What gives no one the token: the header every RS256 JWT shares, its claims and other
+        // tokens', GitHub's prefix, and where they meet the signature.
         for shared in [
             RS256.to_owned(),
             format!("ghs_42_{RS256}.{}", claims(1)),
