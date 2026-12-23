@@ -440,10 +440,13 @@ impl Proxy {
     /// may have been, and the warden's log, the ledger, says which.
     fn settle(&self, s: &Session, o: &Outcome<'_>, reservation: u64, charge: &Charge) {
         let settled = self.spending.settle(&s.run, &s.step, reservation, charge);
+        let by = match &charge.why {
+            Some(why) => format!("{} ({why})", charge.basis.name()),
+            None => charge.basis.name().to_owned(),
+        };
         let mut reason = format!(
-            "reservation {reservation} settled: {} charged, by {}",
-            charge.usd_micros,
-            charge.basis.name()
+            "reservation {reservation} settled: {} charged, by {by}",
+            charge.usd_micros
         );
         if let Some(model) = &charge.model {
             reason.push_str(&format!(", model {model}"));
@@ -452,10 +455,9 @@ impl Proxy {
             Ok(()) => "allow",
             Err(why) => {
                 reason = format!(
-                    "reservation {reservation} not shown settled ({} charged, by {}): {why}; \
+                    "reservation {reservation} not shown settled ({} charged, by {by}): {why}; \
                      unless the warden's log settles it, it stays charged in full",
-                    charge.usd_micros,
-                    charge.basis.name()
+                    charge.usd_micros
                 );
                 "deny"
             }

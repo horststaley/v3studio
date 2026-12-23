@@ -15,7 +15,7 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
-use loop_proxy::usage::{Basis, Charge};
+use loop_proxy::usage::{Basis, Charge, Why};
 use loop_proxy::warden::{MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
@@ -1693,6 +1693,7 @@ fn a_model_request_is_reserved_first_and_charged_what_its_answer_says() {
                 usd_micros: 1_500,
                 basis: Basis::Usage,
                 model: Some("example-model".into()),
+                why: None,
             }
         )]
     );
@@ -1954,6 +1955,7 @@ fn a_prefixed_model_route_sends_its_api_s_paths_under_the_prefix() {
             usd_micros: 1_500,
             basis: Basis::Usage,
             model: Some("accounts/fireworks/models/example-model".into()),
+            why: None,
         }
     );
     assert_eq!(settled[1].1.basis, Basis::Unbilled);
@@ -2055,6 +2057,17 @@ fn a_fireworks_model_the_table_doesn_t_price_is_charged_its_reservation() {
             usd_micros: 2_000_000,
             basis: Basis::Reserved,
             model: None,
+            why: Some(Why::Unpriced("the table prices no model it names")),
         }
     );
+    // The log says why, and nothing of the answer's text.
+    let lines = logged(&r, 2);
+    assert!(
+        lines[1].contains(
+            "2000000 charged, by reserved (unpriced: the table prices no model it names)"
+        ),
+        "{}",
+        lines[1]
+    );
+    assert!(!lines[1].contains("example-model"), "{}", lines[1]);
 }

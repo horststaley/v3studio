@@ -220,7 +220,8 @@ box's run and step, so a box can't have another ticket's project charged.
     a stream cut between them, or with a delta that carries no usage, is charged as one cut
     short): `input_tokens`, `output_tokens`, `cache_read_input_tokens`,
     `cache_creation_input_tokens` (split by `cache_creation` into 5-minute and 1-hour writes;
-    writes the split doesn't name are priced as 1-hour), and `server_tool_use.web_search_requests`. When a model declined and another
+    writes the split doesn't name are priced as 1-hour), and `server_tool_use.web_search_requests`;
+    `output_tokens_details.thinking_tokens` is a part of `output_tokens`, priced as it. When a model declined and another
     served the turn, `usage.iterations` lists each attempt, billed at its own model's prices,
     while the message's own usage covers the last alone: the proxy prices each attempt and
     charges the larger of their sum and the message's usage. That charges an attempt refused
@@ -242,8 +243,8 @@ box's run and step, so a box can't have another ticket's project charged.
   - otherwise the reservation, or the usage read so far if that comes to more: a request cut once
     some of it was written, an answer with no usage, a stream cut short (by the host, the box, or
     the ticket's end) before the usage that ends it, a body or event past 8 MiB, a count that isn't
-    a whole number, a part of OpenAI's usage details past the total it splits (cached input past the
-    input among them), a count in the usage or its details, or a field of any shape in the usage, of
+    a whole number, a part of usage details past the total it splits (OpenAI's cached input past the
+    input, or Anthropic's thinking past the output, among them), a count in the usage or its details, or a field of any shape in the usage, of
     a kind the proxy doesn't price (OpenAI's audio tokens and cache writes among them, or a kind not
     known yet), input past a price's `max_input_tokens`, Anthropic's tiers but the standard one (a
     `usage.service_tier` but `standard`), fast mode (a `usage.speed` but `standard`) or inference
@@ -280,8 +281,9 @@ box's run and step, so a box can't have another ticket's project charged.
   other model API needs `usage` too: name it in the config.
 - **What's logged:** the warden's record, and the proxy's lines, name the run, step, project,
   amounts, the reservation and the price table's name for the model (in the warden's, each `/`
-  written `:`, as the warden takes a model's name); never a path, a header, a prompt, an answer
-  or a credential.
+  written `:`, as the warden takes a model's name), and why a request is charged its
+  reservation, by at most the key of a usage field it doesn't know; never a path, a header, a
+  prompt, an answer or a credential.
 
 #### Fireworks' models
 

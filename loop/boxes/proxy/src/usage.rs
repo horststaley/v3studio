@@ -183,7 +183,7 @@ pub struct Tokens {
     pub web_search: u64,
     /// A part of the use the table can't price: a tool the provider bills by the call, or
     /// tokens it bills at rates of their own.
-    pub unpriced: bool,
+    pub unpriced: Option<Why>,
 }
 
 impl Tokens {
@@ -195,12 +195,19 @@ impl Tokens {
         self.cache_write_1h = self.cache_write_1h.max(other.cache_write_1h);
         self.cache_read = self.cache_read.max(other.cache_read);
         self.web_search = self.web_search.max(other.web_search);
-        self.unpriced |= other.unpriced;
+        if let Some(why) = &other.unpriced {
+            self.unprice(why.clone());
+        }
     }
 
-    /// What these cost at `price`, rounded up, and whether every kind of use had a price.
-    pub fn cost(&self, price: &Price) -> (u64, bool) {
-        let mut priced = !self.unpriced;
+    /// Marks a part of the use unpriced, keeping the first reason.
+    fn unprice(&mut self, why: Why) {
+        self.unpriced.get_or_insert(why);
+    }
+
+    /// What these cost at `price`, rounded up, and why not all of it is priced, if it isn't.
+    pub fn cost(&self, price: &Price) -> (u64, Option<Why>) {
+        let mut unpriced = self.unpriced.clone();
         let mut per_million: u128 = 0;
         let mut add = |count: u64, price: Option<u64>, scale: u128| match price {
             // Saturating: a sum that large is far past the most one request may be charged.
@@ -208,7 +215,10 @@ impl Tokens {
                 per_million = per_million
                     .saturating_add((u128::from(count) * u128::from(p)).saturating_mul(scale));
             }
-            None => priced &= count == 0,
+            None if count > 0 => {
+                unpriced.get_or_insert(Why::Unpriced("a kind of use its price has no rate for"));
+            }
+            None => {}
         };
         add(self.input, Some(price.input), 1);
         add(self.output, Some(price.output), 1);
@@ -222,10 +232,59 @@ impl Tokens {
                 .saturating_add(self.cache_read)
                 .saturating_add(self.cache_write)
                 .saturating_add(self.cache_write_1h);
-            priced &= input <= max;
+            if input > max {
+                unpriced.get_or_insert(Why::Unpriced("input past the most its price holds for"));
+            }
         }
         let micros = per_million.div_ceil(1_000_000);
-        (micros.min(u128::from(MAX_CHARGE)) as u64, priced)
+        (micros.min(u128::from(MAX_CHARGE)) as u64, unpriced)
+    }
+}
+
+/// Why a request is charged its reservation, as the log says it: the proxy's own words, and
+/// at most a key of the answer's, never a value or any other of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// Some of the answer couldn't be read.
+    Unread(&'static str),
+    /// The usage the answer ends with wasn't read.
+    NotWhole,
+    /// Some of the use can't be priced by the table.
+    Unpriced(&'static str),
+    /// A field at this key isn't the standard, which is billed at rates of its own.
+    Rate(&'static str),
+    /// A field of a kind not known yet, in the object named: its key, if plain.
+    Field(&'static str, Option<String>),
+}
+
+impl Why {
+    fn field(object: &'static str, key: &str) -> Why {
+        let plain = !key.is_empty()
+            && key.len() <= 64
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        Why::Field(object, plain.then(|| key.to_owned()))
+    }
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Why::Unread(what) => write!(f, "unread: {what}"),
+            Why::NotWhole => f.write_str("the usage it ends with wasn't read"),
+            Why::Unpriced(what) => write!(f, "unpriced: {what}"),
+            Why::Rate(key) => write!(f, "unpriced: {key} isn't the standard"),
+            Why::Field(object, Some(key)) => {
+                write!(f, "unpriced: {object} has {key}, a field not known yet")
+            }
+            Why::Field(object, None) => {
+                write!(
+                    f,
+                    "unpriced: {object} has a field not known yet, by a key not shown"
+                )
+            }
+        }
     }
 }
 
@@ -259,6 +318,8 @@ pub struct Charge {
     pub basis: Basis,
     /// The price table's name for the answer's model, never the answer's own text.
     pub model: Option<String>,
+    /// Why it's charged its reservation, when it is.
+    pub why: Option<Why>,
 }
 
 /// Reads one answer's usage as it passes to the box.
@@ -275,6 +336,8 @@ pub struct Reader<'a> {
     data: Vec<u8>,
     /// Some of the answer couldn't be read: past a bound, or a count that isn't one.
     unread: bool,
+    /// Why it couldn't, first.
+    why: Option<Why>,
     model: Option<String>,
     tokens: Tokens,
     /// Each attempt the provider made, by its model, when the answer lists them: the most
@@ -303,6 +366,7 @@ impl<'a> Reader<'a> {
             buf: Vec::new(),
             data: Vec::new(),
             unread: false,
+            why: None,
             model: None,
             tokens: Tokens::default(),
             attempts: Vec::new(),
@@ -338,7 +402,7 @@ impl<'a> Reader<'a> {
         }
         if !self.stream {
             if self.buf.len() + piece.len() > MAX_READ {
-                self.give_up();
+                self.give_up(Why::Unread("past the most the proxy reads"));
             } else {
                 self.buf.extend_from_slice(piece);
             }
@@ -376,14 +440,15 @@ impl<'a> Reader<'a> {
     /// Adds `bytes` to the stream's line, unless that passes the bound.
     fn take(&mut self, bytes: &[u8]) -> bool {
         if self.buf.len() + bytes.len() > MAX_READ {
-            self.give_up();
+            self.give_up(Why::Unread("past the most the proxy reads"));
             return false;
         }
         self.buf.extend_from_slice(bytes);
         true
     }
 
-    fn give_up(&mut self) {
+    fn give_up(&mut self, why: Why) {
+        self.why.get_or_insert(why);
         self.unread = true;
         self.whole = false;
         self.buf = Vec::new();
@@ -403,7 +468,7 @@ impl<'a> Reader<'a> {
         if let Some(value) = line.strip_prefix(b"data:") {
             let value = value.strip_prefix(b" ").unwrap_or(value);
             if self.data.len() + value.len() + 1 > MAX_READ {
-                self.give_up();
+                self.give_up(Why::Unread("past the most the proxy reads"));
                 return;
             }
             if !self.data.is_empty() {
@@ -448,7 +513,7 @@ impl<'a> Reader<'a> {
             // A key given twice is read as its last, which may say less than the first.
             Ok(_) if serde_json::from_slice::<Unique>(json).is_err() => {
                 self.named = true;
-                self.give_up();
+                self.give_up(Why::Unread("a key given twice"));
             }
             Ok(value) => {
                 let named = names_usage(&value);
@@ -464,7 +529,7 @@ impl<'a> Reader<'a> {
             // What can't be parsed can't be shown not to name usage.
             Err(_) => {
                 self.named = true;
-                self.give_up();
+                self.give_up(Why::Unread("what may name usage isn't JSON"));
             }
         }
     }
@@ -478,7 +543,7 @@ impl<'a> Reader<'a> {
         // Usage on an object the reader doesn't know may be billed: it can't be read.
         let Some(read) = read else {
             if value.get("usage").is_some_and(|u| !u.is_null()) {
-                self.give_up();
+                self.give_up(Why::Unread("usage on an object the proxy doesn't know"));
             }
             return;
         };
@@ -487,7 +552,7 @@ impl<'a> Reader<'a> {
                 // One answer is one model's: an answer naming two can't be priced by either.
                 if let Some(model) = found.model {
                     if self.model.as_ref().is_some_and(|seen| *seen != model) {
-                        return self.give_up();
+                        return self.give_up(Why::Unread("it names two models"));
                     }
                     self.model = Some(model);
                 }
@@ -497,13 +562,17 @@ impl<'a> Reader<'a> {
                 for (at, (model, tokens)) in found.attempts.into_iter().enumerate() {
                     match self.attempts.get_mut(at) {
                         None => self.attempts.push((model, tokens)),
-                        Some((seen, _)) if *seen != model => return self.give_up(),
+                        Some((seen, _)) if *seen != model => {
+                            return self.give_up(Why::Unread("an attempt named for two models"));
+                        }
                         Some((_, seen)) => seen.widen(&tokens),
                     }
                 }
                 self.whole |= found.last;
             }
-            Err(Unreadable) => self.give_up(),
+            Err(Unreadable) => self.give_up(Why::Unread(
+                "a count that isn't a whole number, or usage of a shape the proxy doesn't read",
+            )),
         }
     }
 
@@ -516,14 +585,15 @@ impl<'a> Reader<'a> {
             usd_micros: 0,
             basis: Basis::Unbilled,
             model: None,
+            why: None,
         };
         if self.kind == PathKind::Free || !self.sent {
             return unbilled;
         }
         let priced = self.model.as_deref().and_then(|m| self.metering.price(m));
-        let (mut cost, mut all_priced) = match priced {
+        let (mut cost, mut unpriced) = match priced {
             Some((_, price)) => self.tokens.cost(price),
-            None => (0, false),
+            None => (0, Some(Why::Unpriced("the table prices no model it names"))),
         };
         // Every attempt is billed at its own model's prices, and the answer's own usage covers
         // the last alone: the larger of the two counts.
@@ -532,22 +602,27 @@ impl<'a> Reader<'a> {
             for (model, tokens) in &self.attempts {
                 match model.as_deref().and_then(|m| self.metering.price(m)) {
                     Some((_, price)) => {
-                        let (each, priced) = tokens.cost(price);
+                        let (each, why) = tokens.cost(price);
                         attempts = attempts.saturating_add(each);
-                        all_priced &= priced;
+                        unpriced = unpriced.or(why);
                     }
-                    None => all_priced = false,
+                    None => {
+                        unpriced = unpriced.or(Some(Why::Unpriced(
+                            "the table prices no model an attempt names",
+                        )));
+                    }
                 }
             }
             cost = cost.max(attempts.min(MAX_CHARGE));
         }
         let model = priced.map(|(name, _)| name.to_owned());
         let read = self.whole && !self.unread;
-        if read && all_priced {
+        if read && unpriced.is_none() {
             return Charge {
                 usd_micros: cost,
                 basis: Basis::Usage,
                 model,
+                why: None,
             };
         }
         // An error answer bills nothing, once all of it was read and none of it names usage: a
@@ -556,10 +631,15 @@ impl<'a> Reader<'a> {
         if refused && self.ended && !self.closes && !self.unread && !self.named {
             return unbilled;
         }
+        let why = match read {
+            true => unpriced,
+            false => Some(self.why.clone().unwrap_or(Why::NotWhole)),
+        };
         Charge {
             usd_micros: cost.max(reserve),
             basis: Basis::Reserved,
             model,
+            why,
         }
     }
 }
@@ -647,20 +727,25 @@ fn anthropic_attempts(usage: &Value) -> Result<Vec<(Option<String>, Tokens)>, Un
         .collect()
 }
 
-/// Whether a usage details object counts any part but those named `priced`: a count that isn't
+/// The first part a usage details object counts but those named `priced`: a count that isn't
 /// one can't be read.
-fn other_parts(details: Option<&Value>, priced: &[&str]) -> Result<bool, Unreadable> {
+fn other_parts<'a>(
+    details: Option<&'a Value>,
+    priced: &[&str],
+) -> Result<Option<&'a str>, Unreadable> {
     let Some(details) = details.filter(|d| !d.is_null()) else {
-        return Ok(false);
+        return Ok(None);
     };
     let details = details.as_object().ok_or(Unreadable)?;
-    let mut other = false;
+    let mut other = None;
     for (part, n) in details {
         if n.is_null() {
             continue;
         }
         let n = n.as_u64().ok_or(Unreadable)?;
-        other |= n > 0 && !priced.contains(&part.as_str());
+        if n > 0 && !priced.contains(&part.as_str()) {
+            other = other.or(Some(part.as_str()));
+        }
     }
     Ok(other)
 }
@@ -688,20 +773,23 @@ fn part_past(details: Option<&Value>, total: u64) -> Result<bool, Unreadable> {
     Ok(past)
 }
 
-/// Whether a usage object has, beside the fields named `known` (read on their own), any field
-/// of a kind not known yet, which may be billed at rates of its own: a count but 0, or a field
-/// of any other shape but null. A number that isn't a count can't be read.
-fn other_fields(usage: &Value, known: &[&str]) -> Result<bool, Unreadable> {
-    let mut other = false;
+/// The first field a usage object has, beside those named `known` (read on their own), of a
+/// kind not known yet, which may be billed at rates of its own: a count but 0, or a field of
+/// any other shape but null. A number that isn't a count can't be read.
+fn other_fields<'a>(usage: &'a Value, known: &[&str]) -> Result<Option<&'a str>, Unreadable> {
+    let mut other = None;
     for (key, value) in usage.as_object().into_iter().flatten() {
         if known.contains(&key.as_str()) {
             continue;
         }
-        other |= match value {
+        let new = match value {
             Value::Null => false,
             Value::Number(n) => n.as_u64().ok_or(Unreadable)? > 0,
             _ => true,
         };
+        if new {
+            other = other.or(Some(key.as_str()));
+        }
     }
     Ok(other)
 }
@@ -787,6 +875,7 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         "cache_creation_input_tokens",
         "cache_creation",
         "server_tool_use",
+        "output_tokens_details",
         "service_tier",
         "speed",
         "inference_geo",
@@ -794,17 +883,43 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
         "type",
         "model",
     ];
-    tokens.unpriced = other_fields(usage, &known)?;
+    if let Some(key) = other_fields(usage, &known)? {
+        tokens.unprice(Why::field("usage", key));
+    }
     // A tier but the standard one, fast mode and inference kept to one region are billed at
     // rates of their own, which the table doesn't hold.
-    tokens.unpriced |= !is_one_of(usage.get("service_tier"), &["standard"])
-        || !is_one_of(usage.get("speed"), &["standard"])
-        || !is_one_of(usage.get("inference_geo"), &["global"]);
+    for (key, standard) in [
+        ("service_tier", "standard"),
+        ("speed", "standard"),
+        ("inference_geo", "global"),
+    ] {
+        if !is_one_of(usage.get(key), &[standard]) {
+            tokens.unprice(Why::Rate(key));
+        }
+    }
+    // Thinking is a part of the output, billed as it: a part past it, of a kind not known yet,
+    // or that isn't a count can't be priced, and the usage beside it still counts.
+    let details = usage.get("output_tokens_details");
+    match (
+        other_parts(details, &["thinking_tokens"]),
+        part_past(details, tokens.output),
+    ) {
+        (Err(Unreadable), _) | (_, Err(Unreadable)) => tokens.unprice(Why::Unpriced(
+            "output_tokens_details holds what isn't a count",
+        )),
+        (Ok(Some(part)), _) => tokens.unprice(Why::field("output_tokens_details", part)),
+        (_, Ok(true)) => tokens.unprice(Why::Unpriced(
+            "output_tokens_details counts past output_tokens",
+        )),
+        (Ok(None), Ok(false)) => {}
+    }
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
         Some(split) => {
             let kinds = ["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"];
-            tokens.unpriced |= other_parts(Some(split), &kinds)?;
+            if let Some(part) = other_parts(Some(split), &kinds)? {
+                tokens.unprice(Why::field("cache_creation", part));
+            }
             tokens.cache_write = count(split, "ephemeral_5m_input_tokens")?;
             tokens.cache_write_1h = count(split, "ephemeral_1h_input_tokens")?;
             // Writes the split doesn't name are charged as the dearer kind.
@@ -828,7 +943,8 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
                 "web_search_requests" => tokens.web_search = n,
                 // Fetched pages are billed as the tokens they add.
                 "web_fetch_requests" => {}
-                _ => tokens.unpriced |= n > 0,
+                _ if n > 0 => tokens.unprice(Why::field("server_tool_use", name)),
+                _ => {}
             }
         }
     }
@@ -869,7 +985,9 @@ fn openai(value: &Value) -> Option<Result<Found, Unreadable>> {
     };
     // Priority processing is billed at rates of its own, which the table doesn't hold; flex
     // costs less than the table says.
-    tokens.unpriced |= !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]);
+    if !is_one_of(response.get("service_tier"), &["default", "auto", "flex"]) {
+        tokens.unprice(Why::Rate("service_tier"));
+    }
     Some(Ok(Found {
         model: match model_of(response) {
             Ok(model) => model,
@@ -931,17 +1049,19 @@ fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Toke
         "output_tokens_details",
         "total_tokens",
     ];
-    let unpriced_part = other_fields(usage, &known)?
-        || other_parts(details, &["cached_tokens", "text_tokens"])?
-        || other_parts(
-            output_details,
-            &[
-                "text_tokens",
-                "reasoning_tokens",
-                "accepted_prediction_tokens",
-                "rejected_prediction_tokens",
-            ],
-        )?;
+    let field = other_fields(usage, &known)?.map(|key| Why::field("usage", key));
+    let part = other_parts(details, &["cached_tokens", "text_tokens"])?
+        .map(|part| Why::field("input details", part));
+    let output_part = other_parts(
+        output_details,
+        &[
+            "text_tokens",
+            "reasoning_tokens",
+            "accepted_prediction_tokens",
+            "rejected_prediction_tokens",
+        ],
+    )?
+    .map(|part| Why::field("output details", part));
     // The details split the totals: a part past its total contradicts it, so neither can be
     // read (cached input past the input among them).
     if part_past(details, input)? || part_past(output_details, output)? {
@@ -952,12 +1072,13 @@ fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Toke
         None => 0,
     };
     // A total past the input and output counts more than they do.
-    let past_total = count(usage, "total_tokens")? > input.saturating_add(output);
+    let past_total = (count(usage, "total_tokens")? > input.saturating_add(output))
+        .then_some(Why::Unpriced("total_tokens counts past its parts"));
     let mut tokens = Tokens {
         input: input - cached,
         output,
         cache_read: cached,
-        unpriced: unpriced_part || past_total,
+        unpriced: field.or(part).or(output_part).or(past_total),
         ..Tokens::default()
     };
     // Hosted tools are billed by the call beside their tokens: web search is priced, and any
@@ -982,12 +1103,14 @@ fn openai_usage(response: &Value, usage: &Value, responses: bool) -> Result<Toke
                         | "mcp_list_tools"
                         | "mcp_approval_request",
                     ) => {}
-                    _ => tokens.unpriced = true,
+                    _ => tokens.unprice(Why::Unpriced(
+                        "an output item not known to be billed as tokens alone",
+                    )),
                 }
             }
         }
         // An `output` that isn't a list can't be shown to hold no billed call.
-        _ => tokens.unpriced = true,
+        _ => tokens.unprice(Why::Unpriced("output isn't a list")),
     }
     Ok(tokens)
 }
@@ -1102,6 +1225,7 @@ mod tests {
                 usd_micros: micros,
                 basis: Basis::Usage,
                 model: Some("model-a".into()),
+                why: None,
             }
         );
         // The longest name prices it, and only its own snapshots: a name that merely starts
@@ -1206,6 +1330,200 @@ data: {\"type\":\"message_stop\"}\n\n";
             assert_eq!(charge.basis, Basis::Usage, "pieces of {size}");
             assert_eq!(charge.usd_micros, expected, "pieces of {size}");
         }
+    }
+
+    #[test]
+    fn prices_a_stream_whose_delta_splits_out_its_thinking() {
+        let m = metering(Api::Anthropic);
+        let stream = b"event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a-20250101\",\"id\":\"msg_01\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":24424,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":24424,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":1,\"service_tier\":\"standard\"}}}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":24424,\"cache_read_input_tokens\":0,\"output_tokens\":191,\"output_tokens_details\":{\"thinking_tokens\":14}}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        let charge = read(&m, 200, true, stream, true);
+        let micros = (2u64 * 3_000_000 + 24_424 * 3_750_000 + 191 * 15_000_000).div_ceil(1_000_000);
+        assert_eq!((charge.usd_micros, charge.basis), (micros, Basis::Usage));
+        // Thinking past the output the delta counts can't be priced.
+        let past = String::from_utf8_lossy(stream)
+            .replace("\"thinking_tokens\":14", "\"thinking_tokens\":192");
+        let charge = read(&m, 200, true, past.as_bytes(), true);
+        assert_eq!(
+            (charge.usd_micros, charge.basis),
+            (500_000, Basis::Reserved)
+        );
+    }
+
+    #[test]
+    fn output_tokens_details_split_the_output_strictly() {
+        let m = metering(Api::Anthropic);
+        let message = |details: &str| {
+            format!(
+                r#"{{"type":"message","model":"model-a","usage":{{"input_tokens":10,"output_tokens":100,"output_tokens_details":{details}}}}}"#
+            )
+        };
+        let plain = (10u64 * 3_000_000 + 100 * 15_000_000).div_ceil(1_000_000);
+        // Thinking is a part of the output, up to all of it, and adds nothing to its cost.
+        for details in [
+            r#"{"thinking_tokens":14}"#,
+            r#"{"thinking_tokens":100}"#,
+            r#"{"thinking_tokens":0}"#,
+            r#"{"thinking_tokens":null}"#,
+            r#"{"some_new_tokens":0}"#,
+            "{}",
+            "null",
+        ] {
+            let charge = read(&m, 200, false, message(details).as_bytes(), true);
+            assert_eq!(
+                (charge.usd_micros, charge.basis, charge.why),
+                (plain, Basis::Usage, None),
+                "{details}"
+            );
+        }
+        // A part past the output, or of a kind not known yet, can't be priced; a part that
+        // isn't a count can't be read.
+        for (details, why) in [
+            (
+                r#"{"thinking_tokens":101}"#,
+                Why::Unpriced("output_tokens_details counts past output_tokens"),
+            ),
+            (
+                r#"{"thinking_tokens":1,"some_new_tokens":1}"#,
+                Why::Field("output_tokens_details", Some("some_new_tokens".into())),
+            ),
+            (
+                r#"{"some_new_tokens":101}"#,
+                Why::Field("output_tokens_details", Some("some_new_tokens".into())),
+            ),
+        ] {
+            let charge = read(&m, 200, false, message(details).as_bytes(), true);
+            assert_eq!(
+                (charge.usd_micros, charge.basis, charge.why),
+                (500_000, Basis::Reserved, Some(why)),
+                "{details}"
+            );
+        }
+        for details in [
+            r#"{"thinking_tokens":1.5}"#,
+            r#"{"thinking_tokens":-1}"#,
+            r#"{"thinking_tokens":"14"}"#,
+            r#"{"thinking_tokens":{"x":1}}"#,
+            r#"{"some_new_tokens":true}"#,
+            "[14]",
+            "14",
+            r#""thinking""#,
+        ] {
+            let charge = read(&m, 200, false, message(details).as_bytes(), true);
+            assert_eq!(
+                (charge.usd_micros, charge.basis, charge.why),
+                (
+                    500_000,
+                    Basis::Reserved,
+                    Some(Why::Unpriced(
+                        "output_tokens_details holds what isn't a count"
+                    ))
+                ),
+                "{details}"
+            );
+        }
+        // What isn't a count still leaves the usage beside it counted, which may come to more
+        // than the reservation.
+        let dear = br#"{"type":"message","model":"model-a","usage":{"input_tokens":10000000,"output_tokens":100,"output_tokens_details":{"thinking_tokens":1.5}}}"#;
+        let charge = read(&m, 200, false, dear, true);
+        let micros = (10_000_000u64 * 3_000_000 + 100 * 15_000_000).div_ceil(1_000_000);
+        assert_eq!((charge.usd_micros, charge.basis), (micros, Basis::Reserved));
+        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100000,\"output_tokens_details\":{\"thinking_tokens\":\"x\"}}}\n\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        let charge = read(&m, 200, true, stream, true);
+        let micros = (10u64 * 3_000_000 + 100_000 * 15_000_000).div_ceil(1_000_000);
+        assert_eq!((charge.usd_micros, charge.basis), (micros, Basis::Reserved));
+        // So in each attempt of a fallback.
+        let attempt = |details: &str| {
+            format!(
+                r#"{{"type":"message","model":"model-a","usage":{{"input_tokens":10,"output_tokens":100,
+                "iterations":[{{"type":"message","model":"model-a","input_tokens":10,"output_tokens":100,"output_tokens_details":{details}}}]}}}}"#
+            )
+        };
+        let charge = read(
+            &m,
+            200,
+            false,
+            attempt(r#"{"thinking_tokens":14}"#).as_bytes(),
+            true,
+        );
+        assert_eq!((charge.usd_micros, charge.basis), (plain, Basis::Usage));
+        for details in [
+            r#"{"thinking_tokens":101}"#,
+            r#"{"some_new_tokens":1}"#,
+            r#"{"thinking_tokens":1.5}"#,
+            "[]",
+        ] {
+            let charge = read(&m, 200, false, attempt(details).as_bytes(), true);
+            assert_eq!(
+                (charge.usd_micros, charge.basis),
+                (500_000, Basis::Reserved),
+                "{details}"
+            );
+        }
+    }
+
+    #[test]
+    fn says_why_an_answer_is_charged_its_reservation_by_keys_alone() {
+        let m = metering(Api::Anthropic);
+        let usage = |fields: &str| {
+            format!(
+                r#"{{"type":"message","model":"model-a","usage":{{"input_tokens":1,"output_tokens":1,{fields}}}}}"#
+            )
+        };
+        let long = "k".repeat(65);
+        for (fields, expected, said) in [
+            (
+                r#""some_new_tokens":5"#.to_owned(),
+                Why::Field("usage", Some("some_new_tokens".into())),
+                "unpriced: usage has some_new_tokens, a field not known yet",
+            ),
+            (
+                r#""a key\nwith words":"secret""#.to_owned(),
+                Why::Field("usage", None),
+                "unpriced: usage has a field not known yet, by a key not shown",
+            ),
+            (
+                format!(r#""{long}":1"#),
+                Why::Field("usage", None),
+                "unpriced: usage has a field not known yet, by a key not shown",
+            ),
+            (
+                r#""server_tool_use":{"code_execution_requests":1}"#.to_owned(),
+                Why::Field("server_tool_use", Some("code_execution_requests".into())),
+                "unpriced: server_tool_use has code_execution_requests, a field not known yet",
+            ),
+            (
+                r#""speed":"secret""#.to_owned(),
+                Why::Rate("speed"),
+                "unpriced: speed isn't the standard",
+            ),
+        ] {
+            let charge = read(&m, 200, false, usage(&fields).as_bytes(), true);
+            assert_eq!(charge.basis, Basis::Reserved, "{fields}");
+            let why = charge.why.unwrap();
+            assert_eq!(why, expected, "{fields}");
+            assert_eq!(why.to_string(), said);
+            assert!(!why.to_string().contains("secret"));
+        }
+        let other =
+            br#"{"type":"message","model":"other","usage":{"input_tokens":1,"output_tokens":1}}"#;
+        assert_eq!(
+            read(&m, 200, false, other, true).why,
+            Some(Why::Unpriced("the table prices no model it names"))
+        );
+        let cut = &STREAM[..STREAM.len() - 30];
+        assert_eq!(read(&m, 200, true, cut, true).why, Some(Why::NotWhole));
+        assert_eq!(
+            read(&m, 200, false, b"{\"usage\":", true).why,
+            Some(Why::Unread("what may name usage isn't JSON"))
+        );
+        assert_eq!(read(&m, 200, true, STREAM, true).why, None);
     }
 
     #[test]
@@ -1645,9 +1963,9 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
             cache_write_1h: u64::MAX,
             cache_read: u64::MAX,
             web_search: u64::MAX,
-            unpriced: false,
+            unpriced: None,
         };
-        assert_eq!(all.cost(&price), (MAX_CHARGE, true));
+        assert_eq!(all.cost(&price), (MAX_CHARGE, None));
         let one = Tokens {
             input: 1,
             ..Tokens::default()
@@ -1657,9 +1975,9 @@ data: {\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[]
                 input: 1,
                 ..Price::default()
             }),
-            (1, true)
+            (1, None)
         );
-        assert_eq!(Tokens::default().cost(&Price::default()), (0, true));
+        assert_eq!(Tokens::default().cost(&Price::default()), (0, None));
     }
 
     #[test]
