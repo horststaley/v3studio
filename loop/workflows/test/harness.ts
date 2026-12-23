@@ -33,6 +33,7 @@ import {
   type Issue,
   unavailable,
   WorkflowForge,
+  WorkflowForgeError,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import { branchOf } from "../lib/decide.ts";
@@ -143,6 +144,13 @@ export interface Scenario {
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
   readonly pruned?: ReadonlyArray<string>;
+  /** Tracker states the tracker refuses to move the ticket to. */
+  readonly refuses?: ReadonlyArray<string>;
+  /**
+   * Started under the workflow file `from`; the server restarts onto `ticket.ts` once the run
+   * first waits at the question `at`, as an update that lands while a run is in flight.
+   */
+  readonly upgrade?: { readonly from: string; readonly at: string };
 }
 
 export interface World {
@@ -151,7 +159,10 @@ export interface World {
   readonly wardenRequests: Array<Record<string, unknown>>;
   readonly turns: Array<Turn>;
   readonly ticketComments: Array<string>;
+  /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
+  /** Moves the tracker refused. */
+  readonly refusedMoves: Array<string>;
   readonly answered: Array<{
     readonly name: string;
     readonly choice: string;
@@ -374,17 +385,23 @@ const wardenServer = (world: World) =>
     });
   });
 
-const ticketDetail = (world: World) =>
-  ({
+/** The tracker's workflow, in its order. */
+const TICKET_STATES = [
+  { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
+  { category: "open", name: "In Review" },
+  { category: "closed", name: "Done", closeReason: "completed" },
+  { category: "closed", name: "Canceled", closeReason: "canceled" },
+] as const;
+
+const ticketDetail = (world: World) => {
+  const name = world.ticketStates.at(-1) ?? "Todo";
+  return {
     ...issue,
-    // Where the run's own moves left it.
-    state: { category: "open", name: world.ticketStates.at(-1) ?? "Todo" },
+    state: TICKET_STATES.find((state) => state.name === name) ?? { category: "open", name },
     body: "Please add the thing.",
     writable: true,
-    states: [
-      { category: "open", name: "Todo" },
-      { category: "closed", name: "Done" },
-    ],
+    states: TICKET_STATES,
     comments: world.ticketComments.map((body, index) => ({
       id: `c${index}`,
       author: null,
@@ -392,7 +409,8 @@ const ticketDetail = (world: World) =>
       createdAt: "2026-12-16T00:00:00.000Z",
       url: null,
     })),
-  }) as unknown as IssueDetail;
+  } as unknown as IssueDetail;
+};
 
 /** The run's journaled steps and its end, once it has ended or stopped to ask nothing more. */
 export interface Ended {
@@ -471,6 +489,7 @@ export const runTicket = async (scenario: Scenario) => {
     turns: [],
     ticketComments: [],
     ticketStates: [],
+    refusedMoves: [],
     answered: [],
   };
   const github = gitHubServer(world.github, publicKey);
@@ -563,7 +582,13 @@ export const runTicket = async (scenario: Scenario) => {
       list: () => Effect.succeed(scenario.listed ?? []),
       read: () => Effect.sync(() => ticketDetail(world)),
       comment: (_, body) => Effect.sync(() => void world.ticketComments.push(body)),
-      setState: (_, name) => Effect.sync(() => void world.ticketStates.push(name)),
+      setState: (_, name) =>
+        Effect.suspend(() => {
+          if (!scenario.refuses?.includes(name))
+            return Effect.sync(() => void world.ticketStates.push(name));
+          world.refusedMoves.push(name);
+          return Effect.fail(new WorkflowForgeError({ reason: `The tracker refused ${name}.` }));
+        }),
     },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
@@ -579,59 +604,95 @@ export const runTicket = async (scenario: Scenario) => {
       }),
       database,
     );
-    const loaded = yield* Effect.orDie(loadDefinitions(TICKET, ++lifetimes));
-    const engine = WorkflowEngine.layer(loaded).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents)),
-      Layer.provide(Layer.succeed(WorkflowForge, forge)),
-      Layer.provide(database),
-      Layer.provide(PlatformCrypto.layer),
-      Layer.orDie,
-    );
+    /** A server whose workflows are the file `module`'s. */
+    const serve = (module: string) =>
+      Effect.map(Effect.orDie(loadDefinitions(module, ++lifetimes)), (loaded) =>
+        WorkflowEngine.layer(loaded).pipe(
+          Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+          Layer.provide(Layer.succeed(WorkflowForge, forge)),
+          Layer.provide(database),
+          Layer.provide(PlatformCrypto.layer),
+          Layer.orDie,
+        ),
+      );
+    const asked = new Set<string>();
+    /** Answers the run's questions until it ends, or, with `until`, until it waits there. */
+    const drive = Effect.fn("test.drive")(function* (
+      workflows: Workflows.Workflows["Service"],
+      runId: string,
+      until?: string,
+    ) {
+      for (;;) {
+        const run = yield* workflows
+          .waitFor(
+            runId,
+            (now) =>
+              ENDED.includes(now.status) ||
+              (now.status === "waiting" &&
+                now.detail !== null &&
+                (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
+          )
+          .pipe(Effect.timeout("30 seconds"));
+        const read = yield* workflows.get(runId);
+        if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
+        const name = run.detail!;
+        if (name === until) return undefined;
+        asked.add(name);
+        const question = read.questions.find((open) => open.name === name);
+        const choice = scenario.answer(name, world);
+        if (question === undefined || choice === undefined) {
+          return yield* Effect.die(
+            new Error(`The run asked ${name}, which the test didn't expect.`),
+          );
+        }
+        world.answered.push({ name, choice, request: question.request });
+        yield* workflows.answer(
+          runId,
+          name,
+          { choice, asking: question.asking ?? "" },
+          { label: "test", sessionId: OWNER_SESSION },
+        );
+      }
+    });
+    const startRun = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      return scenario.sweep
+        ? yield* sweepTwice(workflows)
+        : (yield* workflows.start(
+            "loop-ticket",
+            { project: "example", issue },
+            { idempotencyKey: "ticket-under-test" },
+          )).runId;
+    });
+    const upgrade = scenario.upgrade;
+    const runId =
+      upgrade === undefined
+        ? undefined
+        : yield* Effect.scoped(
+            Effect.provide(
+              Effect.gen(function* () {
+                const started = yield* startRun;
+                const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
+                if (ended !== undefined) {
+                  return yield* Effect.die(
+                    new Error(
+                      `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                    ),
+                  );
+                }
+                return started;
+              }),
+              yield* serve(upgrade.from),
+            ),
+          );
     return yield* Effect.scoped(
       Effect.provide(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
-          const runId = scenario.sweep
-            ? yield* sweepTwice(workflows)
-            : (yield* workflows.start(
-                "loop-ticket",
-                { project: "example", issue },
-                { idempotencyKey: "ticket-under-test" },
-              )).runId;
-          const asked = new Set<string>();
-          for (;;) {
-            const run = yield* workflows
-              .waitFor(
-                runId,
-                (now) =>
-                  ENDED.includes(now.status) ||
-                  (now.status === "waiting" &&
-                    now.detail !== null &&
-                    QUESTION.test(now.detail) &&
-                    !asked.has(now.detail)),
-              )
-              .pipe(Effect.timeout("30 seconds"));
-            const read = yield* workflows.get(runId);
-            if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
-            const name = run.detail!;
-            asked.add(name);
-            const question = read.questions.find((open) => open.name === name);
-            const choice = scenario.answer(name, world);
-            if (question === undefined || choice === undefined) {
-              return yield* Effect.die(
-                new Error(`The run asked ${name}, which the test didn't expect.`),
-              );
-            }
-            world.answered.push({ name, choice, request: question.request });
-            yield* workflows.answer(
-              runId,
-              name,
-              { choice, asking: question.asking ?? "" },
-              { label: "test", sessionId: OWNER_SESSION },
-            );
-          }
+          const ended = yield* drive(workflows, runId ?? (yield* startRun));
+          return ended!;
         }),
-        engine,
+        yield* serve(TICKET),
       ),
     );
   });

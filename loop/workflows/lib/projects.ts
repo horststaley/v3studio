@@ -35,6 +35,8 @@ const Entry = Schema.Struct({
   labels: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
   /** The tracker state a merged ticket moves to. */
   done: Schema.String,
+  /** The tracker state a ticket moves to once the loop picks it up; without it, none. */
+  started: Schema.optional(Schema.String),
   /** The folder holding `dispatch.md`, `builder.md` and `reviewer.md`. */
   briefs: Schema.String,
   dispatch: Schema.optional(Model),

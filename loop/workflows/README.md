@@ -23,6 +23,12 @@ head the warden gated.
    or decline. "Build always" then asks the permit question, with the policy in a cedar block
    as its whole body. If no permit question can show the policy, the run says so on the
    ticket and builds.
+
+   Once the ticket is picked up, the run moves it to the project's `started` state, if the entry
+   names one. It moves the ticket only forward: one already in that state, the done state, a
+   closed state or a state the tracker lists after it stays where it is. If the tracker still
+   refuses after three retries, the step's result says why and the build goes on.
+
 4. A builder agent builds in a worktree from the base, on the branch `loop/<key>-<digest>`, and
    opens the PR. The digest is of the whole ticket (tracker, host, scope and key), since two scopes
    of one project can share a key. A PR from any other branch, fork or base stops the run.
@@ -68,7 +74,8 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   its private key's file and its installation. Each call mints a token for that one repo.
 - `github.gate_app` is the login the warden's App posts `loop/gate` statuses as.
 - Each project names its V3 Studio project id, `repo`, `base`, the ticket `labels`, the
-  `done` state, its `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
+  `done` state, an optional `started` state (unset, the run moves nothing at pickup), its
+  `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
   `rounds`, `merge_method`, `timeouts` and CI polling.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
@@ -105,7 +112,8 @@ GitHub client) and the end-to-end runs. The end-to-end runs use the server's own
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
 review, rounds running out, a refused gate, the merge question, the owner's hold, a gate
-status for another PR on the same commit, the pickup and permit questions, a linked machine,
+status for another PR on the same commit, the pickup and permit questions, the move to the
+started state (and when it moves nothing), a run in flight when that step lands, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
 and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.

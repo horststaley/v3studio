@@ -18,6 +18,7 @@
       "base": "main",
       "labels": ["loop"],
       "done": "Done",
+      "started": "In Progress",
       "briefs": "/home/OWNER/.config/loop/briefs/example",
       "dispatch": { "instanceId": "claude", "model": "claude-sonnet-5-5" },
       "builder": {
