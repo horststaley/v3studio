@@ -183,7 +183,9 @@ never a ticket, key or token.
   step, repo and role, every check made again as for the first: a step that has ended, a run
   forbidden since, a step whose role or repo V3 Studio now names otherwise, or GitHub's token
   not as asked gets none, with its reason. The answer is `"session":{…,"expires_at","token"}`,
-  never past the deadline, and no token is minted once the deadline has passed. A session the
+  never past the deadline. No renewal starts once the deadline has passed; a token GitHub
+  answers with after it serves nothing, as the proxy's session ends at the deadline, and is
+  revoked with the session's end. A session the
   warden doesn't know (one it didn't open since it started, one ended, or one past its
   deadline) is refused: a restarted warden renews nothing, and the proxy ends the box's access.
 - `revoke`, `{"op":"revoke","session":"wps_…","token":"ghs_…"}`, revokes a token the proxy
@@ -195,7 +197,11 @@ never a ticket, key or token.
   hour past its deadline so it can still be ended; at most 10,000 at once.
 
 A session lasts at most four hours, and never past the box's time limit; each token is GitHub's
-hour, and none ever has more than the first grant's repo and role.
+hour, and none ever has more than the first grant's repo and role. A `ticket` or `renew` reply
+that can't be sent (the proxy gave up waiting, or went away) reaches no one: its token is
+revoked and taken from the session, a claim's session is ended too, since no one has its key,
+and the record says so under the op `undelivered`. A token GitHub answers with that a live
+session holds already is refused and not revoked, as it is that session's.
 
 ## Spending
 

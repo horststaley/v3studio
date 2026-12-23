@@ -270,6 +270,33 @@ impl Credentials {
             .is_some_and(|live| live.tokens.remove(&sha256_hex(token.as_bytes())))
     }
 
+    /// Whether a live session holds `token` already.
+    pub fn token_is_held(&self, token: &Secret) -> bool {
+        let digest = sha256_hex(token.expose());
+        lock(&self.sessions)
+            .live
+            .values()
+            .any(|live| live.tokens.contains(&digest))
+    }
+
+    /// Takes `token` from the session that holds it, and ends that session too if `close`: the
+    /// step it was for, or None if no session holds it.
+    pub fn forget_token(&self, token: &Secret, close: bool) -> Option<SessionOf> {
+        let digest = sha256_hex(token.expose());
+        let mut sessions = lock(&self.sessions);
+        let key = sessions
+            .live
+            .iter()
+            .find(|(_, live)| live.tokens.contains(&digest))
+            .map(|(key, _)| key.clone())?;
+        if close {
+            return sessions.live.remove(&key).map(|live| live.of);
+        }
+        let live = sessions.live.get_mut(&key)?;
+        live.tokens.remove(&digest);
+        Some(live.of.clone())
+    }
+
     /// Ends the session `key`: the step it was for, or None if it wasn't live.
     pub fn close_session(&self, key: &str) -> Option<SessionOf> {
         lock(&self.sessions)

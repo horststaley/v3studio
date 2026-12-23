@@ -979,6 +979,12 @@ impl Warden {
                 return self.record(record);
             }
         };
+        // A token a session holds already is that session's: refused, and not revoked, so
+        // revoking one session's token never takes another's.
+        if service.token_is_held(&minted.token) {
+            record.reasons = vec!["GitHub's token is one a box session holds already".to_owned()];
+            return self.record(record);
+        }
         let opened = match key {
             None => service
                 .open_session(of.clone(), &minted.token, now)
@@ -1128,15 +1134,20 @@ impl Warden {
         let token = Secret::from_string(asked.token.clone());
         let key = Secret::from_string(asked.session.clone());
         let ours = service.take_token(&asked.session, &asked.token);
-        let Some(of) = service.close_session(&asked.session) else {
+        let closed = service.close_session(&asked.session);
+        if let Some(of) = &closed {
+            record.run = Some(of.run.clone());
+            record.step = Some(of.step.clone());
+            record.subject = Some(format!("the box session for {}", of.repo));
+            record.decision = Verdict::Allow;
+            record.reasons = vec!["the box session ended".to_owned()];
+        } else {
+            // Ended at once by another request: a token this one took is still revoked.
             record.reasons = vec!["no box session matches".to_owned()];
-            return self.record(record);
-        };
-        record.run = Some(of.run.clone());
-        record.step = Some(of.step.clone());
-        record.subject = Some(format!("the box session for {}", of.repo));
-        record.decision = Verdict::Allow;
-        record.reasons = vec!["the box session ended".to_owned()];
+            if !ours {
+                return self.record(record);
+            }
+        }
         if !ours {
             record.reasons.push(
                 "the token named isn't one of the session's live tokens: none revoked".into(),
@@ -1151,6 +1162,44 @@ impl Warden {
         }
         scrub(&mut record.reasons, &[&token, &key]);
         self.record(record)
+    }
+
+    /// A `ticket` or `renew` reply that couldn't be sent: no one got its token, so it's revoked
+    /// and taken from its session. A claim's session, whose key no one got either, is ended.
+    pub fn undelivered(&self, reply: &Reply, peer: Option<Peer>, now: u64) {
+        let (Some(service), Some(session)) = (&self.credentials, &reply.session) else {
+            return;
+        };
+        let claim = session.key.is_some();
+        let Some(of) = service.forget_token(&session.token, claim) else {
+            return;
+        };
+        let mut record = Record::new(now, peer, "undelivered");
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        record.subject = Some(format!("a {} token for {}", of.role, of.repo));
+        record.policy_version = self.policy_version();
+        record.reasons = vec![match reply.seq {
+            Some(seq) => format!("the reply to record {seq} wasn't delivered"),
+            None => "a reply wasn't delivered".to_owned(),
+        }];
+        match service.github().revoke(&session.token) {
+            Ok(()) => {
+                record.decision = Verdict::Allow;
+                record.reasons.push("its token revoked".into());
+            }
+            Err(why) => record.reasons.push(clip(
+                &format!("revoking its token failed: {why}"),
+                MAX_REASON,
+            )),
+        }
+        if claim {
+            record.reasons.push("its session ended".into());
+        }
+        let mut secrets = vec![&session.token];
+        secrets.extend(session.key.as_ref());
+        scrub(&mut record.reasons, &secrets);
+        let _ = self.record(record);
     }
 
     /// Allows a spend that keeps the step's project within its daily floor, and counts it once
@@ -1824,8 +1873,9 @@ mod tests {
             _: crate::github::Permissions,
             now: u64,
         ) -> Result<crate::github::Minted, String> {
+            // A token of its own for each second, as GitHub's are each their own.
             Ok(crate::github::Minted {
-                token: crate::secret::Secret::from_string("ghs_unit".into()),
+                token: crate::secret::Secret::from_string(format!("ghs_unit_{now}")),
                 expires_at: now + 3600,
                 permissions: Default::default(),
             })
@@ -1915,7 +1965,7 @@ mod tests {
         let reply = warden.handle(claim.as_bytes(), peer(8), 2);
         assert_eq!(reply.decision, Verdict::Deny);
         assert!(reply.session.is_none());
-        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit".to_vec()]);
+        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit_2".to_vec()]);
         let service = warden.credentials.as_ref().unwrap();
         assert_eq!(service.live_sessions(), 0);
         assert!(
@@ -1936,7 +1986,7 @@ mod tests {
         let reply = warden.handle(claim.as_bytes(), peer(8), 3);
         assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
         let session = reply.session.unwrap();
-        assert_eq!(session.token.expose(), b"ghs_unit");
+        assert_eq!(session.token.expose(), b"ghs_unit_3");
         assert!(session.key.is_some());
         // The launcher's 600 s from the grant, before the token's hour.
         assert_eq!(session.deadline, 601);
@@ -1962,7 +2012,7 @@ mod tests {
         let reply = warden.handle(renew.as_bytes(), peer(8), 3);
         assert_eq!(reply.decision, Verdict::Deny);
         assert!(reply.session.is_none());
-        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit".to_vec()]);
+        assert_eq!(*revoked.lock().unwrap(), [b"ghs_unit_3".to_vec()]);
         // The session stays, to be renewed again or ended.
         let service = warden.credentials.as_ref().unwrap();
         assert!(service.session(key, 3).is_some());

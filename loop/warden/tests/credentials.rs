@@ -1802,3 +1802,64 @@ fn grants_through_both_http_clients() {
         reply.reasons
     );
 }
+
+#[test]
+fn a_claim_s_reply_that_isnt_delivered_revokes_its_token_and_ends_its_session() {
+    let s = setup("undelivered-claim");
+    let w = s.warden();
+    let claim = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(claim.decision, Verdict::Allow, "{:?}", claim.reasons);
+    let token = token_of(&claim);
+    w.undelivered(&claim, Some(PROXY), unix_now());
+    assert_eq!(s.github.state().revoked, std::slice::from_ref(&token));
+    // No one got the key, and the session renews nothing.
+    let reply = ask(&w, renew(&key_of(&claim)), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Deny);
+    let records = s.records();
+    let undelivered = records.iter().find(|r| r["op"] == "undelivered").unwrap();
+    assert_eq!(undelivered["decision"], "allow");
+    assert_eq!(undelivered["run"], "run-1");
+    let audit = s.audit();
+    assert!(!audit.contains(&token) && !audit.contains(&key_of(&claim)));
+}
+
+#[test]
+fn a_renewal_s_reply_that_isnt_delivered_revokes_its_token_and_the_session_goes_on() {
+    let s = setup("undelivered-renewal");
+    let w = s.warden();
+    let claim = claimed(&w, credentials("run-1", "build", "o/r"));
+    let key = key_of(&claim);
+    let renewed = ask(&w, renew(&key), Some(PROXY));
+    assert_eq!(renewed.decision, Verdict::Allow, "{:?}", renewed.reasons);
+    let lost = token_of(&renewed);
+    w.undelivered(&renewed, Some(PROXY), unix_now());
+    assert_eq!(s.github.state().revoked, std::slice::from_ref(&lost));
+    // The lost token is the session's no longer; the session renews again.
+    let revoke = json!({"op": "revoke", "session": key, "token": lost});
+    assert_eq!(ask(&w, revoke, Some(PROXY)).decision, Verdict::Deny);
+    let again = ask(&w, renew(&key), Some(PROXY));
+    assert_eq!(again.decision, Verdict::Allow, "{:?}", again.reasons);
+}
+
+#[test]
+fn a_token_a_session_holds_already_is_refused_and_not_revoked() {
+    let s = setup("held-token");
+    let w = s.warden();
+    let claim = claimed(&w, credentials("run-1", "build", "o/r"));
+    let key = key_of(&claim);
+    // GitHub hands the renewal the token the session holds.
+    s.github.state().chain = token_of(&claim);
+    s.github.set(Mode::Chain);
+    let reply = ask(&w, renew(&key), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.session.is_none());
+    assert_eq!(
+        reply.reasons,
+        ["GitHub's token is one a box session holds already"]
+    );
+    assert!(s.github.state().revoked.is_empty());
+    // It is still the session's, and the session's end revokes it.
+    let end = json!({"op": "end", "session": key, "token": token_of(&claim)});
+    assert_eq!(ask(&w, end, Some(PROXY)).decision, Verdict::Allow);
+    assert_eq!(s.github.state().revoked, [token_of(&claim)]);
+}

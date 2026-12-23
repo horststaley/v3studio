@@ -2,7 +2,7 @@
 //! sessions it opens, and asks what a model request may spend. The warden hands each ticket's
 //! session to one asking only: a ticket opens one box's socket, once.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
@@ -14,6 +14,11 @@ use crate::secret::{Secret, wipe};
 use crate::usage::{Charge, warden_name};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// A claim or renewal asks V3 Studio twice and GitHub once, 15 s each at most, and revokes a bad
+/// token: waited for past all of that, so no token the warden mints goes unanswered for.
+const MINT_TIMEOUT: Duration = Duration::from_secs(90);
+/// A revoke or end asks GitHub once.
+const RETIRE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY: u64 = 64 * 1024;
 /// Most connections the proxy holds to the warden at once, well inside the warden's 16, which
 /// the box launcher and the gate's clients share.
@@ -209,13 +214,14 @@ pub fn ticket_shape(ticket: &str) -> bool {
 }
 
 impl SocketWarden<'_> {
-    /// Sends `request` as one line and reads the warden's one-line reply.
-    fn ask(&self, request: &impl Serialize) -> Result<Reply, String> {
+    /// Sends `request` as one line and reads the warden's one-line reply, each read waiting
+    /// `within` at most.
+    fn ask(&self, request: &impl Serialize, within: Duration) -> Result<Reply, String> {
         let _turn = Turn::take()?;
         let mut stream = UnixStream::connect(self.socket)
             .map_err(|e| format!("can't reach the warden: {}", e.kind()))?;
         stream
-            .set_read_timeout(Some(TIMEOUT))
+            .set_read_timeout(Some(within))
             .and_then(|()| stream.set_write_timeout(Some(TIMEOUT)))
             .map_err(|e| format!("can't set the warden socket's timeouts: {}", e.kind()))?;
         let mut line = serde_json::to_vec(request).expect("a request serializes");
@@ -223,7 +229,8 @@ impl SocketWarden<'_> {
         let sent = stream.write_all(&line);
         wipe(&mut line);
         sent.map_err(|e| format!("can't ask the warden: {}", e.kind()))?;
-        read_line(BufReader::new(stream.take(MAX_REPLY)))
+        // A claim's or renewal's reply holds a key or a token: the buffer is wiped once read.
+        read_line(Wiping::new(stream.take(MAX_REPLY)))
     }
 }
 
@@ -232,10 +239,13 @@ impl Warden for SocketWarden<'_> {
         if !ticket_shape(ticket) {
             return Err("that isn't a proxy ticket".into());
         }
-        claimed_of(self.ask(&Ask {
-            op: "ticket",
-            ticket,
-        })?)
+        claimed_of(self.ask(
+            &Ask {
+                op: "ticket",
+                ticket,
+            },
+            MINT_TIMEOUT,
+        )?)
     }
 
     fn renew(&self, key: &Secret) -> Result<Renewed, Refusal> {
@@ -244,10 +254,13 @@ impl Warden for SocketWarden<'_> {
             why,
         })?;
         let reply = self
-            .ask(&Renew {
-                op: "renew",
-                session,
-            })
+            .ask(
+                &Renew {
+                    op: "renew",
+                    session,
+                },
+                MINT_TIMEOUT,
+            )
             .map_err(|why| Refusal {
                 unavailable: true,
                 why,
@@ -266,11 +279,14 @@ impl Warden for SocketWarden<'_> {
 
 impl SocketWarden<'_> {
     fn retire(&self, op: &'static str, key: &Secret, token: &Secret) -> Result<(), String> {
-        let reply = self.ask(&Retire {
-            op,
-            session: text(key)?,
-            token: text(token)?,
-        })?;
+        let reply = self.ask(
+            &Retire {
+                op,
+                session: text(key)?,
+                token: text(token)?,
+            },
+            RETIRE_TIMEOUT,
+        )?;
         match reply.decision.as_str() {
             "allow" => Ok(()),
             _ if reply.seq.is_some() => {
@@ -289,13 +305,16 @@ fn text(secret: &Secret) -> Result<&str, String> {
 impl Spending for SocketWarden<'_> {
     fn reserve(&self, run: &str, step: &str, usd_micros: u64) -> Result<u64, Refusal> {
         let reply = self
-            .ask(&Reserve {
-                op: "spend",
-                run,
-                step,
-                usd_micros,
-                reserve: true,
-            })
+            .ask(
+                &Reserve {
+                    op: "spend",
+                    run,
+                    step,
+                    usd_micros,
+                    reserve: true,
+                },
+                TIMEOUT,
+            )
             .map_err(|why| Refusal {
                 unavailable: true,
                 why,
@@ -311,15 +330,18 @@ impl Spending for SocketWarden<'_> {
         charge: &Charge,
     ) -> Result<(), String> {
         let model = charge.model.as_deref().map(warden_name);
-        let reply = self.ask(&Usage {
-            op: "usage",
-            run,
-            step,
-            reservation,
-            usd_micros: charge.usd_micros,
-            basis: charge.basis.name(),
-            model: model.as_deref(),
-        })?;
+        let reply = self.ask(
+            &Usage {
+                op: "usage",
+                run,
+                step,
+                reservation,
+                usd_micros: charge.usd_micros,
+                basis: charge.basis.name(),
+                model: model.as_deref(),
+            },
+            TIMEOUT,
+        )?;
         report_of(reply)
     }
 }
@@ -357,16 +379,66 @@ impl Spending for MemorySpending {
     }
 }
 
-/// Reads the warden's one-line reply.
+/// Reads the warden's one-line reply, its text wiped once parsed.
 fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
     let mut reply = Vec::new();
-    reader
-        .read_until(b'\n', &mut reply)
-        .map_err(|e| format!("no whole answer from the warden: {}", e.kind()))?;
-    if reply.last() != Some(&b'\n') {
-        return Err("no whole answer from the warden".into());
+    let read = reader.read_until(b'\n', &mut reply);
+    let parsed = match read {
+        Err(e) => Err(format!("no whole answer from the warden: {}", e.kind())),
+        Ok(_) if reply.last() != Some(&b'\n') => Err("no whole answer from the warden".into()),
+        Ok(_) => serde_json::from_slice(&reply)
+            .map_err(|_| "the warden's answer doesn't parse".to_owned()),
+    };
+    wipe(&mut reply);
+    parsed
+}
+
+/// A buffered reader whose buffer is wiped when dropped.
+struct Wiping<R> {
+    inner: R,
+    buf: Box<[u8; 4096]>,
+    pos: usize,
+    filled: usize,
+}
+
+impl<R: Read> Wiping<R> {
+    fn new(inner: R) -> Self {
+        Wiping {
+            inner,
+            buf: Box::new([0; 4096]),
+            pos: 0,
+            filled: 0,
+        }
     }
-    serde_json::from_slice(&reply).map_err(|_| "the warden's answer doesn't parse".to_owned())
+}
+
+impl<R> Drop for Wiping<R> {
+    fn drop(&mut self) {
+        wipe(&mut self.buf[..]);
+    }
+}
+
+impl<R: Read> Read for Wiping<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.fill_buf()?.len().min(out.len());
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl<R: Read> BufRead for Wiping<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.pos == self.filled {
+            self.filled = self.inner.read(&mut self.buf[..])?;
+            self.pos = 0;
+        }
+        Ok(&self.buf[self.pos..self.filled])
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.pos = (self.pos + n).min(self.filled);
+    }
 }
 
 pub fn read_reply(reader: impl BufRead) -> Result<Claimed, String> {
@@ -458,6 +530,15 @@ fn report_of(reply: Reply) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_reply_past_its_buffer_s_size() {
+        let mut long = br#"{"decision":"deny","reasons":[""#.to_vec();
+        long.extend(std::iter::repeat_n(b'x', 10_000));
+        long.extend_from_slice(b"\"]}\n");
+        let reply = read_line(Wiping::new(&long[..])).unwrap();
+        assert_eq!(reply.reasons[0].len(), 10_000);
+    }
 
     #[test]
     fn reads_the_warden_s_answer() {

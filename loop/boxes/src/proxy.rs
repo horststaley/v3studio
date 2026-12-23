@@ -18,8 +18,10 @@ use crate::warden::Deadline;
 /// each connection here.
 pub const BOX_SOCKET: &str = "/run/loop-box/proxy.sock";
 
-/// The proxy asks the warden, which answers within 10 s, so this is ample.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// The proxy has the warden claim the ticket, which mints the session's first token: the proxy
+/// waits 90 s at most for that, so this is ample. A launcher that gives up anyway never becomes
+/// podman, and the proxy ends the session when it exits.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REPLY: u64 = 64 * 1024;
 
 #[derive(Deserialize)]

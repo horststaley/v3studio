@@ -545,6 +545,10 @@ fn a_token_renewed_past_is_revoked_only_once_no_request_carries_it() {
         assert!(Instant::now() < until, "the first token was never revoked");
         thread::sleep(Duration::from_millis(50));
     }
+    // Once.
+    thread::sleep(Duration::from_millis(500));
+    let ledger = r.ledger.lock().unwrap();
+    assert_eq!(ledger.revoked.iter().filter(|t| *t == FIRST).count(), 1);
 }
 
 #[test]
@@ -723,19 +727,35 @@ fn a_restarted_warden_s_refusal_cuts_the_box_at_its_next_renewal() {
 
 #[test]
 fn the_box_s_process_ending_cuts_it_while_the_warden_is_slow_to_renew() {
-    // The renewal is due 2 s in, and the warden takes 10 s to answer it.
-    let mut r = start("slow", 5, 600, 600, None, Duration::from_secs(20), quick());
-    r.ledger.lock().unwrap().slow = Duration::from_secs(10);
-    let answer = r.ask("GET http://api.github.localhost/user HTTP/1.1\r\n\r\n");
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // A first grant of a minute, renewed when 59 s are left: the renewal is due a second in,
+    // and the warden takes 15 s to answer it. The grant alone would last a minute.
+    let mut timing = quick();
+    timing.renew_before = 59;
+    let mut r = start("slow", 60, 600, 600, None, Duration::from_secs(20), timing);
+    r.ledger.lock().unwrap().slow = Duration::from_secs(15);
+    // A request the container holds open across podman's end.
+    let held = {
+        let port = r.box_port;
+        thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            c.write_all(b"GET http://api.github.localhost/slow HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            let _ = c.read_to_string(&mut answer);
+            answer
+        })
+    };
     thread::sleep(Duration::from_secs(3));
     let _ = r.child.kill();
     let _ = r.child.wait();
-    let until = Instant::now() + Duration::from_secs(3);
-    while !r.session.expired() {
-        assert!(Instant::now() < until, "the session waited on the warden");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let killed = Instant::now();
+    let answer = held.join().unwrap();
+    assert!(killed.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.ends_with("slow"), "{answer}");
+    assert!(r.session.expired());
+    // The renewal the warden is still answering didn't hold any of it up.
+    assert_eq!(r.ledger.lock().unwrap().renewals, 0);
     let refused = r.ask("GET http://api.github.localhost/user HTTP/1.1\r\n\r\n");
     assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
 }

@@ -590,7 +590,8 @@ impl Proxy {
         if !self.allow(&mut out, s, o, reason) {
             return;
         }
-        let tcp = match net::connect(self.net.as_ref(), addrs, up.port) {
+        // A dial under way when the session ends is the last; what it connects carries nothing.
+        let tcp = match net::connect(self.net.as_ref(), addrs, up.port, &|| s.expired()) {
             Ok(tcp) => tcp,
             Err(e) => {
                 self.refuse(&mut out, s, o, 502, dial_reason(&e));
@@ -603,13 +604,22 @@ impl Proxy {
                 self.refuse(&mut out, s, o, 502, "TLS needs a host name");
                 return;
             };
-            // No handshake step waits past the ticket's end, or starts after it; `forward`
-            // checks it again once the handshake is done.
+            // The handshake waits in slices, so it follows the session's end as renewals move it
+            // and stops within a slice of it, and lasts the idle limit at most. `forward` checks
+            // the end again once the handshake is done.
+            let started = Instant::now();
             let each_step = |tcp: &TcpStream| {
                 if s.expired() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the session ended"));
                 }
-                limit_tcp(tcp, time_limit(s.end()));
+                let left = IDLE_TIMEOUT.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "the handshake stalled",
+                    ));
+                }
+                limit_tcp(tcp, time_limit(s.end()).min(SLICE).min(left));
                 Ok(())
             };
             match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
@@ -744,6 +754,8 @@ enum Auth<'a> {
 }
 
 /// What GitHub takes a token by, for git and its API alike: Basic, as `x-access-token`.
+/// 15 bytes, a whole number of base64's 3-byte groups: the header's base64 holds the token's own
+/// base64 as it is, which the answer's scan looks for.
 const GITHUB_USER: &[u8] = b"x-access-token:";
 
 /// The `authorization` value for a session's GitHub token, a secret too.
@@ -1242,6 +1254,19 @@ fn limit_tcp(tcp: &TcpStream, limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_github_header_holds_the_token_s_own_base64() {
+        let token = Secret::new(b"ghs_0123456789abcdefghijklmnopqrstuv".to_vec());
+        let header = github_authorization(&token);
+        let encoded = base64(token.expose());
+        assert!(
+            header
+                .expose()
+                .windows(encoded.expose().len())
+                .any(|w| w == encoded.expose())
+        );
+    }
 
     #[test]
     fn a_ticket_s_end_past_what_the_clock_holds_waits_the_idle_limit() {

@@ -213,10 +213,14 @@ impl Rig {
     }
 
     fn connect_until(&self, expires_at: u64) -> TcpStream {
+        self.connect_to(Arc::new(self.session(expires_at)))
+    }
+
+    /// A connection from the box, in `session`, which the test may renew or end.
+    fn connect_to(&self, session: Arc<Session>) -> TcpStream {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let proxy = Arc::clone(&self.proxy);
-        let session = self.session(expires_at);
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             proxy.serve(Box::new(stream), &session);
@@ -1492,6 +1496,45 @@ fn a_tls_handshake_that_ends_after_the_ticket_sends_nothing() {
             .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
         "the host got the credential"
     );
+}
+
+#[test]
+fn a_session_that_ends_mid_handshake_cuts_it_within_a_second() {
+    // The host holds its side of the handshake for 20 s; the session ends a second in.
+    let r = tls_rig();
+    let seen = tls_upstream(&r, || thread::sleep(Duration::from_secs(20)));
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
+        "the host got the credential"
+    );
+}
+
+#[test]
+fn a_renewal_mid_handshake_lets_it_finish() {
+    // The handshake takes 3 s; the session would end 2 s in, but is renewed a second in.
+    let r = tls_rig();
+    tls_upstream(&r, || thread::sleep(Duration::from_secs(3)));
+    let session = Arc::new(r.session(now() + 2));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    session.renew(Secret::new(GH_TOKEN.as_bytes().to_vec()), now() + 3600);
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
 #[test]

@@ -119,6 +119,38 @@ pub struct RevokeRequest {
     pub token: String,
 }
 
+/// Wipes a string the request held a secret in.
+fn wipe_text(text: &mut str) {
+    // SAFETY: zeros keep the String valid UTF-8.
+    crate::secret::wipe(unsafe { text.as_bytes_mut() });
+}
+
+impl Drop for TicketRequest {
+    fn drop(&mut self) {
+        wipe_text(&mut self.ticket);
+    }
+}
+
+impl Drop for RenewRequest {
+    fn drop(&mut self) {
+        wipe_text(&mut self.session);
+    }
+}
+
+impl Drop for EndRequest {
+    fn drop(&mut self) {
+        wipe_text(&mut self.session);
+        wipe_text(&mut self.token);
+    }
+}
+
+impl Drop for RevokeRequest {
+    fn drop(&mut self) {
+        wipe_text(&mut self.session);
+        wipe_text(&mut self.token);
+    }
+}
+
 impl std::fmt::Debug for RenewRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RenewRequest(redacted)")

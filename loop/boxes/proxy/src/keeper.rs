@@ -152,17 +152,8 @@ fn renew_until_the_end(
 ) -> String {
     let mut next_try = Instant::now();
     loop {
-        if exited.load(Ordering::SeqCst) {
-            return "the box's process ended".to_owned();
-        }
-        let now = now();
-        if now >= session.deadline {
-            return "the box's time limit is up".to_owned();
-        }
-        if now >= session.end() {
-            return "its grant ended unrenewed".to_owned();
-        }
-        // A token no request carries any more is revoked.
+        // A token no request carries any more is revoked, first: the warden may take a while,
+        // and what follows is decided after.
         retired.retain(|token| {
             if Arc::strong_count(token) > 1 {
                 return true;
@@ -175,6 +166,16 @@ fn renew_until_the_end(
             }
             false
         });
+        if exited.load(Ordering::SeqCst) {
+            return "the box's process ended".to_owned();
+        }
+        let now = now();
+        if now >= session.deadline {
+            return "the box's time limit is up".to_owned();
+        }
+        if now >= session.end() {
+            return "its grant ended unrenewed".to_owned();
+        }
         let end = session.end();
         if end < session.deadline
             && end.saturating_sub(now) <= timing.renew_before

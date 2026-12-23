@@ -427,8 +427,8 @@ fn my_uid() -> u32 {
 }
 
 /// The built binary hands out credentials over its socket, against the fake GitHub and V3
-/// Studio, and neither its stderr nor its audit log holds the ticket or key. The launcher gets
-/// no token: GitHub isn't asked for one until the proxy claims the ticket.
+/// Studio, and neither its stderr nor its audit log holds the ticket. The launcher gets no
+/// token: GitHub isn't asked for one until the proxy claims the ticket.
 #[test]
 fn hands_out_credentials_and_logs_no_secret() {
     let Some(dir) = setup("credentials", true) else {

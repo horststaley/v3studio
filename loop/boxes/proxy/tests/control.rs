@@ -427,9 +427,14 @@ fn a_restarted_proxy_leaves_no_box_a_way_out() {
     assert!(socket.exists());
     // A proxy that starts again in the same folder removes the sockets the stopped one left: a
     // box that had one has no network from then on. Its ticket was claimed, so the warden opens
-    // it no second session, and the token the stopped proxy held died with it.
+    // it no second session. (The first proxy still runs in this process; a stopped one's
+    // listeners, connections and tokens end with its process, which no test here can stage.)
     let again = serve(rig.dir.clone(), &[me()]);
-    assert!(!socket.exists());
+    // The first proxy's control socket answers too, so `serve` may return before the new one
+    // has looked.
+    within("the restarted proxy left the box's socket", || {
+        !socket.exists()
+    });
     assert!(UnixStream::connect(&socket).is_err());
     // The new proxy serves other boxes.
     let reply = open(

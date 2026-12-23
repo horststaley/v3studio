@@ -174,10 +174,10 @@ What it holds to:
   wiped when dropped and never printed. The proxy reads an answer as the box will: a chunked
   body is decoded and chunked afresh for the box, so no chunk's framing comes between two
   pieces of it, and the answer of a route with a credential of its own, in any content coding
-  but identity (the host is asked for one uncompressed), is refused whole. A route with none of
-  its own, or one that passes the box's, has no secret of the proxy's to find in its answers,
-  and passes a compressed one on. An answer that quotes any 16 characters in a row of
-  the credential is cut: the box gets none of the quote or what follows, and the log says so.
+  but identity (the host is asked for one uncompressed), is refused whole, and so is one on a
+  route that adds the session's token. A route that adds neither has no secret of the proxy's to
+  find in its answers, and passes a compressed one on. An answer that quotes any 16 characters
+  in a row of the credential (for the session's token, of the token or of its base64) is cut: the box gets none of the quote or what follows, and the log says so.
   (The last 15 bytes of each piece read wait for the next, so a quote split between two reads
   is withheld whole.) They never reach a log line or an error: the log
   names hosts and routes, never a path, a header or a body.
@@ -334,7 +334,8 @@ and its API's) and holds it in memory alone: it reaches no log, no answer and no
 session lasts the box's time limit at most, and never more than four hours from the launch: a
 box given a longer limit has no network past them.
 
-With 10 minutes of a token left, the proxy asks the warden to `renew` it. The warden decides
+With 10 minutes of a token left, the proxy asks the warden to `renew` it, and waits 90 seconds
+for the answer, past the warden's longest, so no token is minted that the proxy doesn't hear of. The warden decides
 each renewal as it did the first token, the policies, V3 Studio's step and role, and GitHub's
 answer all checked again, and records it; the new token is the same run's, step's, repo's and
 role's, and lasts no longer than an hour or the session's deadline. Nothing in the box can ask
@@ -344,7 +345,8 @@ waits follow the session's end as renewals move it, so a model stream that runs 
 goes on, and its spending is reserved and settled once, as any request's.
 
 The session ends, closing every connection through the box's socket and removing it, within a
-second of the first of these, and the proxy log says why:
+second of the first of these, and the proxy log says why (a dial to a host already under way
+finishes first, within its 10 seconds, and carries nothing):
 
 - the warden refuses a renewal: the step has ended, the run is forbidden, V3 Studio names
   another role or repo, or GitHub's token isn't as asked;
@@ -727,7 +729,8 @@ config in a test folder:
   path alone is reached; nothing after the ticket expires, or when the log can't be written (not
   even a connection); a request body still coming when the ticket ends goes no further; and a
   dial or a TLS handshake that completes after the ticket ends sends nothing, the credential
-  included. A route over real TLS, to a host with a test certificate, gets the credential.
+  included; a session that ends mid-handshake cuts it within a second, and one renewed
+  mid-handshake lets it finish. A route over real TLS, to a host with a test certificate, gets the credential.
 - `online`: with `LOOP_PROXY_ONLINE` or `LOOP_BOX_CI` set, the proxy on this machine's network
   and the image's git, npm and cargo configs: git clones from GitHub, npm installs a package and
   cargo fetches a crate, each through its routes alone, and an https request is refused.

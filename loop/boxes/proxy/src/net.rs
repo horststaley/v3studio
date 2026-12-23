@@ -156,9 +156,18 @@ pub fn resolve_public(net: &dyn Net, host: &str, port: u16) -> Result<Vec<Socket
     Ok(addrs)
 }
 
-/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most.
-pub fn connect(net: &dyn Net, addrs: &[SocketAddr], port: u16) -> Result<TcpStream, DialError> {
+/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most,
+/// and none once `ended` says so.
+pub fn connect(
+    net: &dyn Net,
+    addrs: &[SocketAddr],
+    port: u16,
+    ended: &dyn Fn() -> bool,
+) -> Result<TcpStream, DialError> {
     for a in addrs.iter().take(4) {
+        if ended() {
+            break;
+        }
         if let Ok(stream) = net.dial(SocketAddr::new(a.ip(), port)) {
             return Ok(stream);
         }
@@ -182,9 +191,11 @@ pub enum Upstream {
 }
 
 impl Upstream {
-    /// Starts TLS and finishes the handshake, calling `each_step` before each step of it (to
-    /// set `tcp`'s timeouts, or give up). Done here, and not in the first write as rustls would,
-    /// so the caller can check the ticket after it and before anything of the request goes out.
+    /// Starts TLS and finishes the handshake, calling `each_step` before each step of it, and
+    /// again each time a step's wait times out, to set `tcp`'s timeouts or give up: a step that
+    /// times out is taken up where it was. Done here, and not in the first write as rustls
+    /// would, so the caller can check the ticket after it and before anything of the request
+    /// goes out.
     pub fn tls(
         net: &dyn Net,
         host: &str,
@@ -197,8 +208,16 @@ impl Upstream {
             .map_err(|_| io::Error::other("TLS failed"))?;
         while conn.is_handshaking() {
             each_step(&tcp)?;
-            if conn.complete_io(&mut tcp)? == (0, 0) {
-                return Err(io::ErrorKind::UnexpectedEof.into());
+            match conn.complete_io(&mut tcp) {
+                Ok((0, 0)) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(_) => {}
+                // rustls keeps what it hasn't sent or read yet, so the step goes on.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))

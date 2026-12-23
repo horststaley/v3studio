@@ -156,7 +156,21 @@ impl Server {
         let (ticket, key) = (claimed.session, Arc::new(claimed.key));
         // A session that opens no socket is ended with the warden at once, its token revoked.
         let abandon = |token: &Secret, why: String| {
-            let _ = self.warden.end(&key, token);
+            if let Err(failed) = self.warden.end(&key, token) {
+                let _ = self.log.write(&Entry {
+                    run: &ticket.run,
+                    step: &ticket.step,
+                    repo: &ticket.repo,
+                    kind: "session",
+                    host: None,
+                    port: None,
+                    route: None,
+                    decision: "deny",
+                    reason: &format!(
+                        "the warden wasn't shown the session's end, so its token lives out its hour: {failed}"
+                    ),
+                });
+            }
             Err(why)
         };
         if ticket.expires_at <= now() {
