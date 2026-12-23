@@ -89,6 +89,7 @@ export const builderBrief = (templates: Templates, ticket: Ticket, build: Build)
   section([
     `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
     `Push it to \`origin\` and open one pull request from it, with \`gh pr create\`, into \`${build.base}\` in ${build.repo}, its title starting with ${ticket.displayKey}.`,
+    "If an earlier try already opened a pull request from it, push to that one and submit it: never open a second.",
     "Never merge it, mark it ready, or push to any other branch.",
     "Then submit `pr` (its number) and `head` (the full commit id you pushed: `git rev-parse HEAD`).",
   ]);

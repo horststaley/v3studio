@@ -32,7 +32,9 @@ head the warden gated.
 
 4. A builder agent builds in a worktree from the base, on the branch `loop/<key>-<digest>`, and
    opens the PR. The digest is of the whole ticket (tracker, host, scope and key), since two scopes
-   of one project can share a key. A PR from any other branch, fork or base stops the run.
+   of one project can share a key. A PR from any other branch, fork or base stops the run. A
+   build run again takes over the branch its last try left, starting from what that try pushed;
+   what it held that the new start lacks stays on `<branch>-kept`.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
    reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
    different model. A verdict on any other head counts as asking for changes. Changes go back

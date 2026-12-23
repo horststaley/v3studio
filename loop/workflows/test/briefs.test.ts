@@ -47,6 +47,7 @@ describe("the briefs", () => {
     expect(brief).toContain("```text\nDo it.\n```");
     expect(brief).toContain("Work on the branch `loop/gen-1`, which starts from `main`.");
     expect(brief).toContain("submit `pr`");
+    expect(brief).toContain("never open a second");
   });
   it("send work back with the whole brief and the reason", () => {
     const ci = fixBrief(
