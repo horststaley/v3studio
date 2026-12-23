@@ -25,8 +25,9 @@ head the warden gated.
    ticket and builds.
 
    Once the ticket is picked up, the run moves it to the project's `started` state, if the entry
-   names one. It moves the ticket only forward: one already in that state, the done state, a
-   closed state or a state the tracker lists after it stays where it is. If the tracker still
+   names one. It moves the ticket only forward, in the order the tracker lists its states: one
+   already in that state, the done state, a closed state, a state listed after it or one not
+   listed at all stays where it is, and it never moves to a closed state. If the tracker still
    refuses after three retries, the step's result says why and the build goes on.
 
 4. A builder agent builds in a worktree from the base, on the branch `loop/<key>-<digest>`, and

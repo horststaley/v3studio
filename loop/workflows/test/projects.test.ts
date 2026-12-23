@@ -43,6 +43,10 @@ describe("loadSettings", () => {
     settingsWith({});
     expect(loadSettings()?.projects["example"]?.started).toBe("In Progress");
   });
+  it("refuses a started state that is the done state", () => {
+    settingsWith({ started: "Done" });
+    expect(() => loadSettings()).toThrow("example: started and done name one state, Done");
+  });
   it("refuses a repo not written in lowercase, as the warden names it", () => {
     settingsWith({ repo: "Owner/Example" });
     expect(() => loadSettings()).toThrow("example: write repo in lowercase, owner/example");

@@ -31,23 +31,23 @@ export const branchOf = (ticket: {
 
 /**
  * Whether a picked-up ticket moves to `started`: only forward, so not from that state, the done
- * state, a closed one, or one the tracker's workflow lists after it. A state the list doesn't
- * place, or a `started` it lacks, is the tracker's to refuse.
+ * state, a closed one, one the tracker's workflow lists after it, or one it doesn't list. Never
+ * to a closed state. A `started` the list lacks is the tracker's to refuse.
  */
 export const movesToStarted = (
   ticket: {
     readonly state: { readonly category: string; readonly name: string };
-    readonly states: ReadonlyArray<{ readonly name: string }>;
+    readonly states: ReadonlyArray<{ readonly category: string; readonly name: string }>;
   },
   started: string,
   done: string,
 ) => {
   const { state, states } = ticket;
   if (state.category === "closed" || state.name === started || state.name === done) return false;
-  const names = states.map((listed) => listed.name);
-  const from = names.indexOf(state.name);
-  const to = names.indexOf(started);
-  return from === -1 || to === -1 || from < to;
+  const from = states.findIndex((listed) => listed.name === state.name);
+  const to = states.findIndex((listed) => listed.name === started);
+  if (from === -1 || states[to]?.category === "closed") return false;
+  return to === -1 || from < to;
 };
 
 /** `owner/repo#n`, as the warden names a PR. */

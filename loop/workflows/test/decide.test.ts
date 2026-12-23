@@ -235,10 +235,14 @@ describe("movesToStarted", () => {
       expect(movesToStarted(at(name), "In Progress", "Done")).toBe(false);
     }
     // Done by name, wherever the tracker lists it.
-    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Todo")).toBe(false);
+    expect(movesToStarted(at("Todo"), "In Progress", "Todo")).toBe(false);
   });
-  it("leaves a state the list doesn't place, or a started state it lacks, to the tracker", () => {
-    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Done")).toBe(true);
+  it("leaves a state the list doesn't place, and never moves to a closed state", () => {
+    expect(movesToStarted({ ...at("Todo"), states: [] }, "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Blocked"), "In Progress", "Done")).toBe(false);
+    expect(movesToStarted(at("Todo"), "Canceled", "Done")).toBe(false);
+  });
+  it("leaves a started state the list lacks to the tracker to refuse", () => {
     expect(movesToStarted(at("Todo"), "Doing", "Done")).toBe(true);
   });
 });
