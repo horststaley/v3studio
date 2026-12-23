@@ -1,0 +1,402 @@
+import {
+  readableWorkflowStepName,
+  type WorkflowRun,
+  type WorkflowRunReference,
+  type WorkflowStep,
+  type WorkflowSummary,
+} from "@t3tools/contracts";
+import { assert, describe, expect, it } from "vite-plus/test";
+
+import {
+  buildWorkflowFeed,
+  buildWorkflowTimeline,
+  workflowBeatText,
+  workflowCommitUrl,
+  workflowFeedHeadings,
+  workflowLabel,
+  workflowPauseAction,
+  workflowPauseLine,
+  workflowResultLines,
+  workflowRunNow,
+  workflowShortCommit,
+  workflowStartGroups,
+  workflowStepCommits,
+  workflowStepLabel,
+  type WorkflowFeedRow,
+} from "./workflows.ts";
+
+const two = (value: number) => String(value).padStart(2, "0");
+const at = (minute: number, second = 0) => `2026-11-01T00:${two(minute)}:${two(second)}.000Z`;
+const atMs = (minute: number, second = 0) => Date.parse(at(minute, second));
+
+const run = (fields: Partial<WorkflowRun> = {}): WorkflowRun => ({
+  runId: "r1",
+  workflow: "loop-ticket",
+  version: 1,
+  title: "GEN-7: Readable runs",
+  status: "running",
+  detail: null,
+  result: null,
+  pauses: 0,
+  retired: false,
+  resumesAt: null,
+  parentRunId: null,
+  parentStep: null,
+  startedAt: at(0),
+  updatedAt: at(0),
+  endedAt: null,
+  ...fields,
+});
+
+const step = (
+  name: string,
+  kind: WorkflowStep["kind"],
+  from: string,
+  to: string | null,
+  fields: Partial<WorkflowStep> = {},
+): WorkflowStep => ({
+  name,
+  kind,
+  status: to === null ? "running" : "completed",
+  attempts: 1,
+  detail: null,
+  threadId: null,
+  environmentId: null,
+  result: null,
+  said: null,
+  startedAt: from,
+  endedAt: to,
+  ...fields,
+});
+
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+
+/** A ticket's run part way through its first review round, as the server sends it. */
+const ticketSteps: ReadonlyArray<WorkflowStep> = [
+  step("project", "step", at(0), at(0, 0.1), { bookkeeping: true, result: { team: "GEN" } }),
+  step("build", "agent", at(0, 1), at(13, 43), {
+    title: "Opus is building it",
+    outcome: "Opus built it",
+    result: { head: COMMIT, summary: "Done" },
+    said: "Built the readable runs.",
+  }),
+  step("kept/build", "step", at(13, 43), at(13, 44), { bookkeeping: true }),
+  step("pr", "step", at(13, 44), at(13, 45), {
+    title: "Reading the pull request",
+    outcome: "Opened pull request #5",
+    result: { number: 5, head: COMMIT },
+  }),
+  step("ci/1", "step", at(13, 45), at(13, 46), {
+    title: "Checking CI",
+    outcome: "CI is still running",
+    bookkeeping: true,
+  }),
+  step("ci/sleep-1", "sleep", at(13, 46), at(18, 46), {
+    title: "Waiting for CI",
+    bookkeeping: true,
+  }),
+  step("ci/2", "step", at(18, 46), at(18, 47), { title: "Checking CI", outcome: "CI passed" }),
+  step("review/1/kimi", "agent", at(18, 47), at(24, 0), {
+    title: "Kimi is reviewing",
+    outcome: "Kimi approved",
+    group: "Round 1",
+  }),
+  step("review/1/deepseek", "agent", at(18, 47), at(25, 0), {
+    title: "DeepSeek is reviewing",
+    outcome: "DeepSeek asked for 3 changes",
+    points: [
+      "src/a.ts:12: the title is not cut short",
+      "src/b.ts:4: a link opens without a check",
+      "src/c.ts:9:\u202e a mark that flips the text",
+    ],
+    group: "Round 1",
+  }),
+  step("head/1", "step", at(25, 0), at(25, 0.2), {
+    title: "Reading the pull request again",
+    bookkeeping: true,
+  }),
+  step("fix/1", "agent", at(25, 1), null, {
+    title: "Opus is fixing them",
+    group: "Round 1",
+  }),
+];
+
+const rowText = (row: WorkflowFeedRow): ReadonlyArray<string> =>
+  row.kind === "quick"
+    ? row.steps.map((one) => `quick: ${workflowStepLabel(one)}`)
+    : row.kind === "together"
+      ? row.beats.map((beat) => `  ${workflowBeatText(beat)}`)
+      : [workflowBeatText(row)];
+
+/** A feed as the lines a person reads, with each group's heading above its rows. */
+const readFeed = (rows: ReadonlyArray<WorkflowFeedRow>) => {
+  const headings = workflowFeedHeadings(rows);
+  return rows.flatMap((row) => {
+    const heading = headings.get(row);
+    return [...(heading === undefined ? [] : [`## ${heading}`]), ...rowText(row)];
+  });
+};
+
+describe("a run in its workflow's words", () => {
+  const nowMs = atMs(30);
+
+  it("reads as titles and outcomes, with bookkeeping left out and a round under its heading", () => {
+    const timeline = buildWorkflowTimeline({ run: run(), steps: ticketSteps, children: [], nowMs });
+    expect(readFeed(buildWorkflowFeed(timeline))).toEqual([
+      "Opus built it",
+      "Opened pull request #5",
+      "CI passed",
+      "## Round 1",
+      "  Kimi approved",
+      "  DeepSeek asked for 3 changes",
+      "Opus is fixing them",
+    ]);
+    expect(timeline.hidden).toBe(5);
+  });
+
+  it("keeps a reviewer's points as plain lines", () => {
+    const timeline = buildWorkflowTimeline({ run: run(), steps: ticketSteps, children: [], nowMs });
+    const review = timeline.rows.find(
+      (row) => row.kind !== "quick" && row.name === "review/1/deepseek",
+    );
+    assert(review !== undefined && review.kind !== "quick");
+    expect(review?.points).toEqual([
+      "src/a.ts:12: the title is not cut short",
+      "src/b.ts:4: a link opens without a check",
+      "src/c.ts:9: a mark that flips the text",
+    ]);
+  });
+
+  it("shows every step by its name among all steps, with no headings and nothing hidden", () => {
+    const timeline = buildWorkflowTimeline({
+      run: run(),
+      steps: ticketSteps,
+      children: [],
+      nowMs,
+      all: true,
+    });
+    const rows = buildWorkflowFeed(timeline);
+    expect(timeline.hidden).toBe(0);
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "quick"
+          ? row.steps.map((one) => one.name)
+          : row.kind === "together"
+            ? row.beats.map((beat) => beat.name)
+            : [row.name],
+      ),
+    ).toEqual(ticketSteps.map((one) => one.name));
+  });
+
+  it("shows bookkeeping that failed, and bookkeeping that is stuck", () => {
+    const steps = [
+      step("project", "step", at(0), at(0, 2), {
+        bookkeeping: true,
+        status: "failed",
+        detail: "Linear did not answer",
+      }),
+      step("kept/build", "step", at(1), null, { bookkeeping: true, title: "Keeping the build" }),
+      step("ci/sleep-1", "sleep", at(1), null, {
+        bookkeeping: true,
+        title: "Waiting for CI",
+        detail: at(9),
+      }),
+    ];
+    const labels = (nowAt: number) =>
+      buildWorkflowTimeline({ run: run(), steps, children: [], nowMs: nowAt }).rows.flatMap((row) =>
+        row.kind === "quick" ? [] : [row.label],
+      );
+    // A minute in, the step under way is not stuck, and the sleep has not reached its wake.
+    expect(labels(atMs(2))).toEqual(["Project"]);
+    // Two minutes in, the step under way is; the sleep is stuck once two minutes past its wake.
+    expect(labels(atMs(4))).toEqual(["Project", "Keeping the build"]);
+    expect(labels(atMs(11))).toEqual(["Project", "Keeping the build", "Waiting for CI"]);
+  });
+
+  it("reads an older run, with no titles, by its step names made readable", () => {
+    const steps = [
+      step("dispatch", "agent", at(0), at(5)),
+      step("review/1/kimi-k2", "agent", at(5), at(9)),
+      step(`head/c0ffee${COMMIT.slice(6)}`, "wait", at(9), null),
+    ];
+    const timeline = buildWorkflowTimeline({ run: run(), steps, children: [], nowMs });
+    expect(readFeed(buildWorkflowFeed(timeline))).toEqual([
+      "Dispatch",
+      "Review 1 · kimi k2",
+      "Head · c0ffee6",
+    ]);
+  });
+
+  it("starts a new heading wherever the group changes, and none for rows outside one", () => {
+    const steps = [
+      step("review/1", "agent", at(0), at(5), { group: "Round 1", title: "Kimi is reviewing" }),
+      step("fix/1", "agent", at(5), at(9), { group: "Round 1", title: "Opus is fixing them" }),
+      step("review/2", "agent", at(9), at(12), { group: "Round 2", title: "Kimi is reviewing" }),
+      step("land", "agent", at(12), at(15), { title: "Landing it" }),
+    ];
+    const timeline = buildWorkflowTimeline({ run: run(), steps, children: [], nowMs });
+    expect(readFeed(buildWorkflowFeed(timeline))).toEqual([
+      "## Round 1",
+      "Kimi is reviewing",
+      "Opus is fixing them",
+      "## Round 2",
+      "Kimi is reviewing",
+      "Landing it",
+    ]);
+  });
+
+  it("keeps a workflow's words to one plain line, cut short", () => {
+    const steps = [
+      step("build", "agent", at(0), null, {
+        title: `Opus is\nbuilding \u2066it\u2069 ${"and more ".repeat(40)}`,
+      }),
+    ];
+    const [row] = buildWorkflowTimeline({ run: run(), steps, children: [], nowMs }).rows;
+    const label = row === undefined || row.kind === "quick" ? "" : row.label;
+    expect(label.startsWith("Opus is building it and more")).toBe(true);
+    expect(label.endsWith("…")).toBe(true);
+    expect(Array.from(label).length).toBeLessThanOrEqual(120);
+    expect(label).not.toMatch(/[\n\u2066\u2069]/);
+  });
+});
+
+describe("what a run is at, in its workflow's words", () => {
+  const node = (fields: Partial<WorkflowRun>) => ({
+    run: run(fields),
+    children: [],
+    questions: [],
+  });
+
+  it("says the titled step it is on, and what it came to once done", () => {
+    const progress = (step: NonNullable<WorkflowRun["progress"]>["step"]) => ({
+      done: 3,
+      failed: 0,
+      step,
+    });
+    expect(
+      workflowRunNow(
+        node({
+          status: "waiting",
+          detail: "agent fix/1",
+          progress: progress({
+            name: "fix/1",
+            kind: "agent",
+            status: "running",
+            startedAt: at(1),
+            title: "Opus is fixing them",
+          }),
+        }),
+      ),
+    ).toBe("Opus is fixing them");
+    expect(
+      workflowRunNow(
+        node({
+          status: "waiting",
+          detail: "ci/sleep-1",
+          progress: progress({
+            name: "ci/sleep-1",
+            kind: "sleep",
+            status: "running",
+            startedAt: at(1),
+            title: "Waiting for CI",
+          }),
+        }),
+      ),
+    ).toBe("Waiting for CI");
+    expect(workflowRunNow(node({ status: "waiting", detail: "agent fix/1" }))).toBe(
+      "Fix 1 is working",
+    );
+    expect(
+      workflowRunNow(node({ status: "completed", detail: "Merged #5", result: { pr: "#5" } })),
+    ).toBe("Merged #5");
+  });
+
+  it("says what failed and what the owner can do when a run pauses", () => {
+    const paused = run({
+      status: "paused",
+      detail: "gh exited 1\nmore of the log",
+      progress: {
+        done: 4,
+        failed: 1,
+        step: {
+          name: "pr",
+          kind: "step",
+          status: "failed",
+          startedAt: at(1),
+          title: "Reading the pull request",
+        },
+      },
+    });
+    expect(workflowPauseLine(paused)).toBe("Reading the pull request failed: gh exited 1");
+    expect(workflowPauseLine(paused, undefined, { label: "Checking CI" })).toBe(
+      "Checking CI failed: gh exited 1",
+    );
+    expect(workflowPauseLine(run({ status: "paused", detail: null }))).toBe("A step failed");
+    expect(workflowPauseAction(paused)).toBe(
+      "Resume runs the failed step again; what finished before it is kept.",
+    );
+    expect(workflowPauseAction({ ...paused, resumesAt: at(9) })).toBe(
+      "It tries the failed step again by itself, or Resume tries it now.",
+    );
+  });
+});
+
+describe("commits", () => {
+  const pull = (url: string | null): WorkflowRunReference =>
+    ({
+      kind: "pullRequest",
+      key: "acme/app#5",
+      address: { projectId: "p1", repository: "acme/app", number: 5 },
+      title: "Readable runs",
+      url,
+      state: "open",
+      steps: ["pr"],
+      origin: "step",
+    }) as WorkflowRunReference;
+
+  it("reads as seven characters, never forty", () => {
+    expect(workflowShortCommit(COMMIT)).toBe("0123456");
+    expect(workflowShortCommit("main")).toBe("main");
+    expect(workflowResultLines({ head: COMMIT, number: 5 })).toEqual([
+      { label: "head", value: "0123456" },
+      { label: "number", value: "5" },
+    ]);
+    expect(workflowStepCommits({ head: COMMIT, base: COMMIT, note: "x" })).toEqual([COMMIT]);
+  });
+
+  it("links only on the forge of a pull request the run touched, of a checked shape", () => {
+    expect(workflowCommitUrl(COMMIT, [pull("https://github.com/acme/app/pull/5")])).toBe(
+      `https://github.com/acme/app/commit/${COMMIT}`,
+    );
+    expect(workflowCommitUrl(COMMIT, [pull("javascript:alert(1)")])).toBeNull();
+    expect(workflowCommitUrl(COMMIT, [pull("http://github.com/acme/app/pull/5")])).toBeNull();
+    expect(workflowCommitUrl(COMMIT, [pull("https://github.com/acme/app/issues/5")])).toBeNull();
+    expect(workflowCommitUrl(COMMIT, [pull(null)])).toBeNull();
+    expect(workflowCommitUrl("0123456", [pull("https://github.com/acme/app/pull/5")])).toBeNull();
+  });
+});
+
+describe("the start list", () => {
+  const summary = (name: string, fields: Partial<WorkflowSummary> = {}) =>
+    ({ name, triggers: [], ...fields }) as WorkflowSummary;
+
+  it("names each workflow plainly, and keeps those that run by themselves apart", () => {
+    const workflows = [
+      summary("loop-intake", { title: "Pick up new tickets", triggers: ["linear"] }),
+      summary("loop-ticket", { title: "Work on a ticket" }),
+      summary("release"),
+      summary("loop-sweep", { title: "  ", triggers: ["every 6h"] }),
+    ];
+    const groups = workflowStartGroups(workflows);
+    expect(groups.byHand.map(workflowLabel)).toEqual(["Work on a ticket", "release"]);
+    expect(groups.automatic.map(workflowLabel)).toEqual(["Pick up new tickets", "loop-sweep"]);
+  });
+});
+
+describe("readableWorkflowStepName", () => {
+  it("makes a step's name into words, mid-sentence too", () => {
+    expect(readableWorkflowStepName("said/review-1")).toBe("Said · review 1");
+    expect(readableWorkflowStepName("ciPoll/2", false)).toBe("ci Poll 2");
+    expect(readableWorkflowStepName("//")).toBe("//");
+  });
+});

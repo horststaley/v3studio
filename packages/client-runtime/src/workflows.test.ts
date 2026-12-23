@@ -145,7 +145,7 @@ describe("the list of runs", () => {
       const node = only(fields, questions);
       return `${workflowRunState(node).word}: ${workflowRunNow(node)}`;
     };
-    expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: review is working");
+    expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: Review is working");
     expect(told({ status: "waiting", detail: "sleep night" })).toBe("Sleeping: Sleeping at night");
     expect(told({ status: "waiting", detail: "ci" })).toBe("Waiting: Waiting for ci");
     expect(told({ status: "waiting", detail: "approve" }, [question("a")])).toBe(
@@ -154,8 +154,15 @@ describe("the list of runs", () => {
     expect(told({ status: "paused", detail: "build: exit 1\n  at build.ts" })).toBe(
       "Paused: build: exit 1",
     );
+    // A result's fields are the workflow's code, not words: its outcome says what it came to.
     expect(told({ status: "completed", endedAt: at(1), result: { merged: "ba6ac73" } })).toBe(
-      "Done: merged: ba6ac73",
+      "Done: Finished",
+    );
+    expect(
+      told({ status: "completed", endedAt: at(1), detail: "Merged #12", result: { pr: 12 } }),
+    ).toBe("Done: Merged #12");
+    expect(told({ status: "completed", endedAt: at(1), result: "Sent the digest" })).toBe(
+      "Done: Sent the digest",
     );
     expect(told({ status: "cancelled", endedAt: at(1), detail: "superseded" })).toBe(
       "Cancelled: superseded",

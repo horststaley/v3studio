@@ -22553,7 +22553,6 @@
   "47618e124a8c9437": ["lo reintenta sola en ", ["duration"]],
   "394a8e237a31f40e": "a punto de reintentarlo sola",
   "00bca85ab38e38e2": "Por qué se pausó",
-  "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
   "cd3a5d96dda4cc72": "No se pudo responder a la pregunta",
   "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
   "004c41aff9c97873": "Ejecuciones",
@@ -22659,7 +22658,6 @@
     }
   ],
   "3d9761e81798fcd8": "Reanudar",
-  "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
   "bc1e0a2a0f1e9552": "Te necesitan",
   "baafd874834e2074": "Ir a la decisión",
   "5ff658b6115e1070": [
@@ -23398,5 +23396,16 @@
   "0fc0b4fbacc16f67": "Dale a la ejecución su payload, en JSON. El flujo de trabajo lo comprueba antes de que empiece la ejecución.",
   "574f4b324660d781": "Se inicia una nueva ejecución ahora.",
   "285d2d0940e99f45": "Payload, en JSON",
-  "7f3774703c608668": "Iniciar"
+  "7f3774703c608668": "Iniciar",
+  "9fed22034d69bb6c": [["step"], " falló"],
+  "1d00367e8b660b4d": [["step"], " falló: ", ["reason"]],
+  "0f3534de486ff59c": "Puede continuar cuando la versión de su flujo de trabajo vuelva a estar registrada.",
+  "67fb3b48416b6878": "Reanudar vuelve a ejecutar el paso fallido; lo que terminó antes se conserva.",
+  "b3f775c8a0905f75": "Vuelve a intentar el paso fallido por sí misma, o Reanudar lo intenta ahora.",
+  "3230883c1c63199c": "Mostrar menos pasos",
+  "b7422276b454996f": "Mostrar todos los pasos",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Lo último del agente",
+  "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
+  "9fc5e60fd4671257": "Se ejecutan solos"
 }

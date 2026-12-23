@@ -10,12 +10,14 @@ import * as Schema from "effect/Schema";
 import { Activity, DurableDeferred } from "effect/workflow";
 
 import { checkOptions } from "./options.ts";
+import { checkLabel, labelStart, type StepLabel } from "./stepLabel.ts";
 import { stepReferences } from "./runReferences.ts";
 import {
   claim,
   type InRun,
   journaled,
   jsonSchemaOf,
+  labelled,
   type StepFailed,
   text,
   waitAs,
@@ -72,6 +74,8 @@ export interface AgentOptions<A, I> extends AgentLaunch {
    * that ends without the result is asked at once.
    */
   readonly quiet?: Duration.Input;
+  /** How the step reads to a person; its outcome is given the agent's value once it is done. */
+  readonly label?: StepLabel<A>;
 }
 
 type Attempt<A> =
@@ -93,6 +97,7 @@ const AGENT_OPTIONS = [
   "runtimeMode",
   "interactionMode",
   "role",
+  "label",
 ];
 
 // What only shapes a new thread: a continued one keeps its project, machine, model and modes.
@@ -211,6 +216,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
+  checkLabel(`agent("${name}")`, options.label);
   if (options.role !== undefined && !isRole(options.role)) {
     return yield* Effect.die(
       new Error(
@@ -381,7 +387,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       );
     }
   });
-  const done = (round: number, produced: Schema.Json, said?: string) =>
+  const done = (round: number, produced: Schema.Json, value: A, said?: string) =>
     journaled(
       run,
       name,
@@ -392,6 +398,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           // The result first, so the step never reads as completed with another attempt's.
           run.store.stepResult(run.runId, name, produced, said),
           run.store.stepEnded(run.runId, name, "completed", null),
+          labelled(run, name, options.label, value),
           run.store.runResumed(run.runId),
         ],
         { discard: true },
@@ -405,7 +412,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       `agent/${name}/${round}/start`,
       AgentTurn,
       Effect.andThen(
-        run.store.stepStarted(run.runId, name, "agent"),
+        run.store.stepStarted(run.runId, name, "agent", labelStart(options.label)),
         start(`${round}`, options.brief, options.thread),
       ),
     );
@@ -423,7 +430,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         break;
       }
       if (decodeOutput === undefined) {
-        yield* done(round, result.reply);
+        yield* done(round, result.reply, result.reply as A);
         return { outcome: "done", value: result.reply as A, thread: threadOf(turn, result) };
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
@@ -431,7 +438,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       if (result.output !== undefined) {
         const decoded = yield* Effect.result(decodeOutput(result.output));
         if (Result.isSuccess(decoded)) {
-          yield* done(round, result.output, result.reply);
+          yield* done(round, result.output, decoded.success, result.reply);
           return { outcome: "done", value: decoded.success, thread: threadOf(turn, result) };
         }
         misfit = text(decoded.failure);
@@ -578,7 +585,7 @@ export type AskAnswer<Choice extends string> = {
   readonly asking?: string;
 };
 
-const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout"];
+const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout", "label"];
 const ASK_CHOICE_OPTIONS = ["value", "description", "requireReason"];
 const ASK_LINK_OPTIONS = ["label", "url"];
 
@@ -641,10 +648,16 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
     readonly data?: Schema.Json;
     readonly links?: ReadonlyArray<AskLink>;
     readonly timeout?: Parameters<typeof waitAs>[2]["timeout"];
+    /**
+     * How the step reads to a person beside the question, which keeps its own `title`: a group,
+     * or a line on what it follows. Its outcome is given the answer, or `None`.
+     */
+    readonly label?: StepLabel<Option.Option<AskAnswer<ChoiceValue<Choices[number]>>>>;
   },
 ): Effect.Effect<Option.Option<AskAnswer<ChoiceValue<Choices[number]>>>, never, InRun> =>
   Effect.suspend(() => {
     checkOptions(`ask("${name}")`, options, ASK_OPTIONS);
+    checkLabel(`ask("${name}")`, options.label);
     const kind = options.kind;
     if (kind !== undefined && typeof kind !== "string") {
       throw new Error(
@@ -676,6 +689,7 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
       waitAs("ask", name, {
         returns: returns as unknown as Schema.Codec<AskAnswer<ChoiceValue<Choices[number]>>>,
         timeout: options.timeout,
+        label: options.label,
         request: {
           title: options.title,
           // Plain values, so a client that knows no `choiceDetails` still offers every choice.

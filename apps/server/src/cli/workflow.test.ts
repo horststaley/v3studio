@@ -164,3 +164,60 @@ it.effect("list pages with --limit and --before, and says on stderr when more ru
     assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
   }),
 );
+
+it.effect("show reads a run in its workflow's words, and --all and --json keep the names", () =>
+  Effect.gen(function* () {
+    const step = (name: string, fields: Record<string, unknown>) => ({
+      name,
+      kind: "step",
+      status: "completed",
+      attempts: 1,
+      detail: null,
+      threadId: null,
+      environmentId: null,
+      result: null,
+      said: null,
+      startedAt: "2026-11-20T00:00:00.000Z",
+      endedAt: "2026-11-20T00:00:01.000Z",
+      ...fields,
+    });
+    const steps = [
+      step("project", { bookkeeping: true }),
+      step("review/1/kimi", {
+        kind: "agent",
+        title: "Kimi is reviewing",
+        outcome: "Kimi asked for 1 change",
+        points: ["a.ts:3: cut the title short"],
+        group: "Round 1",
+      }),
+      step("fix/1", { kind: "agent", status: "running", endedAt: null, group: "Round 1" }),
+    ];
+    const answer: McpBridge.McpToolSession["call"] = () =>
+      Effect.succeed({ structuredContent: { run: makeRun("running"), steps } });
+    const shown = (lines: ReadonlyArray<unknown>) =>
+      lines.filter((line): line is string => typeof line === "string" && line.startsWith("  "));
+
+    yield* runCli(["show", "run-1"], answer);
+    assert.deepStrictEqual(shown(yield* TestConsole.logLines), [
+      "  Round 1",
+      "  completed  agent  Kimi asked for 1 change  [review/1/kimi]",
+      "             - a.ts:3: cut the title short",
+      "  running    agent  Fix 1  [fix/1]",
+      "  (1 bookkeeping step not shown: pass --all)",
+    ]);
+    const before = (yield* TestConsole.logLines).length;
+    yield* runCli(["show", "run-1", "--all"], answer);
+    assert.deepStrictEqual(shown((yield* TestConsole.logLines).slice(before)), [
+      "  completed  step   Project  [project]",
+      "  Round 1",
+      "  completed  agent  Kimi asked for 1 change  [review/1/kimi]",
+      "             - a.ts:3: cut the title short",
+      "  running    agent  Fix 1  [fix/1]",
+    ]);
+    const plain = (yield* TestConsole.logLines).length;
+    yield* runCli(["show", "run-1", "--json"], answer);
+    const json = (yield* TestConsole.logLines).slice(plain).join("\n");
+    assert.include(json, '"name":"review/1/kimi"');
+    assert.include(json, '"title":"Kimi is reviewing"');
+  }),
+);

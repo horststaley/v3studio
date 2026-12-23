@@ -7,13 +7,16 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  readableWorkflowStepName,
   ThreadId,
+  type ScopedThreadRef,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { plainLine } from "@t3tools/shared/String";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -40,7 +43,11 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { useQuietThreadShell } from "../../state/entities";
+import {
+  useAssistantMessageText,
+  useQuietThreadShell,
+  useQuietThreadVisibleTurnItems,
+} from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
@@ -65,15 +72,25 @@ import {
   workflowAnswer,
   workflowChip,
   workflowFlowFocus,
+  workflowPauseAction,
   workflowPausedBeat,
   workflowResultLines,
   workflowRunNow,
   workflowRunState,
   workflowWithdrawal,
   workflowAnswerInput,
+  workflowBeatText,
+  workflowCommitUrl,
+  workflowFeedHeadings,
+  workflowLabel,
   workflowSaidStart,
+  workflowShortCommit,
+  workflowStepCommits,
+  workflowStepLabel,
+  workflowStepOutcome,
   workflowStepReferences,
   workflowStepTime,
+  workflowStepTitle,
   workflowOneLine,
   type WorkflowBeat,
   type WorkflowFeedRow,
@@ -266,6 +283,12 @@ export function WorkflowRunFeed({
   const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
   const panel = useRef<HTMLElement | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  // Every step, bookkeeping too, by its name and with its result's own fields.
+  const [all, setAll] = useState(false);
+  const workflows = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  ).data?.workflows;
+  const definition = workflows?.find((workflow) => workflow.name === run.workflow);
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
@@ -337,17 +360,17 @@ export function WorkflowRunFeed({
       onOpen={(opener) => onOpenReference(reference, opener)}
     />
   );
-  const feed =
+  const timeline =
     steps === undefined
       ? null
-      : buildWorkflowFeed(
-          buildWorkflowTimeline({
-            run,
-            steps,
-            children: workflowRunChildren(node, detail.data),
-            nowMs,
-          }),
-        );
+      : buildWorkflowTimeline({
+          run,
+          steps,
+          children: workflowRunChildren(node, detail.data),
+          nowMs,
+          all,
+        });
+  const feed = timeline === null ? null : buildWorkflowFeed(timeline);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -360,10 +383,10 @@ export function WorkflowRunFeed({
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
-  const pause = (name: string | null, attempts: number, reason: string | null) => (
+  const pause = (label: string | null, attempts: number, reason: string | null) => (
     <WorkflowPauseCard
       run={run}
-      name={name}
+      label={label}
       attempts={attempts}
       reason={reason}
       nowMs={nowMs}
@@ -377,7 +400,7 @@ export function WorkflowRunFeed({
       // The step's own card stays, so its transcript can be read before resuming.
       return (
         <div className="flex flex-col gap-3">
-          {pause(beat.name, beat.attempts, beat.detail ?? run.detail)}
+          {pause(all ? beat.name : beat.label, beat.attempts, beat.detail ?? run.detail)}
           {stepCard(beat)}
         </div>
       );
@@ -388,6 +411,8 @@ export function WorkflowRunFeed({
     <WorkflowBeatCard
       environmentId={environmentId}
       beat={beat}
+      all={all}
+      references={references}
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
       nowMs={nowMs}
       open={
@@ -400,8 +425,12 @@ export function WorkflowRunFeed({
       onOpenThread={onOpenThread}
     />
   );
-  // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
+  // A list sends a large result cut short; the run itself has all of it. Its own fields show
+  // among all steps; otherwise only a result that is words, and only when the run gave no outcome.
+  const result = detail.data?.run.result ?? run.result;
+  const outcome = run.detail?.trim() ?? "";
+  const resultLines =
+    all || (typeof result === "string" && outcome === "") ? workflowResultLines(result) : [];
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -415,8 +444,13 @@ export function WorkflowRunFeed({
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
   const resultSaysMore =
-    resultLines.length > 0 &&
-    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
+    (run.status === "completed" && outcome !== "") ||
+    (resultLines.length > 0 &&
+      !(
+        resultLines.length === 1 &&
+        answered !== null &&
+        resultLines[0]?.value === answered.choice
+      ));
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
       (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
@@ -498,6 +532,12 @@ export function WorkflowRunFeed({
     (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
   );
 
+  // A question's step can say where the run stands, which the question's own words may not.
+  const stepTitleOf = (name: string) => {
+    const step = steps?.find((candidate) => candidate.name === name);
+    return step === undefined ? null : workflowStepTitle(step);
+  };
+
   const withoutSteps =
     Boolean(detail.error) ||
     feed === null ||
@@ -549,7 +589,7 @@ export function WorkflowRunFeed({
           </div>
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             <WorkflowChip name={run.workflow} />
-            <span>{run.workflow}</span>
+            <span>{definition === undefined ? run.workflow : workflowLabel(definition)}</span>
             <span aria-hidden>·</span>
             <span>
               <T>
@@ -623,6 +663,7 @@ export function WorkflowRunFeed({
               <WorkflowQuestionCard
                 environmentId={environmentId}
                 question={question}
+                stepTitle={stepTitleOf(question.name)}
                 onOpenThread={onOpenThread}
               />
             ) : (
@@ -645,6 +686,12 @@ export function WorkflowRunFeed({
               paused={pausedApart}
               end={ended ? endWord : null}
               openedAtMs={openedAtMs}
+              all={all}
+              hidden={timeline?.hidden ?? 0}
+              onAll={() => {
+                setAll(!all);
+                setPicked(null);
+              }}
             />
             <section
               ref={panel}
@@ -669,7 +716,7 @@ export function WorkflowRunFeed({
                   })()}
                 </div>
               ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
-                <WorkflowQuickStepsCard row={shownQuick} />
+                <WorkflowQuickStepsCard row={shownQuick} all={all} />
               ) : asking ? null : focus === "pause" ? (
                 pause(null, run.pauses, run.detail)
               ) : focus === "end" ? (
@@ -683,7 +730,8 @@ export function WorkflowRunFeed({
                     name={endWord}
                     sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
                   />
-                  {run.status !== "completed" && run.detail ? (
+                  {/* A completed run's detail is what it came to, in its workflow's words. */}
+                  {run.detail ? (
                     <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
                   ) : null}
                   <ResultLines lines={resultLines} />
@@ -1002,6 +1050,9 @@ function WorkflowTimeline({
   end,
   openedAtMs,
   current,
+  all,
+  hidden,
+  onAll,
 }: {
   readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
@@ -1020,11 +1071,17 @@ function WorkflowTimeline({
   readonly openedAtMs: number;
   /** What the pane beside the timeline shows. */
   readonly current: string | null;
+  /** Every step shows, by its name. */
+  readonly all: boolean;
+  /** How many bookkeeping steps are left out. */
+  readonly hidden: number;
+  readonly onAll: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const completed = node.run.status === "completed";
+  const headings = all ? new Map<WorkflowFeedRow, string>() : workflowFeedHeadings(rows);
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <WorkflowBeatRow
       environmentId={environmentId}
@@ -1037,6 +1094,7 @@ function WorkflowTimeline({
       onPick={() => onPick(`step:${beat.name}`)}
       sub={sub}
       openedAtMs={openedAtMs}
+      all={all}
     />
   );
   const items: Array<{
@@ -1046,11 +1104,22 @@ function WorkflowTimeline({
     readonly branch?: boolean;
   }> = [];
   for (const row of rows) {
+    const heading = headings.get(row);
+    if (heading !== undefined) {
+      items.push({
+        key: `heading:${items.length}:${heading}`,
+        body: (
+          <div className="ps-7 pt-2.5 pb-0.5 text-xs font-semibold break-words text-muted-foreground">
+            {heading}
+          </div>
+        ),
+      });
+    }
     if (row.kind === "quick") {
       const key = `quick:${row.steps[0]?.name}`;
       // Keyed by its first step, as that step's own row was, so regrouping does not remount it.
       const itemKey = row.steps[0]?.name ?? key;
-      const names = row.steps.map((step) => step.name);
+      const names = row.steps.map((step) => workflowStepOutcome(step) ?? workflowStepLabel(step));
       items.push({
         key: itemKey,
         body: (
@@ -1171,7 +1240,7 @@ function WorkflowTimeline({
           tone="input"
           enters={Date.parse(asked.askedAt) > openedAtMs}
           draw={false}
-          name={asked.name}
+          name={all ? asked.name : readableWorkflowStepName(asked.name)}
           verb={gt({ context: "a workflow step waits on a person's answer" })`Asks you`}
           verbTone="input"
           selected={focus === `question:${asked.name}`}
@@ -1239,6 +1308,16 @@ function WorkflowTimeline({
           />
         </div>
       ) : null}
+      {hidden > 0 || all ? (
+        <button
+          type="button"
+          aria-pressed={all}
+          className="mt-1 ms-7 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          onClick={onAll}
+        >
+          {all ? gt`Show fewer steps` : gt`Show all steps`}
+        </button>
+      ) : null}
     </nav>
   );
 }
@@ -1254,10 +1333,13 @@ function WorkflowBeatRow({
   sub,
   openedAtMs,
   current,
+  all,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   readonly child: WorkflowRunNode | null;
+  /** Shown among all steps: by its name, with its result. */
+  readonly all: boolean;
   /** A person's answer is what it waits for. */
   readonly asks: boolean;
   readonly nowMs: number;
@@ -1333,7 +1415,8 @@ function WorkflowBeatRow({
     if (under) return null;
     switch (beat.kind) {
       case "agent":
-        return said === null ? null : workflowOneLine(said);
+        // An outcome already says what came of it.
+        return said === null || (beat.outcome !== null && !all) ? null : workflowOneLine(said);
       case "ask":
         if (answer !== null)
           return answer.answeredBy === null || isOwnWorkflowAnswer(answer, sessionId)
@@ -1350,6 +1433,8 @@ function WorkflowBeatRow({
       case "run":
         return child === null ? null : workflowRunNow(child, m);
       case "step": {
+        // A result's fields are the workflow's own, so they show only among all steps.
+        if (!all) return null;
         const first = workflowResultLines(beat.result)[0];
         return first === undefined
           ? null
@@ -1387,8 +1472,11 @@ function WorkflowBeatRow({
           <WorkflowChip name={beat.childRun?.workflow ?? beat.name} />
         ) : undefined
       }
-      name={beat.childRun?.title ?? beat.name}
-      note={beat.kind === "agent" && (under || said === null) ? model : null}
+      name={all ? beat.name : workflowBeatText(beat)}
+      // A title in words names the agent already.
+      note={
+        beat.kind === "agent" && (under || said === null) && (all || !beat.titled) ? model : null
+      }
       verb={verb}
       verbTone={
         needsYou
@@ -1524,15 +1612,23 @@ function Note({
   );
 }
 
-function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
+function WorkflowQuickStepsCard({
+  row,
+  all,
+}: {
+  readonly row: WorkflowQuickSteps;
+  readonly all: boolean;
+}) {
   const gt = useGT();
   return (
     <FeedCard label={gt`Quick steps`}>
       <ul className="space-y-1.5 text-sm">
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
-            <span className="font-semibold">{step.name}</span>
-            <ResultLines lines={workflowResultLines(step.result)} />
+            <span className="font-semibold">
+              {all ? step.name : (workflowStepOutcome(step) ?? workflowStepLabel(step))}
+            </span>
+            {all ? <ResultLines lines={workflowResultLines(step.result)} /> : null}
           </li>
         ))}
       </ul>
@@ -1540,9 +1636,67 @@ function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
   );
 }
 
-function WorkflowBeatCard({
+/**
+ * All of one step: its card, then what it came to beyond a line, such as a reviewer's points, and
+ * the commits it names, linked where a pull request the run touched says which forge they are on.
+ */
+function WorkflowBeatCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly beat: WorkflowBeat;
+  readonly all: boolean;
+  readonly references: ReadonlyArray<WorkflowRunReference>;
+  readonly child: WorkflowRunNode | null;
+  readonly nowMs: number;
+  readonly open: boolean;
+  readonly onSelect: (runId: string | null) => void;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const { beat } = props;
+  const commits =
+    beat.status === "running"
+      ? []
+      : workflowStepCommits(beat.result).flatMap((commit) => {
+          const url = workflowCommitUrl(commit, props.references);
+          return url === null ? [] : [{ commit, url }];
+        });
+  return (
+    <>
+      <WorkflowStepCard {...props} />
+      {beat.points.length === 0 ? null : (
+        <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
+          {beat.points.map((point, index) => (
+            // Points can repeat; their place keeps each its own.
+            // oxlint-disable-next-line react/no-array-index-key
+            <li key={index} className="break-words">
+              {point}
+            </li>
+          ))}
+        </ul>
+      )}
+      {commits.length === 0 ? null : (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {commits.map(({ commit, url }) => (
+            <Button
+              key={commit}
+              size="xs"
+              variant="outline"
+              render={<a href={url} target="_blank" rel="noreferrer" />}
+            >
+              {gt`Commit ${{ commit: workflowShortCommit(commit) }}`}
+              <ExternalLinkIcon aria-hidden />
+            </Button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function WorkflowStepCard({
   environmentId,
   beat,
+  all,
   child,
   nowMs,
   open,
@@ -1551,6 +1705,7 @@ function WorkflowBeatCard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly all: boolean;
   readonly child: WorkflowRunNode | null;
   readonly nowMs: number;
   readonly open: boolean;
@@ -1563,12 +1718,16 @@ function WorkflowBeatCard({
   const under = beat.status === "running";
   const length = formatDuration(elapsedOf(beat), m);
   const tries = beat.attempts > 1 ? ` · ${nthTry(beat.attempts, m)}` : "";
+  // Among all steps a step goes by its name; otherwise by what came of it, else its title.
+  const title = all ? beat.name : workflowBeatText(beat);
   switch (beat.kind) {
     case "agent":
       return (
         <WorkflowAgentCard
           environmentId={environmentId}
           beat={beat}
+          title={title}
+          all={all}
           open={open}
           onOpenThread={onOpenThread}
         />
@@ -1579,7 +1738,7 @@ function WorkflowBeatCard({
       if (withdrawal !== null)
         return (
           <Note
-            label={beat.name}
+            label={title}
             detail={
               <p className="mt-3 text-sm">
                 {withdrawal.reason === null
@@ -1589,13 +1748,12 @@ function WorkflowBeatCard({
             }
           >{`${gt`withdrawn`} · ${length}`}</Note>
         );
-      if (answer === null)
-        return <Note label={beat.name}>{`${gt`nobody answered`} · ${length}`}</Note>;
+      if (answer === null) return <Note label={title}>{`${gt`nobody answered`} · ${length}`}</Note>;
       // This client's own answer reads "You"; anyone else's, another device of yours too, its name.
       const who = isOwnWorkflowAnswer(answer, sessionId) ? null : answer.answeredBy;
       return (
-        <FeedCard label={beat.name}>
-          <CardHead mark={null} name={beat.name} sub={length} />
+        <FeedCard label={title}>
+          <CardHead mark={null} name={title} sub={length} />
           <p className="mt-3 text-sm">
             {who !== null && answer.reason === null ? (
               <T>
@@ -1645,13 +1803,13 @@ function WorkflowBeatCard({
       );
     }
     case "sleep": {
-      if (!under) return <Note label={beat.name}>{`${gt`slept`} · ${length}`}</Note>;
+      if (!under) return <Note label={title}>{`${gt`slept`} · ${length}`}</Note>;
       const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard tone="quiet" label={title}>
           <CardHead
             mark={<MoonIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
+            name={title}
             sub={
               Number.isFinite(wakes) && wakes > nowMs
                 ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
@@ -1662,29 +1820,28 @@ function WorkflowBeatCard({
       );
     }
     case "wait":
-      if (!under) return <Note label={beat.name}>{`${gt`waited`} · ${length}`}</Note>;
+      if (!under) return <Note label={title}>{`${gt`waited`} · ${length}`}</Note>;
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard tone="quiet" label={title}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
+            name={title}
             sub={gt`${{ duration: length }} so far`}
           />
         </FeedCard>
       );
     case "queue":
-      if (!under) return <Note label={beat.name}>{`${gt`queued`} · ${length}`}</Note>;
+      if (!under) return <Note label={title}>{`${gt`queued`} · ${length}`}</Note>;
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard tone="quiet" label={title}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
+            name={title}
             sub={`${queuedText(beat, m)} · ${length}`}
           />
         </FeedCard>
       );
     case "run": {
-      const title = beat.childRun?.title ?? beat.name;
       return (
         <FeedCard label={title}>
           <CardHead
@@ -1714,18 +1871,18 @@ function WorkflowBeatCard({
     case "step": {
       if (under) {
         return (
-          <FeedCard tone="quiet" label={beat.name}>
+          <FeedCard tone="quiet" label={title}>
             <CardHead
               mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
-              name={beat.name}
+              name={title}
               sub={`${gt`running for ${{ duration: length }}`}${tries}`}
             />
           </FeedCard>
         );
       }
-      const lines = workflowResultLines(beat.result);
+      const lines = all ? workflowResultLines(beat.result) : [];
       return (
-        <Note label={beat.name} detail={<ResultLines lines={lines} />}>
+        <Note label={title} detail={<ResultLines lines={lines} />}>
           {beat.status === "failed" ? `${gt`failed`} · ${length}` : length}
           {tries}
         </Note>
@@ -1734,14 +1891,31 @@ function WorkflowBeatCard({
   }
 }
 
+// What an agent at work said last, as its card shows it: a few lines of plain text.
+const LATEST_SHOWN = 400;
+
+/** The latest reply of the agent in `thread`, as this client holds the thread; null for none. */
+function useLatestSaid(thread: ScopedThreadRef | null): string | null {
+  const items = useQuietThreadVisibleTurnItems(thread);
+  const latest = items.findLast((entry) => entry.item.type === "assistant_message");
+  const text = useAssistantMessageText(latest === undefined ? null : thread, latest?.item.id);
+  const line = text === null ? "" : plainLine(text, LATEST_SHOWN);
+  return line === "" ? null : line;
+}
+
 function WorkflowAgentCard({
   environmentId,
   beat,
+  title,
+  all: allSteps,
   open,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly title: string;
+  /** Shown among all steps: its facts too. */
+  readonly all: boolean;
   readonly open: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
@@ -1754,15 +1928,17 @@ function WorkflowAgentCard({
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
   const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
-  const shell = useQuietThreadShell(
+  const threadRef =
     beat.thread === null
       ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-  );
+      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
+  const shell = useQuietThreadShell(threadRef);
   const provider = useEnvironmentProviders()
     .get(threadEnvironmentId)
     ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
   const under = beat.status === "running";
+  // Read only while it works: once done, what it said is the step's own.
+  const latest = useLatestSaid(under && threadOpen.open !== "unavailable" ? threadRef : null);
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
@@ -1785,7 +1961,7 @@ function WorkflowAgentCard({
     .filter((part) => part !== null)
     .join(" · ");
   return (
-    <FeedCard label={beat.name}>
+    <FeedCard label={title}>
       <CardHead
         mark={
           provider === undefined ? (
@@ -1802,7 +1978,7 @@ function WorkflowAgentCard({
             />
           )
         }
-        name={beat.name}
+        name={title}
         sub={sub}
         action={
           beat.thread === null ? null : threadOpen.open === "unavailable" ? (
@@ -1852,14 +2028,22 @@ function WorkflowAgentCard({
           ) : null}
         </div>
       )}
-      {summary.facts.length === 0 ? null : <Facts facts={summary.facts} />}
+      {latest === null || summary.said !== null ? null : (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <p className="text-xs text-muted-foreground">
+            {gt({ context: "what an agent at work said most recently" })`Latest from the agent`}
+          </p>
+          <p className="mt-1 line-clamp-6 text-sm break-words">{latest}</p>
+        </div>
+      )}
+      {summary.facts.length === 0 || !allSteps ? null : <Facts facts={summary.facts} />}
     </FeedCard>
   );
 }
 
 function WorkflowPauseCard({
   run,
-  name,
+  label,
   attempts,
   reason,
   nowMs,
@@ -1868,8 +2052,8 @@ function WorkflowPauseCard({
   kept,
 }: {
   readonly run: WorkflowRun;
-  /** The step it stopped at, when the steps say which. */
-  readonly name: string | null;
+  /** The step that failed, in its workflow's words, when the steps say which. */
+  readonly label: string | null;
   readonly attempts: number;
   readonly reason: string | null;
   readonly nowMs: number;
@@ -1893,9 +2077,9 @@ function WorkflowPauseCard({
       <CardHead
         mark={<CircleAlertIcon className="size-3.5 text-destructive" />}
         name={
-          name === null
+          label === null
             ? gt({ context: "a workflow run is paused" })`Paused`
-            : gt`Paused at ${{ step: name }}`
+            : gt`${{ step: label }} failed`
         }
         sub={
           <>
@@ -1910,10 +2094,8 @@ function WorkflowPauseCard({
         }
       />
       {reason ? <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p> : null}
-      {kept ? (
-        <p className="mt-2 text-xs text-muted-foreground">
-          <T>Only the failed step runs again; what finished before it is kept.</T>
-        </p>
+      {kept && !run.retired ? (
+        <p className="mt-2 text-xs text-muted-foreground">{workflowPauseAction(run, m)}</p>
       ) : null}
     </FeedCard>
   );
@@ -1947,10 +2129,13 @@ function DecisionLink({
 function WorkflowQuestionCard({
   environmentId,
   question,
+  stepTitle,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
+  /** Its step's title, which can say where the run stands. */
+  readonly stepTitle: string | null;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
@@ -2009,6 +2194,9 @@ function WorkflowQuestionCard({
         </span>
       </p>
       <h3 className="mt-1 text-sm font-semibold break-words">{view.title}</h3>
+      {stepTitle === null || stepTitle === view.title ? null : (
+        <p className="mt-0.5 text-xs break-words text-muted-foreground">{stepTitle}</p>
+      )}
       {view.body ? (
         <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
       ) : null}

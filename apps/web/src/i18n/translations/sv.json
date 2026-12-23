@@ -22409,7 +22409,6 @@
   "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
   "394a8e237a31f40e": "försöker strax igen själv",
   "00bca85ab38e38e2": "Varför den pausades",
-  "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
   "cd3a5d96dda4cc72": "Kunde inte svara på frågan",
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
   "004c41aff9c97873": "Körningar",
@@ -22515,7 +22514,6 @@
     }
   ],
   "3d9761e81798fcd8": "Återuppta",
-  "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
   "bc1e0a2a0f1e9552": "Behöver dig",
   "baafd874834e2074": "Gå till beslutet",
   "5ff658b6115e1070": [
@@ -23239,5 +23237,16 @@
   "0fc0b4fbacc16f67": "Ge körningen dess payload som JSON. Arbetsflödet kontrollerar den innan körningen startar.",
   "574f4b324660d781": "En ny körning startar nu.",
   "285d2d0940e99f45": "Payload som JSON",
-  "7f3774703c608668": "Starta"
+  "7f3774703c608668": "Starta",
+  "9fed22034d69bb6c": [["step"], " misslyckades"],
+  "1d00367e8b660b4d": [["step"], " misslyckades: ", ["reason"]],
+  "0f3534de486ff59c": "Den kan fortsätta när dess arbetsflödesversion är registrerad igen.",
+  "67fb3b48416b6878": "Återuppta kör det misslyckade steget igen; det som blev klart före det behålls.",
+  "b3f775c8a0905f75": "Den försöker det misslyckade steget igen av sig själv, eller så försöker Återuppta nu.",
+  "3230883c1c63199c": "Visa färre steg",
+  "b7422276b454996f": "Visa alla steg",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Senaste från agenten",
+  "4ba32a112c1a46d6": ["Automatisk · ", ["triggers"]],
+  "9fc5e60fd4671257": "Körs av sig själva"
 }

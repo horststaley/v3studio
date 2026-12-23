@@ -22266,7 +22266,6 @@
   "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
   "394a8e237a31f40e": "about to try again by itself",
   "00bca85ab38e38e2": "Why it paused",
-  "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
   "cd3a5d96dda4cc72": "Could not answer the question",
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "004c41aff9c97873": "Runs",
@@ -22372,7 +22371,6 @@
     }
   ],
   "3d9761e81798fcd8": "Resume",
-  "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
   "baafd874834e2074": "Go to decision",
   "5ff658b6115e1070": [
@@ -23095,5 +23093,16 @@
   "0fc0b4fbacc16f67": "Give the run its payload, as JSON. The workflow checks it before the run starts.",
   "574f4b324660d781": "A new run of it starts now.",
   "285d2d0940e99f45": "Payload, as JSON",
-  "7f3774703c608668": "Start"
+  "7f3774703c608668": "Start",
+  "9fed22034d69bb6c": [["step"], " failed"],
+  "1d00367e8b660b4d": [["step"], " failed: ", ["reason"]],
+  "0f3534de486ff59c": "It can go on once its workflow's version is registered again.",
+  "67fb3b48416b6878": "Resume runs the failed step again; what finished before it is kept.",
+  "b3f775c8a0905f75": "It tries the failed step again by itself, or Resume tries it now.",
+  "3230883c1c63199c": "Show fewer steps",
+  "b7422276b454996f": "Show all steps",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Latest from the agent",
+  "4ba32a112c1a46d6": ["Automatic · ", ["triggers"]],
+  "9fc5e60fd4671257": "Run by themselves"
 }

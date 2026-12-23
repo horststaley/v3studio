@@ -41,6 +41,8 @@ export const WorkflowRunProgress = Schema.Struct({
   step: Schema.NullOr(
     Schema.Struct({
       name: Schema.String,
+      /** The step in words, as its workflow titled it. Absent for a step with no title. */
+      title: Schema.optional(Schema.String),
       kind: Schema.String,
       status: Schema.String,
       startedAt: Schema.String,
@@ -55,7 +57,10 @@ export const WorkflowRun = Schema.Struct({
   version: Schema.Number,
   title: Schema.String,
   status: WorkflowRunStatus,
-  /** Why it is paused, what it waits on, or how it ended. */
+  /**
+   * Why it is paused, what it waits on, or how it ended: for a completed run, what it came to in
+   * the words its workflow gives, or null.
+   */
   detail: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.Json),
   /** How many times in a row it has been paused by a failing step. */
@@ -104,10 +109,58 @@ export const WorkflowStep = Schema.Struct({
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
   ahead: Schema.optional(Schema.Number),
+  /**
+   * The step in words, as its workflow titled it. Its `name` stays what replays and services key
+   * on. This and the fields below are the workflow's text: plain, one line, and cut short.
+   */
+  title: Schema.optional(Schema.String),
+  /** What it came to, in words, once it completed. */
+  outcome: Schema.optional(Schema.String),
+  /** The points under its outcome, such as a reviewer's findings, one line each. */
+  points: Schema.optional(Schema.Array(Schema.String)),
+  /** The heading it sits under, such as a review round. */
+  group: Schema.optional(Schema.String),
+  /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
+  bookkeeping: Schema.optional(Schema.Boolean),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });
 export type WorkflowStep = typeof WorkflowStep.Type;
+
+const WORKFLOW_NAME_HEX = /^[0-9a-f]{12,}$/;
+
+/**
+ * A step's name as words, for a step its workflow gave no title: `review/1/kimi` reads "Review 1 ·
+ * kimi", or "review 1 · kimi" inside a sentence. A commit in a name shows as its first seven characters.
+ */
+export function readableWorkflowStepName(name: string, sentenceStart = true): string {
+  const parts: string[] = [];
+  for (const segment of name.split("/")) {
+    const words = WORKFLOW_NAME_HEX.test(segment)
+      ? segment.slice(0, 7)
+      : segment
+          .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+          .replace(/[_-]+/g, " ")
+          .trim();
+    if (words === "") continue;
+    if (/^\d+$/.test(words) && parts.length > 0) parts[parts.length - 1] += ` ${words}`;
+    else parts.push(words);
+  }
+  const line = parts.join(" · ");
+  if (line === "") return name;
+  return sentenceStart ? `${line.charAt(0).toUpperCase()}${line.slice(1)}` : line;
+}
+
+/**
+ * What a step reads as in a line, in its workflow's words: what it came to once completed, else
+ * its title, else its name made readable.
+ */
+export const workflowStepWords = (
+  step: Pick<WorkflowStep, "name" | "status" | "title" | "outcome">,
+): string =>
+  (step.status === "completed" ? step.outcome : undefined) ??
+  step.title ??
+  readableWorkflowStepName(step.name);
 
 /**
  * The GitHub repo a project's checkout pushes to, read from its git remote: `origin` when the
@@ -201,6 +254,8 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,
+  /** Its name in plain words, as its definition gives it: "Work on a ticket". */
+  title: Schema.optional(Schema.String),
   /** What it does, in a sentence its definition gives. Absent when it gives none. */
   description: Schema.optional(Schema.String),
   /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */

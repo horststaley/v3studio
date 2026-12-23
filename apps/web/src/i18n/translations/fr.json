@@ -22668,7 +22668,6 @@
   "47618e124a8c9437": ["réessaie d’elle-même dans ", ["duration"]],
   "394a8e237a31f40e": "va réessayer d’elle-même",
   "00bca85ab38e38e2": "Raison de la pause",
-  "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
   "cd3a5d96dda4cc72": "Impossible de répondre à la question",
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "004c41aff9c97873": "Exécutions",
@@ -22774,7 +22773,6 @@
     }
   ],
   "3d9761e81798fcd8": "Reprendre",
-  "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
   "baafd874834e2074": "Aller à la décision",
   "5ff658b6115e1070": [
@@ -23503,5 +23501,16 @@
   "0fc0b4fbacc16f67": "Donne à l’exécution son payload, en JSON. Le workflow le vérifie avant que l’exécution démarre.",
   "574f4b324660d781": "Une nouvelle exécution démarre maintenant.",
   "285d2d0940e99f45": "Payload, en JSON",
-  "7f3774703c608668": "Démarrer"
+  "7f3774703c608668": "Démarrer",
+  "9fed22034d69bb6c": [["step"], " a échoué"],
+  "1d00367e8b660b4d": [["step"], " a échoué : ", ["reason"]],
+  "0f3534de486ff59c": "Elle pourra reprendre une fois la version de son workflow de nouveau enregistrée.",
+  "67fb3b48416b6878": "Reprendre relance l’étape en échec ; ce qui s’est terminé avant est conservé.",
+  "b3f775c8a0905f75": "Elle réessaie l’étape en échec d’elle-même, ou Reprendre la réessaie maintenant.",
+  "3230883c1c63199c": "Afficher moins d’étapes",
+  "b7422276b454996f": "Afficher toutes les étapes",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Dernier message de l’agent",
+  "4ba32a112c1a46d6": ["Automatique · ", ["triggers"]],
+  "9fc5e60fd4671257": "S’exécutent d’eux-mêmes"
 }

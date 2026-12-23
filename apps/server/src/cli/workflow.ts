@@ -1,4 +1,4 @@
-import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts";
+import { WorkflowHook, WorkflowRunStatus, workflowStepWords } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -49,16 +49,34 @@ const runLine = (run: WorkflowRun) =>
 const printRun = Effect.fn("cli.workflow.printRun")(function* (
   result: typeof RunResult.Type,
   json: boolean,
+  all = false,
 ) {
   if (json) return yield* printJson(result);
   yield* Console.log(runLine(result.run));
-  for (const step of result.steps) {
+  // As the apps show a run: bookkeeping only when asked for, or when it went wrong.
+  const shown = result.steps.filter(
+    (step) => all || step.bookkeeping !== true || step.status !== "completed",
+  );
+  let group: string | undefined;
+  for (const step of shown) {
+    if (step.group !== undefined && step.group !== group) yield* Console.log(`  ${step.group}`);
+    group = step.group;
+    const words = workflowStepWords(step);
     yield* Console.log(
-      `  ${step.status.padEnd(9)}  ${step.kind.padEnd(5)}  ${step.name}${
-        step.attempts > 1 ? `  (${step.attempts} tries)` : ""
-      }${step.environmentId === null ? "" : `  in ${step.environmentId}`}${
-        step.detail === null ? "" : `  ${step.detail}`
-      }`,
+      `  ${step.status.padEnd(9)}  ${step.kind.padEnd(5)}  ${words}${
+        words === step.name ? "" : `  [${step.name}]`
+      }${step.attempts > 1 ? `  (${step.attempts} tries)` : ""}${
+        step.environmentId === null ? "" : `  in ${step.environmentId}`
+      }${step.detail === null ? "" : `  ${step.detail}`}`,
+    );
+    for (const point of step.status === "completed" ? (step.points ?? []) : []) {
+      yield* Console.log(`             - ${point}`);
+    }
+  }
+  const hidden = result.steps.length - shown.length;
+  if (hidden > 0) {
+    yield* Console.log(
+      `  (${hidden} bookkeeping step${hidden === 1 ? "" : "s"} not shown: pass --all)`,
     );
   }
   if (result.run.result !== null) yield* printJson(result.run.result);
@@ -167,13 +185,17 @@ const showCommand = Command.make("show", {
   ...projectLocationFlags,
   run: runArgument,
   json: jsonFlag,
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("Also list the bookkeeping steps the apps show only among all steps."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
-  Command.withDescription("Show a run and its steps."),
+  Command.withDescription("Show a run and its steps, in the words its workflow gives them."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.workflow.show")(function* (tools) {
-        yield* printRun(yield* readRun(tools, flags.run), flags.json);
+        yield* printRun(yield* readRun(tools, flags.run), flags.json, flags.all);
       }),
     ).pipe(reportThreadErrors),
   ),

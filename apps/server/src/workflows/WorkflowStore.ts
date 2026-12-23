@@ -11,6 +11,7 @@ import {
   WorkflowStep,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { plainLine } from "@t3tools/shared/String";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -23,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import type { LabelEnd, LabelStart } from "./stepLabel.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -103,6 +105,12 @@ export interface StepRow {
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
   readonly ahead: number | bigint | null;
+  /** The words its workflow labelled it with; null for a step with no label. */
+  readonly title: string | null;
+  readonly outcome: string | null;
+  readonly points_json: string | null;
+  readonly group_name: string | null;
+  readonly bookkeeping: number | bigint | null;
 }
 export interface WaitRow {
   readonly run_id: string;
@@ -221,6 +229,16 @@ export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
+// A step's label is the workflow's text, which can hold an agent's words: one line, kept short.
+const LABEL_TITLE_KEPT = 120;
+const LABEL_GROUP_KEPT = 60;
+const LABEL_OUTCOME_KEPT = 200;
+const LABEL_POINT_KEPT = 300;
+const LABEL_POINTS_KEPT = 12;
+const labelLine = (text: string | null, kept: number) => {
+  const line = text === null ? "" : plainLine(text, kept);
+  return line === "" ? null : line;
+};
 const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -335,7 +353,11 @@ export class WorkflowStore extends Context.Service<
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      /** How it reads to a person, in place of what it read as before; none drops that. */
+      label?: LabelStart,
     ) => Effect.Effect<number>;
+    /** What a labelled step came to, once it completed. */
+    readonly stepOutcome: (runId: string, name: string, end: LabelEnd) => Effect.Effect<void>;
     readonly stepEnded: (
       runId: string,
       name: string,
@@ -691,6 +713,20 @@ export const make = Effect.gen(function* () {
       }),
     )
     .pipe(Effect.orDie);
+  // The fork's own too, for the same reason: how each step reads to a person, as its workflow
+  // labelled it. Never journaled, so a replay neither needs it nor rewrites it.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_step_labels (
+      run_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      title TEXT,
+      group_name TEXT,
+      bookkeeping INTEGER NOT NULL DEFAULT 0,
+      outcome TEXT,
+      points_json TEXT,
+      PRIMARY KEY (run_id, name)
+    )
+  `.pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
@@ -1220,7 +1256,7 @@ export const make = Effect.gen(function* () {
       );
     }),
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, label) {
       const at = yield* now;
       const started = sql<{ attempts: number | bigint }>`
         INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
@@ -1238,26 +1274,57 @@ export const make = Effect.gen(function* () {
             environment_id = CASE WHEN turn_id IS NULL THEN NULL ELSE environment_id END
         RETURNING attempts
       `;
+      // A step run again says what it does now: an earlier attempt's outcome is not this one's.
+      const labelled =
+        label === undefined
+          ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
+          : sql`
+              INSERT INTO workflow_step_labels (run_id, name, title, group_name, bookkeeping)
+              VALUES (
+                ${runId}, ${name}, ${labelLine(label.title, LABEL_TITLE_KEPT)},
+                ${labelLine(label.group, LABEL_GROUP_KEPT)}, ${label.bookkeeping ? 1 : 0}
+              )
+              ON CONFLICT (run_id, name) DO UPDATE
+              SET title = excluded.title, group_name = excluded.group_name,
+                  bookkeeping = excluded.bookkeeping, outcome = NULL, points_json = NULL
+            `;
       // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
       // opens; anything else run under the name drops it, so its output never reads as an answer
       // to what was asked there before.
-      const rows = yield* (
-        kind === "ask" || kind === "wait"
-          ? started
-          : sql.withTransaction(
-              Effect.tap(
-                started,
-                () => sql`
-                  DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
-                `,
-              ),
-            )
-      ).pipe(
-        Effect.orDie,
-        Effect.tap(() => PubSub.publish(changes, runId)),
-        Effect.uninterruptible,
-      );
+      const rows = yield* sql
+        .withTransaction(
+          Effect.tap(started, () =>
+            kind === "ask" || kind === "wait"
+              ? labelled
+              : Effect.andThen(
+                  sql`
+                    DELETE FROM workflow_step_requests WHERE run_id = ${runId} AND name = ${name}
+                  `,
+                  labelled,
+                ),
+          ),
+        )
+        .pipe(
+          Effect.orDie,
+          Effect.tap(() => PubSub.publish(changes, runId)),
+          Effect.uninterruptible,
+        );
       return Number(rows[0]?.attempts ?? 1);
+    }),
+    stepOutcome: Effect.fn("WorkflowStore.stepOutcome")(function* (runId, name, end) {
+      const points = end.points
+        .slice(0, LABEL_POINTS_KEPT)
+        .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
+      yield* write(
+        runId,
+        sql`
+          UPDATE workflow_step_labels
+          SET outcome = ${labelLine(end.outcome, LABEL_OUTCOME_KEPT)},
+              points_json = ${points.length === 0 ? null : jsonText(points)},
+              bookkeeping = ${end.bookkeeping ? 1 : 0}
+          WHERE run_id = ${runId} AND name = ${name}
+        `,
+      );
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
       const at = yield* now;
@@ -1512,6 +1579,7 @@ export const make = Effect.gen(function* () {
               `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_step_requests WHERE ${sql.in("run_id", ids)}`;
+              yield* sql`DELETE FROM workflow_step_labels WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_marks WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_run_references WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_runs WHERE ${sql.in("run_id", ids)}`;
@@ -1740,13 +1808,17 @@ export const make = Effect.gen(function* () {
       const rows = yield* sql<{
         run_id: string;
         name: string;
+        title: string | null;
         kind: string;
         status: string;
         started_at: string;
         done: number;
         failed: number;
       }>`
-        SELECT run_id, name, kind, status, started_at, done, failed FROM (
+        SELECT run_id, name, kind, status, started_at, done, failed,
+          (SELECT l.title FROM workflow_step_labels l
+           WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title
+        FROM (
           SELECT run_id, name, kind, status, started_at,
             SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
             SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
@@ -1757,7 +1829,7 @@ export const make = Effect.gen(function* () {
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND kind != 'queue'
-        ) WHERE latest = 1
+        ) AS latest_step WHERE latest = 1
       `.pipe(Effect.orDie);
       return new Map(
         rows.map((row) => [
@@ -1767,6 +1839,7 @@ export const make = Effect.gen(function* () {
             failed: Number(row.failed),
             step: {
               name: row.name,
+              ...(row.title === null ? {} : { title: row.title }),
               kind: row.kind,
               status: row.status,
               startedAt: row.started_at,
@@ -2097,8 +2170,10 @@ export const make = Effect.gen(function* () {
                      OR (other.state = 'queued' AND me.state = 'queued' AND other.seq < me.seq))
                  JOIN workflow_runs r ON r.run_id = other.run_id AND r.status != 'paused'
                  WHERE me.run_id = s.run_id AND me.name = s.name
-               ) END AS ahead
+               ) END AS ahead,
+               l.title, l.outcome, l.points_json, l.group_name, l.bookkeeping
         FROM workflow_steps s
+        LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         LEFT JOIN workflow_pool_places back
           ON s.kind = 'queue' AND back.run_id = s.run_id AND back.name = s.name
           AND back.state IN ('returning', 'back')

@@ -3,6 +3,7 @@ import {
   groupWorkflowRuns,
   withWorkflowRun,
   workflowResultLines,
+  workflowStepLabel,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -28,9 +29,11 @@ export type WorkflowStepParams = {
   readonly environmentId: string;
   readonly runId: string;
   readonly step: string;
+  /** Opened from all the steps, which show the journal's names and fields. */
+  readonly all?: boolean;
 };
 
-/** One step of a run, opened from its node in the flow: what it said, its facts, its thread. */
+/** One step of a run, opened from its node in the flow: what it came to, what it said, its links. */
 export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -48,8 +51,11 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
       : allWorkflowRunNodes(
           groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === route.params.runId);
+  const all = route.params.all === true;
   const feed =
-    node === undefined || detail.data === null ? [] : workflowRunFeedOf(node, detail.data);
+    node === undefined || detail.data === null
+      ? []
+      : workflowRunFeedOf(node, detail.data, all).rows;
   const beat = feed
     .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
     .find((candidate) => candidate.name === route.params.step);
@@ -70,9 +76,13 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={
-          quickSteps.length > 1
-            ? quickSteps.map((step) => step.name).join(" · ")
-            : route.params.step
+          all
+            ? quickSteps.length > 1
+              ? quickSteps.map((step) => step.name).join(" · ")
+              : route.params.step
+            : quickSteps.length > 1
+              ? quickSteps.map(workflowStepLabel).join(" · ")
+              : (beat?.label ?? quickSteps[0]?.title ?? route.params.step)
         }
         onClose={() => navigation.goBack()}
       />
@@ -90,12 +100,16 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
                 const lines = workflowResultLines(step.result);
                 return (
                   <View key={step.name} className="gap-1">
-                    <Text className="font-t3-medium text-sm text-foreground">{step.name}</Text>
-                    <Facts
-                      facts={lines.flatMap((line) =>
-                        line.label === null ? [] : [{ label: line.label, value: line.value }],
-                      )}
-                    />
+                    <Text className="font-t3-medium text-sm text-foreground">
+                      {all ? step.name : workflowStepLabel(step)}
+                    </Text>
+                    {all ? (
+                      <Facts
+                        facts={lines.flatMap((line) =>
+                          line.label === null ? [] : [{ label: line.label, value: line.value }],
+                        )}
+                      />
+                    ) : null}
                     {lines
                       .filter((line) => line.label === null)
                       .map((line) => (
@@ -114,6 +128,9 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           ) : (
             <BeatCard
               beat={beat}
+              environmentId={environmentId}
+              references={detail.data?.references ?? []}
+              all={all}
               sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}
               onOpenRun={openRun}

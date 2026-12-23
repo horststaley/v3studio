@@ -1,0 +1,115 @@
+// How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
+// which replays and the warden key on, never changes for any of this.
+import type { SendBack } from "./briefs.ts";
+import type { Ci, Finding, Gate, Landed, Pull, Verdict } from "./schemas.ts";
+
+type Model = { readonly model: string };
+
+// What a person calls a model, by the family its id names.
+const FAMILIES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/opus/i, "Opus"],
+  [/sonnet/i, "Sonnet"],
+  [/haiku/i, "Haiku"],
+  [/fable/i, "Fable"],
+  [/deepseek/i, "DeepSeek"],
+  [/kimi/i, "Kimi"],
+  [/glm/i, "GLM"],
+  [/gemini/i, "Gemini"],
+  [/qwen/i, "Qwen"],
+  [/grok/i, "Grok"],
+  [/gpt|codex/i, "GPT"],
+];
+
+const family = (model: Model | undefined) =>
+  model === undefined ? undefined : FAMILIES.find(([pattern]) => pattern.test(model.model))?.[1];
+
+const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** What the builder or the dispatcher is called: its model's family, else what it does. */
+export const agentWord = (model: Model | undefined, otherwise: string) =>
+  family(model) ?? otherwise;
+
+/**
+ * What each reviewer is called, by name: its model's family when no other reviewer shares it,
+ * else its own name from the settings.
+ */
+export const reviewerWords = (
+  reviewers: ReadonlyArray<{ readonly name: string; readonly model: Model }>,
+): ReadonlyMap<string, string> => {
+  const families = reviewers.map((reviewer) => family(reviewer.model));
+  return new Map(
+    reviewers.map((reviewer, index) => {
+      const own = families[index];
+      const shared = own === undefined || families.filter((other) => other === own).length > 1;
+      return [reviewer.name, shared ? capitalized(reviewer.name) : own];
+    }),
+  );
+};
+
+export const round = (number: number) => `Round ${number}`;
+
+const count = (number: number, one: string, many: string) =>
+  `${number} ${number === 1 ? one : many}`;
+
+const point = (finding: Finding) =>
+  finding.file === undefined
+    ? finding.summary
+    : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: ${finding.summary}`;
+
+/** A reviewer's verdict on `head`, as the line under its step. */
+export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) =>
+  verdict.verdict === "approve"
+    ? verdict.head === head
+      ? `${who} approved`
+      : `${who} approved another commit, which counts as changes`
+    : {
+        text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
+        points: verdict.findings.map(point),
+      };
+
+/** What a builder sent back does while it works. */
+export const fixTitle = (who: string, why: SendBack) =>
+  why.kind === "ci"
+    ? `${who} is fixing CI`
+    : why.kind === "conflict"
+      ? `${who} is resolving the conflict with ${why.base}`
+      : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+
+export const ciOutcome = (ci: Ci) =>
+  ci.state === "passing"
+    ? "CI passed"
+    : ci.state === "failing"
+      ? { text: "CI failed", points: ci.failing }
+      : ci.state === "closed"
+        ? "The pull request was closed"
+        : "CI is still running";
+
+export const gateOutcome = (gated: Gate) =>
+  gated.allow ? "The gate passed" : { text: "The gate refused", points: gated.reasons };
+
+export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
+  switch (landed.outcome) {
+    case "merged":
+      return `Merged pull request #${number}`;
+    case "moved":
+      return "A new commit came in before the merge";
+    case "closed":
+      return "The pull request was closed";
+    case "conflict":
+      return `The pull request conflicts with ${base}`;
+    case "refused":
+      return `Not merged: ${landed.why}`;
+  }
+};
+
+/** A read of the PR after its reviews, which says so only when a new commit came in. */
+export const headOutcome = (head: string) => (now: Pull) =>
+  now.head === head ? undefined : `A new commit, ${now.head.slice(0, 7)}, came in during review`;
+
+/** What the question at the end of the rounds follows, so it never reads as worse than it is. */
+export const stuckTitle = (pending: "fix" | "moved" | undefined) =>
+  pending === "fix"
+    ? "Out of review rounds: the latest fix is pushed and waits for review"
+    : pending === "moved"
+      ? "Out of review rounds: the newest commit waits for review"
+      : "Out of review rounds";

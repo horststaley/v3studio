@@ -12,7 +12,11 @@ import {
   groupWorkflowRuns,
   listedWorkflowRuns,
   workflowAnswerInput,
+  workflowLabel,
   workflowResultLines,
+  workflowStepLabel,
+  workflowStepOutcome,
+  workflowStepTitle,
   workflowRunInvolves,
   workflowRunLists,
   type WorkflowQuestionChoice,
@@ -463,6 +467,11 @@ export function WorkflowInbox({
   );
   const kindLabel = (kind: string) =>
     kindLabels.get(kind) ?? gt({ context: "workflow questions that have no kind" })`Other`;
+  const workflowNameOf = (name: string | undefined) => {
+    if (name === undefined) return null;
+    const found = snapshot?.workflows.find((candidate) => candidate.name === name);
+    return found === undefined ? name : workflowLabel(found);
+  };
   const kindCounts = new Map<string, number>();
   for (const row of open) {
     const kind = row.ask?.kind ?? "";
@@ -1155,7 +1164,9 @@ export function WorkflowInbox({
                     className="w-auto"
                     aria-label={gt({ context: "picker that filters runs by workflow" })`Workflow`}
                   >
-                    <SelectValue>{section === null ? gt`All workflows` : section.name}</SelectValue>
+                    <SelectValue>
+                      {section === null ? gt`All workflows` : (section.title ?? section.name)}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value={EVERY_WORKFLOW}>
@@ -1165,7 +1176,7 @@ export function WorkflowInbox({
                       <SelectItem key={candidate.name} value={candidate.name}>
                         <span className="flex items-center gap-2">
                           <WorkflowChip name={candidate.name} />
-                          {candidate.name}
+                          {candidate.title ?? candidate.name}
                         </span>
                       </SelectItem>
                     ))}
@@ -1360,6 +1371,7 @@ export function WorkflowInbox({
               row={selected}
               ask={ask}
               kindLabel={kindLabel(ask.kind)}
+              workflow={workflowNameOf(selected.run?.workflow)}
               answered={answered.get(ask.key)?.choice ?? null}
               closedElsewhere={!openKeys.has(ask.key) && !answered.has(ask.key)}
               pending={pending.get(ask.key) ?? null}
@@ -1580,6 +1592,7 @@ function InboxPreview({
   row,
   ask,
   kindLabel,
+  workflow,
   answered,
   closedElsewhere,
   pending,
@@ -1606,6 +1619,8 @@ function InboxPreview({
   readonly row: WorkflowInboxRow;
   readonly ask: WorkflowInboxAsk;
   readonly kindLabel: string;
+  /** What a person calls the run's workflow. */
+  readonly workflow: string | null;
   readonly answered: string | null;
   readonly closedElsewhere: boolean;
   readonly pending: string | null;
@@ -1637,6 +1652,8 @@ function InboxPreview({
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
+  const askedAt = steps.find((step) => step.name === ask.question.name);
+  const stepTitle = askedAt === undefined ? null : workflowStepTitle(askedAt);
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
   if (locked && reasonFocused) setReasonFocused(false);
@@ -1656,7 +1673,7 @@ function InboxPreview({
           </h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             <span className="font-medium text-foreground/80">{kindLabel}</span>
-            <span>{run?.workflow}</span>
+            <span>{workflow}</span>
             <span>
               <T>
                 asked{" "}
@@ -1727,6 +1744,10 @@ function InboxPreview({
         >
           <div className="max-w-[72ch] px-4 py-3">
             <h3 className="text-sm font-medium">{view.title}</h3>
+            {/* Its step's title can say where the run stands, which the question may not. */}
+            {stepTitle === null || stepTitle === view.title ? null : (
+              <p className="mt-0.5 text-xs break-words text-muted-foreground">{stepTitle}</p>
+            )}
             {view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
@@ -2061,7 +2082,10 @@ function LinkedViewer({
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
 function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
-  const steps = all.filter((step) => step.kind !== "ask");
+  // Bookkeeping is left out, as the run's own timeline leaves it, unless it went wrong.
+  const steps = all.filter(
+    (step) => step.kind !== "ask" && (step.bookkeeping !== true || step.status === "failed"),
+  );
   if (steps.length === 0) return null;
   return (
     <section className="mt-4 border-t pt-3">
@@ -2069,27 +2093,35 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
         <T>What the run did</T>
       </h4>
       <ul className="mt-1.5 space-y-1 text-xs">
-        {steps.map((step) => (
-          <li key={step.name} className="flex min-w-0 gap-2">
-            <span
-              className={cn(
-                "w-24 shrink-0 truncate font-medium",
-                step.status === "failed" && "text-destructive-foreground",
+        {steps.map((step) => {
+          const outcome = step.status === "completed" ? workflowStepOutcome(step) : null;
+          return (
+            <li key={step.name} className="flex min-w-0 gap-2">
+              <span
+                className={cn(
+                  "shrink-0 truncate font-medium",
+                  outcome === null ? "w-24" : "max-w-full",
+                  step.status === "failed" && "text-destructive-foreground",
+                )}
+              >
+                {outcome ?? workflowStepLabel(step)}
+              </span>
+              {outcome !== null ? null : (
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {(step.said ??
+                    (workflowStepTitle(step) === null
+                      ? workflowResultLines(step.result)
+                          .map((line) =>
+                            line.label === null ? line.value : `${line.label}: ${line.value}`,
+                          )
+                          .join(", ")
+                      : "")) ||
+                    step.status}
+                </span>
               )}
-            >
-              {step.name}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {(step.said ??
-                workflowResultLines(step.result)
-                  .map((line) =>
-                    line.label === null ? line.value : `${line.label}: ${line.value}`,
-                  )
-                  .join(", ")) ||
-                step.status}
-            </span>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

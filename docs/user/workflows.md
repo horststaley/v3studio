@@ -40,12 +40,37 @@ export default workflow(
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
+### Words a run reads in
+
+A run shows each step by its name made readable (`review/1/kimi` reads "Review 1 · kimi") unless the workflow gives it words. Give a workflow a plain name with `title: "Work on a ticket"` and say what a finished run came to with `outcome: (result) => "Merged #12"`. Give a step words with `label`, on `step`, `step.try`, `sleep`, `wait`, `agent` and `ask`:
+
+```ts
+const verdict =
+  yield *
+  agent("review/1/kimi", {
+    brief,
+    returns: Verdict,
+    label: {
+      title: "Kimi is reviewing", // its row while it runs
+      group: "Round 1", // the heading it sits under
+      outcome: (v) =>
+        v.approved ? "Kimi approved" : { text: "Kimi asked for 2 changes", points: v.findings },
+    },
+  });
+yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookkeeping: true } });
+```
+
+- `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway.
+- The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
+- They're shown as one plain line, cut short (titles 120 characters, outcomes 200), never as links. An `outcome` function that throws is ignored; the step goes on.
+- A server older than these options refuses a workflow file that uses them, so update the server first.
+
 ## CLI commands
 
 ```sh
 v3studio workflow start <name> --input '<json>' --key <key>
 v3studio workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-v3studio workflow show <run>
+v3studio workflow show <run> [--all] [--json]
 v3studio workflow resume <run>
 v3studio workflow cancel <run> [--reason '<why>']
 v3studio workflow questions [--kind <kind>]
@@ -58,6 +83,7 @@ v3studio workflow store set <key> '<json>'
 ```
 
 - `--key` deduplicates starts across retries and version bumps.
+- `show` lists steps in their workflow's words, with each step's name beside them; `--all` adds the bookkeeping steps, and `--json` prints what the server sent, names and all.
 - `signal` answers an open question or wakes a channel wait (signals sent before a channel wait are buffered for 7 days by default).
 - An answer names the question's `asking`, which `questions` lists. A question asked again under the same name is a new asking, and an answer to the earlier one is refused.
 - `withdraw` cancels an open question so `ask` returns `None`.
@@ -85,7 +111,7 @@ v3studio workflow store set <key> '<json>'
 
 Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
 
-- **Start by hand**: **Start**, beside **Definitions** on the web and desktop and under the runs in the phone's Workflows tab, starts a run of any workflow the server has. A workflow that takes no payload starts after a confirm. Otherwise you type its payload as JSON, under a short hint of its shape (left blank, it starts with `{}`); the workflow checks it, and a payload that doesn't fit is turned down with the reason before any run exists. The run opens once started, titled "_name_, started by hand at _time_ UTC" until the workflow gives it a title. A second tap, or a retry after a lost reply, is the same run.
+- **Start by hand**: **Start**, beside **Definitions** on the web and desktop and under the runs in the phone's Workflows tab, starts a run of any workflow the server has, by its plain name; workflows with triggers sit apart under **Run by themselves**, marked automatic. A workflow that takes no payload starts after a confirm. Otherwise you type its payload as JSON, under a short hint of its shape (left blank, it starts with `{}`); the workflow checks it, and a payload that doesn't fit is turned down with the reason before any run exists. The run opens once started, titled "_name_, started by hand at _time_ UTC" until the workflow gives it a title. A second tap, or a retry after a lost reply, is the same run.
 
 - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `role`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
 - **Roles**: An agent step with a role can call only the T3 tools its role lists, and a tool added later starts refused. Every role gets `t3_submit_output`, `tool_search` and `tool_call`, `orchestrator_capabilities` and `t3_background_wait`. `"builder"` also gets `delegate_task`, `task_status` and `task_cancel`, with its tasks only on its own provider instance, and `t3_thread_read` and `t3_thread_wait` for its own run's threads. `"reviewer"` and `"dispatch"` get no more. No role gets a tool that acts with the server's sign-ins, runs on this machine, or reaches another run's threads or yours, and none gets your own MCP servers; a builder opens its pull request with `gh` in its own checkout. The server refuses any other tool call, whatever the thread's permission mode. Every thread the step's agent starts (a delegated task, or a fork its agent makes) is part of the same run and step and has the same role. Its tools reach only this machine: it can't read, delegate or change anything on a linked environment, not even a task its thread started there before it had the role. Cancelling a task of its own here still stops what that task started there. A step with a role starts in a linked environment only if that machine's T3 Code version holds it to the role. A fork or side chat you make of the step has no role.

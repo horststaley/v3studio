@@ -22636,7 +22636,6 @@
   "47618e124a8c9437": ["versucht es in ", ["duration"], " von selbst erneut"],
   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
   "00bca85ab38e38e2": "Grund der Pause",
-  "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
   "cd3a5d96dda4cc72": "Die Frage konnte nicht beantwortet werden",
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
   "004c41aff9c97873": "Ausführungen",
@@ -22742,7 +22741,6 @@
     }
   ],
   "3d9761e81798fcd8": "Fortsetzen",
-  "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
   "bc1e0a2a0f1e9552": "Braucht dich",
   "baafd874834e2074": "Zur Entscheidung",
   "5ff658b6115e1070": [
@@ -23469,5 +23467,16 @@
   "0fc0b4fbacc16f67": "Gib der Ausführung ihren Payload als JSON. Der Workflow prüft ihn, bevor die Ausführung startet.",
   "574f4b324660d781": "Eine neue Ausführung startet sofort.",
   "285d2d0940e99f45": "Payload als JSON",
-  "7f3774703c608668": "Starten"
+  "7f3774703c608668": "Starten",
+  "9fed22034d69bb6c": [["step"], " fehlgeschlagen"],
+  "1d00367e8b660b4d": [["step"], " fehlgeschlagen: ", ["reason"]],
+  "0f3534de486ff59c": "Sie kann weiterlaufen, sobald die Version ihres Workflows wieder registriert ist.",
+  "67fb3b48416b6878": "Fortsetzen führt den fehlgeschlagenen Schritt erneut aus; was davor fertig wurde, bleibt erhalten.",
+  "b3f775c8a0905f75": "Sie versucht den fehlgeschlagenen Schritt von selbst erneut, oder Fortsetzen versucht es jetzt.",
+  "3230883c1c63199c": "Weniger Schritte anzeigen",
+  "b7422276b454996f": "Alle Schritte anzeigen",
+  "0628d7688f4e3ef4": ["Commit ", ["commit"]],
+  "ea66047f6a300fe3": "Zuletzt vom Agenten",
+  "4ba32a112c1a46d6": ["Automatisch · ", ["triggers"]],
+  "9fc5e60fd4671257": "Laufen von selbst"
 }

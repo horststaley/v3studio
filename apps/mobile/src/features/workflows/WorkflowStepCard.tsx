@@ -5,10 +5,15 @@ import {
   workflowAgentSummary,
   isOwnWorkflowAnswer,
   workflowAnswer,
+  workflowCommitUrl,
+  workflowShortCommit,
+  workflowStepCommits,
+  workflowStepReferences,
   workflowWithdrawal,
   type WorkflowBeat,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
+import { plainLine } from "@t3tools/shared/String";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
@@ -16,12 +21,15 @@ import {
   ThreadId,
   type ScopedThreadRef,
   type WorkflowRunDetail,
+  type WorkflowRunReference,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { T, Var, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -31,9 +39,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { threadEnvironment } from "../../state/threads";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
+import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -109,9 +120,47 @@ export function useWorkflowThreadOpener(
   };
 }
 
-/** All of one step, as its sheet shows it: what it said, its facts, and where to read more. */
+// What an agent said last, as its sheet shows it while it works: a few lines of plain text.
+const LATEST_SHOWN = 400;
+
+// Its text alone, so the sheet draws again only when the agent says something new.
+const latestSaidAtom = Atom.family((key: string) => {
+  const [environmentId, threadId] = JSON.parse(key) as [string, string];
+  return Atom.make((get) => {
+    const latest = get(
+      threadEnvironment.snapshotAtom(EnvironmentId.make(environmentId)),
+    )?.threads.find((thread) => thread.id === threadId)?.latestVisibleMessage;
+    return latest?.role === "assistant" ? latest.text : null;
+  });
+});
+const NO_THREAD = Atom.make<string | null>(null);
+
+/** What the agent of a step under way said last, from its thread as this device has it. */
+function useLatestSaid(
+  environmentId: EnvironmentId,
+  thread: WorkflowBeat["thread"],
+): string | null {
+  const said = useAtomValue(
+    thread === null
+      ? NO_THREAD
+      : latestSaidAtom(JSON.stringify([thread.environmentId ?? environmentId, thread.threadId])),
+  );
+  const line = said === null ? "" : plainLine(plain(said), LATEST_SHOWN);
+  return line === "" ? null : line;
+}
+
+/**
+ * All of one step, as its sheet shows it. While it runs: how long it has gone and what its agent
+ * said last. Once done: what it came to, its points, and links to what it touched. Its result's
+ * own fields show only among all steps.
+ */
 export function BeatCard(props: {
   readonly beat: WorkflowBeat;
+  readonly environmentId: EnvironmentId;
+  /** What the run touched, for the step's links. */
+  readonly references: ReadonlyArray<WorkflowRunReference>;
+  /** Opened from all the steps: the result's fields show too. */
+  readonly all: boolean;
   /** This device's session on the run's environment: an answer it gave reads as yours. */
   readonly sessionId: string | null;
   /** Null where this device cannot open the step's thread. */
@@ -126,12 +175,29 @@ export function BeatCard(props: {
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
   const running = beat.status === "running";
+  const latest = useLatestSaid(props.environmentId, running ? beat.thread : null);
+  const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
+  const touched = workflowStepReferences(props.references, beat.name);
+  const commits = running
+    ? []
+    : workflowStepCommits(beat.result).flatMap((commit) => {
+        const url = workflowCommitUrl(commit, props.references);
+        return url === null ? [] : [{ commit, url }];
+      });
   const gt = useGT();
   return (
     <Card>
       <View className="flex-row items-center gap-2">
-        {/* The sheet's title names the step. */}
-        <View className="flex-1" />
+        <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+          {running ? (
+            <T>
+              started{" "}
+              <Var>
+                <RelativeTime timestamp={new Date(beat.startMs).toISOString()} />
+              </Var>
+            </T>
+          ) : null}
+        </Text>
         <Text
           className={cn(
             "text-xs",
@@ -145,6 +211,31 @@ export function BeatCard(props: {
               : gt({ context: "workflow step status" })`Done`}
         </Text>
       </View>
+      {beat.outcome === null ? null : (
+        <Text className="font-t3-medium text-base text-foreground">{beat.outcome}</Text>
+      )}
+      {beat.points.length === 0 ? null : (
+        <View className="gap-1">
+          {beat.points.map((point, index) => (
+            // Points can repeat; their place keeps each its own.
+            // oxlint-disable-next-line react/no-array-index-key
+            <View key={index} className="flex-row gap-2">
+              <Text className="text-sm text-foreground-muted">•</Text>
+              <Text className="min-w-0 flex-1 text-sm text-foreground">{point}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {latest === null ? null : (
+        <View className="gap-1">
+          <Text className="text-xs text-foreground-muted">
+            {gt({ context: "what an agent at work said most recently" })`Latest from the agent`}
+          </Text>
+          <Text className="text-sm text-foreground" numberOfLines={6}>
+            {latest}
+          </Text>
+        </View>
+      )}
       {answer === null ? null : (
         <Text className="text-sm text-foreground">
           {answer.reason === null
@@ -196,9 +287,28 @@ export function BeatCard(props: {
       {beat.status === "failed" && beat.detail !== null ? (
         <Text className="text-sm text-danger-foreground">{beat.detail}</Text>
       ) : null}
-      {answer === null ? <Facts facts={summary.facts} /> : null}
-      {thread === null && child === null ? null : (
-        <View className="flex-row gap-2 pt-1">
+      {answer === null && props.all ? <Facts facts={summary.facts} /> : null}
+      {thread === null && child === null && touched.length === 0 && commits.length === 0 ? null : (
+        <View className="flex-row flex-wrap gap-2 pt-1">
+          {touched.map((reference) => {
+            const open = subjectOpener(reference);
+            return open === null ? null : (
+              <Button
+                key={`${reference.kind}:${reference.key}`}
+                size="compact"
+                label={workflowSubjectLine(reference)}
+                onPress={open}
+              />
+            );
+          })}
+          {commits.map(({ commit, url }) => (
+            <Button
+              key={commit}
+              size="compact"
+              label={gt`Commit ${{ commit: workflowShortCommit(commit) }}`}
+              onPress={() => void tryOpenExternalUrl(url)}
+            />
+          ))}
           {thread === null ? null : (
             <Button
               size="compact"
@@ -224,18 +334,20 @@ export function BeatCard(props: {
 }
 
 /**
- * A run's steps in the order they are read. The clock is the run's own: a finished step's times
- * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
+ * A run's steps in the order they are read, and how many bookkeeping steps that leaves out. The
+ * clock is this render's, so bookkeeping that has hung shows once the page draws again.
  */
 export const workflowRunFeedOf = (
   node: WorkflowRunNode,
   detail: Pick<WorkflowRunDetail, "steps" | "children">,
-) =>
-  buildWorkflowFeed(
-    buildWorkflowTimeline({
-      run: node.run,
-      steps: detail.steps,
-      children: workflowRunChildren(node, detail),
-      nowMs: Date.parse(node.run.updatedAt),
-    }),
-  );
+  all = false,
+) => {
+  const timeline = buildWorkflowTimeline({
+    run: node.run,
+    steps: detail.steps,
+    children: workflowRunChildren(node, detail),
+    nowMs: Date.now(),
+    all,
+  });
+  return { rows: buildWorkflowFeed(timeline), hidden: timeline.hidden };
+};

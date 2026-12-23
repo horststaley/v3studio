@@ -4789,3 +4789,169 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+/** A workflow that words its steps, as `words` says, and holds at `go` until signalled. */
+const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
+  workflow(
+    "worded",
+    {
+      version: 1,
+      payload: Schema.Struct({}),
+      title: `Word things ${words}`,
+      returns: Schema.String,
+      outcome: (made: string) => `Made ${made} ${words}`,
+    },
+    () =>
+      Effect.gen(function* () {
+        const built = yield* step(
+          "build",
+          {
+            returns: Schema.Number,
+            label: {
+              title: `Building it ${words}`,
+              group: "Round 1",
+              outcome: (made: number) => ({
+                text: `Built ${made} ${words}`,
+                points: ["a.ts:1: the first", "", 7 as never],
+              }),
+            },
+          },
+          Ref.update(counts, (all) => ({ ...all, build: (all["build"] ?? 0) + 1 })).pipe(
+            Effect.as(3),
+          ),
+        );
+        yield* step(
+          "kept",
+          { returns: Schema.Number, label: { bookkeeping: true } },
+          Effect.succeed(1),
+        );
+        yield* step(
+          "poll",
+          {
+            returns: Schema.Boolean,
+            label: {
+              title: "Checking",
+              bookkeeping: (done: boolean) => !done,
+              outcome: () => {
+                throw new Error("the workflow's own bug");
+              },
+            },
+          },
+          Effect.succeed(false),
+        );
+        yield* step("plain", { returns: Schema.Number }, Effect.succeed(2));
+        const go = yield* wait("go", {
+          returns: Schema.String,
+          label: { title: `Waiting for a go ${words}`, outcome: () => `Went ${words}` },
+        });
+        return `${built} ${Option.getOrElse(go, () => "")}`;
+      }),
+  );
+
+it.effect("a step's words are kept beside it, and a workflow's own bug in them fails nothing", () =>
+  Effect.gen(function* () {
+    const { boot, counts } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("worded", {}, { idempotencyKey: "w1" });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "go");
+        const listed = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        assert.equal(
+          listed.workflows.find((entry) => entry.name === "worded")?.title,
+          "Word things now",
+        );
+        const waiting = yield* workflows.get(runId);
+        const words = (name: string) => {
+          const found = waiting.steps.find((one) => one.name === name);
+          return {
+            title: found?.title,
+            outcome: found?.outcome,
+            points: found?.points,
+            group: found?.group,
+            bookkeeping: found?.bookkeeping,
+          };
+        };
+        assert.deepStrictEqual(words("build"), {
+          title: "Building it now",
+          outcome: "Built 3 now",
+          points: ["a.ts:1: the first"],
+          group: "Round 1",
+          bookkeeping: undefined,
+        });
+        assert.deepStrictEqual(words("kept").bookkeeping, true);
+        // Its outcome threw, so it has none; its value made it bookkeeping.
+        assert.deepStrictEqual(words("poll"), {
+          title: "Checking",
+          outcome: undefined,
+          points: undefined,
+          group: undefined,
+          bookkeeping: true,
+        });
+        assert.deepStrictEqual(words("plain"), {
+          title: undefined,
+          outcome: undefined,
+          points: undefined,
+          group: undefined,
+          bookkeeping: undefined,
+        });
+        assert.equal(words("go").title, "Waiting for a go now");
+        // The list's progress names the step the run is on in its words.
+        const watched = listed.runs.find((one) => one.runId === runId);
+        assert.equal(watched?.progress?.step?.title, "Waiting for a go now");
+      }),
+      [worded(counts, "now")],
+    );
+    // A restart with other words replays the run as it was: no step runs again, and the steps
+    // that finished keep the words they had. What runs after it takes the new ones.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const [run] = yield* workflows.list();
+        assert.equal(
+          yield* workflows.signal({ runId: run!.runId, wait: "go" }, "yes", { id: "g1" }),
+          "delivered",
+        );
+        const done = yield* workflows.waitFor(run!.runId, status("completed"));
+        assert.equal(done.result, "3 yes");
+        // What the run came to, in its workflow's words, is its detail.
+        assert.equal(done.detail, "Made 3 yes later");
+        const { steps } = yield* workflows.get(run!.runId);
+        assert.deepStrictEqual(
+          steps.map((one) => one.name),
+          ["build", "kept", "poll", "plain", "go"],
+        );
+        assert.equal(steps.find((one) => one.name === "build")?.outcome, "Built 3 now");
+        assert.equal(steps.find((one) => one.name === "go")?.outcome, "Went later");
+      }),
+      [worded(counts, "later")],
+    );
+    assert.deepStrictEqual(yield* Ref.get(counts), { build: 1 });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("a step's or a workflow's words that a file got wrong are refused, saying what is wrong", () => {
+  const labelled = (label: unknown) => () =>
+    step("x", { returns: Schema.Number, label: label as never }, Effect.succeed(1));
+  expect(labelled({ titel: "x" })).toThrow(/does not take `titel`/);
+  expect(labelled("Reads the ticket")).toThrow(/must be an object/);
+  expect(labelled({ title: 3 })).toThrow(/`title` must be a string/);
+  expect(labelled({ bookkeeping: "yes" })).toThrow(/`bookkeeping` must be/);
+  expect(labelled({ outcome: "Merged" })).toThrow(/`outcome` must be a function/);
+  expect(() =>
+    workflow(
+      "misworded",
+      { version: 1, payload: Schema.Struct({}), title: 3 as never },
+      () => Effect.void,
+    ),
+  ).toThrow(/title/);
+  expect(() =>
+    workflow(
+      "misworded",
+      { version: 1, payload: Schema.Struct({}), outcome: "Merged" as never },
+      () => Effect.void,
+    ),
+  ).toThrow(/outcome/);
+});
