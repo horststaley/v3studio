@@ -84,11 +84,17 @@ export const make = Effect.gen(function* () {
     return status.stdout.trim() !== "";
   });
 
+  // Git lists a checkout by its real path; a thread keeps the one it was made at.
+  const realPathOf = (path: string) =>
+    fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => path));
+  const realPathOrNull = (path: string | null): Effect.Effect<string | null> =>
+    path === null ? Effect.succeed(null) : realPathOf(path);
+
   /**
-   * Clears `branch` for a new try of the step `origin`, on `thread`. Returns where the new branch
-   * starts, which is what the last try pushed when there is that, and what to tell the run, or
-   * nothing when the branch was not there. Fails, changing nothing, when any of it may be
-   * someone else's.
+   * Clears `branch` for a new try of the step `origin`, on `thread`, and has `say` tell the run
+   * what it did. Returns where the new branch starts, which is what the last try pushed when there
+   * is that, or nothing when the branch was not there. Fails, changing nothing, when any of it may
+   * be someone else's.
    */
   const reclaim = Effect.fn("workflowStepBranch.reclaim")(function* (input: {
     readonly commandId: CommandId;
@@ -99,18 +105,25 @@ export const make = Effect.gen(function* () {
     readonly branch: string;
     readonly start: string;
     readonly remoteName: string | null;
+    readonly say: (notice: string) => Effect.Effect<void>;
   }) {
     const { branch, cwd } = input;
     const ref = `refs/heads/${branch}`;
     if (!(yield* git.hasCommit({ cwd, refName: ref }))) return null;
     const taken = (detail: string) => new StepBranchTakenError({ branch, detail });
 
-    const checkouts = (yield* listWorktrees(cwd)).filter((worktree) => worktree.branch === ref);
-    const others = (yield* projections.getThreadCheckouts({
-      projectId: input.projectId,
-      branch,
-      worktreePaths: checkouts.map((worktree) => worktree.path),
-    })).filter((thread) => thread.threadId !== input.threadId);
+    const checkouts = yield* Effect.forEach(
+      (yield* listWorktrees(cwd)).filter((worktree) => worktree.branch === ref),
+      (worktree) => Effect.map(realPathOf(worktree.path), (real) => ({ ...worktree, real })),
+    );
+    const others = yield* Effect.forEach(
+      (yield* projections.getThreadCheckouts({
+        projectId: input.projectId,
+        branch,
+        worktreePaths: checkouts.map((worktree) => worktree.path),
+      })).filter((thread) => thread.threadId !== input.threadId),
+      (thread) => Effect.map(realPathOrNull(thread.worktreePath), (real) => ({ ...thread, real })),
+    );
     const ours = (thread: ProjectionStore.ProjectionThreadCheckout) =>
       thread.workflowRun?.environmentId === input.origin.environmentId &&
       thread.workflowRun.runId === input.origin.runId &&
@@ -121,18 +134,15 @@ export const make = Effect.gen(function* () {
         `thread ${stranger.threadId} uses it, which is not an earlier try of step "${input.origin.step}". The step did not start.`,
       );
     }
-    // A thread names its branch from its launch, but its checkout only once it made the branch.
-    if (
-      !others.some(
-        (thread) => ours(thread) && thread.branch === branch && thread.worktreePath !== null,
-      )
-    ) {
+    // A thread names its branch from its launch, before it made it. Only a checkout still on the
+    // branch, which an earlier try made with it, shows the branch is that try's.
+    if (checkouts.length === 0) {
       return yield* taken(
-        `no earlier try of step "${input.origin.step}" made it. The step did not start: rename or delete the branch to run it again.`,
+        `no earlier try of step "${input.origin.step}" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
       );
     }
     const unknown = checkouts.find(
-      (worktree) => !others.some((thread) => thread.worktreePath === worktree.path),
+      (worktree) => !others.some((thread) => thread.real === worktree.real),
     );
     if (unknown !== undefined) {
       return yield* taken(
@@ -159,58 +169,80 @@ export const make = Effect.gen(function* () {
     const start = pushed?.commitSha ?? input.start;
     const startsFrom =
       pushed === null ? "the base" : `what the last try pushed to ${pushed.remoteRefName}`;
+    // `git rev-list` reads a lone - as an option, not the previous checkout.
+    const since = start === "-" ? "@{-1}" : start;
     const ahead = Number(
       (yield* read(cwd, "countAhead", [
         "rev-list",
         "--count",
-        `${start}..${ref}`,
+        `${since}..${ref}`,
         "--",
       ])).stdout.trim(),
     );
-    const changed: Array<string> = [];
+    const changed = new Set<string>();
     for (const worktree of checkouts) {
-      if (yield* holdsChanges(worktree.path)) changed.push(worktree.path);
+      if (yield* holdsChanges(worktree.path)) changed.add(worktree.real);
     }
 
-    let kept: string | null = null;
-    if (ahead > 0 || changed.length > 0) {
-      kept = (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
-        .branch;
-    }
-    // A checkout with changes stays where it is, on the kept branch; the rest go.
-    const removed = checkouts.filter((worktree) => !changed.includes(worktree.path));
-    for (const worktree of removed) {
+    // A checkout with changes stays where it is, on the kept branch; the rest go first, so a
+    // removal that fails leaves the branch as it was.
+    const removed = new Set<string>();
+    for (const worktree of checkouts) {
+      if (changed.has(worktree.real)) continue;
       yield* git.removeWorktree({ cwd, path: worktree.path, force: true });
+      removed.add(worktree.real);
     }
-    if (kept === null) yield* git.deleteLocalBranch({ cwd, refName: branch, force: true });
+    // Once the branch moves, the threads and the run are told before anything can stop it.
+    yield* Effect.gen(function* () {
+      const kept =
+        ahead > 0 || changed.size > 0
+          ? (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
+              .branch
+          : null;
+      if (kept === null) yield* git.deleteLocalBranch({ cwd, refName: branch, force: true });
 
-    // The earlier tries' threads no longer name a checkout that is gone or a branch that moved.
-    for (const thread of others) {
-      const at = thread.worktreePath;
-      if (at === null) continue;
-      const gone = removed.some((worktree) => worktree.path === at);
-      if (!gone && (kept === null || !changed.includes(at))) continue;
-      yield* threads
-        .dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make(`${input.commandId}:step-branch:${thread.threadId}`),
-          threadId: thread.threadId,
-          ...(gone
-            ? { worktreePath: null, branch: null, expectedWorktreePath: at }
-            : { branch: kept }),
-        })
-        .pipe(Effect.ignore);
-    }
+      // The earlier tries' threads no longer name a checkout that is gone or a branch that moved.
+      for (const thread of others) {
+        if (thread.worktreePath === null || thread.real === null) continue;
+        const gone = removed.has(thread.real);
+        if (!gone && (kept === null || !changed.has(thread.real))) continue;
+        yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`${input.commandId}:step-branch:${thread.threadId}`),
+            threadId: thread.threadId,
+            ...(gone
+              ? { worktreePath: null, branch: null, expectedWorktreePath: thread.worktreePath }
+              : { branch: kept }),
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not update an earlier try's thread", {
+                threadId: thread.threadId,
+                cause,
+              }),
+            ),
+          );
+      }
 
-    const left = [
-      ...(ahead > 0 ? [`${ahead} commit${ahead === 1 ? "" : "s"}`] : []),
-      ...(changed.length > 0 ? [`changes or untracked files in ${changed.join(", ")}`] : []),
-    ].join(" and ");
-    const notice =
-      kept === null
-        ? `The last try of this step left branch ${branch} with nothing the new start lacks, so it was replaced. This try starts from ${startsFrom}.`
-        : `The last try of this step left ${left} on branch ${branch}. They are kept on branch ${kept}. This try starts from ${startsFrom}.`;
-    return { start, notice };
+      const left = [
+        ...(ahead > 0 ? [`${ahead} commit${ahead === 1 ? "" : "s"}`] : []),
+        ...(changed.size > 0
+          ? [
+              `changes or untracked files in ${checkouts
+                .filter((worktree) => changed.has(worktree.real))
+                .map((worktree) => worktree.path)
+                .join(", ")}`,
+            ]
+          : []),
+      ].join(" and ");
+      yield* input.say(
+        kept === null
+          ? `The last try of this step left branch ${branch} with nothing the new start lacks, so it was replaced. This try starts from ${startsFrom}.`
+          : `The last try of this step left ${left} on branch ${branch}. They are kept on branch ${kept}. This try starts from ${startsFrom}.`,
+      );
+    }).pipe(Effect.uninterruptible);
+    return { start };
   });
 
   return { reclaim };

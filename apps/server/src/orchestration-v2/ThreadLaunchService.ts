@@ -913,23 +913,24 @@ const make = Effect.gen(function* () {
               origin: workflowRun,
               branch: requestedBranch,
               start: startRef,
+              // Where the step's branch is pushed, which need not be where its base comes from.
               remoteName:
-                remote?.remoteName ??
                 (yield* git
                   .resolvePrimaryRemoteName(project.workspaceRoot)
-                  .pipe(Effect.orElseSucceed(() => null))),
+                  .pipe(Effect.orElseSucceed(() => null))) ??
+                remote?.remoteName ??
+                null,
+              say: (message) =>
+                runId === null
+                  ? Effect.void
+                  : recordNotice(threadId, runId, {
+                      signal: "step-branch",
+                      title: "Earlier try's branch",
+                      message,
+                    }),
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-          if (reclaimed !== null) {
-            startRef = reclaimed.start;
-            if (runId !== null) {
-              yield* recordNotice(threadId, runId, {
-                signal: "step-branch",
-                title: "Earlier try's branch",
-                message: reclaimed.notice,
-              });
-            }
-          }
+          if (reclaimed !== null) startRef = reclaimed.start;
         }
         if (
           branch !== null &&

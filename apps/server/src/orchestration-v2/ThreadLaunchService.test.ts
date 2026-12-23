@@ -993,6 +993,32 @@ it.live("a run whose later tries failed on the branch under the old code goes on
   ),
 );
 
+it.live("a step's second try knows its first try's checkout by a path through a link", () =>
+  stepRetried(
+    "launch-step-linked-",
+    {
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const alias = `${worktree}-alias`;
+          yield* fs.symlink(worktree, alias);
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:linked-path"),
+            threadId: ThreadId.make("thread:try-1"),
+            worktreePath: alias,
+          });
+        }),
+    },
+    ({ repo, first, second, run }) =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* worktreesOf(repo, run), [repo, second.thread.worktreePath]);
+        assert.isNull(first.thread.worktreePath);
+      }),
+  ),
+);
+
 it.live("a step's second try keeps the commits its first try left under another name", () =>
   stepRetried(
     "launch-step-commits-",
@@ -1080,7 +1106,7 @@ it.live("a step stops on a branch the run didn't make, and other threads keep to
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
         runSetup: (input) =>
-          input.threadId === "thread:other-run"
+          input.threadId === "thread:other-run" || input.threadId === "thread:replaced-1"
             ? Effect.fail(
                 new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
                   threadId: input.threadId,
@@ -1108,10 +1134,24 @@ it.live("a step stops on a branch the run didn't make, and other threads keep to
         // as the step's retry after a failed turn starts it, still leaves the branch alone.
         for (const thread of ["thread:stranger-1", "thread:stranger-2"]) {
           assert.deepEqual(yield* failureAt(stepTry(thread, stepOf("run-1"))), [
-            `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" made it. The step did not start: rename or delete the branch to run it again.`,
+            `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
           ]);
         }
         assert.equal(yield* run(["rev-parse", stepBranch]), madeBy);
+
+        // Made again by someone once the first try's checkout and branch were gone, it is theirs.
+        yield* run(["branch", "-D", stepBranch]);
+        const replaced = yield* launches.launch(stepTry("thread:replaced-1", stepOf("run-1")));
+        const replacedWorktree = (yield* preparationSettled(replaced.threadId)).thread.worktreePath;
+        assert.isNotNull(replacedWorktree);
+        yield* run(["worktree", "remove", "--force", replacedWorktree!]);
+        yield* run(["branch", "-D", stepBranch]);
+        yield* run(["branch", stepBranch]);
+        const remade = yield* run(["rev-parse", stepBranch]);
+        assert.deepEqual(yield* failureAt(stepTry("thread:replaced-2", stepOf("run-1"))), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
+        ]);
+        assert.equal(yield* run(["rev-parse", stepBranch]), remade);
 
         // Another run's leftover is that run's.
         yield* run(["branch", "-D", stepBranch]);
