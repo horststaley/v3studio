@@ -141,12 +141,13 @@ export const make = Effect.gen(function* () {
       (yield* listWorktrees(cwd)).filter((worktree) => worktree.branch === ref),
       (worktree) => Effect.map(realPathOf(worktree.path), (real) => ({ ...worktree, real })),
     );
+    // This try is among them: preparing again, it can hold a checkout of its own on the branch.
     const others = yield* Effect.forEach(
-      (yield* projections.getThreadCheckouts({
+      yield* projections.getThreadCheckouts({
         projectId: input.projectId,
         branch,
         worktreePaths: checkouts.map((worktree) => worktree.path),
-      })).filter((thread) => thread.threadId !== input.threadId),
+      }),
       (thread) => Effect.map(realPathOrNull(thread.worktreePath), (real) => ({ ...thread, real })),
     );
     const ours = (thread: ProjectionStore.ProjectionThreadCheckout) =>
@@ -182,28 +183,44 @@ export const make = Effect.gen(function* () {
             refName: branch,
             remote: { remoteName: input.remoteName, branchName: branch },
           });
+    // `git rev-list` reads a lone - as an option, not the previous checkout.
+    const commit = (name: string) => (name === "-" ? "@{-1}" : name);
+    const count = (range: string) =>
+      Effect.map(read(cwd, "count", ["rev-list", "--count", range, "--"]), (result) =>
+        Number(result.stdout.trim()),
+      );
+    // The pushed branch is the last try's when it holds nothing past the leftover, or holds
+    // commits the leftover made itself: a branch of that name anyone else pushed shows neither.
+    if (pushed !== null && (yield* count(`${ref}..${pushed.commitSha}`)) > 0) {
+      const shared = yield* driver.execute({
+        operation: "workflowStepBranch.mergeBase",
+        cwd,
+        args: ["merge-base", ref, pushed.commitSha],
+        allowNonZeroExit: true,
+      });
+      const fork = shared.exitCode === 0 ? shared.stdout.trim() : null;
+      if (fork === null || (yield* count(`${commit(input.start)}..${fork}`)) === 0) {
+        return yield* taken(
+          `${pushed.remoteRefName} has commits no earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+        );
+      }
+    }
     const start = pushed?.commitSha ?? input.start;
     const startsFrom =
       pushed === null ? "the base" : `what the last try pushed to ${pushed.remoteRefName}`;
-    // `git rev-list` reads a lone - as an option, not the previous checkout.
-    const since = start === "-" ? "@{-1}" : start;
-    const ahead = Number(
-      (yield* read(cwd, "countAhead", [
-        "rev-list",
-        "--count",
-        `${since}..${ref}`,
-        "--",
-      ])).stdout.trim(),
-    );
+    const ahead = yield* count(`${commit(start)}..${ref}`);
     const changed = new Set<string>();
     for (const worktree of checkouts) {
       if (yield* holdsChanges(worktree.path)) changed.add(worktree.real);
     }
 
+    // This try's own run is the preparation under way.
     const busy = (thread: ProjectionStore.ProjectionThreadCheckout) =>
-      Effect.map(threads.getThreadRecords(thread.threadId, ["runs"]), ({ runs }) =>
-        runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status)),
-      );
+      thread.threadId === input.threadId
+        ? Effect.succeed(false)
+        : Effect.map(threads.getThreadRecords(thread.threadId, ["runs"]), ({ runs }) =>
+            runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status)),
+          );
     const stillRuns = (thread: ProjectionStore.ProjectionThreadCheckout) =>
       taken(
         `the earlier try's thread ${thread.threadId} still has a turn queued or running. The step did not start.`,
@@ -271,9 +288,9 @@ export const make = Effect.gen(function* () {
         }
       }
       // A try started again before it let go has its turn by now; after, it no longer reuses the
-      // checkout.
+      // checkout. Every earlier try is checked, those whose checkout stays among them.
       const letGo = leaving.flatMap((entry) => entry.holders);
-      yield* Effect.forEach(letGo, (thread) =>
+      yield* Effect.forEach(others, (thread) =>
         Effect.flatMap(busy(thread), (runs) =>
           runs ? Effect.fail(stillRuns(thread)) : Effect.void,
         ),

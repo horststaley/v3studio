@@ -58,6 +58,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as WorkflowStepBranch from "./workflowStepBranch.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -1116,6 +1117,157 @@ it.live("a step's second try starts from what its first try pushed", () =>
           `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from what the last try pushed to origin/${stepBranch}.`,
         ]);
       }),
+  ),
+);
+
+it.live("a step's second try starts from its push when the remote has more on top", () =>
+  stepRetried(
+    "launch-step-pushed-on-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]);
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "added on the remote"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          // The leftover has what it pushed, but not what came after.
+          yield* run(worktree, ["reset", "--quiet", "--hard", "HEAD~1"]);
+        }),
+    },
+    ({ repo, second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "added on the remote",
+        );
+        assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch of its name that no earlier try made", () =>
+  withGitRepo("launch-step-pushed-by-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* run(["init", "--bare", "-b", "main", `${tmp}/origin.git`]);
+      yield* run(["remote", "add", "origin", `${tmp}/origin.git`]);
+      yield* run(["push", "--quiet", "origin", "main"]);
+      // Someone else's branch of the step's name, on the remote only.
+      yield* run(["branch", stepBranch]);
+      yield* run(["push", "--quiet", "origin", stepBranch]);
+      yield* run(["branch", "-D", stepBranch]);
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.fail(
+            new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+              threadId: input.threadId,
+              worktreePath: input.worktreePath,
+              operation: "openTerminal",
+              cause: "that try fails",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const origin = stepOf("run-1");
+        // It gets a commit of its own once the step's first try has made the branch here.
+        const other = `${tmp}/other`;
+        yield* run(["clone", "--quiet", `${tmp}/origin.git`, other]);
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: other,
+          args: [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "theirs",
+          ],
+        });
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: other,
+          args: ["push", "--quiet", "origin", `HEAD:${stepBranch}`],
+        });
+        const first = yield* launches.launch(stepTry("thread:try-1", origin, true));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin, true));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(failureOf(secondSettled), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+        ]);
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a try that prepares again while it holds its own checkout takes it over", () =>
+  withGitRepo("launch-step-own-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.fail(
+            new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+              threadId: input.threadId,
+              worktreePath: input.worktreePath,
+              operation: "openTerminal",
+              cause: "the first try fails",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const worktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(worktree);
+        // As the try's preparation does when it runs again with the checkout still its own.
+        const notices: Array<string> = [];
+        const steps = yield* WorkflowStepBranch.make;
+        const reclaimed = yield* steps.reclaim({
+          commandId: CommandId.make("again"),
+          cwd: repo,
+          projectId,
+          threadId: first.threadId,
+          origin,
+          branch: stepBranch,
+          start: "main",
+          remoteName: null,
+          say: (notice) => Effect.sync(() => void notices.push(notice)),
+        });
+        assert.deepEqual(reclaimed, { start: "main" });
+        assert.deepEqual(
+          yield* worktreesOf(repo, (cwd, args) =>
+            git
+              .execute({ operation: "launch-test", cwd, args })
+              .pipe(Effect.map((result) => result.stdout.trim())),
+          ),
+          [repo],
+        );
+        assert.equal(yield* run(["branch", "--list", stepBranch]), "");
+        assert.isNull((yield* threads.getThreadProjection(first.threadId)).thread.worktreePath);
+        assert.deepEqual(notices, [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   ),
 );
 
