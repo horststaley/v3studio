@@ -658,6 +658,23 @@ fn no_renewal_passes_the_box_s_time_limit() {
 }
 
 #[test]
+fn tokens_shorter_than_the_retry_wait_are_renewed_in_time() {
+    // Tokens of 4 s, renewed when 3 s are left, with 30 s between tries: each is renewed again
+    // before it ends all the same.
+    let mut timing = quick();
+    timing.retry_every = Duration::from_secs(30);
+    let r = start("short", 4, 600, 4, None, Duration::from_secs(1), timing);
+    let until = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < until {
+        assert!(!r.session.expired(), "{:?}", r.kept());
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(r.ledger.lock().unwrap().renewals >= 3, "{:?}", r.kept());
+    let answer = r.ask("GET http://api.github.localhost/user HTTP/1.1\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
 fn a_warden_that_can_t_be_asked_leaves_access_only_until_the_grant_ends() {
     let refusal = Refusal {
         unavailable: true,

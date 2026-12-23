@@ -205,7 +205,9 @@ hour, and none ever has more than the first grant's repo and role. A `ticket` or
 that can't be sent (the proxy gave up waiting, or went away) reaches no one: its token is
 revoked and taken from the session, a claim's session is ended too, since no one has its key,
 and the record says so under the op `undelivered`. A token GitHub answers with that a live
-session holds already is refused and not revoked, as it is that session's.
+session holds already is refused and not revoked, as it is that session's, unless it is text the
+refusal's record holds anyway (its run, step or repo), which would spell out a live token: that is
+revoked.
 
 ## Spending
 

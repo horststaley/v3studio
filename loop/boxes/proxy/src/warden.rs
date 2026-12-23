@@ -17,8 +17,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// A claim or renewal asks V3 Studio twice and GitHub once, 15 s each at most, and revokes a bad
 /// token: waited for past all of that, so no token the warden mints goes unanswered for.
 const MINT_TIMEOUT: Duration = Duration::from_secs(90);
-/// A revoke or end asks GitHub once.
-const RETIRE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A revoke asks GitHub once, 15 s at most.
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// An end revokes each live token of the session, one after another, 15 s each at most: a token
+/// renewed every 50 minutes or so over four hours, with those the proxy renewed past revoked
+/// already as no request carried them, leaves a few at most.
+const END_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_REPLY: u64 = 64 * 1024;
 /// Most connections the proxy holds to the warden at once, well inside the warden's 16, which
 /// the box launcher and the gate's clients share: half for boxes' sessions, whose mints can take
@@ -292,16 +296,22 @@ impl Warden for SocketWarden<'_> {
     }
 
     fn revoke(&self, key: &Secret, token: &Secret) -> Result<(), String> {
-        self.retire("revoke", key, token)
+        self.retire("revoke", key, token, REVOKE_TIMEOUT)
     }
 
     fn end(&self, key: &Secret, token: &Secret) -> Result<(), String> {
-        self.retire("end", key, token)
+        self.retire("end", key, token, END_TIMEOUT)
     }
 }
 
 impl SocketWarden<'_> {
-    fn retire(&self, op: &'static str, key: &Secret, token: &Secret) -> Result<(), String> {
+    fn retire(
+        &self,
+        op: &'static str,
+        key: &Secret,
+        token: &Secret,
+        within: Duration,
+    ) -> Result<(), String> {
         let reply = self.ask(
             &Retire {
                 op,
@@ -309,7 +319,7 @@ impl SocketWarden<'_> {
                 token: text(token)?,
             },
             &SESSIONS,
-            RETIRE_TIMEOUT,
+            within,
         )?;
         match reply.decision.as_str() {
             "allow" => Ok(()),

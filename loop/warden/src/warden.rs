@@ -988,10 +988,21 @@ impl Warden {
         let opened = match opened {
             Ok(opened) => opened,
             // A token a session holds already is that session's: refused, and not revoked, so
-            // revoking one session's token never takes another's.
+            // revoking one session's token never takes another's. Unless it's text the refusal's
+            // record holds anyway (its run, its step, its repo): written with it, it would be a
+            // live token the log spells out, so it's revoked, the other session's though it is.
             Err(NotAdded::Held) => {
                 record.reasons =
                     vec!["GitHub's token is one a box session holds already".to_owned()];
+                let mut stamped = record.clone();
+                lock(&self.audit).stamp(&mut stamped);
+                if holds(&stamped, &minted.token) {
+                    record
+                        .reasons
+                        .push("and is text the record holds, so it was revoked".to_owned());
+                    revoke_into(service, &minted.token, &mut record.reasons);
+                    scrub(&mut record.reasons, &[&minted.token]);
+                }
                 return self.record(record);
             }
             Err(NotAdded::Refused(why)) => {

@@ -193,8 +193,11 @@ fn renew_until_the_end(
                         continue;
                     };
                     retired.push(old);
-                    // Asked again no sooner, should the token's end come early too.
-                    next_try = Instant::now() + timing.retry_every;
+                    // Asked again no sooner, should the token's end come early too, but well
+                    // before a short token's end, so a healthy warden is asked in time.
+                    let left =
+                        Duration::from_secs(session.end().saturating_sub(crate::proxy::now()) / 2);
+                    next_try = Instant::now() + timing.retry_every.min(left);
                     note("allow", &format!("renewed until {}", session.end()));
                 }
                 Err(Refusal {

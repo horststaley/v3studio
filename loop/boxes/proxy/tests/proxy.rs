@@ -35,6 +35,8 @@ struct FakeNet {
     own: Mutex<Vec<IpAddr>>,
     /// How long each dial takes.
     delay: Mutex<Duration>,
+    /// How long each name takes to resolve.
+    resolving: Mutex<Duration>,
     /// The certificates the proxy trusts.
     roots: Mutex<Vec<rustls::pki_types::CertificateDer<'static>>>,
     /// Whether the proxy's connections get small send buffers, so a host that doesn't read
@@ -62,6 +64,7 @@ fn shrink(fd: std::os::fd::RawFd, option: libc::c_int) {
 impl Net for FakeNet {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
         self.resolved.lock().unwrap().push(host.to_owned());
+        thread::sleep(*self.resolving.lock().unwrap());
         self.names
             .get(host)
             .map(|addrs| {
@@ -175,6 +178,7 @@ fn rig_from(text: &str) -> Rig {
         dialled: Mutex::new(Vec::new()),
         own: Mutex::new(Vec::new()),
         delay: Mutex::new(Duration::ZERO),
+        resolving: Mutex::new(Duration::ZERO),
         roots: Mutex::new(Vec::new()),
         small: Mutex::new(false),
     });
@@ -628,7 +632,7 @@ fn a_host_that_stops_reading_gets_nothing_after_the_ticket_ends() {
     );
     assert!(
         !String::from_utf8_lossy(&got).contains(KEY),
-        "the host got the credential after the ticket ended"
+        "the host got the credential after the session ended"
     );
 }
 
@@ -908,6 +912,53 @@ fn refuses_a_compressed_answer_on_a_route() {
     let r = rig(port, 1);
     let mut c = r.connect();
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(answer.contains("compressed"), "{answer}");
+}
+
+#[test]
+fn a_github_answer_that_quotes_the_session_s_token_is_cut_and_a_compressed_one_refused() {
+    // The token itself, its base64, and the header's: any of them, the box gets none of.
+    let header = loop_proxy::secret::base64(format!("x-access-token:{GH_TOKEN}").as_bytes());
+    let header = std::str::from_utf8(header.expose()).unwrap().to_owned();
+    let encoded = loop_proxy::secret::base64(GH_TOKEN.as_bytes());
+    let encoded = std::str::from_utf8(encoded.expose()).unwrap().to_owned();
+    for quote in [GH_TOKEN.to_owned(), encoded, header] {
+        let body = format!("{{\"message\":\"Bad credentials {quote}\"}}");
+        let quoted: &'static [u8] = Box::leak(
+            format!(
+                "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+            .into_boxed_slice(),
+        );
+        let (port, _) = upstream(quoted);
+        let r = rig_route("github", port);
+        let mut c = r.connect();
+        c.write_all(b"GET http://github.localhost/o/r.git/info/refs HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let answer = read_all(c);
+        assert!(!answer.contains(&quote[..20]), "{answer}");
+        let lines = r.lines();
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .contains("the answer quoted a credential the proxy adds"),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains(&quote[..20])), "{lines:?}");
+    }
+    // One that comes compressed could hide the token from the scan, so the box gets none of it.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 4\r\n\r\n\x1f\x8b\x08\x00",
+    );
+    let r = rig_route("github", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://github.localhost/o/r.git/info/refs HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
     assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
@@ -1499,6 +1550,25 @@ fn a_tls_handshake_that_ends_after_the_ticket_sends_nothing() {
 }
 
 #[test]
+fn a_session_that_ends_while_its_host_s_name_resolves_is_refused_within_a_second() {
+    // The name takes 20 s to resolve; the session ends a second in.
+    let r = tls_rig();
+    *r.net.resolving.lock().unwrap() = Duration::from_secs(20);
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(2), "{answer}");
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(r.spending.reserved.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_session_that_ends_mid_handshake_cuts_it_within_a_second() {
     // The host holds its side of the handshake for 20 s; the session ends a second in.
     let r = tls_rig();
@@ -1511,7 +1581,7 @@ fn a_session_that_ends_mid_handshake_cuts_it_within_a_second() {
     let ended = Instant::now();
     session.finish();
     let answer = read_all(c);
-    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(ended.elapsed() < Duration::from_secs(2), "{answer}");
     assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(
         seen.lock()
@@ -1702,7 +1772,7 @@ fn a_write_blocked_in_the_ticket_s_last_second_ends_with_it() {
     let got = seen.lock().unwrap().take().expect("the host read");
     assert!(
         !String::from_utf8_lossy(&got).contains(KEY),
-        "the host got the credential after the ticket ended ({} bytes)",
+        "the host got the credential after the session ended ({} bytes)",
         got.len()
     );
 }

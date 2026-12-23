@@ -346,8 +346,9 @@ goes on, and its spending is reserved and settled once, as any request's.
 
 The session ends, closing every connection through the box's socket and removing it, within a
 second of the first of these, and the proxy log says why (a request still resolving its host's
-name, reserving its spending or dialling finishes that first, within seconds, and then carries
-nothing and is logged as refused):
+name is refused within that second too, the lookup left to finish on its own; one reserving its
+spending or dialling finishes that first, within seconds, and then carries nothing and is logged
+as refused):
 
 - the warden refuses a renewal: the step has ended, the run is forbidden, V3 Studio names
   another role or repo, or GitHub's token isn't as asked;

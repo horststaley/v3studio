@@ -74,6 +74,11 @@ impl Setup {
     }
 
     fn warden_with(&self, studio: Box<dyn Studio>) -> Warden {
+        self.warden_proxied_by(studio, PROXY.uid)
+    }
+
+    /// A warden whose egress proxy is the uid `proxy`.
+    fn warden_proxied_by(&self, studio: Box<dyn Studio>, proxy: u32) -> Warden {
         let github = HttpGitHub::new(
             Base::parse(&self.github.url).unwrap(),
             CLIENT_ID.into(),
@@ -87,7 +92,7 @@ impl Setup {
             BTreeSet::from([LAUNCHER.uid]),
             floors(),
         )
-        .with_proxies(BTreeSet::from([PROXY.uid]));
+        .with_proxies(BTreeSet::from([proxy]));
         Warden::new(
             Policies::load(&self.dir.join("policies")).unwrap(),
             AuditLog::open(&self.dir.join("audit.log")).unwrap(),
@@ -1895,4 +1900,112 @@ fn a_token_a_session_holds_already_is_refused_and_not_revoked() {
     let end = json!({"op": "end", "session": key, "token": token_of(&claim)});
     assert_eq!(ask(&w, end, Some(PROXY)).decision, Verdict::Allow);
     assert_eq!(s.github.state().revoked, [token_of(&claim)]);
+}
+
+#[test]
+fn a_held_token_that_is_text_the_record_holds_is_revoked() {
+    let s = setup("held-and-written");
+    let w = s.warden();
+    // GitHub hands every mint the same token, which is also a run's name.
+    let token = "run-held-0123456789";
+    s.github.state().chain = token.to_owned();
+    s.github.set(Mode::Chain);
+    let first = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(first.decision, Verdict::Allow, "{:?}", first.reasons);
+    assert_eq!(token_of(&first), token);
+    // The run named by that text is given it too: its refusal's record must name the run.
+    s.studio.set(token, "build", Ok(live(Some("o/r"))));
+    let reply = claimed(&w, credentials(token, "build", "o/r"));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r == "and is text the record holds, so it was revoked"),
+        "{:?}",
+        reply.reasons
+    );
+    assert_eq!(s.github.state().revoked, [token]);
+}
+
+/// Sends `request` over `stream` as one line and reads the one-line answer.
+fn ask_over(stream: &mut std::os::unix::net::UnixStream, request: &Value) -> Value {
+    use std::io::{BufRead, Write};
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(&*stream)
+        .read_line(&mut line)
+        .unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// A session's claim, renewal and end over the warden's own connection handling, as the egress
+/// proxy makes them; and a claim whose answer can't be sent, as the proxy has gone, whose token
+/// is revoked and whose session is ended.
+#[test]
+fn a_session_goes_over_the_socket_and_a_claim_no_one_hears_is_revoked() {
+    use loop_warden::server::{Limits, connection};
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    let s = setup("socket");
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let w = s.warden_proxied_by(Box::new(s.studio.clone()), me);
+    let (mut ours, theirs) = match UnixStream::pair() {
+        Ok(pair) => pair,
+        Err(e) => {
+            // Fork CI sets this, so the test can't pass there without running.
+            assert!(
+                std::env::var_os("LOOP_WARDEN_REQUIRE_SOCKET").is_none(),
+                "can't make a Unix socket: {e}"
+            );
+            eprintln!("skipped: this sandbox can't make a Unix socket ({e})");
+            return;
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| connection(theirs, &w, Limits::default()));
+        let first = ticket_of(&w, credentials("run-1", "build", "o/r"));
+        let claim = ask_over(&mut ours, &ticket(&first));
+        assert_eq!(claim["decision"], "allow", "{claim}");
+        let key = claim["session"]["key"].as_str().unwrap().to_owned();
+        let token = claim["session"]["token"].as_str().unwrap().to_owned();
+        assert!(
+            key.starts_with("wps_") && token.starts_with("ghs_"),
+            "{claim}"
+        );
+        let renewed = ask_over(&mut ours, &renew(&key));
+        assert_eq!(renewed["decision"], "allow", "{renewed}");
+        let last = renewed["session"]["token"].as_str().unwrap().to_owned();
+        assert_ne!(last, token);
+        let end = ask_over(
+            &mut ours,
+            &json!({"op": "end", "session": key, "token": last}),
+        );
+        assert_eq!(end["decision"], "allow", "{end}");
+        drop(ours);
+    });
+    assert_eq!(s.github.state().revoked.len(), 2);
+
+    // The proxy sends its claim and is gone before the answer.
+    let (mut ours, theirs) = UnixStream::pair().unwrap();
+    let second = ticket_of(&w, credentials("run-1", "build", "o/r"));
+    ours.write_all(format!("{}\n", ticket(&second)).as_bytes())
+        .unwrap();
+    drop(ours);
+    let _ = connection(theirs, &w, Limits::default());
+    let state = s.github.state();
+    assert_eq!(state.minted.len(), 3);
+    assert_eq!(state.revoked.len(), 3);
+    assert_eq!(state.revoked.last(), state.minted.last());
+    let record = s.records().pop().unwrap();
+    assert_eq!(record["op"], "undelivered", "{record}");
+    assert_eq!(record["decision"], "allow", "{record}");
+    let audit = s.audit();
+    for token in &state.minted {
+        assert!(
+            !audit.contains(token.as_str()),
+            "the audit log holds a token"
+        );
+    }
 }

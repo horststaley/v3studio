@@ -3,7 +3,7 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
@@ -154,6 +154,37 @@ pub fn resolve_public(net: &dyn Net, host: &str, port: u16) -> Result<Vec<Socket
         return Err(DialError::NotPublic);
     }
     Ok(addrs)
+}
+
+/// `resolve_public` on a thread of its own, given up on once `ended` says so, checked every
+/// `slice`, so a name slow to resolve holds a request no longer than its session lasts. None if
+/// it was given up on: the lookup finishes on its own, and its answer goes unread.
+pub fn resolve_public_until(
+    net: &Arc<dyn Net>,
+    host: &str,
+    port: u16,
+    slice: Duration,
+    ended: &dyn Fn() -> bool,
+) -> Option<Result<Vec<SocketAddr>, DialError>> {
+    let (answer, answered) = mpsc::sync_channel(1);
+    let looking = Arc::clone(net);
+    let name = host.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("resolve".into())
+        .spawn(move || {
+            let _ = answer.send(resolve_public(looking.as_ref(), &name, port));
+        });
+    if spawned.is_err() {
+        return Some(Err(DialError::Failed));
+    }
+    loop {
+        match answered.recv_timeout(slice) {
+            Ok(found) => return Some(found),
+            Err(mpsc::RecvTimeoutError::Timeout) if !ended() => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Some(Err(DialError::Failed)),
+        }
+    }
 }
 
 /// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most,

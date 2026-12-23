@@ -139,8 +139,8 @@ impl<'a> Until<'a> {
     }
 }
 
-/// How long a read or a write may wait: the idle limit, or less when the ticket ends sooner, to
-/// the millisecond. (A socket takes no zero timeout; an operation that starts after the ticket's
+/// How long a read or a write may wait: the idle limit, or less when the session ends sooner, to
+/// the millisecond. (A socket takes no zero timeout; an operation that starts after the session's
 /// end is refused before it reaches the socket.)
 fn time_limit(expires_at: u64) -> Duration {
     // An end past what SystemTime holds is further off than the idle limit.
@@ -191,12 +191,12 @@ impl Proxy {
         let Ok(mut out) = conn.clone_conn() else {
             return;
         };
-        // The whole head within HEAD_TIMEOUT, and none of it after the ticket's end: each read
+        // The whole head within HEAD_TIMEOUT, and none of it after the session's end: each read
         // waits only what is left of the two.
         let head_by = now().saturating_add(HEAD_TIMEOUT.as_secs());
         let mut reading = Input::new(Timed {
             inner: conn,
-            // A ticket that has ended already still gets its refusal, after the head.
+            // A session that has ended already still gets its refusal, after the head.
             until: if session.expired() {
                 Until::fixed(head_by)
             } else {
@@ -490,18 +490,24 @@ impl Proxy {
             },
         };
         // Resolved and checked, then logged, then connected: nothing is reached unlogged.
+        // A name can take seconds to resolve: a session that ends meanwhile is waited for no
+        // longer, and reserves nothing.
         let addrs = match &up.host {
-            UpstreamHost::Name(name) => match net::resolve_public(self.net.as_ref(), name, up.port)
-            {
-                Ok(addrs) => addrs,
-                Err(e) => {
-                    self.refuse(&mut out, s, &o, 502, dial_reason(&e));
-                    return;
+            UpstreamHost::Name(name) => {
+                match net::resolve_public_until(&self.net, name, up.port, SLICE, &|| s.expired()) {
+                    Some(Ok(addrs)) => addrs,
+                    Some(Err(e)) => {
+                        self.refuse(&mut out, s, &o, 502, dial_reason(&e));
+                        return;
+                    }
+                    None => {
+                        self.refuse(&mut out, s, &o, 403, ENDED);
+                        return;
+                    }
                 }
-            },
+            }
             UpstreamHost::Loopback(ip) => vec![std::net::SocketAddr::new(*ip, up.port)],
         };
-        // A name can take seconds to resolve: a session that ended meanwhile reserves nothing.
         if s.expired() {
             self.refuse(&mut out, s, &o, 403, ENDED);
             return;
@@ -676,7 +682,7 @@ impl Proxy {
                 s,
                 o,
                 "cut",
-                "the answer quoted the route's credential, so the box got none of what followed",
+                "the answer quoted a credential the proxy adds, so the box got none of what followed",
             );
         }
     }
@@ -872,7 +878,7 @@ fn forward(
     head.extend_from_slice(b"connection: close\r\n\r\n");
 
     // A connect or a TLS handshake (finished in `Upstream::tls`) can take seconds: no credential
-    // goes out once the ticket has ended.
+    // goes out once the session has ended.
     if until.passed() {
         wipe(&mut head);
         let _ = out.write_all(&http::answer(
@@ -883,7 +889,7 @@ fn forward(
         return Err(Cut::Failed);
     }
     // Written now, not buffered: a buffer flushed later, or as it's dropped, could send the
-    // credential after the ticket ends. No write to the host waits past the ticket's end, and
+    // credential after the session ends. No write to the host waits past the session's end, and
     // none starts after it.
     let mut upstream = Timed {
         inner: upstream,
@@ -906,7 +912,7 @@ fn forward(
         return Err(Cut::Failed);
     }
     // The body can take as long as the box needs between reads, up to the idle limit, but no
-    // read waits past the ticket's end, and none starts after it.
+    // read waits past the session's end, and none starts after it.
     let (conn, early) = input.into_parts();
     let mut body = Input::with_buffered(
         Timed {
@@ -999,7 +1005,7 @@ fn forward(
             "the host's answer was compressed, which a route doesn't pass on",
         );
     }
-    // Nor does a write to the box: one it stops reading ends with the ticket.
+    // Nor does a write to the box: one it stops reading ends with the session.
     let mut to_box = Timed {
         inner: &mut *out,
         until,
@@ -1038,7 +1044,7 @@ fn forward(
     let mut rewritten = Vec::new();
     let copied = http::copy_response_body(response.body, &mut answer, |piece| {
         if until.passed() {
-            return Err(io::Error::other("the ticket ended"));
+            return Err(io::Error::other("the session ended"));
         }
         if let Some(meter) = meter.as_deref_mut() {
             meter.push(piece);
@@ -1194,7 +1200,7 @@ impl<R> Timed<'_, R> {
     /// Sets the next slice's timeout for a wait that began at `started`, or says why it's over.
     fn ready(&self, started: Instant) -> io::Result<()> {
         if self.until.passed() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the session ended"));
         }
         let idle = IDLE_TIMEOUT.saturating_sub(started.elapsed());
         if idle.is_zero() {
@@ -1281,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_s_end_past_what_the_clock_holds_waits_the_idle_limit() {
+    fn a_session_s_end_past_what_the_clock_holds_waits_the_idle_limit() {
         for expires_at in [(1 << 63) - 1, 1 << 63, u64::MAX] {
             assert_eq!(time_limit(expires_at), IDLE_TIMEOUT, "{expires_at}");
         }
