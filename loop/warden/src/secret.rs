@@ -29,7 +29,8 @@ impl Secret {
         self.0.is_empty()
     }
 
-    /// Whether `text` holds the secret or any 8 bytes of it in a row.
+    /// Whether `text` holds any 8 bytes in a row of the secret's scanned part (see `scanned`),
+    /// or all of a secret shorter than that.
     pub fn appears_in(&self, text: &[u8]) -> bool {
         self.matcher().found_in(text)
     }
@@ -43,10 +44,17 @@ impl Secret {
         Secret(header)
     }
 
-    /// A matcher for many texts: it sorts the secret's 8-byte windows once.
+    /// The part of the secret a text must quote 8 bytes of to quote it: a JWT's signature, as
+    /// its header and claims, and GitHub's prefix, are shared by every token of that shape and
+    /// give no one the token; or all of anything else.
+    fn scanned(&self) -> &[u8] {
+        jwt_signature(&self.0).unwrap_or(&self.0)
+    }
+
+    /// A matcher for many texts: it sorts the scanned part's 8-byte windows once.
     pub fn matcher(&self) -> Matcher<'_> {
         let mut parts: Vec<[u8; PART]> = self
-            .0
+            .scanned()
             .windows(PART)
             .map(|part| part.try_into().expect("a window is PART bytes"))
             .collect();
@@ -62,9 +70,45 @@ impl Secret {
 
 const PART: usize = 8;
 
-/// Finds any 8 bytes of a secret in a row, or a secret shorter than that whole. Sorted, so a
-/// 256 KiB text against a 4 KiB secret costs a binary search per byte; wiped when dropped,
-/// since it holds the secret.
+/// The fewest base64url characters a JWT's signature has for the JWT to be scanned by its
+/// signature: an HS256 one has 43, an RS256 one 342. Below it, the whole secret is scanned.
+const MIN_SIGNATURE: usize = 32;
+
+/// The signature of `secret` if it is a compact JWT, `<header>.<claims>.<signature>`, alone or
+/// after GitHub's `ghs_<app>_`: three parts split by `.`, a JWE's five not among them, each
+/// base64url, the header starting `eyJ` (a JSON object), and the signature at least
+/// `MIN_SIGNATURE` long. Anything else, another prefix among it, is None.
+fn jwt_signature(secret: &[u8]) -> Option<&[u8]> {
+    let mut parts = secret.split(|b| *b == b'.');
+    let (Some(first), Some(claims), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let header = match first.strip_prefix(b"ghs_") {
+        None => first,
+        Some(app) => {
+            let digits = app.iter().take_while(|b| b.is_ascii_digit()).count();
+            app[digits..].strip_prefix(b"_").filter(|_| digits > 0)?
+        }
+    };
+    let base64url = |part: &[u8]| {
+        !part.is_empty()
+            && part
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+    };
+    (header.starts_with(b"eyJ")
+        && base64url(header)
+        && base64url(claims)
+        && base64url(signature)
+        && signature.len() >= MIN_SIGNATURE)
+        .then_some(signature)
+}
+
+/// Finds any 8 bytes in a row of a secret's scanned part, or a secret shorter than that whole.
+/// Sorted, so a 256 KiB text against a 4 KiB secret costs a binary search per byte; wiped when
+/// dropped, since it holds the secret.
 pub struct Matcher<'a> {
     secret: &'a [u8],
     parts: Vec<[u8; PART]>,
@@ -190,5 +234,194 @@ mod tests {
         assert_eq!(a, Secret::from_string("abc".into()));
         assert_ne!(a, Secret::from_string("abd".into()));
         assert_ne!(a, Secret::from_string("ab".into()));
+    }
+
+    /// `{"alg":"RS256","typ":"JWT"}`, the header every RS256 JWT shares.
+    const RS256: &str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9";
+
+    /// A made-up signature as long as an RS256 one, different for each `seed`.
+    fn signature(seed: u32) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        (0..342)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                ALPHABET[(state % 64) as usize] as char
+            })
+            .collect()
+    }
+
+    /// Made-up claims in the shape of GitHub's, for installation `n`.
+    fn claims(n: u32) -> String {
+        format!("eyJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMzYwMCwiaW5zdCI6{n:06}fQ")
+    }
+
+    fn stateless(n: u32) -> String {
+        format!("ghs_42_{RS256}.{}.{}", claims(n), signature(n))
+    }
+
+    #[test]
+    fn a_jwt_is_found_by_its_signature_alone() {
+        let token = stateless(1);
+        let secret = Secret::from_string(token.clone());
+        let sig = signature(1);
+        assert!(secret.appears_in(format!("..{token}..").as_bytes()));
+        assert!(secret.appears_in(format!("x{}x", &sig[100..108]).as_bytes()));
+        assert!(secret.appears_in(&sig.as_bytes()[334..]));
+        assert!(!secret.appears_in(format!("x{}x", &sig[100..107]).as_bytes()));
+        // What every RS256 JWT of that shape shares: the header, the claims' runs, GitHub's
+        // prefix, and where they meet the signature.
+        for shared in [
+            RS256.to_owned(),
+            format!("ghs_42_{RS256}.{}", claims(1)),
+            format!("{RS256}.{}.{}", claims(1), signature(2)),
+            stateless(2),
+            format!("ghs_42_{RS256}.{}.{}", claims(1), signature(2)),
+            format!("{}.{}", claims(1), &sig[..7]),
+        ] {
+            assert!(!secret.appears_in(shared.as_bytes()), "{shared}");
+        }
+        // And as JSON's escapes hide the bytes, for the scans that decode an answer first.
+        let quoted = serde_json::json!({ "body": stateless(2), "sig": &sig[10..18] });
+        assert!(!crate::studio::quotes(&quoted["body"], &secret.matcher()));
+        assert!(crate::studio::quotes(&quoted, &secret.matcher()));
+        // The App's own JWT, which has no prefix, the same.
+        let app = Secret::from_string(format!("{RS256}.{}.{}", claims(3), signature(3)));
+        assert!(!app.appears_in(stateless(1).as_bytes()));
+        assert!(app.appears_in(&signature(3).as_bytes()[..8]));
+    }
+
+    #[test]
+    fn a_matcher_is_sized_once() {
+        for secret in [
+            stateless(1),
+            "ghs_16C7e42F292c6912E7710c838347Ae178B4a".into(),
+        ] {
+            let secret = Secret::from_string(secret);
+            let matcher = secret.matcher();
+            assert_eq!(matcher.parts.capacity(), matcher.parts.len());
+        }
+        let matcher = Secret::from_string(stateless(1)).matcher().parts.len();
+        assert_eq!(matcher, 342 - (PART - 1));
+    }
+
+    #[test]
+    fn githubs_prefix_is_no_part_of_what_is_scanned() {
+        // Every token of the App has it, so it says nothing of this one.
+        let token = format!("ghs_1234567_{RS256}.{}.{}", claims(1), signature(1));
+        let secret = Secret::from_string(token);
+        assert_eq!(secret.scanned(), signature(1).as_bytes());
+        assert!(!secret.appears_in(b"ghs_1234567_"));
+        assert!(!secret.appears_in(format!("ghs_1234567_{}", &stateless(2)[7..]).as_bytes()));
+        assert!(secret.appears_in(&signature(1).as_bytes()[..8]));
+        // Any other prefix might be secret, so a token with one is scanned whole.
+        for prefix in [
+            "ghp_42_",
+            "ghs__",
+            "ghs_42",
+            "ghs_4x2_",
+            " ghs_42_",
+            "secret.ghs_42_",
+        ] {
+            let token = format!("{prefix}{RS256}.{}.{}", claims(1), signature(1));
+            assert!(jwt_signature(token.as_bytes()).is_none(), "{token}");
+            assert!(Secret::from_string(token).appears_in(RS256.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn what_isnt_a_jwt_is_scanned_whole() {
+        let sig = signature(1);
+        for token in [
+            // A signature too short to stand for the token.
+            format!("{RS256}.{}.{}", claims(1), &sig[..MIN_SIGNATURE - 1]),
+            // A JWE's five parts.
+            format!("{RS256}.{}.{}.{}.{}", claims(1), sig, sig, sig),
+            // No JSON header.
+            format!("ghs_42_{}.{}.{}", &RS256[3..], claims(1), sig),
+            // A part that isn't base64url.
+            format!("{RS256}.{}.{}+", claims(1), sig),
+            format!("{RS256}=.{}.{}", claims(1), sig),
+            format!("{RS256}..{sig}"),
+            format!("{RS256}.{}.", claims(1)),
+        ] {
+            assert!(jwt_signature(token.as_bytes()).is_none(), "{token}");
+            assert!(Secret::from_string(token).appears_in(RS256.as_bytes()));
+        }
+        let shortest = format!("{RS256}.{}.{}", claims(1), &sig[..MIN_SIGNATURE]);
+        assert!(!Secret::from_string(shortest).appears_in(RS256.as_bytes()));
+        let odd: [&[u8]; 7] = [
+            b"",
+            b".",
+            b"..",
+            b"eyJ",
+            b"eyJ.eyJ.",
+            b"\xffeyJ.a.b",
+            b"...",
+        ];
+        for odd in odd {
+            assert!(jwt_signature(odd).is_none());
+            let _ = Secret::new(odd.to_vec()).appears_in(b"eyJ.eyJ.");
+        }
+    }
+
+    #[test]
+    fn a_classic_token_is_found_as_before() {
+        let secret = Secret::from_string("ghs_16C7e42F292c6912E7710c838347Ae178B4a".into());
+        assert_eq!(secret.expose().len(), 40);
+        assert!(secret.appears_in(b"ghs_16C7e42F292c6912E7710c838347Ae178B4a"));
+        assert!(secret.appears_in(b"..ghs_16C7.."));
+        assert!(secret.appears_in(b"..347Ae178B4a.."));
+        assert!(!secret.appears_in(b"..ghs_16C.."));
+        assert!(!secret.appears_in(RS256.as_bytes()));
+    }
+
+    /// The rule before JWTs were scanned by their signature: any 8 bytes in a row of the secret.
+    fn whole(secret: &[u8], text: &[u8]) -> bool {
+        if secret.len() < PART {
+            return !secret.is_empty() && text.windows(secret.len()).any(|w| w == secret);
+        }
+        text.windows(PART)
+            .any(|w| secret.windows(PART).any(|s| s == w))
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_secret_without_a_jwt_is_found_as_before(
+            secret in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..48),
+            text in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..96),
+            at in 0usize..96,
+        ) {
+            proptest::prop_assume!(jwt_signature(&secret).is_none());
+            let s = Secret::new(secret.clone());
+            proptest::prop_assert_eq!(s.appears_in(&text), whole(&secret, &text));
+            // With a run of the secret put in the text.
+            let mut text = text;
+            let at = at.min(text.len());
+            let run = &secret[..secret.len().min(PART)];
+            text.splice(at..at, run.iter().copied());
+            proptest::prop_assert_eq!(s.appears_in(&text), !secret.is_empty());
+        }
+
+        #[test]
+        fn a_jwt_is_found_by_any_eight_bytes_of_its_signature(
+            seed in 0u32..1_000_000,
+            other in 0u32..1_000_000,
+            from in 0usize..334,
+            len in 8usize..40,
+        ) {
+            proptest::prop_assume!(seed != other);
+            let s = Secret::from_string(stateless(seed));
+            let sig = signature(seed);
+            let fragment = &sig[from..(from + len).min(sig.len())];
+            proptest::prop_assert_eq!(s.appears_in(fragment.as_bytes()), fragment.len() >= PART);
+            let another = stateless(other);
+            proptest::prop_assert_eq!(
+                s.appears_in(another.as_bytes()),
+                whole(sig.as_bytes(), another.as_bytes())
+            );
+        }
     }
 }
