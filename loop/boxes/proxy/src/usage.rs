@@ -897,16 +897,21 @@ fn anthropic_usage(usage: &Value, input: Count, output: Count) -> Result<Tokens,
             tokens.unprice(Why::Rate(key));
         }
     }
-    // Thinking is a part of the output, billed as it: a part past it, or of a kind not known
-    // yet, can't be priced.
+    // Thinking is a part of the output, billed as it: a part past it, of a kind not known yet,
+    // or that isn't a count can't be priced, and the usage beside it still counts.
     let details = usage.get("output_tokens_details");
-    if let Some(part) = other_parts(details, &["thinking_tokens"])? {
-        tokens.unprice(Why::field("output_tokens_details", part));
-    }
-    if part_past(details, tokens.output)? {
-        tokens.unprice(Why::Unpriced(
+    match (
+        other_parts(details, &["thinking_tokens"]),
+        part_past(details, tokens.output),
+    ) {
+        (Err(Unreadable), _) | (_, Err(Unreadable)) => tokens.unprice(Why::Unpriced(
+            "output_tokens_details holds what isn't a count",
+        )),
+        (Ok(Some(part)), _) => tokens.unprice(Why::field("output_tokens_details", part)),
+        (_, Ok(true)) => tokens.unprice(Why::Unpriced(
             "output_tokens_details counts past output_tokens",
-        ));
+        )),
+        (Ok(None), Ok(false)) => {}
     }
     let written = count(usage, "cache_creation_input_tokens")?;
     match usage.get("cache_creation").filter(|c| !c.is_null()) {
@@ -1409,13 +1414,30 @@ data: {\"type\":\"message_stop\"}\n\n";
             r#""thinking""#,
         ] {
             let charge = read(&m, 200, false, message(details).as_bytes(), true);
-            assert_eq!(charge.basis, Basis::Reserved, "{details}");
-            assert!(
-                matches!(charge.why, Some(Why::Unread(_))),
-                "{details}: {:?}",
-                charge.why
+            assert_eq!(
+                (charge.usd_micros, charge.basis, charge.why),
+                (
+                    500_000,
+                    Basis::Reserved,
+                    Some(Why::Unpriced(
+                        "output_tokens_details holds what isn't a count"
+                    ))
+                ),
+                "{details}"
             );
         }
+        // What isn't a count still leaves the usage beside it counted, which may come to more
+        // than the reservation.
+        let dear = br#"{"type":"message","model":"model-a","usage":{"input_tokens":10000000,"output_tokens":100,"output_tokens_details":{"thinking_tokens":1.5}}}"#;
+        let charge = read(&m, 200, false, dear, true);
+        let micros = (10_000_000u64 * 3_000_000 + 100 * 15_000_000).div_ceil(1_000_000);
+        assert_eq!((charge.usd_micros, charge.basis), (micros, Basis::Reserved));
+        let stream = b"data: {\"type\":\"message_start\",\"message\":{\"model\":\"model-a\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n\
+data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100000,\"output_tokens_details\":{\"thinking_tokens\":\"x\"}}}\n\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        let charge = read(&m, 200, true, stream, true);
+        let micros = (10u64 * 3_000_000 + 100_000 * 15_000_000).div_ceil(1_000_000);
+        assert_eq!((charge.usd_micros, charge.basis), (micros, Basis::Reserved));
         // So in each attempt of a fallback.
         let attempt = |details: &str| {
             format!(
