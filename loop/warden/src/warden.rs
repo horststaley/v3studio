@@ -1007,8 +1007,8 @@ impl Warden {
                 // repo's, which the run's records held before this one. It's taken from the
                 // session that held it, and held still till GitHub answers; if GitHub refused, it
                 // goes back to that session, and its end tries again.
-                service.forget_token(&minted.token, false);
-                if revoke_into(service, &minted.token, &mut record.reasons, now) {
+                let taken = service.forget_token(&minted.token, false).is_some();
+                if revoke_into(service, &minted.token, taken, &mut record.reasons, now) {
                     record
                         .reasons
                         .push("and is text the record holds, so it was revoked".to_owned());
@@ -1018,7 +1018,7 @@ impl Warden {
             }
             Err(NotAdded::Refused(why)) => {
                 record.reasons = vec![why];
-                revoke_into(service, &minted.token, &mut record.reasons, now);
+                revoke_into(service, &minted.token, false, &mut record.reasons, now);
                 scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
@@ -1086,20 +1086,17 @@ impl Warden {
             return reply;
         }
         // The session opened here holds no token but this one, as no one has its key.
-        match (&opened, key) {
-            (Some(opened), _) => {
-                if let Some(opened) = opened.expose_str() {
-                    service.close_session(opened);
-                }
-            }
-            (None, Some(key)) => {
-                if let Some(token) = minted.token.expose_str() {
-                    service.take_token(key, token);
-                }
-            }
-            (None, None) => {}
-        }
-        revoke_into(service, &minted.token, &mut reply.reasons, now);
+        let taken = match (&opened, key) {
+            (Some(opened), _) => opened
+                .expose_str()
+                .is_some_and(|opened| service.close_session(opened).is_some()),
+            (None, Some(key)) => minted
+                .token
+                .expose_str()
+                .is_some_and(|token| service.take_token(key, token)),
+            (None, None) => false,
+        };
+        revoke_into(service, &minted.token, taken, &mut reply.reasons, now);
         scrub(&mut reply.reasons, &secrets);
         reply
     }
@@ -1131,7 +1128,7 @@ impl Warden {
             return self.record(record);
         }
         record.reasons = vec!["a token the session renewed past".to_owned()];
-        match service.revoke(&token, record.time) {
+        match service.revoke(&token, true, record.time) {
             Ok(()) => record.decision = Verdict::Allow,
             Err(why) => record
                 .reasons
@@ -1177,7 +1174,7 @@ impl Warden {
         }
         let mut failed = 0;
         for live in &revoking {
-            if let Err(why) = service.revoke(live, record.time) {
+            if let Err(why) = service.revoke(live, true, record.time) {
                 failed += 1;
                 record
                     .reasons
@@ -1222,7 +1219,7 @@ impl Warden {
         // did hold would be revoked with it.
         let mut failed = false;
         for live in std::iter::once(&session.token).chain(&rest) {
-            if let Err(why) = service.revoke(live, now) {
+            if let Err(why) = service.revoke(live, true, now) {
                 failed = true;
                 record
                     .reasons
@@ -1824,7 +1821,7 @@ fn mint_for(service: &Credentials, of: &SessionOf, now: u64) -> Result<Minted, V
         .map_err(|why| vec![clip(&why, MAX_REASON)])?;
     if let Err(why) = live(service) {
         let mut reasons = vec![clip(&why, MAX_REASON)];
-        revoke_into(service, &minted.token, &mut reasons, now);
+        revoke_into(service, &minted.token, false, &mut reasons, now);
         // V3 Studio's words, after the token exists: checked against it like any grant's.
         scrub(&mut reasons, &[&minted.token]);
         return Err(reasons);
@@ -1839,15 +1836,16 @@ fn not_the_proxy(peer: Option<Peer>, what: &str) -> String {
     }
 }
 
-/// Revokes a token that won't be handed out, saying so in `reasons` if it fails: whether it was
-/// revoked.
+/// Revokes a token that won't be handed out, `taken` if the caller took it from a session, saying
+/// so in `reasons` if it fails: whether it was revoked.
 fn revoke_into(
     service: &Credentials,
     token: &crate::secret::Secret,
+    taken: bool,
     reasons: &mut Vec<String>,
     now: u64,
 ) -> bool {
-    match service.revoke(token, now) {
+    match service.revoke(token, taken, now) {
         Ok(()) => true,
         Err(why) => {
             reasons.push(clip(

@@ -1994,6 +1994,31 @@ fn a_token_github_won_t_revoke_once_its_session_ended_goes_to_no_other_session()
         second.reasons
     );
     assert!(second.session.is_none());
+    // GitHub hands it, unrevoked still, to a run named like it, whose refusal's record holds it:
+    // the revoke GitHub refuses again leaves it held.
+    let token_run = token.to_owned();
+    s.studio.set(&token_run, "build", Ok(live(Some("o/r"))));
+    let third = claimed(&w, credentials(&token_run, "build", "o/r"));
+    assert_eq!(third.decision, Verdict::Deny);
+    assert!(
+        third
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("revoking the unused token failed")),
+        "{:?}",
+        third.reasons
+    );
+    let fourth = claimed(&w, credentials("run-2", "build", "o/r"));
+    assert_eq!(fourth.decision, Verdict::Deny);
+    assert!(
+        fourth
+            .reasons
+            .iter()
+            .any(|r| r == "GitHub's token is one a box session holds already"),
+        "{:?}",
+        fourth.reasons
+    );
+    assert!(s.github.state().revoked.is_empty());
 }
 
 #[test]

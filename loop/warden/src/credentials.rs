@@ -294,25 +294,34 @@ impl Credentials {
         taken
     }
 
-    /// Revokes `token`. One taken from a session is held till GitHub answers, so no other session
-    /// can take it meanwhile; if GitHub refused, it goes back to its session, to be revoked at its
-    /// end, or, that session ended, is held till it's surely dead.
-    pub fn revoke(&self, token: &Secret, now: u64) -> Result<(), String> {
+    /// Revokes `token`; `taken` if this caller took it from a session to revoke it. A token taken
+    /// is held till GitHub answers, so no other session can take it meanwhile; if GitHub refused,
+    /// it goes back to its session, to be revoked at its end, or, that session ended, is held till
+    /// it's surely dead. Once GitHub has revoked it, it's held no more; a refusal to a caller that
+    /// didn't take it leaves any hold as it was.
+    pub fn revoke(&self, token: &Secret, taken: bool, now: u64) -> Result<(), String> {
         let revoked = self.github.revoke(token);
         let digest = sha256_hex(token.expose());
         let mut sessions = lock(&self.sessions);
-        let Some(Revoking::From(of)) = sessions.revoking.remove(&digest) else {
+        if revoked.is_ok() {
+            sessions.revoking.remove(&digest);
+            return revoked;
+        }
+        if !taken {
+            return revoked;
+        }
+        let Some(Revoking::From(of)) = sessions.revoking.get(&digest) else {
             return revoked;
         };
-        if revoked.is_err() {
-            match sessions.live.get_mut(&of) {
-                Some(live) => {
-                    live.tokens.insert(digest, token.clone());
-                }
-                None => {
-                    let until = now.saturating_add(MAX_LIFETIME);
-                    sessions.revoking.insert(digest, Revoking::Until(until));
-                }
+        let of = of.clone();
+        match sessions.live.get_mut(&of) {
+            Some(live) => {
+                live.tokens.insert(digest.clone(), token.clone());
+                sessions.revoking.remove(&digest);
+            }
+            None => {
+                let until = now.saturating_add(MAX_LIFETIME);
+                sessions.revoking.insert(digest, Revoking::Until(until));
             }
         }
         revoked
