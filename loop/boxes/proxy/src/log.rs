@@ -10,7 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 /// What one line says. It names hosts and routes, never a path, a header or a body, so nothing
-/// a request carries, the credentials the proxy adds among it, can reach the log.
+/// a request carries, the credentials the proxy adds among it, can reach the log. Of an answer
+/// it names at most a key of its usage, saying why it's charged its reservation.
 #[derive(Debug, Serialize)]
 pub struct Entry<'a> {
     pub run: &'a str,
