@@ -1096,8 +1096,61 @@ it.live("a step's second try starts from what its first try pushed", () =>
   ),
 );
 
+it.live("a step whose last try's checkout can't be removed keeps it the last try's", () =>
+  withGitRepo("launch-step-locked-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-3"
+            ? Effect.succeed({ status: "no-script" as const })
+            : Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "that try fails",
+                }),
+              ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        // Git won't remove a locked checkout without being told twice.
+        yield* run(["worktree", "lock", firstWorktree!]);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(noticeOf(secondSettled), []);
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, stepBranch);
+
+        // Still the last try's, it is replaced once it can go.
+        yield* run(["worktree", "unlock", firstWorktree!]);
+        const third = yield* launches.launch(stepTry("thread:try-3", origin));
+        const thirdSettled = yield* preparationSettled(third.threadId);
+        assert.deepEqual(failureOf(thirdSettled), []);
+        assert.equal(thirdSettled.runs[0]?.status, "starting");
+        assert.deepEqual(noticeOf(thirdSettled), [
+          `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("a step stops on a branch the run didn't make, and other threads keep today's error", () =>
-  withGitRepo("launch-step-stranger-", ({ repo, git }) =>
+  withGitRepo("launch-step-stranger-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
       const run = (args: ReadonlyArray<string>) =>
         git
@@ -1152,6 +1205,15 @@ it.live("a step stops on a branch the run didn't make, and other threads keep to
           `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and no earlier try of step "build" has a checkout on it, so whose it is can't be told. The step did not start: rename or delete the branch to run it again.`,
         ]);
         assert.equal(yield* run(["rev-parse", stepBranch]), remade);
+
+        // A checkout on it that no earlier try has as its own is not the step's either.
+        const byHand = `${tmp}/by-hand`;
+        yield* run(["worktree", "add", "--quiet", byHand, stepBranch]);
+        assert.deepEqual(yield* failureAt(stepTry("thread:replaced-3", stepOf("run-1"))), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and it is checked out at ${byHand}, which no earlier try of step "build" has as its checkout, so whose it is can't be told. The step did not start: remove that checkout and rename or delete the branch to run it again.`,
+        ]);
+        assert.equal(yield* run(["-C", byHand, "branch", "--show-current"]), stepBranch);
+        yield* run(["worktree", "remove", "--force", byHand]);
 
         // Another run's leftover is that run's.
         yield* run(["branch", "-D", stepBranch]);

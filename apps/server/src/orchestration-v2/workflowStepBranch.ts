@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,15 @@ export class StepBranchTakenError extends Schema.TaggedError<StepBranchTakenErro
 ) {
   override get message(): string {
     return `Branch "${this.branch}" already exists, and ${this.detail}`;
+  }
+}
+
+export class StepBranchUntoldError extends Schema.TaggedError<StepBranchUntoldError>()(
+  "StepBranchUntoldError",
+  { notice: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.notice} The run could not be told this as a notice, so the step did not start.`;
   }
 }
 
@@ -105,12 +115,27 @@ export const make = Effect.gen(function* () {
     readonly branch: string;
     readonly start: string;
     readonly remoteName: string | null;
-    readonly say: (notice: string) => Effect.Effect<void>;
+    readonly say: (notice: string) => Effect.Effect<void, Error>;
   }) {
     const { branch, cwd } = input;
     const ref = `refs/heads/${branch}`;
     if (!(yield* git.hasCommit({ cwd, refName: ref }))) return null;
     const taken = (detail: string) => new StepBranchTakenError({ branch, detail });
+    const bind = (
+      thread: ProjectionStore.ProjectionThreadCheckout,
+      step: string,
+      update: {
+        readonly worktreePath?: string | null;
+        readonly branch?: string | null;
+        readonly expectedWorktreePath?: string | null;
+      },
+    ) =>
+      threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`${input.commandId}:step-branch:${step}:${thread.threadId}`),
+        threadId: thread.threadId,
+        ...update,
+      });
 
     const checkouts = yield* Effect.forEach(
       (yield* listWorktrees(cwd)).filter((worktree) => worktree.branch === ref),
@@ -146,18 +171,9 @@ export const make = Effect.gen(function* () {
     );
     if (unknown !== undefined) {
       return yield* taken(
-        `it is checked out at ${unknown.path}, which no earlier try of step "${input.origin.step}" made. The step did not start.`,
+        `it is checked out at ${unknown.path}, which no earlier try of step "${input.origin.step}" has as its checkout, so whose it is can't be told. The step did not start: remove that checkout and rename or delete the branch to run it again.`,
       );
     }
-    for (const thread of others) {
-      const { runs } = yield* threads.getThreadRecords(thread.threadId, ["runs"]);
-      if (runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status))) {
-        return yield* taken(
-          `the earlier try's thread ${thread.threadId} still has a turn queued or running. The step did not start.`,
-        );
-      }
-    }
-
     const pushed =
       input.remoteName === null
         ? null
@@ -184,16 +200,54 @@ export const make = Effect.gen(function* () {
       if (yield* holdsChanges(worktree.path)) changed.add(worktree.real);
     }
 
-    // A checkout with changes stays where it is, on the kept branch; the rest go first, so a
-    // removal that fails leaves the branch as it was.
-    const removed = new Set<string>();
-    for (const worktree of checkouts) {
-      if (changed.has(worktree.real)) continue;
-      yield* git.removeWorktree({ cwd, path: worktree.path, force: true });
-      removed.add(worktree.real);
+    // Checked as late as can be: an earlier try started again once it lets go of its checkout,
+    // below, no longer reuses that checkout.
+    for (const thread of others) {
+      const { runs } = yield* threads.getThreadRecords(thread.threadId, ["runs"]);
+      if (runs.some((run) => !ThreadManagement.isTerminalRunStatus(run.status))) {
+        return yield* taken(
+          `the earlier try's thread ${thread.threadId} still has a turn queued or running. The step did not start.`,
+        );
+      }
     }
-    // Once the branch moves, the threads and the run are told before anything can stop it.
+
+    // Nothing can stop this between a checkout going and the branch moving, which would leave a
+    // branch no try can show is its own, nor before the threads and the run are told.
     yield* Effect.gen(function* () {
+      // A checkout with changes stays where it is, on the kept branch; the rest go first, so a
+      // removal that fails leaves the branch as it was.
+      for (const worktree of checkouts) {
+        if (changed.has(worktree.real)) continue;
+        // Its try lets go of it first, so it can't take up whatever is made at its path next.
+        const holders = others.filter(
+          (thread) => thread.worktreePath !== null && thread.real === worktree.real,
+        );
+        yield* Effect.forEach(holders, (thread) =>
+          bind(thread, "release", {
+            worktreePath: null,
+            branch: null,
+            expectedWorktreePath: thread.worktreePath,
+          }),
+        );
+        yield* git.removeWorktree({ cwd, path: worktree.path, force: true }).pipe(
+          Effect.tapError(() =>
+            Effect.forEach(holders, (thread) =>
+              bind(thread, "restore", {
+                worktreePath: thread.worktreePath,
+                branch: thread.branch,
+                expectedWorktreePath: null,
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not give an earlier try its checkout back", {
+                    threadId: thread.threadId,
+                    cause,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
       const kept =
         ahead > 0 || changed.size > 0
           ? (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
@@ -201,21 +255,12 @@ export const make = Effect.gen(function* () {
           : null;
       if (kept === null) yield* git.deleteLocalBranch({ cwd, refName: branch, force: true });
 
-      // The earlier tries' threads no longer name a checkout that is gone or a branch that moved.
-      for (const thread of others) {
-        if (thread.worktreePath === null || thread.real === null) continue;
-        const gone = removed.has(thread.real);
-        if (!gone && (kept === null || !changed.has(thread.real))) continue;
-        yield* threads
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`${input.commandId}:step-branch:${thread.threadId}`),
-            threadId: thread.threadId,
-            ...(gone
-              ? { worktreePath: null, branch: null, expectedWorktreePath: thread.worktreePath }
-              : { branch: kept }),
-          })
-          .pipe(
+      // The earlier tries whose checkout stayed follow it to the kept branch.
+      if (kept !== null) {
+        for (const thread of others) {
+          if (thread.worktreePath === null || thread.real === null) continue;
+          if (!changed.has(thread.real)) continue;
+          yield* bind(thread, "kept", { branch: kept }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not update an earlier try's thread", {
                 threadId: thread.threadId,
@@ -223,6 +268,7 @@ export const make = Effect.gen(function* () {
               }),
             ),
           );
+        }
       }
 
       const left = [
@@ -236,11 +282,18 @@ export const make = Effect.gen(function* () {
             ]
           : []),
       ].join(" and ");
-      yield* input.say(
+      const notice =
         kept === null
           ? `The last try of this step left branch ${branch} with nothing the new start lacks, so it was replaced. This try starts from ${startsFrom}.`
-          : `The last try of this step left ${left} on branch ${branch}. They are kept on branch ${kept}. This try starts from ${startsFrom}.`,
-      );
+          : `The last try of this step left ${left} on branch ${branch}. They are kept on branch ${kept}. This try starts from ${startsFrom}.`;
+      // What was kept and where is said in the run, as the step's failure if not as a notice.
+      yield* input
+        .say(notice)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.fail(new StepBranchUntoldError({ notice, cause: Cause.squash(cause) })),
+          ),
+        );
     }).pipe(Effect.uninterruptible);
     return { start };
   });

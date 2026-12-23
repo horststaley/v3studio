@@ -457,9 +457,7 @@ const make = Effect.gen(function* () {
         ],
       });
     },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not record a workspace notice", { cause }),
-    ),
+    Effect.tapCause((cause) => Effect.logWarning("Could not record a workspace notice", { cause })),
   );
 
   const recordBranchRenameFailure = (
@@ -473,7 +471,7 @@ const make = Effect.gen(function* () {
       signal: "branch-rename",
       title: "Branch not renamed",
       message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
-    });
+    }).pipe(Effect.ignore);
   };
 
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
