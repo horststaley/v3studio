@@ -1,10 +1,11 @@
 //! Streams in and out: a box's connection, and the proxy's own to the hosts it allows.
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 
@@ -218,21 +219,76 @@ pub fn dial_loopback(net: &dyn Net, ip: IpAddr, port: u16) -> Result<TcpStream, 
 /// An upstream stream, plain or TLS.
 pub enum Upstream {
     Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, Sliced>>),
+}
+
+/// A connection to a host under TLS whose every read and write, each of rustls's own among them,
+/// fails as timed out once the slice its caller last set is over. rustls reads on while a read
+/// brings anything, so a host that sends a byte at a time would otherwise keep it reading past
+/// any timeout of the socket's, and past the session's end.
+pub struct Sliced {
+    tcp: TcpStream,
+    by: Cell<Option<Instant>>,
+}
+
+impl Sliced {
+    fn new(tcp: TcpStream) -> Sliced {
+        Sliced {
+            tcp,
+            by: Cell::new(None),
+        }
+    }
+
+    /// Gives every read and write from now `limit` in all.
+    pub fn limit(&self, limit: Duration) {
+        self.by.set(Some(Instant::now() + limit));
+    }
+
+    /// What's left of the slice, set as the socket's timeouts, or TimedOut if it's over.
+    fn left(&self) -> io::Result<()> {
+        let Some(by) = self.by.get() else {
+            return Ok(());
+        };
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the slice is over"));
+        }
+        let _ = self.tcp.set_read_timeout(Some(left));
+        let _ = self.tcp.set_write_timeout(Some(left));
+        Ok(())
+    }
+}
+
+impl Read for Sliced {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.left()?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Sliced {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.left()?;
+        self.tcp.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
 }
 
 impl Upstream {
     /// Starts TLS and finishes the handshake, calling `each_step` before each step of it, and
-    /// again each time a step's wait times out, to set `tcp`'s timeouts or give up: a step that
-    /// times out is taken up where it was. Done here, and not in the first write as rustls
+    /// again each time a step's wait times out, to set its slice or give up: a step that times
+    /// out is taken up where it was. Done here, and not in the first write as rustls
     /// would, so the caller can check the ticket after it and before anything of the request
     /// goes out.
     pub fn tls(
         net: &dyn Net,
         host: &str,
-        mut tcp: TcpStream,
-        each_step: impl Fn(&TcpStream) -> io::Result<()>,
+        tcp: TcpStream,
+        each_step: impl Fn(&Sliced) -> io::Result<()>,
     ) -> io::Result<Upstream> {
+        let mut tcp = Sliced::new(tcp);
         let name = ServerName::try_from(host.to_owned())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a server name"))?;
         let mut conn = rustls::ClientConnection::new(net.tls(), name)
@@ -254,10 +310,15 @@ impl Upstream {
         Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
     }
 
-    pub fn tcp(&self) -> &TcpStream {
+    /// Gives the next read or write `limit`: a plain one by the socket's timeouts, which bound
+    /// each read and write, one under TLS by its slice, which bounds all rustls makes of it.
+    pub fn limit(&self, limit: Duration) {
         match self {
-            Upstream::Plain(s) => s,
-            Upstream::Tls(s) => &s.sock,
+            Upstream::Plain(s) => {
+                let _ = s.set_read_timeout(Some(limit));
+                let _ = s.set_write_timeout(Some(limit));
+            }
+            Upstream::Tls(s) => s.sock.limit(limit),
         }
     }
 }

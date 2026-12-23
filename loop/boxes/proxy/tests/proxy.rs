@@ -1039,11 +1039,12 @@ fn the_machine_s_own_addresses_are_read() {
 
 #[test]
 fn a_dial_that_ends_after_the_ticket_sends_nothing() {
-    // The ticket ends while the proxy is still connecting: the route's credential never goes out.
+    // The session ends while the proxy is still connecting: the route's credential never goes
+    // out. It lasts 1 to 2 s, so the request is in before it ends; the dial takes 3.
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let r = rig(port, 1);
-    *r.net.delay.lock().unwrap() = Duration::from_secs(2);
-    let mut c = r.connect_until(now() + 1);
+    *r.net.delay.lock().unwrap() = Duration::from_secs(3);
+    let mut c = r.connect_until(now() + 2);
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
@@ -1163,6 +1164,99 @@ fn tls_upstream_as(
         }
     });
     (seen, names)
+}
+
+/// Sends a TLS record's header claiming 16 KiB, then a byte of it every 200 ms for 20 s, so a
+/// reader that waits for the whole record always has something come before any timeout.
+fn trickle(tcp: &mut TcpStream) {
+    let _ = tcp.write_all(&[0x17, 0x03, 0x03, 0x40, 0x00]);
+    for _ in 0..100 {
+        if tcp.write_all(&[0]).is_err() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_host_that_trickles_its_handshake_is_cut_within_a_second_of_the_end() {
+    let r = tls_rig();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut tcp = stream.unwrap();
+            thread::spawn(move || trickle(&mut tcp));
+        }
+    });
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
+fn a_host_that_trickles_its_answer_over_tls_is_cut_within_a_second_of_the_end() {
+    let r = tls_rig();
+    let made = rcgen::generate_simple_self_signed(vec!["api.anthropic.com".to_owned()]).unwrap();
+    let cert = made.cert.der().clone();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
+    r.net.roots.lock().unwrap().push(cert.clone());
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut tcp = stream.unwrap();
+            let config = Arc::clone(&config);
+            thread::spawn(move || {
+                let mut tls = rustls::ServerConnection::new(config).unwrap();
+                while tls.is_handshaking() {
+                    if !matches!(tls.complete_io(&mut tcp), Ok((r, w)) if r + w > 0) {
+                        return;
+                    }
+                }
+                let mut stream = rustls::StreamOwned::new(tls, tcp);
+                let mut buf = [0u8; 4096];
+                let mut got = Vec::new();
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => got.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100000\r\n\r\n");
+                let _ = stream.flush();
+                trickle(&mut stream.sock);
+            });
+        }
+    });
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(2));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    // Its head came before the end: the body was what trickled.
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
 #[test]

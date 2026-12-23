@@ -355,7 +355,7 @@ as refused, a dial's after the line that allowed it):
   another role or repo, or GitHub's token isn't as asked;
 - the box's time limit, or the four hours, is up;
 - the token's hour ends with no renewal, because the warden couldn't be asked (the proxy asks
-  again every 30 seconds) or couldn't record one;
+  again 30 seconds after each try fails, a try waiting 90 at most) or couldn't record one;
 - the process that asked for the socket ends: the launcher's inner half, which became the box's
   `podman run`. The proxy follows it by the pidfd the kernel gives for the control socket's
   caller, so a container or `conmon` that outlives podman has no network either.
@@ -733,7 +733,8 @@ config in a test folder:
   path alone is reached; nothing after the session ends, or when the log can't be written (not
   even a connection); a request body still coming when the session ends goes no further; and a
   dial or a TLS handshake that completes after the session ends sends nothing, the credential
-  included; a session that ends mid-handshake cuts it within a second, and one renewed
+  included; a session that ends mid-handshake cuts it within a second, even from a host that
+  sends a byte at a time, as one that ends mid-answer over TLS does, and one renewed
   mid-handshake lets it finish. A route over real TLS, to a host with a test certificate, gets the credential.
 - `online`: with `LOOP_PROXY_ONLINE` or `LOOP_BOX_CI` set, the proxy on this machine's network
   and the image's git, npm and cargo configs: git clones from GitHub, npm installs a package and

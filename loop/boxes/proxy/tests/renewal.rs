@@ -656,8 +656,12 @@ fn no_renewal_passes_the_box_s_time_limit() {
         assert!(Instant::now() < until, "no renewal");
         thread::sleep(Duration::from_millis(50));
     }
-    // Renewed, but only to the limit, and not again.
-    assert_eq!(r.session.end(), deadline);
+    // Renewed, but only to the limit, and not again: the keeper takes it as the warden answers.
+    let until = Instant::now() + Duration::from_secs(2);
+    while r.session.end() != deadline {
+        assert!(Instant::now() < until, "the renewal wasn't taken");
+        thread::sleep(Duration::from_millis(20));
+    }
     r.ended_within(Duration::from_secs(10));
     assert!(now() >= deadline);
     assert_eq!(r.ledger.lock().unwrap().renewals, 1);

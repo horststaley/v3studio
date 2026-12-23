@@ -3,7 +3,7 @@
 //! refused.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, TcpStream};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -632,7 +632,7 @@ impl Proxy {
             // and stops within a slice of it, and lasts the idle limit at most. `forward` checks
             // the end again once the handshake is done.
             let started = Instant::now();
-            let each_step = |tcp: &TcpStream| {
+            let each_step = |tcp: &net::Sliced| {
                 if s.expired() {
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "the session ended"));
                 }
@@ -643,7 +643,7 @@ impl Proxy {
                         "the handshake stalled",
                     ));
                 }
-                limit_tcp(tcp, time_limit(s.end()).min(SLICE).min(left));
+                tcp.limit(time_limit(s.end()).min(SLICE).min(left));
                 Ok(())
             };
             match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
@@ -1251,9 +1251,9 @@ impl<W: Write> Write for Timed<'_, W> {
     }
 }
 
-/// Sets both timeouts of a route's connection to its host.
+/// Bounds the next read or write of a route's connection to its host.
 fn limit_upstream(upstream: &Upstream, limit: Duration) {
-    limit_tcp(upstream.tcp(), limit);
+    upstream.limit(limit);
 }
 
 impl<R: Read> Read for Timed<'_, R> {
@@ -1276,11 +1276,6 @@ fn names_a_host(name: &str) -> bool {
 /// Sets both timeouts of a box's connection.
 fn limit_conn(conn: &dyn Conn, limit: Duration) {
     let _ = conn.set_timeouts(Some(limit), Some(limit));
-}
-
-fn limit_tcp(tcp: &TcpStream, limit: Duration) {
-    let _ = tcp.set_read_timeout(Some(limit));
-    let _ = tcp.set_write_timeout(Some(limit));
 }
 
 #[cfg(test)]

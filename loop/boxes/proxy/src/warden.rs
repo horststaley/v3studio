@@ -2,7 +2,7 @@
 //! sessions it opens, and asks what a model request may spend. The warden hands each ticket's
 //! session to one asking only: a ticket opens one box's socket, once.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
@@ -249,7 +249,12 @@ impl SocketWarden<'_> {
             .set_read_timeout(Some(within))
             .and_then(|()| stream.set_write_timeout(Some(TIMEOUT)))
             .map_err(|e| format!("can't set the warden socket's timeouts: {}", e.kind()))?;
-        let mut line = serde_json::to_vec(request).expect("a request serializes");
+        // A request may hold a ticket, a key or a token: measured first, so the buffer never
+        // grows and leaves a copy behind in the one it outgrew, and wiped once sent.
+        let mut size = Count(0);
+        serde_json::to_writer(&mut size, request).expect("a request serializes");
+        let mut line = Vec::with_capacity(size.0 + 1);
+        serde_json::to_writer(&mut line, request).expect("a request serializes");
         line.push(b'\n');
         let sent = stream.write_all(&line);
         wipe(&mut line);
@@ -417,7 +422,8 @@ impl Spending for MemorySpending {
 
 /// Reads the warden's one-line reply, its text wiped once parsed.
 fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
-    let mut reply = Vec::new();
+    // As long as the longest reply from the first, so it never grows and leaves a copy behind.
+    let mut reply = Vec::with_capacity(MAX_REPLY as usize);
     let read = reader.read_until(b'\n', &mut reply);
     let parsed = match read {
         Err(e) => Err(format!("no whole answer from the warden: {}", e.kind())),
@@ -427,6 +433,19 @@ fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
     };
     wipe(&mut reply);
     parsed
+}
+
+/// Counts what's written to it, to size a buffer that won't grow.
+struct Count(usize);
+
+impl Write for Count {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A buffered reader whose buffer is wiped when dropped.

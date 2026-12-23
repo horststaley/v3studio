@@ -994,8 +994,8 @@ impl Warden {
             Err(NotAdded::Held) => {
                 record.reasons =
                     vec!["GitHub's token is one a box session holds already".to_owned()];
-                // Checked and written under one hold of the log, so the line checked is the
-                // line written, its chain digest included.
+                // A record that doesn't hold it is checked and written under one hold of the
+                // log, so the line checked is the line written, its chain digest included.
                 let mut audit = lock(&self.audit);
                 audit.stamp(&mut record);
                 if !holds(&record, &minted.token) {
