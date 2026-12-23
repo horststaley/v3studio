@@ -116,10 +116,10 @@ const problems = (settings: Settings): ReadonlyArray<string> => [
         ? []
         : [`${name}: each reviewer needs a model of its own`]),
       ...(new Set(names).size === names.length ? [] : [`${name}: two reviewers share a name`]),
-      // The warden's gate config and the PR names it reads are lowercase.
       ...(entry.started === entry.done
         ? [`${name}: started and done name one state, ${entry.done}`]
         : []),
+      // The warden's gate config and the PR names it reads are lowercase.
       ...(entry.repo === entry.repo.toLowerCase()
         ? []
         : [`${name}: write repo in lowercase, ${entry.repo.toLowerCase()}`]),
