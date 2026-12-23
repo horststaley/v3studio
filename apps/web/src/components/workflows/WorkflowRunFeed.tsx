@@ -934,7 +934,13 @@ function TimelineRow({
       )}
       {/* Read left to right: the step, then what came of it. The name keeps its room. */}
       <span className="relative flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
+        {/* The name keeps its room beside a note; alone, it has the row, as a long title needs. */}
+        <span
+          className={cn(
+            "flex min-w-0 items-baseline gap-1.5",
+            note || aside ? "max-w-[60%] shrink-0" : "flex-1",
+          )}
+        >
           {lead === undefined ? null : <span className="self-center">{lead}</span>}
           <span
             className={cn(
@@ -1542,11 +1548,12 @@ function CardHead({
 }) {
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-start gap-2">
         {mark === null || mark === undefined ? null : (
           <span className="grid h-6 shrink-0 place-items-center">{mark}</span>
         )}
-        <div className="min-w-0 flex-1 truncate text-base leading-6 font-semibold">{name}</div>
+        {/* Wrapped, not cut: a step's outcome is the workflow's words, and the panel has room. */}
+        <div className="min-w-0 flex-1 text-base leading-6 font-semibold break-words">{name}</div>
         {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
       </div>
       {sub === undefined || sub === null || sub === "" ? null : (
