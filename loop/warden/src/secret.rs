@@ -295,10 +295,7 @@ mod tests {
 
     #[test]
     fn a_matcher_is_sized_once() {
-        for secret in [
-            stateless(1),
-            "ghs_16C7e42F292c6912E7710c838347Ae178B4a".into(),
-        ] {
+        for secret in [stateless(1), classic()] {
             let secret = Secret::from_string(secret);
             let matcher = secret.matcher();
             assert_eq!(matcher.parts.capacity(), matcher.parts.len());
@@ -367,14 +364,20 @@ mod tests {
         }
     }
 
+    /// A made-up token in GitHub's older shape, 40 characters with no JWT in it.
+    fn classic() -> String {
+        format!("ghs_{}", &signature(9)[..36])
+    }
+
     #[test]
     fn a_classic_token_is_found_as_before() {
-        let secret = Secret::from_string("ghs_16C7e42F292c6912E7710c838347Ae178B4a".into());
-        assert_eq!(secret.expose().len(), 40);
-        assert!(secret.appears_in(b"ghs_16C7e42F292c6912E7710c838347Ae178B4a"));
-        assert!(secret.appears_in(b"..ghs_16C7.."));
-        assert!(secret.appears_in(b"..347Ae178B4a.."));
-        assert!(!secret.appears_in(b"..ghs_16C.."));
+        let token = classic();
+        let secret = Secret::from_string(token.clone());
+        assert_eq!(token.len(), 40);
+        assert!(secret.appears_in(format!("..{token}..").as_bytes()));
+        assert!(secret.appears_in(format!("..{}..", &token[..8]).as_bytes()));
+        assert!(secret.appears_in(format!("..{}..", &token[28..]).as_bytes()));
+        assert!(!secret.appears_in(format!("..{}..", &token[..7]).as_bytes()));
         assert!(!secret.appears_in(RS256.as_bytes()));
     }
 
