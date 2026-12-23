@@ -684,6 +684,27 @@ fn refuses_everything_once_the_ticket_expires() {
 }
 
 #[test]
+fn serves_a_ticket_whose_end_is_past_what_the_clock_holds() {
+    let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+    let r = rig(port, 1);
+    for expires_at in [(1 << 63) - 1, 1 << 63, u64::MAX] {
+        let mut c = r.connect_until(expires_at);
+        c.write_all(
+            b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\
+              host: anthropic.loop.internal\r\n\r\n",
+        )
+        .unwrap();
+        let answer = read_all(c);
+        assert!(
+            answer.starts_with("HTTP/1.1 200 OK\r\n"),
+            "{expires_at}: {answer}"
+        );
+        assert!(answer.ends_with("\r\n\r\nok"), "{expires_at}: {answer}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn reaches_nothing_when_the_log_can_t_be_written() {
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let r = rig(port, 1);

@@ -44,10 +44,13 @@ impl Session {
 /// the millisecond. (A socket takes no zero timeout; an operation that starts after the ticket's
 /// end is refused before it reaches the socket.)
 fn time_limit(expires_at: u64) -> Duration {
-    let end = UNIX_EPOCH + Duration::from_secs(expires_at);
-    let left = end
-        .duration_since(SystemTime::now())
-        .unwrap_or(Duration::ZERO);
+    // An end past what SystemTime holds is further off than the idle limit.
+    let left = UNIX_EPOCH
+        .checked_add(Duration::from_secs(expires_at))
+        .map_or(IDLE_TIMEOUT, |end| {
+            end.duration_since(SystemTime::now())
+                .unwrap_or(Duration::ZERO)
+        });
     IDLE_TIMEOUT.min(left).max(Duration::from_millis(1))
 }
 
@@ -92,9 +95,11 @@ impl Proxy {
             inner: conn,
             // A ticket that has ended already still gets its refusal, after the head.
             expires_at: if session.expired() {
-                now() + HEAD_TIMEOUT.as_secs()
+                now().saturating_add(HEAD_TIMEOUT.as_secs())
             } else {
-                (now() + HEAD_TIMEOUT.as_secs()).min(session.expires_at)
+                now()
+                    .saturating_add(HEAD_TIMEOUT.as_secs())
+                    .min(session.expires_at)
             },
             limit: |c, d| limit_conn(c.as_ref(), d),
         });
@@ -1081,6 +1086,16 @@ fn limit_tcp(tcp: &TcpStream, limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ticket_s_end_past_what_the_clock_holds_waits_the_idle_limit() {
+        for expires_at in [(1 << 63) - 1, 1 << 63, u64::MAX] {
+            assert_eq!(time_limit(expires_at), IDLE_TIMEOUT, "{expires_at}");
+        }
+        assert_eq!(time_limit(0), Duration::from_millis(1));
+        let soon = time_limit(now() + 60);
+        assert!(soon > Duration::from_secs(55) && soon <= Duration::from_secs(60));
+    }
 
     #[test]
     fn knows_an_event_stream_by_its_media_type() {
