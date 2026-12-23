@@ -174,6 +174,10 @@ fn renew_until_the_end(
             return "the box's time limit is up".to_owned();
         }
         if now >= session.end() {
+            // The watch marks an exit before it ends the session, so an end it caused says so.
+            if exited.load(Ordering::SeqCst) {
+                return "the box's process ended".to_owned();
+            }
             return "its grant ended unrenewed".to_owned();
         }
         let end = session.end();

@@ -210,7 +210,8 @@ box's run and step, so a box can't have another ticket's project charged.
   paths, never the prefix, and can't climb out of it (see "Requests on a route"). Then the proxy
   reserves the route's `reserve_usd_micros` for the request. When
   the project's day has no room for it, the box gets a `403` that says so, with the warden's
-  reasons; when the warden can't be asked, or made no record, a `503`. Either way the host is
+  reasons; when the warden can't be asked (it has 10 seconds to take the connection, as every
+  one the proxy makes to it, and 10 to answer), or made no record, a `503`. Either way the host is
   never dialled.
 - **After:** the proxy reads the answer as it passes to the box: a JSON body whole, or a stream of
   server-sent events (`text/event-stream`) event by event, keeping each count's largest value.

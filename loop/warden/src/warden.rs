@@ -1004,11 +1004,11 @@ impl Warden {
                 drop(audit);
                 // Revoked before it's written, so the line spells out no live token. The record
                 // is written all the same, as every decision is: its text is the run's, step's or
-                // repo's, which the run's records held before this one. Once revoked, the token
-                // is taken from the session that held it, so its end has nothing of it left; if
-                // GitHub refused, it stays that session's, and its end tries again.
-                if revoke_into(service, &minted.token, &mut record.reasons) {
-                    service.forget_token(&minted.token, false);
+                // repo's, which the run's records held before this one. It's taken from the
+                // session that held it, and held still till GitHub answers; if GitHub refused, it
+                // goes back to that session, and its end tries again.
+                service.forget_token(&minted.token, false);
+                if revoke_into(service, &minted.token, &mut record.reasons, now) {
                     record
                         .reasons
                         .push("and is text the record holds, so it was revoked".to_owned());
@@ -1018,7 +1018,7 @@ impl Warden {
             }
             Err(NotAdded::Refused(why)) => {
                 record.reasons = vec![why];
-                revoke_into(service, &minted.token, &mut record.reasons);
+                revoke_into(service, &minted.token, &mut record.reasons, now);
                 scrub(&mut record.reasons, &[&minted.token]);
                 return self.record(record);
             }
@@ -1099,7 +1099,7 @@ impl Warden {
             }
             (None, None) => {}
         }
-        revoke_into(service, &minted.token, &mut reply.reasons);
+        revoke_into(service, &minted.token, &mut reply.reasons, now);
         scrub(&mut reply.reasons, &secrets);
         reply
     }
@@ -1131,7 +1131,7 @@ impl Warden {
             return self.record(record);
         }
         record.reasons = vec!["a token the session renewed past".to_owned()];
-        match service.github().revoke(&token) {
+        match service.revoke(&token, record.time) {
             Ok(()) => record.decision = Verdict::Allow,
             Err(why) => record
                 .reasons
@@ -1156,27 +1156,20 @@ impl Warden {
         }
         let token = Secret::from_string(asked.token.clone());
         let key = Secret::from_string(asked.session.clone());
-        let ours = service.take_token(&asked.session, &asked.token);
+        let (ours, ended) = service.end_session(&asked.session, &asked.token);
+        let Some((of, rest)) = ended else {
+            record.reasons = vec!["no box session matches".to_owned()];
+            return self.record(record);
+        };
+        record.run = Some(of.run.clone());
+        record.step = Some(of.step.clone());
+        record.subject = Some(format!("the box session for {}", of.repo));
+        record.reasons = vec!["the box session ended".to_owned()];
         let mut revoking = Vec::new();
         if ours {
             revoking.push(token.clone());
         }
-        match service.close_session(&asked.session) {
-            Some((of, rest)) => {
-                record.run = Some(of.run.clone());
-                record.step = Some(of.step.clone());
-                record.subject = Some(format!("the box session for {}", of.repo));
-                record.reasons = vec!["the box session ended".to_owned()];
-                revoking.extend(rest);
-            }
-            None => {
-                // Ended at once by another request: a token this one took is still revoked.
-                record.reasons = vec!["no box session matches".to_owned()];
-                if !ours {
-                    return self.record(record);
-                }
-            }
-        }
+        revoking.extend(rest);
         if !ours {
             record
                 .reasons
@@ -1184,7 +1177,7 @@ impl Warden {
         }
         let mut failed = 0;
         for live in &revoking {
-            if let Err(why) = service.github().revoke(live) {
+            if let Err(why) = service.revoke(live, record.time) {
                 failed += 1;
                 record
                     .reasons
@@ -1229,7 +1222,7 @@ impl Warden {
         // did hold would be revoked with it.
         let mut failed = false;
         for live in std::iter::once(&session.token).chain(&rest) {
-            if let Err(why) = service.github().revoke(live) {
+            if let Err(why) = service.revoke(live, now) {
                 failed = true;
                 record
                     .reasons
@@ -1831,7 +1824,7 @@ fn mint_for(service: &Credentials, of: &SessionOf, now: u64) -> Result<Minted, V
         .map_err(|why| vec![clip(&why, MAX_REASON)])?;
     if let Err(why) = live(service) {
         let mut reasons = vec![clip(&why, MAX_REASON)];
-        revoke_into(service, &minted.token, &mut reasons);
+        revoke_into(service, &minted.token, &mut reasons, now);
         // V3 Studio's words, after the token exists: checked against it like any grant's.
         scrub(&mut reasons, &[&minted.token]);
         return Err(reasons);
@@ -1852,8 +1845,9 @@ fn revoke_into(
     service: &Credentials,
     token: &crate::secret::Secret,
     reasons: &mut Vec<String>,
+    now: u64,
 ) -> bool {
-    match service.github().revoke(token) {
+    match service.revoke(token, now) {
         Ok(()) => true,
         Err(why) => {
             reasons.push(clip(

@@ -252,7 +252,11 @@ impl Server {
             server.serve_box(listener, &socket, served);
         });
         if spawned.is_err() {
-            // The keeper ends the session, and tells the warden.
+            // Logged first, since the keeper's own line can only say the grant ended. The keeper
+            // ends the session, and tells the warden.
+            let _ = self
+                .log
+                .write(&entry("deny", "can't start serving the box's socket"));
             session.finish();
             let _ = std::fs::remove_file(&path);
             return Err("can't start serving the box's socket".into());

@@ -3,6 +3,8 @@
 //! session to one asking only: a ticket opens one box's socket, once.
 
 use std::io::{self, BufRead, Read, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
@@ -243,7 +245,7 @@ impl SocketWarden<'_> {
         within: Duration,
     ) -> Result<Reply, String> {
         let _turn = Turn::take(pool)?;
-        let mut stream = UnixStream::connect(self.socket)
+        let mut stream = connect_within(self.socket, TIMEOUT)
             .map_err(|e| format!("can't reach the warden: {}", e.kind()))?;
         stream
             .set_read_timeout(Some(within))
@@ -337,6 +339,58 @@ impl SocketWarden<'_> {
 }
 
 /// A key or token as the text the warden takes.
+/// Connects to the Unix socket at `path`, waiting `within` at most: a blocking connect waits as
+/// long as the listener's backlog is full, and a request held up there would hold its box's
+/// connection past the session's end.
+fn connect_within(path: &Path, within: Duration) -> io::Result<UnixStream> {
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: sockaddr_un is plain data, for which all zeroes is valid.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.is_empty() || bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (to, from) in addr.sun_path.iter_mut().zip(bytes) {
+        *to = *from as libc::c_char;
+    }
+    let len = (std::mem::size_of::<libc::sa_family_t>() + bytes.len() + 1) as libc::socklen_t;
+    // SAFETY: no pointers; the fd it returns is owned by the stream at once.
+    let fd = unsafe {
+        libc::socket(
+            libc::AF_UNIX,
+            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            0,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a socket just made, owned by nothing else.
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    let until = Instant::now() + within;
+    loop {
+        // SAFETY: the address and its length are those just filled in, and outlive the call.
+        let rc = unsafe { libc::connect(fd, (&raw const addr).cast::<libc::sockaddr>(), len) };
+        if rc == 0 {
+            break;
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EISCONN) => break,
+            // A full backlog, or a connect cut short: tried again, till the time is up.
+            Some(libc::EAGAIN | libc::EINTR | libc::EINPROGRESS | libc::EALREADY) => {
+                if Instant::now() >= until {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => return Err(error),
+        }
+    }
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 fn text(secret: &Secret) -> Result<&str, String> {
     std::str::from_utf8(secret.expose()).map_err(|_| "a key or token that isn't text".to_owned())
 }
@@ -585,6 +639,57 @@ fn report_of(reply: Reply) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warden_socket_whose_backlog_is_full_is_given_up_on() {
+        let dir = std::env::temp_dir().join(format!("loop-proxy-backlog-{}", std::process::id()));
+        let _ = std::fs::create_dir(&dir);
+        let path = dir.join("w.sock");
+        let _ = std::fs::remove_file(&path);
+        let listener = match std::os::unix::net::UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(why) => {
+                let _ = std::fs::remove_dir(&dir);
+                assert!(
+                    std::env::var_os("LOOP_BOX_CI").is_none(),
+                    "LOOP_BOX_CI is set, so this can't be skipped: {why}"
+                );
+                eprintln!("skipped: can't make a Unix socket here: {why}");
+                return;
+            }
+        };
+        // Nothing is accepted, so the backlog fills; a connect past it ends in time.
+        let mut held = Vec::new();
+        let timed_out = loop {
+            let started = Instant::now();
+            match connect_within(&path, Duration::from_millis(200)) {
+                Ok(stream) => held.push(stream),
+                Err(e) => {
+                    assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{e}");
+                    assert!(started.elapsed() < Duration::from_secs(2));
+                    break true;
+                }
+            }
+            if held.len() > 100_000 {
+                break false;
+            }
+        };
+        assert!(timed_out, "{} connects, none waited", held.len());
+        // One the listener takes is an ordinary blocking stream.
+        drop(held);
+        drop(listener);
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let stream = connect_within(&path, Duration::from_secs(1)).unwrap();
+        let (mut accepted, _) = listener.accept().unwrap();
+        accepted.write_all(b"x").unwrap();
+        let mut byte = [0];
+        (&stream).read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"x");
+        assert!(connect_within(&dir.join("none.sock"), Duration::from_secs(1)).is_err());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
 
     #[test]
     fn reads_a_reply_past_its_buffer_s_size() {

@@ -278,13 +278,44 @@ impl Credentials {
         }
     }
 
-    /// Whether `token` is one minted for the session `key` and not revoked yet; if it is, it
-    /// counts no longer, so it's revoked once.
+    /// Whether `token` is one minted for the session `key` and not revoked yet; if it is, it's
+    /// the session's no longer, so it's revoked once, and held till `revoke` says how that went.
     pub fn take_token(&self, key: &str, token: &str) -> bool {
-        lock(&self.sessions)
+        let mut sessions = lock(&self.sessions);
+        let of = sha256_hex(key.as_bytes());
+        let digest = sha256_hex(token.as_bytes());
+        let taken = sessions
             .live
-            .get_mut(&sha256_hex(key.as_bytes()))
-            .is_some_and(|live| live.tokens.remove(&sha256_hex(token.as_bytes())).is_some())
+            .get_mut(&of)
+            .is_some_and(|live| live.tokens.remove(&digest).is_some());
+        if taken {
+            sessions.revoking.insert(digest, Revoking::From(of));
+        }
+        taken
+    }
+
+    /// Revokes `token`. One taken from a session is held till GitHub answers, so no other session
+    /// can take it meanwhile; if GitHub refused, it goes back to its session, to be revoked at its
+    /// end, or, that session ended, is held till it's surely dead.
+    pub fn revoke(&self, token: &Secret, now: u64) -> Result<(), String> {
+        let revoked = self.github.revoke(token);
+        let digest = sha256_hex(token.expose());
+        let mut sessions = lock(&self.sessions);
+        let Some(Revoking::From(of)) = sessions.revoking.remove(&digest) else {
+            return revoked;
+        };
+        if revoked.is_err() {
+            match sessions.live.get_mut(&of) {
+                Some(live) => {
+                    live.tokens.insert(digest, token.clone());
+                }
+                None => {
+                    let until = now.saturating_add(MAX_LIFETIME);
+                    sessions.revoking.insert(digest, Revoking::Until(until));
+                }
+            }
+        }
+        revoked
     }
 
     /// Takes `token` from the session that holds it, and ends that session too if `close`: the
@@ -300,20 +331,40 @@ impl Credentials {
             .map(|(key, _)| key.clone())?;
         let live = sessions.live.get_mut(&key)?;
         live.tokens.remove(&digest);
+        sessions
+            .revoking
+            .insert(digest, Revoking::From(key.clone()));
         if !close {
-            return Some((live.of.clone(), Vec::new()));
+            let of = sessions.live.get(&key)?.of.clone();
+            return Some((of, Vec::new()));
         }
-        let live = sessions.live.remove(&key)?;
-        Some((live.of, live.tokens.into_values().collect()))
+        sessions.close(&key)
+    }
+
+    /// Ends the session `key` at its proxy's word, in one hold of the sessions, so a second end
+    /// finds it gone whole: whether `token` was one of its live tokens, and, if it was live, the
+    /// step it was for and its other live tokens, to be revoked.
+    pub fn end_session(&self, key: &str, token: &str) -> (bool, Option<(SessionOf, Vec<Secret>)>) {
+        let mut sessions = lock(&self.sessions);
+        let of = sha256_hex(key.as_bytes());
+        let digest = sha256_hex(token.as_bytes());
+        let ours = sessions
+            .live
+            .get(&of)
+            .is_some_and(|live| live.tokens.contains_key(&digest));
+        let Some((session, mut rest)) = sessions.close(&of) else {
+            return (false, None);
+        };
+        if ours {
+            rest.retain(|live| live.expose() != token.as_bytes());
+        }
+        (ours, Some((session, rest)))
     }
 
     /// Ends the session `key`: the step it was for and its live tokens, to be revoked, or None if
     /// it wasn't live.
     pub fn close_session(&self, key: &str) -> Option<(SessionOf, Vec<Secret>)> {
-        lock(&self.sessions)
-            .live
-            .remove(&sha256_hex(key.as_bytes()))
-            .map(|live| (live.of, live.tokens.into_values().collect()))
+        lock(&self.sessions).close(&sha256_hex(key.as_bytes()))
     }
 
     #[cfg(test)]
@@ -369,6 +420,17 @@ impl Tickets {
 #[derive(Default)]
 struct Sessions {
     live: HashMap<String, Live>,
+    /// Tokens taken from a session to be revoked, by SHA-256: still held, so no other session
+    /// takes one, while GitHub is asked, and, if GitHub refused once their session had ended,
+    /// till they're surely dead.
+    revoking: HashMap<String, Revoking>,
+}
+
+enum Revoking {
+    /// Being revoked, taken from the session whose key's SHA-256 this is.
+    From(String),
+    /// Not revoked, its session ended: held till then, Unix seconds.
+    Until(u64),
 }
 
 struct Live {
@@ -402,11 +464,25 @@ impl Sessions {
         Ok(key)
     }
 
-    /// Whether a live session holds the token whose SHA-256 is `digest`.
+    /// Whether a live session holds the token whose SHA-256 is `digest`, or one did and it isn't
+    /// surely revoked.
     fn holds(&self, digest: &str) -> bool {
-        self.live
-            .values()
-            .any(|live| live.tokens.contains_key(digest))
+        self.revoking.contains_key(digest)
+            || self
+                .live
+                .values()
+                .any(|live| live.tokens.contains_key(digest))
+    }
+
+    /// Ends the session whose key's SHA-256 is `of`: the step it was for and its live tokens,
+    /// held till each is revoked.
+    fn close(&mut self, of: &str) -> Option<(SessionOf, Vec<Secret>)> {
+        let live = self.live.remove(of)?;
+        for digest in live.tokens.keys() {
+            self.revoking
+                .insert(digest.clone(), Revoking::From(of.to_owned()));
+        }
+        Some((live.of, live.tokens.into_values().collect()))
     }
 
     /// Forgets the sessions whose every token has surely expired: GitHub's longest token life
@@ -415,6 +491,10 @@ impl Sessions {
     fn prune(&mut self, now: u64) {
         self.live
             .retain(|_, live| live.of.deadline.saturating_add(MAX_LIFETIME) > now);
+        self.revoking.retain(|_, revoking| match revoking {
+            Revoking::From(_) => true,
+            Revoking::Until(until) => *until > now,
+        });
     }
 }
 
@@ -627,6 +707,33 @@ mod tests {
         assert_eq!(sessions.live.len(), 1);
         sessions.prune(100 + MAX_LIFETIME);
         assert!(sessions.live.is_empty());
+    }
+
+    #[test]
+    fn a_token_taken_to_be_revoked_opens_no_session_till_it_s_surely_dead() {
+        let mut sessions = Sessions::default();
+        let token = Secret::from_string("ghs_ending".into());
+        let key = sessions.open(step(100), &token, 10).unwrap();
+        let (_, tokens) = sessions.close(&sha256_hex(key.expose())).unwrap();
+        assert_eq!(tokens, std::slice::from_ref(&token));
+        // While GitHub is asked to revoke it, it's held still.
+        assert_eq!(
+            sessions.open(step(100), &token, 20).unwrap_err(),
+            NotAdded::Held
+        );
+        // GitHub refused, its session gone: held till its life is surely over.
+        let digest = sha256_hex(token.expose());
+        sessions
+            .revoking
+            .insert(digest.clone(), Revoking::Until(20 + MAX_LIFETIME));
+        assert_eq!(
+            sessions
+                .open(step(5000), &token, 20 + MAX_LIFETIME - 1)
+                .unwrap_err(),
+            NotAdded::Held
+        );
+        assert!(sessions.open(step(5000), &token, 20 + MAX_LIFETIME).is_ok());
+        assert!(!sessions.revoking.contains_key(&digest));
     }
 
     #[test]

@@ -208,7 +208,10 @@ and the record says so under the op `undelivered`. A token GitHub answers with t
 session holds already is refused and not revoked, as it is that session's, unless it is text the
 refusal's record holds anyway (its run, step or repo), which would spell out a live token: that is
 revoked, and taken from the session that held it; if GitHub won't revoke it, it stays that
-session's, to be revoked at its end.
+session's, to be revoked at its end. A token taken from a session to be revoked still counts as
+held until GitHub has revoked it, so no other session is handed it meanwhile; one GitHub won't
+revoke goes back to its session, or, that session ended, counts as held until its hour is surely
+over.
 
 ## Spending
 

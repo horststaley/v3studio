@@ -1513,6 +1513,42 @@ fn end_revokes_every_token_the_session_holds_not_just_the_one_named() {
 }
 
 #[test]
+fn ends_at_once_end_the_session_once_and_each_record_says_whose() {
+    let s = setup("end-race");
+    let w = s.warden();
+    let claim = claimed(&w, credentials("run-1", "build", "o/r"));
+    let key = key_of(&claim);
+    let end = json!({"op": "end", "session": key, "token": token_of(&claim)});
+    let replies: Vec<Reply> = std::thread::scope(|scope| {
+        let asks: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| ask(&w, end.clone(), Some(PROXY))))
+            .collect();
+        asks.into_iter().map(|a| a.join().unwrap()).collect()
+    });
+    let allowed = replies
+        .iter()
+        .filter(|r| r.decision == Verdict::Allow)
+        .count();
+    assert_eq!(allowed, 1, "{replies:?}");
+    assert_eq!(s.github.state().revoked, [token_of(&claim)]);
+    // The one end allowed names the step it ended; the rest find no session.
+    let ends: Vec<Value> = s
+        .records()
+        .into_iter()
+        .filter(|r| r["op"] == "end")
+        .collect();
+    assert_eq!(ends.len(), 8);
+    for record in &ends {
+        if record["decision"] == "allow" {
+            assert_eq!(record["run"], "run-1", "{record}");
+            assert_eq!(record["step"], "build", "{record}");
+        } else {
+            assert_eq!(record["reasons"][0], "no box session matches", "{record}");
+        }
+    }
+}
+
+#[test]
 fn a_session_renews_nothing_past_its_deadline_but_can_still_be_ended() {
     let s = setup("past-deadline");
     let w = s.warden();
@@ -1930,6 +1966,34 @@ fn a_held_token_github_won_t_revoke_stays_its_session_s_to_be_revoked_at_its_end
     let ended = ask(&w, end, Some(PROXY));
     assert_eq!(ended.decision, Verdict::Allow, "{:?}", ended.reasons);
     assert_eq!(s.github.state().revoked, [token]);
+}
+
+#[test]
+fn a_token_github_won_t_revoke_once_its_session_ended_goes_to_no_other_session() {
+    let s = setup("ended-unrevoked");
+    let w = s.warden();
+    let token = "ghs_ended-unrevoked-0123";
+    s.github.state().chain = token.to_owned();
+    s.github.set(Mode::Chain);
+    let first = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(token_of(&first), token);
+    s.github.state().refuse_revokes = true;
+    let end = json!({"op": "end", "session": key_of(&first), "token": token});
+    let ended = ask(&w, end, Some(PROXY));
+    assert_eq!(ended.decision, Verdict::Deny, "{:?}", ended.reasons);
+    // GitHub hands another session the token it wouldn't revoke: it's held still, so refused.
+    s.studio.set("run-2", "build", Ok(live(Some("o/r"))));
+    let second = claimed(&w, credentials("run-2", "build", "o/r"));
+    assert_eq!(second.decision, Verdict::Deny);
+    assert!(
+        second
+            .reasons
+            .iter()
+            .any(|r| r == "GitHub's token is one a box session holds already"),
+        "{:?}",
+        second.reasons
+    );
+    assert!(second.session.is_none());
 }
 
 #[test]
