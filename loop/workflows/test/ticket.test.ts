@@ -642,6 +642,8 @@ describe("picking the ticket up", () => {
         "review/1/first",
         "review/1/second",
       ]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
       expect(steps(ended).indexOf("started")).toBeLessThan(steps(ended).indexOf("build"));
       expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
     } finally {
@@ -673,8 +675,13 @@ describe("picking the ticket up", () => {
         "review/1/first",
         "review/1/second",
       ]);
-      // Replayed after the restart, the new step runs where the body now has it, once.
-      expect(ended.steps.filter((step) => step.name === "started")).toHaveLength(1);
+      // No agent was started again, and the run went on from the merge question it waited at.
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual([`merge/${H1}`]);
+      expect(steps(ended).filter((name) => name.startsWith("gate/"))).toEqual([
+        "gate/1/1",
+        "gate/1/2",
+      ]);
       expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });

@@ -160,6 +160,8 @@ export interface World {
   readonly warden: WardenScript;
   readonly wardenRequests: Array<Record<string, unknown>>;
   readonly turns: Array<Turn>;
+  /** Each step an agent was started for, every time, a replay's too. */
+  readonly agentStarts: Array<string>;
   readonly ticketComments: Array<string>;
   /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
@@ -489,6 +491,7 @@ export const runTicket = async (scenario: Scenario) => {
     },
     wardenRequests: [],
     turns: [],
+    agentStarts: [],
     ticketComments: [],
     ticketStates: [],
     refusedMoves: [],
@@ -544,6 +547,7 @@ export const runTicket = async (scenario: Scenario) => {
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
+      world.agentStarts.push(input.origin.step);
       if (!outputs.has(input.key)) {
         const turn: Turn = {
           key: input.key,
