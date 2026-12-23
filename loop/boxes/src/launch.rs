@@ -13,11 +13,11 @@ use crate::podman::{self, LABEL_RUN, LABEL_STEP};
 use crate::{acl, checkout, names, proxy, warden};
 
 /// What the outer half hands the inner half through sudo's `env_keep`, and nothing else.
-pub const PASSED_ENV: [&str; 3] = [
-    "LOOP_BOX_GITHUB_TOKEN",
-    "LOOP_BOX_PROXY_TICKET",
-    "T3CODE_THREAD_ID",
-];
+pub const PASSED_ENV: [&str; 2] = ["LOOP_BOX_PROXY_TICKET", "T3CODE_THREAD_ID"];
+
+/// The box's `GH_TOKEN`, for git's credential helper and gh, which want one: the proxy drops
+/// any credential the box sends GitHub and adds the session's own token, which the box never has.
+pub const GH_PLACEHOLDER: &str = "added-by-the-loop-proxy";
 
 /// A box older than this is on the health check's list.
 pub const STALE_SECS: i64 = 24 * 60 * 60;
@@ -106,15 +106,21 @@ pub fn outer(config: &Config, exe: &Path, provider: &str, args: Vec<OsString>) -
     if let Err(e) = acl::share_objects(&project.objects(), me, agent) {
         return e;
     }
-    let granted =
-        match warden::credentials(&config.warden_socket, &run, &step, &project.repo, &role) {
-            Ok(granted) => granted,
-            Err(e) => return e,
-        };
+    // The box's session with the warden lasts as long as the box may run, and no longer.
+    let granted = match warden::credentials(
+        &config.warden_socket,
+        &run,
+        &step,
+        &project.repo,
+        &role,
+        config.limits.time_limit_secs,
+    ) {
+        Ok(granted) => granted,
+        Err(e) => return e,
+    };
     let mut sudo = Command::new(&config.sudo);
     sudo.env_clear()
         .env("PATH", PATH)
-        .env("LOOP_BOX_GITHUB_TOKEN", &granted.token)
         .env("LOOP_BOX_PROXY_TICKET", &granted.proxy_ticket);
     if let Some(thread) = &thread {
         sudo.env("T3CODE_THREAD_ID", thread);
@@ -191,10 +197,6 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
         Ok(path) => path,
         Err(e) => return e,
     };
-    let token = match secret_from_env("LOOP_BOX_GITHUB_TOKEN") {
-        Ok(v) => v,
-        Err(e) => return e,
-    };
     let ticket = match secret_from_env("LOOP_BOX_PROXY_TICKET") {
         Ok(v) => v,
         Err(e) => return e,
@@ -236,7 +238,7 @@ pub fn inner_run(config: &Config, args: &[OsString]) -> String {
     });
     let mut podman = podman_command(config);
     podman
-        .env("GH_TOKEN", token)
+        .env("GH_TOKEN", GH_PLACEHOLDER)
         .env("T3CODE_WORKFLOW_RUN_ID", run)
         .env("T3CODE_WORKFLOW_STEP", step)
         .env("LOOP_BOX_COMMIT", commit)

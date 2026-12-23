@@ -15,9 +15,9 @@ use crate::names;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_REPLY: u64 = 1024 * 1024;
 
-/// The token and ticket the warden hands one session. Never printed.
+/// The ticket the warden hands one session, which the proxy trades for the session's GitHub
+/// token: no token reaches the launcher or the box. Never printed.
 pub struct Granted {
-    pub token: String,
     pub proxy_ticket: String,
 }
 
@@ -38,18 +38,19 @@ struct Reply {
 #[derive(Deserialize)]
 struct Credentials {
     repo: String,
-    token: String,
     proxy_ticket: String,
 }
 
-/// The step's credentials, asked as its `role`: the warden mints for the role V3 Studio names for
-/// the step, and refuses when it isn't this one.
+/// The step's credentials, asked as its `role`: the warden grants for the role V3 Studio names
+/// for the step, and refuses when it isn't this one. The session it opens lasts the box's
+/// `time_limit_secs` at most, and never past the warden's own limit.
 pub fn credentials(
     socket: &Path,
     run: &str,
     step: &str,
     repo: &str,
     role: &str,
+    time_limit_secs: u64,
 ) -> Result<Granted, String> {
     let stream = UnixStream::connect(socket)
         .map_err(|e| format!("can't reach the warden at {}: {e}", socket.display()))?;
@@ -67,6 +68,7 @@ pub fn credentials(
         step,
         repo,
         role,
+        time_limit_secs,
     )
 }
 
@@ -114,6 +116,7 @@ pub fn ask(
     step: &str,
     repo: &str,
     role: &str,
+    time_limit_secs: u64,
 ) -> Result<Granted, String> {
     let mut line = serde_json::to_string(&serde_json::json!({
         "op": "credentials",
@@ -121,6 +124,7 @@ pub fn ask(
         "step": step,
         "repo": repo,
         "role": role,
+        "time_limit_secs": time_limit_secs,
     }))
     .map_err(|e| format!("can't write the request: {e}"))?;
     line.push('\n');
@@ -131,7 +135,7 @@ pub fn ask(
 
     let mut raw = Vec::new();
     let read = BufReader::new(reader.take(MAX_REPLY)).read_until(b'\n', &mut raw);
-    // The answer's text holds the token and the ticket: it is wiped once read, whatever it held.
+    // The answer's text holds the ticket: it is wiped once read, whatever it held.
     let parsed = match read {
         Err(e) => Err(format!("no answer from the warden: {e}")),
         Ok(_) if raw.last() != Some(&b'\n') => {
@@ -158,10 +162,8 @@ pub fn ask(
     if !granted.repo.eq_ignore_ascii_case(repo) {
         return Err("the warden's credentials are for another repo".into());
     }
-    names::secret("the token", &granted.token)?;
     names::secret("the proxy ticket", &granted.proxy_ticket)?;
     Ok(Granted {
-        token: granted.token,
         proxy_ticket: granted.proxy_ticket,
     })
 }
@@ -193,7 +195,15 @@ mod tests {
             Duration::from_millis(300),
             "the warden",
         );
-        let result = ask(std::io::sink(), reader, "run-41", "build", "o/r", "builder");
+        let result = ask(
+            std::io::sink(),
+            reader,
+            "run-41",
+            "build",
+            "o/r",
+            "builder",
+            3600,
+        );
         let took = started.elapsed();
         drop(ours);
         let Err(e) = result else {
@@ -213,6 +223,7 @@ mod tests {
             "build",
             "o/r",
             "builder",
+            3600,
         );
         (result, String::from_utf8(sent).unwrap())
     }
@@ -222,18 +233,17 @@ mod tests {
         let (_, sent) = asked("{}\n");
         assert_eq!(
             sent,
-            "{\"op\":\"credentials\",\"repo\":\"o/r\",\"role\":\"builder\",\"run\":\"run-41\",\"step\":\"build\"}\n"
+            "{\"op\":\"credentials\",\"repo\":\"o/r\",\"role\":\"builder\",\"run\":\"run-41\",\"step\":\"build\",\"time_limit_secs\":3600}\n"
         );
     }
 
     #[test]
     fn takes_a_grant() {
         let (granted, _) = asked(
-            r#"{"decision":"allow","reasons":["permit"],"policy_version":"v","seq":3,"credentials":{"repo":"O/R","token":"ghs_x","expires_at":"t","permissions":{},"proxy_ticket":"wpt_y","proxy_ticket_expires_at":"t"}}
+            r#"{"decision":"allow","reasons":["permit"],"policy_version":"v","seq":3,"credentials":{"repo":"O/R","proxy_ticket":"wpt_y","proxy_ticket_expires_at":"t","deadline":"t"}}
 "#,
         );
         let granted = granted.unwrap();
-        assert_eq!(granted.token, "ghs_x");
         assert_eq!(granted.proxy_ticket, "wpt_y");
         assert_eq!(format!("{granted:?}"), "Granted(redacted)");
     }
@@ -258,11 +268,11 @@ mod tests {
             ("not json\n", "doesn't parse"),
             ("{\"decision\":\"allow\"}\n", "sent none"),
             (
-                "{\"decision\":\"allow\",\"credentials\":{\"repo\":\"o/other\",\"token\":\"t\",\"proxy_ticket\":\"p\"}}\n",
+                "{\"decision\":\"allow\",\"credentials\":{\"repo\":\"o/other\",\"proxy_ticket\":\"p\"}}\n",
                 "another repo",
             ),
             (
-                "{\"decision\":\"allow\",\"credentials\":{\"repo\":\"o/r\",\"token\":\"a b\",\"proxy_ticket\":\"p\"}}\n",
+                "{\"decision\":\"allow\",\"credentials\":{\"repo\":\"o/r\",\"proxy_ticket\":\"a b\"}}\n",
                 "isn't a token",
             ),
             ("{\"decision\":\"maybe\"}\n", "refused"),

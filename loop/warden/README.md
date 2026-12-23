@@ -2,8 +2,9 @@
 
 The loop's warden decides what the loop may do, by Cedar policy, and records why. It's a small
 service on a Unix socket, run as its own user, `loop-warden`, whose files only that user can read.
-It also hands each agent session a GitHub token for one repo, good for an hour, and decides what
-each project may spend in a day.
+It also mints each boxed agent session's GitHub tokens for one repo, an hour each, for the egress
+proxy to add on the box's behalf and renew while the box may run, and decides what each project
+may spend in a day.
 
 It holds the loop's merge gate too: it posts the `loop/gate` commit status on a PR's head only
 when everything it reads for itself allows it, through a GitHub App whose key only it can read,
@@ -51,19 +52,15 @@ One JSON object per line, answered by one JSON object per line:
 - `credentials` is the box launcher's, as an agent session starts; see "Credentials" below.
 - `spend` asks whether a session may spend an amount, and `usage` settles what the egress proxy
   reserved for a model request; see "Spending" below.
-- `ticket` is the egress proxy's, as it opens a box's socket: `{"op":"ticket","ticket":"wpt_…"}`
-  answers with the session the ticket was issued for, `"session":{"run","step","repo","expires_at"}`
-  (Unix seconds). Only a uid in the config's `proxies` may ask. The answer takes the ticket: each
-  ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The
-  policies are asked again first, as for the credentials, so a forbid for the run since stops
-  the box's way out too. The record names the run and step, never the ticket.
+- `ticket`, `renew`, `revoke` and `end` are the egress proxy's, for a box's session; see "A box's
+  session" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
 or a record that couldn't be written). `allow` on `forbid` and `explain` means it was done. A
 decision gives at most 20 policy reasons, each cut to 500 characters, then how many more there
-were. A `credentials` reply may add the warden's own lines after those: the grant, or a token it
-couldn't revoke.
+were. A `credentials`, `ticket` or `renew` reply may add the warden's own lines after those: the
+grant, or a token it couldn't revoke.
 
 Gate and permit requests read GitHub and V3 Studio, so the warden takes them one at a time, and
 all connections share one rate for them: 10 at once, then one every 9 seconds. A gate makes at
@@ -88,17 +85,22 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 ## Credentials
 
 ```json
-{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo","role":"builder"}
-{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","builder token and proxy ticket for owner/repo until 2026-12-14T13:00:00Z"],"policy_version":"9f2c…","seq":13,
- "credentials":{"repo":"owner/repo","token":"ghs_…","expires_at":"2026-12-14T13:00:00Z","permissions":{"contents":"write",…},"proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z"}}
+{"op":"credentials","run":"run-41","step":"build","repo":"owner/repo","role":"builder","time_limit_secs":14400}
+{"decision":"allow","reasons":["permit base.cedar#4: sessions work in the fork","builder proxy ticket for owner/repo until 2026-12-14T13:00:00Z, its session until 2026-12-14T16:00:00Z at the latest"],"policy_version":"9f2c…","seq":13,
+ "credentials":{"repo":"owner/repo","proxy_ticket":"wpt_…","proxy_ticket_expires_at":"2026-12-14T13:00:00Z","deadline":"2026-12-14T16:00:00Z"}}
 ```
 
-`role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`): `builder`,
-`reviewer` or `dispatch`. A request naming no role, or another, is refused as it's read. The
-warden hands them out only when every one of these holds, in this order, and asks GitHub for
-nothing until the first five do:
+The launcher gets a proxy ticket and no token: the egress proxy trades the ticket for the
+session's first token, adds it on GitHub's routes, and renews it while the box may run (see "A
+box's session"). `role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`):
+`builder`, `reviewer` or `dispatch`. A request naming no role, or another, is refused as it's
+read. `time_limit_secs` is the box's time limit, at least 1: the session ends then, or four hours
+after the request, whichever is sooner (its `deadline`), and no token is minted for it past that.
+The warden issues the ticket only when the first five of these hold, in this order, and mints
+the token, when the ticket is claimed and at each renewal, only when every one holds again:
 
-1. The caller's uid, from the socket, is one of the config's `callers`: the box launcher's.
+1. The caller's uid, from the socket, is one of the config's `callers`, the box launcher's, for
+   `credentials`; one of its `proxies`, the egress proxy's, for a mint at `ticket` or `renew`.
 2. The policies permit `Loop::Agent::"<step>"` the action `credentials` on `Loop::Repo::"<repo>"`
    in the run. The repo is named in lowercase, so write it so in policies. Default deny applies,
    so each repo needs a permit, and a forbid for the run stops its credentials too.
@@ -140,14 +142,18 @@ nothing until the first five do:
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
    can't put anything else, a secret included, in the record.
 
-7. The warden issues a proxy ticket for the session, which the egress proxy claims once (the
-   `ticket` request above). It expires with the token. The warden keeps only each live ticket's SHA-256, in memory,
-   so a restart ends them; at most 10,000 live at once.
-8. The grant is recorded, with the role the token was minted for. The policies are checked again first, and held until the record is
+7. The grant is recorded, with the role the token was minted for. The policies are checked again first, and held until the record is
    written, so a forbid that landed while GitHub was asked still wins. If the record can't be
-   written, the token is revoked and the ticket withdrawn.
+   written, the token is revoked.
 
-The token and the ticket are in that one reply alone, to the caller that asked, over the socket.
+For `credentials`, steps 1 to 5 hold, then the warden issues a proxy ticket for the session,
+which the egress proxy claims once. It lasts an hour, or to the deadline if that is sooner. The
+warden keeps only each live ticket's SHA-256, in memory, so a restart ends them; at most 10,000
+live at once. Its record is written as step 7's is, the policies held, and if it can't be, the
+ticket is withdrawn.
+
+The ticket is in that one reply alone, to the caller that asked, and a token only in the
+`ticket` or `renew` reply to the proxy, over the socket.
 Neither, nor the App's key, nor the JWT signed with it, is ever written to the audit log, a reply's
 reasons, an error, or stderr: the record keeps the repo, the role and the token's expiry (`grant`), and the
 digests of the request as every record does. In memory they're held in a type that prints as
@@ -157,6 +163,39 @@ moved out of the parsed answer, not copied; the `Authorization` header the warde
 the same way. (The HTTP client keeps its own copies of each request's
 `Authorization` header and of what it reads, which the warden can't wipe.) GitHub's message on a refusal is quoted, clipped, unless it holds any of the JWT. A
 config error names the field, not a refused URL.
+
+## A box's session
+
+The egress proxy holds a box's GitHub token, and the box never does. These requests are the
+proxy's alone (a uid in `proxies`), and each is recorded under its op with the run and step,
+never a ticket, key or token.
+
+- `ticket` claims a ticket as the proxy opens the box's socket: `{"op":"ticket","ticket":"wpt_…"}`.
+  Each ticket is answered once, so it opens one box's socket, and a copy of it opens nothing. The
+  warden mints the session's first token as "Credentials" says, every check made again, and
+  answers with `"session":{"run","step","repo","expires_at","deadline","key","token"}` (Unix
+  seconds): `expires_at` is when the token stops serving the box (its hour, or the deadline if
+  sooner), and `key` (`wps_…`) the session's, which the proxy alone holds. The warden keeps only
+  the key's SHA-256 and its tokens', in memory. A refusal spends the ticket; one whose record
+  couldn't be written leaves it as it was, to expire. A minted token that isn't handed out is
+  revoked.
+- `renew`, `{"op":"renew","session":"wps_…"}`, mints the session's next token for the same run,
+  step, repo and role, every check made again as for the first: a step that has ended, a run
+  forbidden since, a step whose role or repo V3 Studio now names otherwise, or GitHub's token
+  not as asked gets none, with its reason. The answer is `"session":{…,"expires_at","token"}`,
+  never past the deadline, and no token is minted once the deadline has passed. A session the
+  warden doesn't know (one it didn't open since it started, one ended, or one past its
+  deadline) is refused: a restarted warden renews nothing, and the proxy ends the box's access.
+- `revoke`, `{"op":"revoke","session":"wps_…","token":"ghs_…"}`, revokes a token the proxy
+  renewed past, once the requests that carried it are done. Only a live token of that session is
+  revoked, once; it can only take access away.
+- `end`, `{"op":"end","session":"wps_…","token":"ghs_…"}`, ends the session as the box's access
+  ends (its process exits, its time is up, a renewal is refused or never came): its last token
+  is revoked if it is the session's, and the session renews nothing more. A session is kept an
+  hour past its deadline so it can still be ended; at most 10,000 at once.
+
+A session lasts at most four hours, and never past the box's time limit; each token is GitHub's
+hour, and none ever has more than the first grant's repo and role.
 
 ## Spending
 
@@ -188,13 +227,14 @@ routes and spending"), in two steps:
   It's allowed as any spend is, against the project's total with every open reservation in it, so
   requests sent at once can't pass the floor together, and its record (`spend.reserve`) counts
   until it's settled. The reply's `seq` names it. At most 10,000 are open at once; one left open
-  two hours, past the end of any request's ticket, is forgotten and stays charged in full.
+  five hours, past the end of any box's session and its last token, is forgotten and stays
+  charged in full.
 - **`usage`**, from a uid in `proxies` alone, settles an open reservation of the same run and step,
   once: its record (`spend.settles`) charges `usd_micros` to the reservation's project in its
   place, past the floor if need be, as the cost has happened, on the day the reservation was
   made. A request reserved before UTC midnight is that day's however late it ends, so it never
   adds to the next day's total on top of what that day reserves. A report for a reservation that
-  isn't open (unknown, settled, past its two hours, or another step's) is refused, and the
+  isn't open (unknown, settled, past its five hours, or another step's) is refused, and the
   reservation stays as it was. It asks V3 Studio nothing,
   so a step that ended as its answer did is still charged. `basis` says how the proxy read the cost
   (`usage`, `unbilled` or `reserved`), and `model` is its price table's name for the model, letters,
@@ -204,7 +244,7 @@ routes and spending"), in two steps:
 
 At start the warden adds up the day from the log: allowed spends and reservations made that day,
 each settled reservation's `usage` counted in its place, and opens again the reservations of the
-last two hours, so a report after a restart still settles.
+last five hours, so a report after a restart still settles.
 
 ## The config
 
@@ -241,7 +281,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
 ```
 
 - `callers`: the uids that may ask for credentials or spend, the box launcher's.
-- `proxies`: the uids that may claim a proxy ticket, reserve spending and report usage, the egress
+- `proxies`: the uids that may claim a proxy ticket, renew, revoke and end a box's session, reserve spending and report usage, the egress
   proxy's (`loop-proxy`). Neither root nor a caller; empty unless given, so no one may.
 - `github.api`: GitHub's REST API, `https://api.github.com` unless given; for GHE.com,
   `https://api.NAME.ghe.com`, and for a GitHub Enterprise Server, `https://HOST/api/v3`. The

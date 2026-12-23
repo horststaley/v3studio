@@ -1,6 +1,6 @@
-//! Asks the warden whose a proxy ticket is, over its Unix socket, and what a model request may
-//! spend. The warden hands each ticket's session to one asking only: a ticket opens one box's
-//! socket, once.
+//! Asks the warden whose a proxy ticket is, over its Unix socket, renews and ends the box
+//! sessions it opens, and asks what a model request may spend. The warden hands each ticket's
+//! session to one asking only: a ticket opens one box's socket, once.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::secret::wipe;
+use crate::secret::{Secret, wipe};
 use crate::usage::{Charge, warden_name};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -25,13 +25,37 @@ pub struct TicketSession {
     pub run: String,
     pub step: String,
     pub repo: String,
+    /// Unix seconds: when the session's first grant ends.
+    pub expires_at: u64,
+    /// Unix seconds: when the session's access ends, whatever it renews.
+    pub deadline: u64,
+}
+
+/// A ticket claimed: the box's session, the key it renews and ends by, and its first token.
+#[derive(Debug)]
+pub struct Claimed {
+    pub session: TicketSession,
+    pub key: Secret,
+    pub token: Secret,
+}
+
+/// A session renewed: its new token, and when it expires.
+#[derive(Debug)]
+pub struct Renewed {
+    pub token: Secret,
     /// Unix seconds.
     pub expires_at: u64,
 }
 
 pub trait Warden: Send + Sync {
     /// Claims `ticket`: its session, or why not. A ticket is claimed once.
-    fn claim(&self, ticket: &str) -> Result<TicketSession, String>;
+    fn claim(&self, ticket: &str) -> Result<Claimed, String>;
+    /// A new token for the session `key`, or why not: one `unavailable` is worth asking again.
+    fn renew(&self, key: &Secret) -> Result<Renewed, Refusal>;
+    /// Revokes `token`, one the session `key` has renewed past.
+    fn revoke(&self, key: &Secret, token: &Secret) -> Result<(), String>;
+    /// Ends the session `key`, revoking `token`, its last.
+    fn end(&self, key: &Secret, token: &Secret) -> Result<(), String>;
 }
 
 /// Why a reservation wasn't made.
@@ -67,14 +91,57 @@ struct Ask<'a> {
     ticket: &'a str,
 }
 
+#[derive(Serialize)]
+struct Renew<'a> {
+    op: &'static str,
+    session: &'a str,
+}
+
+#[derive(Serialize)]
+struct Retire<'a> {
+    op: &'static str,
+    session: &'a str,
+    token: &'a str,
+}
+
 #[derive(Deserialize)]
 struct Reply {
     decision: String,
     #[serde(default)]
     reasons: Vec<String>,
-    session: Option<TicketSession>,
+    session: Option<SessionReply>,
     /// The audit record the warden made: a reservation's id.
     seq: Option<u64>,
+}
+
+/// The session as the warden's reply carries it, its key and token wiped when dropped.
+#[derive(Deserialize)]
+struct SessionReply {
+    run: String,
+    step: String,
+    repo: String,
+    expires_at: u64,
+    deadline: u64,
+    key: Option<String>,
+    token: String,
+}
+
+impl Drop for SessionReply {
+    fn drop(&mut self) {
+        for text in [self.key.as_mut(), Some(&mut self.token)]
+            .into_iter()
+            .flatten()
+        {
+            // SAFETY: zeros keep the String valid UTF-8.
+            wipe(unsafe { text.as_bytes_mut() });
+        }
+    }
+}
+
+impl SessionReply {
+    fn take_token(&mut self) -> Secret {
+        Secret::new(std::mem::take(&mut self.token).into_bytes())
+    }
 }
 
 #[derive(Serialize)]
@@ -161,15 +228,62 @@ impl SocketWarden<'_> {
 }
 
 impl Warden for SocketWarden<'_> {
-    fn claim(&self, ticket: &str) -> Result<TicketSession, String> {
+    fn claim(&self, ticket: &str) -> Result<Claimed, String> {
         if !ticket_shape(ticket) {
             return Err("that isn't a proxy ticket".into());
         }
-        session_of(self.ask(&Ask {
+        claimed_of(self.ask(&Ask {
             op: "ticket",
             ticket,
         })?)
     }
+
+    fn renew(&self, key: &Secret) -> Result<Renewed, Refusal> {
+        let session = text(key).map_err(|why| Refusal {
+            unavailable: false,
+            why,
+        })?;
+        let reply = self
+            .ask(&Renew {
+                op: "renew",
+                session,
+            })
+            .map_err(|why| Refusal {
+                unavailable: true,
+                why,
+            })?;
+        renewed_of(reply)
+    }
+
+    fn revoke(&self, key: &Secret, token: &Secret) -> Result<(), String> {
+        self.retire("revoke", key, token)
+    }
+
+    fn end(&self, key: &Secret, token: &Secret) -> Result<(), String> {
+        self.retire("end", key, token)
+    }
+}
+
+impl SocketWarden<'_> {
+    fn retire(&self, op: &'static str, key: &Secret, token: &Secret) -> Result<(), String> {
+        let reply = self.ask(&Retire {
+            op,
+            session: text(key)?,
+            token: text(token)?,
+        })?;
+        match reply.decision.as_str() {
+            "allow" => Ok(()),
+            _ if reply.seq.is_some() => {
+                Err(format!("the warden refused: {}", reply.reasons.join("; ")))
+            }
+            _ => Err("the warden couldn't record it".into()),
+        }
+    }
+}
+
+/// A key or token as the text the warden takes.
+fn text(secret: &Secret) -> Result<&str, String> {
+    std::str::from_utf8(secret.expose()).map_err(|_| "a key or token that isn't text".to_owned())
 }
 
 impl Spending for SocketWarden<'_> {
@@ -255,17 +369,55 @@ fn read_line(mut reader: impl BufRead) -> Result<Reply, String> {
     serde_json::from_slice(&reply).map_err(|_| "the warden's answer doesn't parse".to_owned())
 }
 
-pub fn read_reply(reader: impl BufRead) -> Result<TicketSession, String> {
-    session_of(read_line(reader)?)
+pub fn read_reply(reader: impl BufRead) -> Result<Claimed, String> {
+    claimed_of(read_line(reader)?)
 }
 
-fn session_of(reply: Reply) -> Result<TicketSession, String> {
+fn claimed_of(reply: Reply) -> Result<Claimed, String> {
     match (reply.decision.as_str(), reply.session) {
-        ("allow", Some(session)) => Ok(session),
+        ("allow", Some(mut session)) => {
+            let key = session
+                .key
+                .take()
+                .ok_or("the warden gave the session no key")?;
+            Ok(Claimed {
+                key: Secret::new(key.into_bytes()),
+                token: session.take_token(),
+                session: TicketSession {
+                    run: std::mem::take(&mut session.run),
+                    step: std::mem::take(&mut session.step),
+                    repo: std::mem::take(&mut session.repo),
+                    expires_at: session.expires_at,
+                    deadline: session.deadline,
+                },
+            })
+        }
         _ => Err(format!(
             "the warden refused the ticket: {}",
             reply.reasons.join("; ")
         )),
+    }
+}
+
+/// A renewal the warden made, or why not. A refusal it made no record of (too many connections,
+/// or a record it couldn't write) is worth asking again.
+fn renewed_of(reply: Reply) -> Result<Renewed, Refusal> {
+    match (reply.decision.as_str(), reply.session, reply.seq) {
+        ("allow", Some(mut session), _) => Ok(Renewed {
+            token: session.take_token(),
+            expires_at: session.expires_at.min(session.deadline),
+        }),
+        ("deny", _, Some(_)) => Err(Refusal {
+            unavailable: false,
+            why: format!(
+                "the warden refused the renewal: {}",
+                reply.reasons.join("; ")
+            ),
+        }),
+        _ => Err(Refusal {
+            unavailable: true,
+            why: "the warden couldn't record a renewal: ask again later".into(),
+        }),
     }
 }
 
@@ -309,14 +461,43 @@ mod tests {
 
     #[test]
     fn reads_the_warden_s_answer() {
-        let ok = br#"{"decision":"allow","reasons":[],"session":{"run":"r","step":"s","repo":"o/r","expires_at":5}}
+        let ok = br#"{"decision":"allow","reasons":[],"session":{"run":"r","step":"s","repo":"o/r","expires_at":5,"deadline":9,"key":"wps_k","token":"ghs_t"}}
 "#;
-        assert_eq!(read_reply(&ok[..]).unwrap().repo, "o/r");
+        let claimed = read_reply(&ok[..]).unwrap();
+        assert_eq!(claimed.session.repo, "o/r");
+        assert_eq!(
+            (claimed.session.expires_at, claimed.session.deadline),
+            (5, 9)
+        );
+        assert_eq!(claimed.key.expose(), b"wps_k");
+        assert_eq!(claimed.token.expose(), b"ghs_t");
+        // A claim with no key opens nothing.
+        let keyless = br#"{"decision":"allow","reasons":[],"session":{"run":"r","step":"s","repo":"o/r","expires_at":5,"deadline":9,"token":"ghs_t"}}
+"#;
+        assert!(read_reply(&keyless[..]).is_err());
         let no = br#"{"decision":"deny","reasons":["claimed already"]}
 "#;
         assert!(read_reply(&no[..]).unwrap_err().contains("claimed already"));
         assert!(read_reply(&br#"{"decision":"allow"}"#[..]).is_err());
         assert!(read_reply(&b"{\"decision\":\"allow\"}\n"[..]).is_err());
+    }
+
+    #[test]
+    fn reads_a_renewal() {
+        let read = |line: &[u8]| renewed_of(read_line(line).unwrap());
+        let renewed = read(br#"{"decision":"allow","reasons":[],"seq":7,"session":{"run":"r","step":"s","repo":"o/r","expires_at":50,"deadline":40,"token":"ghs_n"}}
+"#)
+        .unwrap();
+        // Never past the deadline.
+        assert_eq!(renewed.expires_at, 40);
+        assert_eq!(renewed.token.expose(), b"ghs_n");
+        let refused =
+            read(b"{\"decision\":\"deny\",\"reasons\":[\"the step is completed\"],\"seq\":8}\n")
+                .unwrap_err();
+        assert!(!refused.unavailable && refused.why.contains("the step is completed"));
+        let unrecorded =
+            read(b"{\"decision\":\"deny\",\"reasons\":[\"audit log unavailable\"]}\n").unwrap_err();
+        assert!(unrecorded.unavailable && !unrecorded.why.contains("audit"));
     }
 
     #[test]

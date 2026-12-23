@@ -4,6 +4,7 @@ pub mod addr;
 pub mod config;
 pub mod control;
 pub mod http;
+pub mod keeper;
 pub mod links;
 pub mod log;
 pub mod net;

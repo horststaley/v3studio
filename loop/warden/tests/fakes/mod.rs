@@ -87,6 +87,9 @@ pub enum Mode {
     GenesisToken,
     /// A good answer whose token is `PUNCTUATION_TOKEN`, which no field holds but the line does.
     PunctuationToken,
+    /// A good answer whose token is `State::chain`, as a test sets it: the chain digest the next
+    /// record carries as its `prev`.
+    Chain,
 }
 
 /// One request the fake saw.
@@ -105,6 +108,8 @@ pub struct State {
     pub revoked: Vec<String>,
     pub jwts: Vec<String>,
     pub bad_jwts: usize,
+    /// The token `Mode::Chain` gives.
+    pub chain: String,
 }
 
 pub struct FakeGitHub {
@@ -290,10 +295,12 @@ fn github(
             if mode == Mode::RefuseEchoingJwt {
                 return (401, json!({"message": "Bad credentials", "token": bearer}));
             }
+            let chain = state.chain.clone();
             let fixed = match mode {
                 Mode::RunAsToken => Some(RUN_AS_TOKEN),
                 Mode::GenesisToken => Some(GENESIS_TOKEN),
                 Mode::PunctuationToken => Some(PUNCTUATION_TOKEN),
+                Mode::Chain => Some(chain.as_str()),
                 _ => None,
             };
             if let Some(token) = fixed {

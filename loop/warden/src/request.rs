@@ -26,6 +26,9 @@ pub enum Request {
     Holds(HoldsRequest),
     Ticket(TicketRequest),
     Usage(UsageRequest),
+    Renew(RenewRequest),
+    End(EndRequest),
+    Revoke(RevokeRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -33,9 +36,9 @@ pub const MAX_NAME: usize = 256;
 /// Most one spend request may ask for, in millionths of a US dollar: a million dollars.
 pub const MAX_SPEND: u64 = 1_000_000_000_000;
 
-/// The box launcher's request as a session starts: a token for `repo`, and a proxy ticket, for
-/// the agent step `step` of run `run`, whose role the launcher was told is `role`. The token is
-/// minted only if V3 Studio names the same role for the step.
+/// The box launcher's request as a session starts: a proxy ticket for the agent step `step` of
+/// run `run`, in `repo`, whose role the launcher was told is `role`, for a box that runs at most
+/// `time_limit_secs`. It's issued only if V3 Studio names the same role for the step.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialsRequest {
@@ -43,6 +46,7 @@ pub struct CredentialsRequest {
     pub step: String,
     pub repo: String,
     pub role: String,
+    pub time_limit_secs: u64,
 }
 
 /// The egress proxy's request as a box's socket is opened: the session `ticket` was issued for.
@@ -61,11 +65,76 @@ impl std::fmt::Debug for TicketRequest {
 
 /// A proxy ticket as the warden makes them: `wpt_` and 64 lowercase hex digits.
 pub fn is_ticket(text: &str) -> bool {
+    is_key(text, "wpt_")
+}
+
+/// A box session's key as the warden makes them: `wps_` and 64 lowercase hex digits.
+pub fn is_session_key(text: &str) -> bool {
+    is_key(text, "wps_")
+}
+
+fn is_key(text: &str, prefix: &str) -> bool {
     text.len() == 68
-        && text.starts_with("wpt_")
+        && text.starts_with(prefix)
         && text[4..]
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Longest GitHub token a revoke or end may name, in bytes.
+pub const MAX_TOKEN: usize = 8192;
+
+/// A GitHub token as a revoke or end names it: letters, digits, `_`, `-` and `.`, as GitHub's
+/// are, its stateless ones among them.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_TOKEN
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+/// The egress proxy's renewal of a box's session, by the key the warden gave it with the claim:
+/// a new token for the same step, repo and role.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenewRequest {
+    pub session: String,
+}
+
+/// The egress proxy's end of a box's session: `token`, the session's last, is revoked, and the
+/// session forgotten.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndRequest {
+    pub session: String,
+    pub token: String,
+}
+
+/// The egress proxy's revocation of `token`, one the session has renewed past.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeRequest {
+    pub session: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for RenewRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RenewRequest(redacted)")
+    }
+}
+
+impl std::fmt::Debug for EndRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EndRequest(redacted)")
+    }
+}
+
+impl std::fmt::Debug for RevokeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RevokeRequest(redacted)")
+    }
 }
 
 /// May the agent step `step` of run `run` spend `usd_micros` (millionths of a US dollar)? A
@@ -411,6 +480,11 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                     "role isn't one the warden mints tokens for".into(),
                 ));
             }
+            if c.time_limit_secs == 0 {
+                return Err(ParseError::Invalid(
+                    "time_limit_secs must be at least 1".into(),
+                ));
+            }
             RepoName::parse(&c.repo)
                 .map(|_| ())
                 .map_err(|why| ParseError::Invalid(clip(&why, MAX_ERROR)))
@@ -457,6 +531,18 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                 Err(ParseError::Invalid("ticket isn't a proxy ticket".into()))
             }
         }
+        Request::Renew(r) => session_key(&r.session),
+        Request::End(EndRequest { session, token })
+        | Request::Revoke(RevokeRequest { session, token }) => {
+            session_key(session)?;
+            if is_token(token) {
+                Ok(())
+            } else {
+                Err(ParseError::Invalid(format!(
+                    "token must be 1 to {MAX_TOKEN} letters, digits, '_', '-' or '.'"
+                )))
+            }
+        }
         Request::Spend(s) => {
             run_or_step("run", &s.run)?;
             run_or_step("step", &s.step)?;
@@ -494,6 +580,16 @@ fn validate(request: &Request) -> Result<(), ParseError> {
             }
             Ok(())
         }
+    }
+}
+
+fn session_key(text: &str) -> Result<(), ParseError> {
+    if is_session_key(text) {
+        Ok(())
+    } else {
+        Err(ParseError::Invalid(
+            "session isn't a box session's key".into(),
+        ))
     }
 }
 
@@ -578,7 +674,7 @@ mod tests {
         let explain = parse_request(br#"{"op":"explain","pr":"o/r#1"}"#).unwrap();
         assert!(matches!(explain, Request::Explain(_)));
         let credentials = parse_request(
-            br#"{"op":"credentials","run":"r","step":"build","repo":"o/r","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"build","repo":"o/r","role":"builder","time_limit_secs":60}"#,
         )
         .unwrap();
         assert!(matches!(credentials, Request::Credentials(_)));
@@ -610,6 +706,15 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(ticket, Request::Ticket(_)));
+        let key = format!("wps_{}", "0a".repeat(32));
+        let renew = parse_request(format!(r#"{{"op":"renew","session":"{key}"}}"#).as_bytes());
+        assert!(matches!(renew, Ok(Request::Renew(_))));
+        for op in ["end", "revoke"] {
+            for token in ["ghs_abc", "ghs_12_eyJh.eyJz.c2ln-_"] {
+                let line = format!(r#"{{"op":"{op}","session":"{key}","token":"{token}"}}"#);
+                assert!(parse_request(line.as_bytes()).is_ok(), "{line}");
+            }
+        }
         // A ticket in a Debug, as a failed assertion prints, shows nothing of it.
         assert!(!format!("{ticket:?}").contains("0a0a"));
     }
@@ -632,19 +737,19 @@ mod tests {
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Repo","id":"o/r","repo":"o/r"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Branch","id":"b"}}"#,
             br#"{"op":"check","run":"r","principal":"a","action":"push","resource":{"type":"Ticket","id":"b"}}"#,
-            br#"{"op":"credentials","run":"r","step":"s","role":"builder"}"#,
-            br#"{"op":"credentials","run":"","step":"s","repo":"o/r","role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"","repo":"o/r","role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"s\n","repo":"o/r","role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r/x","role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/..","role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":["o/r","o/q"],"role":"builder"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","token":"x"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":""}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"owner"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"Reviewer"}"#,
-            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":null}"#,
+            br#"{"op":"credentials","run":"r","step":"s","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"","step":"s","repo":"o/r","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"","repo":"o/r","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s\n","repo":"o/r","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r/x","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/..","role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":["o/r","o/q"],"role":"builder","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","token":"x","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"owner","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"Reviewer","time_limit_secs":60}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":null,"time_limit_secs":60}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":0}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":-1}"#,
             br#"{"op":"spend","run":"r","step":"s","usd_micros":1.5}"#,
@@ -658,6 +763,9 @@ mod tests {
             br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","model":"a b"}"#,
             br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","model":""}"#,
             br#"{"op":"usage","run":"r","step":"s","reservation":1,"usd_micros":1,"basis":"usage","project":"p"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder"}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","time_limit_secs":0}"#,
+            br#"{"op":"credentials","run":"r","step":"s","repo":"o/r","role":"builder","time_limit_secs":-1}"#,
             br#"{"op":"ticket","ticket":"ghs_0123"}"#,
             br#"{"op":"ticket","ticket":"wpt_0123"}"#,
             br#"{"op":"ticket"}"#,
@@ -696,10 +804,28 @@ mod tests {
         }
         assert!(parse_request(check_line(r#","extra":true"#).as_bytes()).is_err());
         let long = format!(
-            r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r","role":"builder"}}"#,
+            r#"{{"op":"credentials","run":"{}","step":"s","repo":"o/r","role":"builder","time_limit_secs":60}}"#,
             "r".repeat(MAX_NAME + 1)
         );
         assert!(parse_request(long.as_bytes()).is_err());
+        let key = format!("wps_{}", "0a".repeat(32));
+        for line in [
+            r#"{"op":"renew"}"#.to_owned(),
+            format!(r#"{{"op":"renew","session":"wpt_{}"}}"#, "0a".repeat(32)),
+            format!(r#"{{"op":"renew","session":"wps_{}"}}"#, "0A".repeat(32)),
+            format!(r#"{{"op":"renew","session":"{key}","token":"ghs_x"}}"#),
+            format!(r#"{{"op":"end","session":"{key}"}}"#),
+            format!(r#"{{"op":"end","session":"{key}","token":""}}"#),
+            format!(r#"{{"op":"end","session":"{key}","token":"ghs x"}}"#),
+            format!(r#"{{"op":"revoke","session":"{key}","token":"ghs\nx"}}"#),
+            format!(
+                r#"{{"op":"revoke","session":"{key}","token":"{}"}}"#,
+                "t".repeat(MAX_TOKEN + 1)
+            ),
+            r#"{"op":"revoke","session":"wps_0a","token":"ghs_x"}"#.to_owned(),
+        ] {
+            assert!(parse_request(line.as_bytes()).is_err(), "accepted {line}");
+        }
         let long = format!(
             r#"{{"op":"hold","pr":"o/r#7","reason":"{}"}}"#,
             "r".repeat(MAX_HOLD_REASON + 1)

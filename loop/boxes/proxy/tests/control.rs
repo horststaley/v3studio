@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,10 @@ use loop_proxy::control::{CONTROL_SOCKET, Server};
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, now};
-use loop_proxy::warden::{MemorySpending, TicketSession, Warden, ticket_shape};
+use loop_proxy::secret::Secret;
+use loop_proxy::warden::{
+    Claimed, MemorySpending, Refusal, Renewed, TicketSession, Warden, ticket_shape,
+};
 
 fn skip(why: &str) -> bool {
     if std::env::var_os("LOOP_BOX_CI").is_some() {
@@ -24,17 +28,48 @@ fn skip(why: &str) -> bool {
     true
 }
 
-/// Hands each ticket's session out once, as the warden does.
-struct FakeWarden(Mutex<BTreeMap<String, TicketSession>>);
+/// Hands each ticket's session out once, as the warden does, with a key and token named for its
+/// run; renews nothing, as a warden that can't be reached; and keeps each session ended.
+struct FakeWarden {
+    sessions: Mutex<BTreeMap<String, TicketSession>>,
+    ended: Arc<Mutex<Vec<(String, String)>>>,
+}
 
 impl Warden for FakeWarden {
-    fn claim(&self, ticket: &str) -> Result<TicketSession, String> {
+    fn claim(&self, ticket: &str) -> Result<Claimed, String> {
         if !ticket_shape(ticket) {
             return Err("that isn't a proxy ticket".into());
         }
-        self.0.lock().unwrap().remove(ticket).ok_or_else(|| {
-            "no live proxy ticket matches: unknown, expired or claimed already".into()
+        let session = self
+            .sessions
+            .lock()
+            .unwrap()
+            .remove(ticket)
+            .ok_or_else(|| {
+                "no live proxy ticket matches: unknown, expired or claimed already".to_owned()
+            })?;
+        Ok(Claimed {
+            key: Secret::new(format!("wps_{}", session.run).into_bytes()),
+            token: Secret::new(format!("ghs_{}", session.run).into_bytes()),
+            session,
         })
+    }
+
+    fn renew(&self, _: &Secret) -> Result<Renewed, Refusal> {
+        Err(Refusal {
+            unavailable: true,
+            why: "can't reach the warden".into(),
+        })
+    }
+
+    fn revoke(&self, _: &Secret, _: &Secret) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn end(&self, key: &Secret, token: &Secret) -> Result<(), String> {
+        let text = |s: &Secret| String::from_utf8(s.expose().to_vec()).unwrap();
+        self.ended.lock().unwrap().push((text(key), text(token)));
+        Ok(())
     }
 }
 
@@ -45,6 +80,8 @@ fn ticket(n: u8) -> String {
 struct Rig {
     dir: PathBuf,
     log: Arc<MemoryLog>,
+    /// The sessions the warden was told ended: each key and its last token.
+    ended: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 fn start(name: &str, callers: &[u32]) -> Option<Rig> {
@@ -57,6 +94,11 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
         return None;
     }
     let _ = std::fs::remove_file(dir.join("probe.sock"));
+    Some(serve(dir, callers))
+}
+
+/// A proxy serving the control socket in `dir`, as one that starts there.
+fn serve(dir: PathBuf, callers: &[u32]) -> Rig {
     let callers: Vec<String> = callers.iter().map(u32::to_string).collect();
     let text = include_str!("../config.example.json")
         .replace("[990]", &format!("[{}]", callers.join(",")))
@@ -71,6 +113,7 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 step: "build".into(),
                 repo: "owner/repo".into(),
                 expires_at: now() + 3600,
+                deadline: now() + 4 * 3600,
             },
         ),
         (
@@ -80,6 +123,7 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 step: "build".into(),
                 repo: "other/repo".into(),
                 expires_at: now() + 3600,
+                deadline: now() + 4 * 3600,
             },
         ),
         (
@@ -89,6 +133,7 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 step: "build".into(),
                 repo: "owner/repo".into(),
                 expires_at: now().saturating_sub(1),
+                deadline: now() + 4 * 3600,
             },
         ),
         (
@@ -98,6 +143,7 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 step: "review".into(),
                 repo: "owner/repo".into(),
                 expires_at: now() + 3600,
+                deadline: now() + 4 * 3600,
             },
         ),
         (
@@ -107,10 +153,12 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
                 step: "build".into(),
                 repo: "owner/repo".into(),
                 expires_at: now() + 2,
+                deadline: now() + 4 * 3600,
             },
         ),
     ]);
     let log = Arc::new(MemoryLog::default());
+    let ended = Arc::new(Mutex::new(Vec::new()));
     let server = Arc::new(Server::new(
         config,
         Proxy {
@@ -118,16 +166,33 @@ fn start(name: &str, callers: &[u32]) -> Option<Rig> {
             log: log.clone(),
             spending: Arc::new(MemorySpending::default()),
         },
-        Box::new(FakeWarden(Mutex::new(sessions))),
+        Box::new(FakeWarden {
+            sessions: Mutex::new(sessions),
+            ended: Arc::clone(&ended),
+        }),
         log.clone(),
     ));
     std::thread::spawn(move || server.run());
     let until = Instant::now() + Duration::from_secs(10);
-    while !dir.join(CONTROL_SOCKET).exists() {
+    while UnixStream::connect(dir.join(CONTROL_SOCKET)).is_err() {
         assert!(Instant::now() < until, "the control socket never appeared");
         std::thread::sleep(Duration::from_millis(20));
     }
-    Some(Rig { dir, log })
+    Rig { dir, log, ended }
+}
+
+/// Waits for `what`, for up to 10 s.
+fn within(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn ended(rig: &Rig, run: &str) -> bool {
+    let session = (format!("wps_{run}"), format!("ghs_{run}"));
+    rig.ended.lock().unwrap().contains(&session)
 }
 
 fn open(rig: &Rig, line: &str) -> serde_json::Value {
@@ -271,7 +336,106 @@ fn each_box_s_socket_serves_its_own_ticket_alone_and_ends_with_it() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(UnixStream::connect(&five).is_err());
+    // The warden is told, with its last token, so it revokes the token.
+    within("the warden wasn't told the session ended", || {
+        ended(&rig, "run-5")
+    });
     // The others' tickets haven't ended, so their sockets are still there.
     assert!(one.exists() && four.exists());
+    assert!(!ended(&rig, "run-1") && !ended(&rig, "run-4"));
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
+/// The launcher's inner half, which asks for the box's socket and then becomes podman: here, a
+/// Python process that asks and then sleeps.
+const INNER_HALF: &str = "import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode())
+print(s.makefile().readline(), flush=True)
+time.sleep(600)
+";
+
+#[test]
+fn the_session_ends_when_the_process_that_asked_ends() {
+    let Some(rig) = start("process", &[me()]) else {
+        return;
+    };
+    if Command::new("python3").arg("--version").output().is_err() {
+        skip("no python3 here");
+        return;
+    }
+    let mut podman = Command::new("python3")
+        .args(["-c", INNER_HALF])
+        .arg(rig.dir.join(CONTROL_SOCKET))
+        .arg(format!(
+            "{{\"op\":\"open\",\"ticket\":\"{}\"}}\n",
+            ticket(1)
+        ))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reply = String::new();
+    BufReader::new(podman.stdout.take().unwrap())
+        .read_line(&mut reply)
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["decision"], "allow", "{reply}");
+    let socket = PathBuf::from(reply["socket"].as_str().unwrap());
+    // A connection the box holds open, from a process that isn't the one that asked: the
+    // container, which can outlive podman.
+    let mut held = UnixStream::connect(&socket).unwrap();
+    held.write_all(b"GET http://example.com/ HTTP/1.1\r\n")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!ended(&rig, "run-1"));
+
+    // Podman's process ends, and with it the box's network: the connection it held is cut, its
+    // socket goes, and the warden is told, with its last token.
+    podman.kill().unwrap();
+    podman.wait().unwrap();
+    let cut = Instant::now();
+    held.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut answer = String::new();
+    let _ = held.read_to_string(&mut answer);
+    assert!(cut.elapsed() < Duration::from_secs(5), "{answer}");
+    within("the warden wasn't told the session ended", || {
+        ended(&rig, "run-1")
+    });
+    within("the box's socket outlived its process", || !socket.exists());
+    assert!(UnixStream::connect(&socket).is_err());
+    let lines = rig.log.lines.lock().unwrap().clone();
+    assert!(
+        lines.iter().any(|l| l.contains("the box's process ended")),
+        "{lines:?}"
+    );
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
+#[test]
+fn a_restarted_proxy_leaves_no_box_a_way_out() {
+    let Some(rig) = start("restart", &[me()]) else {
+        return;
+    };
+    let reply = open(
+        &rig,
+        &format!("{{\"op\":\"open\",\"ticket\":\"{}\"}}\n", ticket(1)),
+    );
+    assert_eq!(reply["decision"], "allow", "{reply}");
+    let socket = PathBuf::from(reply["socket"].as_str().unwrap());
+    assert!(socket.exists());
+    // A proxy that starts again in the same folder removes the sockets the stopped one left: a
+    // box that had one has no network from then on. Its ticket was claimed, so the warden opens
+    // it no second session, and the token the stopped proxy held died with it.
+    let again = serve(rig.dir.clone(), &[me()]);
+    assert!(!socket.exists());
+    assert!(UnixStream::connect(&socket).is_err());
+    // The new proxy serves other boxes.
+    let reply = open(
+        &again,
+        &format!("{{\"op\":\"open\",\"ticket\":\"{}\"}}\n", ticket(4)),
+    );
+    assert_eq!(reply["decision"], "allow", "{reply}");
     let _ = std::fs::remove_dir_all(&rig.dir);
 }

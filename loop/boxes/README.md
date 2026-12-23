@@ -27,13 +27,15 @@ nothing under another name.
    gives `loop-agent` that repository's objects to read, by ACL (below). The box gets a
    checkout of its own of that commit (see "The box's checkout"), never the worktree.
 3. It asks the warden for the session's credentials:
-   `{"op":"credentials","run","step","repo","role"}`, the repo being the project's. The warden
-   mints by the role V3 Studio names for the step, and refuses one asked as another role, so the
-   box's token is its role's: a reviewer's reads and can't push. A refusal, or no warden, ends
-   the launch with the warden's reasons; nothing has started.
+   `{"op":"credentials","run","step","repo","role","time_limit_secs"}`, the repo being the
+   project's and the time limit the box's. The warden grants by the role V3 Studio names for the
+   step, and refuses one asked as another role, so the box's GitHub access is its role's: a
+   reviewer's reads and can't push. It answers with a proxy ticket, and no token: the egress
+   proxy holds the session's token (see "The box's session"). A refusal, or no warden, ends the
+   launch with the warden's reasons; nothing has started.
 4. It runs `sudo -n -u loop-agent -- /usr/local/libexec/loop-box/loop-box inner run …` (the
    provider, run, step, role, worktree, commit and branch, then V3 Studio's arguments), with only
-   the token, the proxy ticket and the thread id in sudo's environment. That inner half checks its
+   the proxy ticket and the thread id in sudo's environment. That inner half checks its
    arguments again (the role and its image among them), as `loop-agent`, against the root-owned
    config.
 5. It pulls the role's image unless podman has it, so a box that can't start doesn't spend its
@@ -72,18 +74,19 @@ the launcher's own exits 125, as podman's does.
 - **Disk:** a user quota on `loop-agent` of 20 GiB and 2,000,000 files, on the filesystem of its
   home, where its containers' storage keeps every box's checkout, when that filesystem has user
   quotas on. It counts all boxes together. See "Disk".
-- **Environment:** `GH_TOKEN` (the warden's token for the project's repo), `T3CODE_THREAD_ID`,
+- **Environment:** `GH_TOKEN` (a placeholder, `added-by-the-loop-proxy`, for git's credential
+  helper and gh: the proxy drops it and adds the session's token), `T3CODE_THREAD_ID`,
   `T3CODE_WORKFLOW_RUN_ID`, `T3CODE_WORKFLOW_STEP`, `HOME`, and `LOOP_BOX_COMMIT`,
   `LOOP_BOX_BRANCH` and `LOOP_BOX_REPO` for its checkout, beside the image's own. The proxy
   ticket isn't there: the inner half spends it on the box's socket before podman starts. Values reach podman by name from its environment, never in its arguments. Nothing
   else of V3 Studio's environment, the owner's API keys among it, gets in.
 - **The sudoers line** (`loop-box.sudoers`): members of `loop-callers` may run
   `/usr/local/libexec/loop-box/loop-box` as `loop-agent` with no password, and nothing else. sudo
-  keeps three variables, starts no terminal, and neither logs nor mails a run, allowed or
+  keeps two variables, starts no terminal, and neither logs nor mails a run, allowed or
   refused, nor its input or output, whatever the rest of sudoers sets: a session's arguments and
   stdio are its own. No credential is in any argument of the launcher, sudo or podman: V3 Studio
-  gives Claude and Codex their MCP credentials over stdin, and the warden's grant travels in
-  sudo's kept variables and podman's environment. The line names the launcher, not podman: a
+  gives Claude and Codex their MCP credentials over stdin, and the warden's ticket travels in
+  sudo's kept variables. The line names the launcher, not podman: a
   sudoers rule can't limit podman's options (its wildcards match spaces and any option), so the
   root-owned launcher builds them from its root-owned config, and refuses to run as anyone but
   `loop-agent`. Boxes serve one caller, the owner: `loop-callers` holds only the owner, and the
@@ -99,10 +102,6 @@ The warden sees none of this: it hands out credentials. The box is the wall.
 - **Host paths in the provider's arguments** (an attachments folder, a settings file) don't exist
   in the box. V3 Studio's MCP server is reachable only through the proxy, at the one endpoint the
   project's allowlist names; wiring the box's MCP config to it waits on a later ticket.
-- **Credentials past the hour.** The warden's token lasts GitHub's hour, and the proxy ticket
-  with it. A box's network ends with its ticket's hour: its socket is removed and every
-  connection through it closed. A box that runs longer keeps a dead token and has no way out,
-  until a later ticket adds a refresh.
 - **A per-box disk limit.** Rootless podman can't give a volume a quota of its own, and its
   `--storage-opt size` needs XFS or Btrfs and covers only the image's layer, which is read-only
   here anyway.
@@ -118,10 +117,10 @@ request it does one of two things, or refuses it:
 - **A route** (`http://<route>.loop.internal/…`, or one of the route's local names): the proxy
   sends the request on over https to the route's host, which it names itself in the TLS hello
   and the `Host` header, checking the host's certificate against the public roots. A route
-  either adds a credential of its own in its header, or passes the box's own `authorization` on
-  (GitHub's, whose token is the one the warden minted for the step's role). The box's own
-  `authorization` (but on a route that passes it), `x-api-key` and the route's header are
-  dropped first, on every route, so the box's placeholder never reaches the host, and the box
+  either adds a credential of its own in its header, or the session's GitHub token, as
+  `authorization: Basic` for `x-access-token`, which git and gh both take (see "The box's
+  session"). The box's own `authorization`, `x-api-key` and the route's header are dropped first,
+  on every route, so the box's placeholder never reaches the host, and the box
   never holds the real key. So are headers that name a host or URL in place of `Host`
   (`forwarded`, `x-forwarded-*`, `x-host`, `x-original-host`, `x-original-uri`, `x-original-url`,
   `x-rewrite-url`). The image points Claude Code at `anthropic` (or the route its build names,
@@ -188,9 +187,9 @@ What it holds to:
   second line (`usage`) once its reservation is settled (see "Model routes and spending").
 - **Limits:** a request's head within 64 KiB, its end included, and 30 seconds; a connection idle for 10 minutes is
   closed; 64 connections a box, 1,024 in all, 256 boxes, and a thread that can't be made
-  drops its connection, not the proxy; and everything ends when the ticket does: no read or
-  write, of the box or the host, in a request or an answer, waits past the ticket's
-  end, none starts after it; a connection or TLS handshake that completes after it carries nothing;
+  drops its connection, not the proxy; and everything ends when the box's session does: no read
+  or write, of the box or the host, in a request or an answer, waits past the session's end, as
+  renewals move it, none starts after it; a connection or TLS handshake that completes after it carries nothing;
   and what of a request's body is still in the proxy's buffer when it ends is dropped, not sent.
 
 ### Model routes and spending
@@ -324,7 +323,50 @@ session to it: the folder is the proxy's, with the agents' group allowed to pass
 list it, so a box's socket is found only by its random name, and no box sees the folder. Every
 socket is the agents' group's to connect to and no one else's, and the proxy checks each
 connection's uid against its `callers` too. A box's socket goes, with every connection through
-it, when its ticket expires (see "Credentials past the hour").
+it, when its session ends (see "The box's session").
+
+### The box's session
+
+The box never holds a GitHub token. When the proxy claims the box's ticket, the warden mints the
+session's first token, GitHub's hour, for the step's repo and role, and gives the proxy the
+session's key. The proxy adds the token on the routes that take `session_credential` (GitHub's
+and its API's) and holds it in memory alone: it reaches no log, no answer and no box. A
+session lasts the box's time limit at most, and never more than four hours from the launch: a
+box given a longer limit has no network past them.
+
+With 10 minutes of a token left, the proxy asks the warden to `renew` it. The warden decides
+each renewal as it did the first token, the policies, V3 Studio's step and role, and GitHub's
+answer all checked again, and records it; the new token is the same run's, step's, repo's and
+role's, and lasts no longer than an hour or the session's deadline. Nothing in the box can ask
+for a renewal, prolong one or widen one. A request in flight keeps the token it started with;
+once none carries a token the proxy renewed past, the proxy has the warden revoke it. A request's
+waits follow the session's end as renewals move it, so a model stream that runs across a renewal
+goes on, and its spending is reserved and settled once, as any request's.
+
+The session ends, closing every connection through the box's socket and removing it, within a
+second of the first of these, and the proxy log says why:
+
+- the warden refuses a renewal: the step has ended, the run is forbidden, V3 Studio names
+  another role or repo, or GitHub's token isn't as asked;
+- the box's time limit, or the four hours, is up;
+- the token's hour ends with no renewal, because the warden couldn't be asked (the proxy asks
+  again every 30 seconds) or couldn't record one;
+- the process that asked for the socket ends: the launcher's inner half, which became the box's
+  `podman run`. The proxy follows it by the pidfd the kernel gives for the control socket's
+  caller, so a container or `conmon` that outlives podman has no network either.
+
+Then the proxy sends the warden `end` with the session's last token, which the warden revokes.
+
+**A restart of either service never leaves access open:**
+
+- **The proxy:** the sessions and tokens it held are gone with it. As it starts again it
+  removes every box socket it left, so a running box has no network from then on: the relay
+  answers each connection `502`, and the box's ticket was claimed, so it gets no other session.
+  The tokens the stopped proxy held reach no box and expire within their hour.
+- **The warden:** it forgets every session. A running box keeps the token it has until its next
+  renewal, which a restarted warden refuses ("opened before the warden started"): the proxy
+  ends the box's session then, at most 50 minutes after the restart, and no token is minted for
+  it again.
 
 Credentials are added on the proxy's own plain-http routes, and every TLS connection is the
 proxy's own, to a host it named itself: the proxy intercepts no TLS, and the image holds no
@@ -341,9 +383,9 @@ private project or registry, stay on the machine.
 - `projects`: each project's allowlist, by the repo the warden's tickets name.
 - `routes`: each route's `upstream` (`https://host[/path]`) and either its `credential` (the
   `header` to set, a `prefix` such as `Bearer `, and the `file` holding the credential, owned by
-  `loop-proxy`, mode 0600, one line of printable characters) or `box_credential`, which passes
-  the box's own `authorization` on. The box's is the GitHub token the warden minted, so the
-  proxy won't start with `box_credential` on a route to any host but `github.com`,
+  `loop-proxy`, mode 0600, one line of printable characters) or `session_credential`, which
+  adds the session's GitHub token (see "The box's session"). The proxy won't start with
+  `session_credential` on a route to any host but `github.com`,
   `api.github.com` or a GHE.com tenant's (`NAME.ghe.com`, `api.NAME.ghe.com`), over https, or a
   stand-in on this machine's loopback; `rewrite_urls` (see "Rewritten answers"); and
   `local_names`, names under `.localhost` the box may reach the route by too, for a tool that
@@ -398,12 +440,14 @@ podman build --build-arg ROLE=reviewer \
   reviewer's reads the repo and writes nothing on GitHub.
 - **git:** `/etc/gitconfig` sends `https://github.com/` to GitHub's route, as
   `http://github.localhost/`, fetches and pushes alike; names one credential helper,
-  `git-credential-loop`, which answers that route alone with the box's `GH_TOKEN`, the warden's
-  one-hour token, stores nothing and erases nothing; and names
+  `git-credential-loop`, which answers that route alone with the box's `GH_TOKEN`, a
+  placeholder the proxy replaces with the session's token, stores nothing and erases nothing;
+  and names
   `loop-box <loop-box@loop.invalid>` as the author of a box's commits, since a box's `HOME` is
   empty.
 - **gh:** `GH_HOST` is `github.localhost`, which gh reaches over plain http, its API at
-  `api.github.localhost`, GitHub's API route, with `GH_TOKEN`. It finds the repo from the
+  `api.github.localhost`, GitHub's API route, where the proxy adds the session's token in place
+  of `GH_TOKEN`'s placeholder. It finds the repo from the
   checkout's `origin`, which git shows as GitHub's route.
 - **npm and cargo:** `/usr/local/etc/npmrc` names npm's route as the registry (npm names it in
   place of the registry's host in tarballs' URLs too), and `/.cargo/config.toml` replaces
@@ -448,7 +492,7 @@ at, which it can write in full:
   `git fetch origin --tags`), as the workflow's briefs say for the base; the borrowed objects
   make that fetch small.
 - **Its work comes back** only by push, through the egress proxy, to the project's repo on
-  GitHub, with the box's token, by GitHub's route. Nothing of the owner's reads the box's checkout: the owner's
+  GitHub, with the session's token, which the proxy adds, by GitHub's route. Nothing of the owner's reads the box's checkout: the owner's
   tools and V3 Studio's server never run git, or anything that reads a folder's own settings,
   in a checkout a box can write. The worktree V3 Studio made stays the owner's, unchanged; a
   boxed step's changes show on its branch, not in the worktree. `origin` names GitHub's https
@@ -607,7 +651,7 @@ config in a test folder:
   run starts nothing; no worktree whose `.git` is missing, a folder or a link, or of another
   repository than the project's, starts a box, whatever git settings the caller's environment
   holds; the inner half refuses other worktrees, `..`, a malformed commit or branch, unknown
-  providers, missing tokens, any user but the agent's, a config others can write, no
+  providers, a missing or malformed ticket, any user but the agent's, a config others can write, no
   `SUDO_UID`, a caller who isn't the config's owner (in `run`, `clean` and `stale`), and objects
   that are a link's or not the caller's; `clean` removes boxes with their checkouts, and it and
   `stale` leave another caller's boxes alone; a config that names no owner starts nothing; a
@@ -622,9 +666,10 @@ config in a test folder:
   stand-in podman, like rootless podman, refuses one), the inner half runs every podman in `/`
   and starts the box; a podman that fails to say whether it has the image, exit 1 with a reason
   or any other failure, stops the launch with its reason, pulls nothing and spends no ticket.
-- `warden`: the whole launch through a stand-in warden on a Unix socket: granted, the grant
-  reaches the box under its own names and sudo gets nothing else, with the worktree's commit and
-  branch; refused or hung up, nothing starts.
+- `warden`: the whole launch through a stand-in warden on a Unix socket: the request names the
+  box's time limit; granted, the ticket reaches the inner half and sudo gets nothing else, the box
+  gets `GH_TOKEN`'s placeholder and the worktree's commit and branch; refused or hung up, nothing
+  starts.
 - `acl`: the walk on a real filesystem, and with `sudo -n -u nobody` standing for `loop-agent`,
   that it reads the objects, those written after the walk too, changes none of them, and reads
   nothing a link leads to.
@@ -652,7 +697,7 @@ config in a test folder:
   registry, the relay as the entrypoint, and, with the launcher's own options, a box that commits
   in its own checkout and changes none of the project's objects or refs; and, through a stand-in
   proxy on its socket, that git, gh, npm and cargo ask for their routes alone, git and gh with
-  the session's token, and an https request comes as a `CONNECT`.
+  the box's `GH_TOKEN`, and an https request comes as a `CONNECT`.
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 
@@ -662,7 +707,7 @@ config in a test folder:
   elsewhere refused and logged; a route whose host resolves to this machine, a metadata address,
   or a private address beside a public one refused before anything is dialled; a route's
   request gets the credential and loses the box's, with its body re-framed; GitHub's route
-  passes the box's own token and no other credential; a route is reached by its local name, and
+  adds the session's token, and none of the box's; a route is reached by its local name, and
   no other `.localhost` name is, and a local name resolves and dials its route's real host
   alone, never this machine; a redirect is never followed, and one to another host takes no
   credential there; a route over real TLS reaches its own host by name, in the TLS
@@ -690,7 +735,20 @@ config in a test folder:
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused
   before the ticket is claimed; the log never holds the ticket; two boxes' sockets are two, each
-  logged as its own ticket's run and step; and a socket goes when its ticket ends.
+  logged as its own ticket's run and step; a socket goes when its session ends, and the warden
+  is told; when the process that asked for the socket (a stand-in for podman) is killed, a
+  connection the box still holds is cut, its socket goes and the warden is told; and a proxy
+  that starts again removes the sockets the stopped one left.
+- `renewal`: a box's session with tokens that last seconds and a fake warden, over loopback TCP,
+  a child process standing in for podman: real git (`ls-remote`) and gh (`gh api user`) work
+  past the first token's end, through a stand-in GitHub that takes only a live token, and a
+  model stream that runs across the renewals ends whole, reserved and settled once; a token
+  renewed past is revoked only once the request that carried it is done; a refused renewal cuts
+  a stream that was going and refuses what follows; the box's process ending cuts a connection
+  its container holds, even while a renewal waits on a slow warden; no renewal passes the box's time limit; a warden that can't be asked
+  leaves access only until the token's end; a restarted warden's refusal ends the session at the
+  next renewal; and the warden is told each session's end, with its last token. No log line
+  holds a token.
 
 Tests that need something this machine lacks (podman, a Unix socket, ACLs, `sudo -n`) skip and
 say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub's Ubuntu runner,

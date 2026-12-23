@@ -1,8 +1,9 @@
 //! The control socket, where the box launcher trades a box's ticket for a socket of its own, and
-//! each box's socket, its one way out.
+//! each box's socket, its one way out, for as long as the box's process runs and the warden
+//! renews its session.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -13,9 +14,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
+use crate::keeper::{BoxProcess, Timing, keep};
 use crate::log::{Entry, Log};
 use crate::proxy::{Proxy, Session, now};
-use crate::secret::wipe;
+use crate::secret::{Secret, wipe};
 use crate::warden::Warden;
 
 /// Most boxes with a live socket at once.
@@ -37,6 +39,8 @@ pub struct Server {
     pub proxy: Proxy,
     pub warden: Box<dyn Warden>,
     pub log: Arc<dyn Log>,
+    /// When each box's session is renewed.
+    pub timing: Timing,
     boxes: Arc<AtomicUsize>,
     connections: Arc<AtomicUsize>,
 }
@@ -72,6 +76,7 @@ impl Server {
             proxy,
             warden,
             log,
+            timing: Timing::default(),
             boxes: Arc::new(AtomicUsize::new(0)),
             connections: Arc::new(AtomicUsize::new(0)),
         }
@@ -122,12 +127,16 @@ impl Server {
         }
     }
 
-    /// Claims the ticket the caller sends, and opens a socket for its session.
+    /// Claims the ticket the caller sends, and opens a socket for its session, which lasts while
+    /// the caller's process runs: the launcher's inner half, which becomes the box's podman.
     fn open(self: &Arc<Self>, stream: &UnixStream) -> Result<(PathBuf, u64), String> {
         let uid = peer_uid(stream).ok_or("can't tell who asked")?;
         if !self.config.callers.contains(&uid) {
             return Err("only the box launcher may ask for a socket".into());
         }
+        // Taken before the ticket is claimed, so a box whose process the proxy can't follow
+        // never gets a session.
+        let process = peer_process(stream).ok_or("can't tell which process asked")?;
         let mut line = Vec::new();
         let read = BufReader::new(stream.take(MAX_LINE)).read_until(b'\n', &mut line);
         let parsed = match read {
@@ -142,10 +151,16 @@ impl Server {
         let Some(slot) = Slot::take(&self.boxes, MAX_BOXES) else {
             return Err(format!("{MAX_BOXES} boxes have sockets already"));
         };
-        let ticket = self.warden.claim(&open.ticket)?;
+        let claimed = self.warden.claim(&open.ticket)?;
         drop(open);
+        let (ticket, key) = (claimed.session, Arc::new(claimed.key));
+        // A session that opens no socket is ended with the warden at once, its token revoked.
+        let abandon = |token: &Secret, why: String| {
+            let _ = self.warden.end(&key, token);
+            Err(why)
+        };
         if ticket.expires_at <= now() {
-            return Err("the ticket has expired".into());
+            return abandon(&claimed.token, "the ticket has expired".into());
         }
         let allowlist = self.config.allowlist(&ticket.repo);
         let entry = |decision, reason| Entry {
@@ -163,45 +178,76 @@ impl Server {
             let _ = self
                 .log
                 .write(&entry("deny", "no allowlist names the repo"));
-            return Err("no allowlist names the session's repo".into());
+            return abandon(
+                &claimed.token,
+                "no allowlist names the session's repo".into(),
+            );
         };
-        let path = self
-            .config
-            .run_dir
-            .join(format!("box-{}.sock", random_hex()?));
-        let listener = bind(&path)?;
+        let path = match random_hex() {
+            Ok(name) => self.config.run_dir.join(format!("box-{name}.sock")),
+            Err(why) => return abandon(&claimed.token, why),
+        };
+        let listener = match bind(&path) {
+            Ok(listener) => listener,
+            Err(why) => return abandon(&claimed.token, why),
+        };
         if self
             .log
             .write(&entry("allow", "a socket for the box"))
             .is_err()
         {
             let _ = std::fs::remove_file(&path);
-            return Err("can't log the box's socket".into());
+            return abandon(&claimed.token, "can't log the box's socket".into());
         }
-        let session = Session {
-            run: ticket.run,
-            step: ticket.step,
-            repo: ticket.repo,
-            expires_at: ticket.expires_at,
+        let session = Arc::new(Session::new(
+            ticket.run.clone(),
+            ticket.step.clone(),
+            ticket.repo.clone(),
             allowlist,
-        };
-        let expires_at = session.expires_at;
+            ticket.expires_at,
+            ticket.deadline,
+            claimed.token,
+        ));
+        let expires_at = session.end();
+        // The keeper first: a socket no keeper renews and ends isn't served.
+        let server = Arc::clone(self);
+        let (kept, kept_key) = (Arc::clone(&session), Arc::clone(&key));
+        let keeper = std::thread::Builder::new().spawn(move || {
+            keep(
+                &kept,
+                &kept_key,
+                &process,
+                server.warden.as_ref(),
+                server.log.as_ref(),
+                &server.timing,
+            );
+        });
+        if keeper.is_err() {
+            session.finish();
+            let _ = std::fs::remove_file(&path);
+            return abandon(
+                &session.token(),
+                "can't start keeping the box's session".into(),
+            );
+        }
         let server = Arc::clone(self);
         let socket = path.clone();
+        let served = Arc::clone(&session);
         let spawned = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
-            server.serve_box(listener, &socket, session);
+            server.serve_box(listener, &socket, served);
         });
         if spawned.is_err() {
+            // The keeper ends the session, and tells the warden.
+            session.finish();
             let _ = std::fs::remove_file(&path);
             return Err("can't start serving the box's socket".into());
         }
         Ok((path, expires_at))
     }
 
-    /// Takes the box's connections until its ticket expires, then removes its socket.
-    fn serve_box(self: &Arc<Self>, listener: UnixListener, path: &Path, session: Session) {
-        let session = Arc::new(session);
+    /// Takes the box's connections until its session ends, then removes its socket.
+    fn serve_box(self: &Arc<Self>, listener: UnixListener, path: &Path, session: Arc<Session>) {
         let busy = Arc::new(AtomicUsize::new(0));
         while !session.expired() {
             if !readable(&listener, 1000) {
@@ -298,6 +344,30 @@ fn readable(listener: &UnixListener, timeout_ms: i32) -> bool {
     // SAFETY: one valid pollfd for the listener, which outlives the call.
     let n = unsafe { libc::poll(fds.as_mut_ptr(), 1, timeout_ms) };
     n > 0 && fds[0].revents & libc::POLLIN != 0
+}
+
+/// The process at the other end, as it was when it connected, by a pidfd the kernel gives for
+/// it: no pid that a new process could take.
+fn peer_process(stream: &UnixStream) -> Option<BoxProcess> {
+    // Linux's own number for it, the same on every architecture the proxy builds for.
+    const SO_PEERPIDFD: libc::c_int = 77;
+    let mut fd: libc::c_int = -1;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `fd` and `len` are valid for the call and sized for an int.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            SO_PEERPIDFD,
+            (&mut fd as *mut libc::c_int).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 || fd < 0 || len as usize != std::mem::size_of::<libc::c_int>() {
+        return None;
+    }
+    // SAFETY: the kernel made the descriptor for this call alone.
+    Some(BoxProcess::new(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
 /// The uid of the process at the other end, as the kernel says.

@@ -15,10 +15,13 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::secret::Secret;
 use loop_proxy::usage::{Basis, Charge, Why};
 use loop_proxy::warden::{MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
+/// The session's GitHub token, which the proxy adds on GitHub's routes.
+const GH_TOKEN: &str = "ghs_session0123456789abcdefghij";
 const FIREWORKS_KEY: &str = "fw-real-0123456789abcdef";
 
 /// Resolves names from a table, and dials every address to one local server.
@@ -193,13 +196,15 @@ fn rig_from(text: &str) -> Rig {
 
 impl Rig {
     fn session(&self, expires_at: u64) -> Session {
-        Session {
-            run: "run-1".into(),
-            step: "build".into(),
-            repo: "owner/repo".into(),
+        Session::new(
+            "run-1".into(),
+            "build".into(),
+            "owner/repo".into(),
+            self.config.allowlist("owner/repo").unwrap(),
             expires_at,
-            allowlist: self.config.allowlist("owner/repo").unwrap(),
-        }
+            u64::MAX,
+            Secret::new(GH_TOKEN.as_bytes().to_vec()),
+        )
     }
 
     /// A connection from the box, served by the proxy in a thread of its own.
@@ -226,6 +231,15 @@ impl Rig {
     fn lines(&self) -> Vec<String> {
         self.log.lines.lock().unwrap().clone()
     }
+}
+
+/// The `authorization` header the proxy adds for a session's GitHub token.
+fn github_header(token: &str) -> String {
+    let encoded = loop_proxy::secret::base64(format!("x-access-token:{token}").as_bytes());
+    format!(
+        "authorization: Basic {}\r\n",
+        std::str::from_utf8(encoded.expose()).unwrap()
+    )
 }
 
 fn read_all(mut s: TcpStream) -> String {
@@ -1193,7 +1207,7 @@ fn a_route_speaks_only_tls_to_its_host() {
 }
 
 #[test]
-fn the_github_route_passes_the_box_s_own_token_and_no_other_credential() {
+fn the_github_route_adds_the_session_s_token_and_none_of_the_box_s() {
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
     let r = rig_route("github", port);
     let mut c = r.connect();
@@ -1219,11 +1233,15 @@ fn the_github_route_passes_the_box_s_own_token_and_no_other_credential() {
         sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
         "{sent}"
     );
-    assert!(
-        sent.contains("authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hzX2JveA==\r\n"),
-        "{sent}"
-    );
-    for gone in ["box-key", "proxy-authorization", "github.loop.internal"] {
+    // The session's token, as GitHub takes it for git, in place of the box's.
+    assert!(sent.contains(&github_header(GH_TOKEN)), "{sent}");
+    assert_eq!(sent.matches("authorization:").count(), 1, "{sent}");
+    for gone in [
+        "Z2hzX2JveA",
+        "box-key",
+        "proxy-authorization",
+        "github.loop.internal",
+    ] {
         assert!(!sent.contains(gone), "{gone} reached the host: {sent}");
     }
     // Neither the model's credentials nor any other route's go with it.
@@ -1248,7 +1266,8 @@ fn reaches_a_route_by_its_local_name() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
     assert!(sent.starts_with("POST /graphql HTTP/1.1\r\n"), "{sent}");
-    assert!(sent.contains("authorization: token ghs_box\r\n"), "{sent}");
+    assert!(sent.contains(&github_header(GH_TOKEN)), "{sent}");
+    assert!(!sent.contains("ghs_box"), "{sent}");
     assert!(
         sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
         "{sent}"

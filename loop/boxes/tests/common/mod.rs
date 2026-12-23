@@ -17,7 +17,9 @@ use loop_box::checkout::BOX_OBJECTS;
 pub const IMAGE: &str = "mirror.gcr.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab";
 pub const RUN: &str = "run-41";
 pub const STEP: &str = "review/2/glm";
-pub const TOKEN: &str = "ghs_testtoken0123456789";
+/// The box's `GH_TOKEN`: no token of GitHub's reaches the launcher or the box.
+#[allow(unused_imports)]
+pub use loop_box::launch::GH_PLACEHOLDER;
 pub const TICKET: &str = "wpt_testticket0123456789";
 /// The role the bed's project has an image for.
 pub const ROLE: &str = "builder";
@@ -335,7 +337,7 @@ tr '\0' '\n' < /proc/$$/environ | cut -d= -f1 | sort > {r}/sudo.env
 [[ $1 == -n && $2 == -u && $4 == -- ]] || {{ echo "fake sudo: unexpected form" >&2; exit 1; }}
 shift 4
 keep=()
-for name in LOOP_BOX_GITHUB_TOKEN LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
+for name in LOOP_BOX_PROXY_TICKET T3CODE_THREAD_ID; do
   [[ -n ${{!name+x}} ]] && keep+=("$name=${{!name}}")
 done
 exec env -i PATH=/usr/bin:/bin "${{keep[@]}}" SUDO_UID="$(id -u)" "$@"
@@ -508,7 +510,6 @@ esac
         let mut c = Command::new(&self.bin);
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("T3CODE_THREAD_ID", THREAD)
             .env("SUDO_UID", me_uid().to_string())

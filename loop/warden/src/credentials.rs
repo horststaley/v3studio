@@ -12,18 +12,27 @@ use crate::github::{GitHub, Permissions, RepoName, permissions_for};
 use crate::secret::Secret;
 use crate::studio::{LookupError, StepView, Studio};
 
-/// Most proxy tickets live at once. Each lasts as long as its token, an hour at most.
+/// Most proxy tickets live at once.
 pub const MAX_TICKETS: usize = 10_000;
+/// How long a proxy ticket waits to be claimed, in seconds.
+pub const TICKET_LIFE: u64 = 3600;
+/// The longest a box's session lasts from its grant, in seconds, whatever time limit the
+/// launcher names: the box's default limit.
+pub const MAX_SESSION: u64 = 4 * 3600;
+/// Most box sessions live at once.
+pub const MAX_SESSIONS: usize = 10_000;
+/// The longest a GitHub installation token lasts, in seconds.
+pub const TOKEN_LIFE: u64 = 3600;
 
-/// What a session gets: a token for one repo, and a ticket the egress proxy takes for it.
+/// What a session gets as it starts: a ticket the egress proxy takes for it. The proxy, not the
+/// box, gets the session's GitHub token, when it claims the ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Granted {
     pub repo: String,
-    pub token: Secret,
-    pub expires_at: String,
-    pub permissions: BTreeMap<String, String>,
     pub proxy_ticket: Secret,
     pub proxy_ticket_expires_at: String,
+    /// When the session's access ends at the latest, whatever it renews.
+    pub deadline: String,
 }
 
 /// Where a project's spending stands today, in millionths of a US dollar.
@@ -34,14 +43,35 @@ pub struct SpendState {
     pub daily_floor: u64,
 }
 
-/// The session a proxy ticket was issued for, and what the egress proxy learns of one it claims.
+/// The step a proxy ticket, and the box session it opens, are for: the warden's own copy, so a
+/// renewal is for the same run, step, repo and role as the grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOf {
+    pub run: String,
+    pub step: String,
+    pub repo: String,
+    pub role: String,
+    /// Unix seconds: the grant's time and the box's time limit. No access passes it.
+    pub deadline: u64,
+}
+
+/// A box's session as the egress proxy gets it, with a GitHub token, as it claims the ticket and
+/// at each renewal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProxySession {
     pub run: String,
     pub step: String,
     pub repo: String,
-    /// Unix seconds.
+    /// Unix seconds: when the token expires, or the deadline if that's sooner. The session's
+    /// access ends then unless it's renewed.
     pub expires_at: u64,
+    /// Unix seconds: when the session's access ends, whatever it renews.
+    pub deadline: u64,
+    /// The key the proxy renews, revokes and ends the session by: in the claim's reply alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<Secret>,
+    /// The session's GitHub token, which the proxy adds on GitHub's routes.
+    pub token: Secret,
 }
 
 /// Who may ask, and the services and limits credentials come from.
@@ -55,6 +85,7 @@ pub struct Credentials {
     /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar.
     floors: BTreeMap<String, u64>,
     tickets: Mutex<Tickets>,
+    sessions: Mutex<Sessions>,
     ledger: Mutex<Ledger>,
 }
 
@@ -72,6 +103,7 @@ impl Credentials {
             proxies: BTreeSet::new(),
             floors,
             tickets: Mutex::new(Tickets::default()),
+            sessions: Mutex::new(Sessions::default()),
             ledger: Mutex::new(Ledger::default()),
         }
     }
@@ -90,23 +122,21 @@ impl Credentials {
         uid.is_some_and(|uid| self.proxies.contains(&uid))
     }
 
-    /// The session of the live ticket `ticket`, claimed if `record` says so: a claimed ticket
-    /// is gone, so a second claim finds nothing. The ticket store is held throughout, so two
-    /// claims of one ticket can't both be granted.
-    pub fn claim_ticket(
-        &self,
-        ticket: &str,
-        now: u64,
-        record: impl FnOnce(Option<&ProxySession>) -> bool,
-    ) -> Option<ProxySession> {
+    /// Takes the live ticket `ticket`: the step it was issued for, or None. A ticket taken is
+    /// gone, so two claims of one can't both find it.
+    pub fn take_ticket(&self, ticket: &str, now: u64) -> Option<(SessionOf, u64)> {
         let mut tickets = lock(&self.tickets);
-        let found = tickets.resolve(ticket.as_bytes(), now);
-        if record(found.as_ref()) && found.is_some() {
-            tickets.live.remove(&sha256_hex(ticket.as_bytes()));
-            found
-        } else {
-            None
-        }
+        let key = sha256_hex(ticket.as_bytes());
+        let found = tickets.resolve(&key, now)?;
+        tickets.live.remove(&key);
+        Some(found)
+    }
+
+    /// Puts back a ticket whose claim couldn't be recorded, as it was.
+    pub fn restore_ticket(&self, ticket: &str, of: SessionOf, expires_at: u64) {
+        lock(&self.tickets)
+            .live
+            .insert(sha256_hex(ticket.as_bytes()), (of, expires_at));
     }
 
     pub fn may_ask(&self, uid: Option<u32>) -> bool {
@@ -168,9 +198,9 @@ impl Credentials {
         Ok(permissions)
     }
 
-    /// Issues a proxy ticket for `session`.
-    pub fn issue_ticket(&self, session: ProxySession, now: u64) -> Result<Secret, String> {
-        lock(&self.tickets).issue(session, now)
+    /// Issues a proxy ticket for `of`, lasting `TICKET_LIFE`: the ticket and its expiry.
+    pub fn issue_ticket(&self, of: SessionOf, now: u64) -> Result<(Secret, u64), String> {
+        lock(&self.tickets).issue(of, now)
     }
 
     /// Takes back a ticket whose grant couldn't be recorded.
@@ -180,14 +210,77 @@ impl Credentials {
             .remove(&sha256_hex(ticket.expose()));
     }
 
-    /// The session a live proxy ticket was issued for, as the egress proxy will ask.
-    pub fn proxy_session(&self, ticket: &str, now: u64) -> Option<ProxySession> {
-        lock(&self.tickets).resolve(ticket.as_bytes(), now)
+    /// The step a live proxy ticket was issued for, as the egress proxy will claim it.
+    pub fn ticket_for(&self, ticket: &str, now: u64) -> Option<SessionOf> {
+        lock(&self.tickets)
+            .resolve(&sha256_hex(ticket.as_bytes()), now)
+            .map(|(of, _)| of)
     }
 
     #[cfg(test)]
     pub(crate) fn live_tickets(&self) -> usize {
         lock(&self.tickets).live.len()
+    }
+
+    /// Opens a box's session for `of`, whose first token is `token`: the session's key.
+    pub fn open_session(&self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, String> {
+        lock(&self.sessions).open(of, token, now)
+    }
+
+    /// The session `key` names, if it's before its deadline: one that may renew.
+    pub fn session(&self, key: &str, now: u64) -> Option<SessionOf> {
+        let mut sessions = lock(&self.sessions);
+        sessions.prune(now);
+        sessions
+            .live
+            .get(&sha256_hex(key.as_bytes()))
+            .map(|live| live.of.clone())
+            .filter(|of| of.deadline > now)
+    }
+
+    /// The session `key` names, past its deadline too, until its tokens are surely dead: one
+    /// whose tokens may still be revoked.
+    pub fn session_any(&self, key: &str) -> Option<SessionOf> {
+        lock(&self.sessions)
+            .live
+            .get(&sha256_hex(key.as_bytes()))
+            .map(|live| live.of.clone())
+    }
+
+    /// Counts `token` as the session's, once minted for it: false if the session has ended since.
+    pub fn add_token(&self, key: &str, token: &Secret) -> bool {
+        match lock(&self.sessions)
+            .live
+            .get_mut(&sha256_hex(key.as_bytes()))
+        {
+            Some(live) => {
+                live.tokens.insert(sha256_hex(token.expose()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether `token` is one minted for the session `key` and not revoked yet; if it is, it
+    /// counts no longer, so it's revoked once.
+    pub fn take_token(&self, key: &str, token: &str) -> bool {
+        lock(&self.sessions)
+            .live
+            .get_mut(&sha256_hex(key.as_bytes()))
+            .is_some_and(|live| live.tokens.remove(&sha256_hex(token.as_bytes())))
+    }
+
+    /// Ends the session `key`: the step it was for, or None if it wasn't live.
+    pub fn close_session(&self, key: &str) -> Option<SessionOf> {
+        lock(&self.sessions)
+            .live
+            .remove(&sha256_hex(key.as_bytes()))
+            .map(|live| live.of)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn live_sessions(&self) -> usize {
+        lock(&self.sessions).live.len()
     }
 
     pub fn daily_floor(&self, project: &str) -> Option<u64> {
@@ -200,15 +293,16 @@ impl Credentials {
     }
 }
 
-/// Live proxy tickets, by the SHA-256 of each, so the tickets themselves aren't kept.
+/// Live proxy tickets, by the SHA-256 of each, so the tickets themselves aren't kept: the step
+/// each is for, and when it expires.
 #[derive(Default)]
 struct Tickets {
-    live: HashMap<String, ProxySession>,
+    live: HashMap<String, (SessionOf, u64)>,
 }
 
 impl Tickets {
-    fn issue(&mut self, session: ProxySession, now: u64) -> Result<Secret, String> {
-        self.live.retain(|_, s| s.expires_at > now);
+    fn issue(&mut self, of: SessionOf, now: u64) -> Result<(Secret, u64), String> {
+        self.live.retain(|_, (_, expires_at)| *expires_at > now);
         if self.live.len() >= MAX_TICKETS {
             return Err(format!("{MAX_TICKETS} proxy tickets are live already"));
         }
@@ -216,23 +310,67 @@ impl Tickets {
         text.push_str("wpt_");
         push_random_hex::<32>(&mut text)?;
         let ticket = Secret::from_string(text);
-        self.live.insert(sha256_hex(ticket.expose()), session);
-        Ok(ticket)
+        let expires_at = now.saturating_add(TICKET_LIFE).min(of.deadline);
+        self.live
+            .insert(sha256_hex(ticket.expose()), (of, expires_at));
+        Ok((ticket, expires_at))
     }
 
-    fn resolve(&self, ticket: &[u8], now: u64) -> Option<ProxySession> {
+    /// The ticket whose SHA-256 is `key`, if it's live at `now`.
+    fn resolve(&self, key: &str, now: u64) -> Option<(SessionOf, u64)> {
         self.live
-            .get(&sha256_hex(ticket))
-            .filter(|s| s.expires_at > now)
+            .get(key)
+            .filter(|(_, expires_at)| *expires_at > now)
             .cloned()
+    }
+}
+
+/// Box sessions, by the SHA-256 of each one's key, so the keys aren't kept: the step each is for,
+/// and the SHA-256 of each token minted for it and not revoked, never the tokens.
+#[derive(Default)]
+struct Sessions {
+    live: HashMap<String, Live>,
+}
+
+struct Live {
+    of: SessionOf,
+    tokens: BTreeSet<String>,
+}
+
+impl Sessions {
+    fn open(&mut self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, String> {
+        self.prune(now);
+        if self.live.len() >= MAX_SESSIONS {
+            return Err(format!("{MAX_SESSIONS} box sessions are live already"));
+        }
+        let mut text = String::with_capacity(4 + 64);
+        text.push_str("wps_");
+        push_random_hex::<32>(&mut text)?;
+        let key = Secret::from_string(text);
+        self.live.insert(
+            sha256_hex(key.expose()),
+            Live {
+                of,
+                tokens: BTreeSet::from([sha256_hex(token.expose())]),
+            },
+        );
+        Ok(key)
+    }
+
+    /// Forgets the sessions whose every token has surely expired: an hour past the deadline,
+    /// as none is minted after it. Till then, a session past its deadline renews nothing, but
+    /// the proxy can still end it and have its tokens revoked.
+    fn prune(&mut self, now: u64) {
+        self.live
+            .retain(|_, live| live.of.deadline.saturating_add(TOKEN_LIFE) > now);
     }
 }
 
 /// Most reservations open at once.
 pub const MAX_RESERVATIONS: usize = 10_000;
-/// How long a reservation stays open, in seconds. The request it was made for ends with its
-/// proxy ticket, within the hour; one left open past this stays charged in full.
-pub const RESERVATION_LIFE: u64 = 2 * 3600;
+/// How long a reservation stays open, in seconds. The request it was made for ends with its box's
+/// session, within `MAX_SESSION`; one left open past this stays charged in full.
+pub const RESERVATION_LIFE: u64 = MAX_SESSION + 3600;
 
 impl Reservation {
     /// Whether it's within its life at `now`: past it, it's forgotten and stays charged in full.
@@ -379,43 +517,82 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    fn session(expires_at: u64) -> ProxySession {
-        ProxySession {
+    /// A step whose box's time is up at `deadline`.
+    fn step(deadline: u64) -> SessionOf {
+        SessionOf {
             run: "r".into(),
             step: "s".into(),
             repo: "o/r".into(),
-            expires_at,
+            role: "builder".into(),
+            deadline,
         }
     }
 
     #[test]
     fn tickets_resolve_until_they_expire() {
         let mut tickets = Tickets::default();
-        let ticket = tickets.issue(session(100), 10).unwrap();
+        let (ticket, expires_at) = tickets.issue(step(10_000), 10).unwrap();
+        assert_eq!(expires_at, 10 + TICKET_LIFE);
         let text = ticket.expose_str().unwrap();
         assert!(
             text.starts_with("wpt_") && text.len() == 68,
             "{}",
             text.len()
         );
-        assert_eq!(tickets.resolve(ticket.expose(), 99), Some(session(100)));
-        assert_eq!(tickets.resolve(ticket.expose(), 100), None);
-        assert_eq!(tickets.resolve(b"wpt_nope", 10), None);
-        let other = tickets.issue(session(100), 10).unwrap();
+        let key = sha256_hex(ticket.expose());
+        assert_eq!(
+            tickets.resolve(&key, expires_at - 1),
+            Some((step(10_000), expires_at))
+        );
+        assert_eq!(tickets.resolve(&key, expires_at), None);
+        assert_eq!(tickets.resolve(&sha256_hex(b"wpt_nope"), 10), None);
+        let (other, _) = tickets.issue(step(10_000), 10).unwrap();
         assert_ne!(ticket, other);
         // The map keeps digests, not tickets.
         assert!(!tickets.live.contains_key(text));
+        // A ticket never outlasts its session's deadline.
+        assert_eq!(tickets.issue(step(100), 10).unwrap().1, 100);
+    }
+
+    #[test]
+    fn sessions_last_until_their_deadline_and_keep_digests_alone() {
+        let mut sessions = Sessions::default();
+        let token = Secret::from_string("ghs_first".into());
+        let key = sessions.open(step(100), &token, 10).unwrap();
+        let text = key.expose_str().unwrap().to_owned();
+        assert!(text.starts_with("wps_") && text.len() == 68);
+        let live = &sessions.live[&sha256_hex(key.expose())];
+        assert_eq!(live.of, step(100));
+        assert!(live.tokens.contains(&sha256_hex(b"ghs_first")));
+        assert!(!sessions.live.contains_key(&text));
+        // Past its deadline it renews nothing, but stays to be ended until its tokens are dead.
+        sessions.prune(100 + TOKEN_LIFE - 1);
+        assert_eq!(sessions.live.len(), 1);
+        sessions.prune(100 + TOKEN_LIFE);
+        assert!(sessions.live.is_empty());
+    }
+
+    #[test]
+    fn sessions_are_bounded_and_pruned() {
+        let mut sessions = Sessions::default();
+        let token = Secret::from_string("ghs_t".into());
+        for _ in 0..MAX_SESSIONS {
+            sessions.open(step(50), &token, 10).unwrap();
+        }
+        assert!(sessions.open(step(50), &token, 10).is_err());
+        assert!(sessions.open(step(500), &token, 50 + TOKEN_LIFE).is_ok());
+        assert_eq!(sessions.live.len(), 1);
     }
 
     #[test]
     fn tickets_are_bounded_and_pruned() {
         let mut tickets = Tickets::default();
         for _ in 0..MAX_TICKETS {
-            tickets.issue(session(50), 10).unwrap();
+            tickets.issue(step(50), 10).unwrap();
         }
-        assert!(tickets.issue(session(50), 10).is_err());
+        assert!(tickets.issue(step(50), 10).is_err());
         // Once those expire they make room.
-        assert!(tickets.issue(session(500), 60).is_ok());
+        assert!(tickets.issue(step(5000), 60).is_ok());
         assert_eq!(tickets.live.len(), 1);
     }
 

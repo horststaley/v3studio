@@ -46,10 +46,10 @@ pub struct RouteFile {
     /// `https://host[:port][/path]`, or `http://` to this machine's loopback address.
     pub upstream: String,
     pub credential: Option<CredentialFile>,
-    /// The box's own `authorization` goes on to the host, as on GitHub's routes, where the box's
-    /// token is the one the warden minted for its step's role.
+    /// The proxy adds the box's session's GitHub token, which the warden minted for its step's
+    /// role and renews, as on GitHub's routes. The box holds no token.
     #[serde(default)]
-    pub box_credential: bool,
+    pub session_credential: bool,
     /// In this route's answers, every URL of a route the box's allowlist names is rewritten to
     /// that route's: for an index that names its download host, as crates.io's does.
     #[serde(default)]
@@ -107,7 +107,7 @@ pub struct Route {
     pub name: String,
     pub upstream: Upstream,
     pub credential: Option<Credential>,
-    pub box_credential: bool,
+    pub session_credential: bool,
     pub rewrite_urls: bool,
     pub local_names: Vec<String>,
     pub usage: Option<Metering>,
@@ -236,19 +236,19 @@ impl Config {
                     credential(c, &read).map_err(|e| format!("routes.{name}.credential: {e}"))?,
                 ),
             };
-            if credential.is_some() && route.box_credential {
+            if credential.is_some() && route.session_credential {
                 return Err(format!(
-                    "routes.{name}: a route adds its own credential or passes the box's, not both"
+                    "routes.{name}: a route adds its own credential or the session's, not both"
                 ));
             }
-            if route.box_credential && !passes_box_credential(&upstream) {
+            if route.session_credential && !takes_session_credential(&upstream) {
                 return Err(format!(
                     "routes.{name}: only a route to GitHub (github.com, api.github.com or a \
-                     GHE.com host, over https) or to this machine passes the box's credential, \
-                     its GitHub token"
+                     GHE.com host, over https) or to this machine gets the session's \
+                     credential, its GitHub token"
                 ));
             }
-            if (credential.is_some() || route.box_credential)
+            if (credential.is_some() || route.session_credential)
                 && !upstream.tls
                 && !matches!(upstream.host, UpstreamHost::Loopback(_))
             {
@@ -278,7 +278,7 @@ impl Config {
                     name,
                     upstream,
                     credential,
-                    box_credential: route.box_credential,
+                    session_credential: route.session_credential,
                     rewrite_urls: route.rewrite_urls,
                     local_names: route.local_names,
                     usage: route.usage,
@@ -357,10 +357,10 @@ impl Allowlist {
     }
 }
 
-/// Whether a route to `upstream` may pass on the box's `authorization`, which holds the GitHub
-/// token the warden minted: only to GitHub itself, over https, or to a stand-in for it on this
-/// machine's loopback, as a route's own credential may go.
-fn passes_box_credential(upstream: &Upstream) -> bool {
+/// Whether a route to `upstream` may get the session's GitHub token, which the warden minted:
+/// only GitHub itself, over https, or a stand-in for it on this machine's loopback, as a route's
+/// own credential may go.
+fn takes_session_credential(upstream: &Upstream) -> bool {
     let host = match &upstream.host {
         UpstreamHost::Loopback(_) => return true,
         UpstreamHost::Name(host) => host,
@@ -722,8 +722,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passes_the_box_credential_to_github_alone() {
-        let to = |url: &str| upstream(url).map(|u| passes_box_credential(&u));
+    fn gives_the_session_credential_to_github_alone() {
+        let to = |url: &str| upstream(url).map(|u| takes_session_credential(&u));
         for url in [
             "https://github.com",
             "https://api.github.com",
@@ -757,7 +757,7 @@ mod tests {
         let config = Config::build(example(), fake_read).unwrap();
         let list = config.allowlist("Owner/Repo").unwrap();
         let github = &list.routes["github"];
-        assert!(github.box_credential && github.credential.is_none());
+        assert!(github.session_credential && github.credential.is_none());
         assert_eq!(github.url(), "http://github.localhost");
         assert_eq!(list.routes["npm"].url(), "http://npm.loop.internal");
         for (host, route) in [
@@ -776,7 +776,7 @@ mod tests {
             );
         }
         assert!(list.routes["crates-index"].rewrite_urls);
-        assert!(!list.routes["npm"].rewrite_urls && !list.routes["npm"].box_credential);
+        assert!(!list.routes["npm"].rewrite_urls && !list.routes["npm"].session_credential);
         assert_eq!(
             list.links()
                 .url(b"https://static.crates.io/crates/a/1.0.0/download"),
@@ -842,12 +842,12 @@ mod tests {
             (r#""https://github.com""#, r#""http://github.com""#),
             (
                 r#""upstream": "https://api.anthropic.com","#,
-                r#""upstream": "https://api.anthropic.com", "box_credential": true,"#,
+                r#""upstream": "https://api.anthropic.com", "session_credential": true,"#,
             ),
             // The box's credential is its GitHub token: it goes to GitHub alone.
             (
                 r#""upstream": "https://registry.npmjs.org""#,
-                r#""upstream": "https://registry.npmjs.org", "box_credential": true"#,
+                r#""upstream": "https://registry.npmjs.org", "session_credential": true"#,
             ),
             (
                 r#""https://api.github.com""#,

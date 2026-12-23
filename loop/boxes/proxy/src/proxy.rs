@@ -4,8 +4,9 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, TcpStream};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::addr;
 use crate::config::{Allowlist, Credential, LOCAL_DOMAIN, ROUTE_DOMAIN, Route, UpstreamHost};
@@ -13,7 +14,7 @@ use crate::http::{self, Body, Framing, HeadError, Input, Request};
 use crate::links::{Links, Rewriter};
 use crate::log::{Entry, Log, Unwritten};
 use crate::net::{self, Conn, DialError, Net, Upstream};
-use crate::secret::{Scanner, wipe};
+use crate::secret::{Scanner, Secret, base64, wipe};
 use crate::usage::{self, Charge, Reader};
 use crate::warden::Spending;
 
@@ -23,20 +24,118 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// minutes before its first byte.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The session a box's ticket was issued for, and its project's allowlist.
+/// Most a read or a write waits before it looks again at when its session ends: a renewal moves
+/// the end later, and a refusal or the box's exit ends it at once.
+const SLICE: Duration = Duration::from_secs(1);
+
+/// The session a box's ticket was issued for, its project's allowlist, and its GitHub token. Its
+/// end moves with each renewal, never past its deadline, and is now once it has ended.
 #[derive(Debug)]
 pub struct Session {
     pub run: String,
     pub step: String,
     pub repo: String,
-    /// Unix seconds: the ticket's, after which the box's socket takes nothing more.
-    pub expires_at: u64,
     pub allowlist: Arc<Allowlist>,
+    /// Unix seconds: the box's time limit, which no renewal passes.
+    pub deadline: u64,
+    /// Unix seconds: the current grant's end, after which the box's socket takes nothing more.
+    end: AtomicU64,
+    /// The session's GitHub token, shared with each request that carries it.
+    token: Mutex<Arc<Secret>>,
 }
 
 impl Session {
+    /// A session whose grant ends at `expires_at`, or at its `deadline` if that's sooner.
+    pub fn new(
+        run: String,
+        step: String,
+        repo: String,
+        allowlist: Arc<Allowlist>,
+        expires_at: u64,
+        deadline: u64,
+        token: Secret,
+    ) -> Session {
+        Session {
+            run,
+            step,
+            repo,
+            allowlist,
+            deadline,
+            end: AtomicU64::new(expires_at.min(deadline)),
+            token: Mutex::new(Arc::new(token)),
+        }
+    }
+
+    /// Unix seconds: when the session's access ends, as it stands.
+    pub fn end(&self) -> u64 {
+        self.end.load(Ordering::SeqCst)
+    }
+
     pub fn expired(&self) -> bool {
-        now() >= self.expires_at
+        now() >= self.end()
+    }
+
+    /// Takes a renewal: `token`, until `expires_at` or the deadline. The token it replaces is
+    /// returned, still shared with any request that carries it. A session that has ended stays
+    /// ended.
+    pub fn renew(&self, token: Secret, expires_at: u64) -> Arc<Secret> {
+        let mut held = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::mem::replace(&mut *held, Arc::new(token));
+        let until = expires_at.min(self.deadline);
+        let _ = self
+            .end
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |end| {
+                (end > now() && until > end).then_some(until)
+            });
+        old
+    }
+
+    /// Ends the session now: every read and write through it stops within `SLICE`.
+    pub fn finish(&self) {
+        self.end.store(0, Ordering::SeqCst);
+    }
+
+    /// The session's token as it stands, for one request to hold while it lasts.
+    pub fn token(&self) -> Arc<Secret> {
+        Arc::clone(&self.token.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// When a read or write must stop: the session's end, as it moves, or a fixed one, whichever is
+/// sooner.
+#[derive(Clone, Copy)]
+struct Until<'a> {
+    session: Option<&'a Session>,
+    at: u64,
+}
+
+impl<'a> Until<'a> {
+    fn session(session: &'a Session) -> Self {
+        Until {
+            session: Some(session),
+            at: u64::MAX,
+        }
+    }
+
+    /// At `at`, whatever becomes of any session.
+    fn fixed(at: u64) -> Self {
+        Until { session: None, at }
+    }
+
+    /// The session's end, or `at` if that's sooner.
+    fn sooner(self, at: u64) -> Self {
+        Until {
+            session: self.session,
+            at: self.at.min(at),
+        }
+    }
+
+    fn at(&self) -> u64 {
+        self.session.map_or(self.at, |s| s.end().min(self.at))
+    }
+
+    fn passed(&self) -> bool {
+        now() >= self.at()
     }
 }
 
@@ -91,15 +190,14 @@ impl Proxy {
         };
         // The whole head within HEAD_TIMEOUT, and none of it after the ticket's end: each read
         // waits only what is left of the two.
+        let head_by = now().saturating_add(HEAD_TIMEOUT.as_secs());
         let mut reading = Input::new(Timed {
             inner: conn,
             // A ticket that has ended already still gets its refusal, after the head.
-            expires_at: if session.expired() {
-                now().saturating_add(HEAD_TIMEOUT.as_secs())
+            until: if session.expired() {
+                Until::fixed(head_by)
             } else {
-                now()
-                    .saturating_add(HEAD_TIMEOUT.as_secs())
-                    .min(session.expires_at)
+                Until::session(session).sooner(head_by)
             },
             limit: |c, d| limit_conn(c.as_ref(), d),
         });
@@ -314,7 +412,7 @@ impl Proxy {
                 Auth::Box,
                 None,
                 None,
-                s.expires_at,
+                Until::session(s),
             );
             return;
         }
@@ -511,7 +609,7 @@ impl Proxy {
                 if s.expired() {
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
                 }
-                limit_tcp(tcp, time_limit(s.expires_at));
+                limit_tcp(tcp, time_limit(s.end()));
                 Ok(())
             };
             match Upstream::tls(self.net.as_ref(), name, tcp, each_step) {
@@ -525,6 +623,12 @@ impl Proxy {
             Upstream::Plain(tcp)
         };
         let full_path = format!("{}{}", up.base_path, path);
+        // Held for the whole request, so a token renewed past isn't revoked under it. A session
+        // with no token adds none.
+        let token = route
+            .session_credential
+            .then(|| s.token())
+            .filter(|t| !t.expose().is_empty());
         let links = s.allowlist.links();
         let answer = Answer {
             links: &links,
@@ -540,11 +644,11 @@ impl Proxy {
             &full_path,
             Auth::Route {
                 credential: route.credential.as_ref(),
-                box_credential: route.box_credential,
+                session: token.as_deref(),
             },
             Some(answer),
             meter,
-            s.expires_at,
+            Until::session(s),
         ) {
             let _ = self.record(
                 s,
@@ -631,12 +735,28 @@ fn checked_request(req: &Request) -> Result<Framing, &'static str> {
 enum Auth<'a> {
     /// V3 Studio's MCP endpoint: the box's own, which V3 Studio gave it.
     Box,
-    /// A route: the route's own if it has one, or the box's `authorization` on a route that
-    /// passes it; never another of the box's.
+    /// A route: the route's own if it has one, or the session's GitHub token on a route that
+    /// adds it; never one of the box's.
     Route {
         credential: Option<&'a Credential>,
-        box_credential: bool,
+        session: Option<&'a Secret>,
     },
+}
+
+/// What GitHub takes a token by, for git and its API alike: Basic, as `x-access-token`.
+const GITHUB_USER: &[u8] = b"x-access-token:";
+
+/// The `authorization` value for a session's GitHub token, a secret too.
+fn github_authorization(token: &Secret) -> Secret {
+    let mut user = Vec::with_capacity(GITHUB_USER.len() + token.expose().len());
+    user.extend_from_slice(GITHUB_USER);
+    user.extend_from_slice(token.expose());
+    let encoded = base64(&user);
+    wipe(&mut user);
+    let mut value = Vec::with_capacity(b"Basic ".len() + encoded.expose().len());
+    value.extend_from_slice(b"Basic ");
+    value.extend_from_slice(encoded.expose());
+    Secret::new(value)
 }
 
 /// How a route's answer is rewritten for the box.
@@ -663,12 +783,16 @@ fn forward(
     auth: Auth<'_>,
     answer_as: Option<Answer<'_>>,
     mut meter: Option<&mut Reader<'_>>,
-    expires_at: u64,
+    until: Until<'_>,
 ) -> Result<(), Cut> {
-    let credential = match auth {
-        Auth::Box => None,
-        Auth::Route { credential, .. } => credential,
+    let (credential, session) = match auth {
+        Auth::Box => (None, None),
+        Auth::Route {
+            credential,
+            session,
+        } => (credential, session),
     };
+    let github = session.map(github_authorization);
     let named = http::connection_named(req.headers.iter().map(|(n, v)| (n.as_str(), v.as_slice())));
     let mut head = Vec::with_capacity(4096);
     head.extend_from_slice(req.method.as_bytes());
@@ -684,11 +808,8 @@ fn forward(
         );
         let replaced = match auth {
             Auth::Box => false,
-            Auth::Route {
-                credential,
-                box_credential,
-            } => {
-                (name == "authorization" && !box_credential)
+            Auth::Route { credential, .. } => {
+                name == "authorization"
                     || name == "x-api-key"
                     || credential.is_some_and(|c| *name == c.header)
             }
@@ -712,6 +833,11 @@ fn forward(
         head.extend_from_slice(c.value.expose());
         head.extend_from_slice(b"\r\n");
     }
+    if let Some(value) = &github {
+        head.extend_from_slice(b"authorization: ");
+        head.extend_from_slice(value.expose());
+        head.extend_from_slice(b"\r\n");
+    }
     // An answer the proxy can read, so it can tell if it quotes the credential.
     head.extend_from_slice(b"accept-encoding: identity\r\n");
     match framing {
@@ -723,7 +849,7 @@ fn forward(
 
     // A connect or a TLS handshake (finished in `Upstream::tls`) can take seconds: no credential
     // goes out once the ticket has ended.
-    if now() >= expires_at {
+    if until.passed() {
         wipe(&mut head);
         let _ = out.write_all(&http::answer(
             403,
@@ -737,7 +863,7 @@ fn forward(
     // none starts after it.
     let mut upstream = Timed {
         inner: upstream,
-        expires_at,
+        until,
         limit: limit_upstream,
     };
     // From the first byte written, the host may get all of the request, whatever fails here
@@ -761,7 +887,7 @@ fn forward(
     let mut body = Input::with_buffered(
         Timed {
             inner: conn,
-            expires_at,
+            until,
             limit: |c, d| limit_conn(c.as_ref(), d),
         },
         early,
@@ -778,7 +904,7 @@ fn forward(
     }
     let mut up = io::BufWriter::new(upstream);
     let copied = http::copy_body(framing, &mut body, &mut up);
-    if copied.is_err() || now() >= expires_at || up.flush().is_err() {
+    if copied.is_err() || until.passed() || up.flush().is_err() {
         // What's left in the buffer is dropped, not sent.
         drop(up.into_parts());
         let _ = out.write_all(&http::answer(
@@ -792,11 +918,18 @@ fn forward(
         Ok(u) => u.inner,
         Err(_) => return Err(Cut::Failed),
     };
-    let secret = credential.map(Credential::secret).unwrap_or_default();
-    let mut scan = Scanner::new(secret);
+    // The answer is cut the moment it quotes what the proxy added: the route's credential, or
+    // the session's token, as it is or as its header encodes it.
+    let encoded = session.map(|token| base64(token.expose()));
+    let secrets: Vec<&[u8]> = match (credential, session, &encoded) {
+        (Some(c), _, _) => vec![c.secret()],
+        (None, Some(token), Some(encoded)) => vec![token.expose(), encoded.expose()],
+        _ => Vec::new(),
+    };
+    let mut scan = Scanner::with(&secrets);
     let mut answer = Input::new(Timed {
         inner: upstream,
-        expires_at,
+        until,
         limit: limit_upstream,
     });
     let failed = |out: &mut Box<dyn Conn>, why: &str| {
@@ -836,7 +969,7 @@ fn forward(
     }
     // The proxy reads what the box will: a body in a coding it can't read could hide the
     // credential, so a route's answer must come as it was asked for, uncompressed.
-    if credential.is_some() && response.encoded {
+    if !secrets.is_empty() && response.encoded {
         return failed(
             out,
             "the host's answer was compressed, which a route doesn't pass on",
@@ -845,7 +978,7 @@ fn forward(
     // Nor does a write to the box: one it stops reading ends with the ticket.
     let mut to_box = Timed {
         inner: &mut *out,
-        expires_at,
+        until,
         limit: |out: &&mut Box<dyn Conn>, d| limit_conn(out.as_ref(), d),
     };
     let mut rewriter = answer_as
@@ -880,7 +1013,7 @@ fn forward(
     let mut held = Vec::new();
     let mut rewritten = Vec::new();
     let copied = http::copy_response_body(response.body, &mut answer, |piece| {
-        if now() >= expires_at {
+        if until.passed() {
             return Err(io::Error::other("the ticket ended"));
         }
         if let Some(meter) = meter.as_deref_mut() {
@@ -1023,32 +1156,54 @@ impl<W: Write> Write for Chunks<W> {
 }
 
 /// A stream whose every read or write waits no longer than the idle limit or what is left of the
-/// ticket, whichever is less, and none starts once the ticket has ended.
-struct Timed<R> {
+/// session, whichever is less, and none starts once the session has ended. Each wait is cut into
+/// slices, so a renewal that moves the end later lets it wait on, and an end that comes sooner
+/// stops it within a slice.
+struct Timed<'a, R> {
     inner: R,
-    expires_at: u64,
+    until: Until<'a>,
     /// Sets the stream's timeouts.
     limit: fn(&R, Duration),
 }
 
-impl<R> Timed<R> {
-    fn ready(&self) -> io::Result<()> {
-        if now() >= self.expires_at {
+impl<R> Timed<'_, R> {
+    /// Sets the next slice's timeout for a wait that began at `started`, or says why it's over.
+    fn ready(&self, started: Instant) -> io::Result<()> {
+        if self.until.passed() {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the ticket ended"));
         }
-        (self.limit)(&self.inner, time_limit(self.expires_at));
+        let idle = IDLE_TIMEOUT.saturating_sub(started.elapsed());
+        if idle.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "idle too long"));
+        }
+        let slice = time_limit(self.until.at()).min(idle).min(SLICE);
+        (self.limit)(&self.inner, slice.max(Duration::from_millis(1)));
         Ok(())
+    }
+
+    /// Runs `op` slice by slice until it does something, fails, or the wait is over.
+    fn waiting<T>(&mut self, mut op: impl FnMut(&mut R) -> io::Result<T>) -> io::Result<T> {
+        let started = Instant::now();
+        loop {
+            self.ready(started)?;
+            match op(&mut self.inner) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                done => return done,
+            }
+        }
     }
 }
 
-impl<W: Write> Write for Timed<W> {
+impl<W: Write> Write for Timed<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.ready()?;
-        self.inner.write(buf)
+        self.waiting(|w| w.write(buf))
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.ready()?;
-        self.inner.flush()
+        self.waiting(|w| w.flush())
     }
 }
 
@@ -1057,10 +1212,9 @@ fn limit_upstream(upstream: &Upstream, limit: Duration) {
     limit_tcp(upstream.tcp(), limit);
 }
 
-impl<R: Read> Read for Timed<R> {
+impl<R: Read> Read for Timed<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.ready()?;
-        self.inner.read(buf)
+        self.waiting(|r| r.read(buf))
     }
 }
 
