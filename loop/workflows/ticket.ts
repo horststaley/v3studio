@@ -243,6 +243,7 @@ export const ticket = workflow(
       timeout: span(p.timeouts.dispatch),
       label: {
         title: `${dispatcher} is reading the ticket`,
+        task: words.planTask(ticketText),
         outcome: (read) =>
           read.decision === "build"
             ? `${dispatcher} planned the work`
@@ -386,7 +387,11 @@ export const ticket = workflow(
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
       brief: builderBrief(p.templates, ticketText, build),
       returns: Built,
-      label: { title: `${builder} is building it`, outcome: () => `${builder} built it` },
+      label: {
+        title: `${builder} is building it`,
+        task: words.buildTask(ticketText),
+        outcome: () => `${builder} built it`,
+      },
     });
     yield* step(
       "build/kept",
@@ -443,6 +448,7 @@ export const ticket = workflow(
         returns: Built,
         label: {
           title: words.fixTitle(builder, why),
+          task: words.fixTask(why, (reviewer) => reviewerWord.get(reviewer) ?? reviewer),
           group,
           outcome: () => `${builder} pushed a fix`,
         },
@@ -595,7 +601,12 @@ export const ticket = workflow(
       if (round > budget) {
         const more = yield* cards.stuck(
           `stuck/${round}`,
-          { ticket: facts.displayKey, rounds: p.rounds, last, timeout: span(p.timeouts.question) },
+          {
+            ticket: facts.displayKey,
+            rounds: p.rounds,
+            last: words.stuckBody(pending, last),
+            timeout: span(p.timeouts.question),
+          },
           { title: words.stuckTitle(pending) },
         );
         if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
@@ -633,6 +644,8 @@ export const ticket = workflow(
               timeout: span(p.timeouts.review),
               label: {
                 title: `${who} is reviewing`,
+                task: words.reviewTask(number, head, round),
+                together: words.reviewsTogether(p.reviewers.length),
                 group: words.round(round),
                 outcome: words.verdictOutcome(who, head),
               },
@@ -668,7 +681,12 @@ export const ticket = workflow(
         continue;
       }
       if (next.kind === "changes") {
-        last = next.findings.map((finding) => `${finding.reviewer}: ${finding.summary}`).join("\n");
+        last = next.findings
+          .map(
+            (finding) =>
+              `${reviewerWord.get(finding.reviewer) ?? finding.reviewer}: ${finding.summary}`,
+          )
+          .join("\n");
         yield* sendBack(
           `fix/${round}`,
           { kind: "review", findings: next.findings },

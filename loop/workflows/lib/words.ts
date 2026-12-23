@@ -67,6 +67,33 @@ export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) 
         points: verdict.findings.map(point),
       };
 
+type Ticket = { readonly displayKey: string; readonly title: string };
+
+/** What the dispatcher was asked to do, as its step's sheet shows it. */
+export const planTask = (ticket: Ticket) =>
+  `Plan the work for ${ticket.displayKey}: ${ticket.title}`;
+
+/** What the builder was asked to do. */
+export const buildTask = (ticket: Ticket) => `Build ${ticket.displayKey}: ${ticket.title}`;
+
+/** What a reviewer was asked to do: which commit, in which round. */
+export const reviewTask = (pr: number, head: string, round: number) =>
+  `Review commit ${head.slice(0, 7)} of pull request #${pr}, round ${round}`;
+
+/** What a round's reviews, which run at once, are called together. */
+export const reviewsTogether = (reviews: number) => count(reviews, "review", "reviews");
+
+/** What a builder sent back was asked to fix: the reviewers' points, by who made each. */
+export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
+  why.kind === "ci"
+    ? { text: "Make the failing CI checks pass", points: why.failing }
+    : why.kind === "conflict"
+      ? `Merge ${why.base} into the branch and resolve the conflict`
+      : {
+          text: `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
+          points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+        };
+
 /** What a builder sent back does while it works. */
 export const fixTitle = (who: string, why: SendBack) =>
   why.kind === "ci"
@@ -106,10 +133,19 @@ export const landedOutcome = (number: number, base: string) => (landed: Landed) 
 export const headOutcome = (head: string) => (now: Pull) =>
   now.head === head ? undefined : `A new commit, ${now.head.slice(0, 7)}, came in during review`;
 
-/** What the question at the end of the rounds follows, so it never reads as worse than it is. */
+/**
+ * What the question at the end of the rounds follows, so it never reads as worse than it is, in
+ * few enough words for a phone's row.
+ */
 export const stuckTitle = (pending: "fix" | "moved" | undefined) =>
   pending === "fix"
-    ? "Out of review rounds: the latest fix is pushed and waits for review"
+    ? "Latest fix not reviewed yet"
     : pending === "moved"
-      ? "Out of review rounds: the newest commit waits for review"
+      ? "Newest commit not reviewed yet"
       : "Out of review rounds";
+
+/** What the question at the end of the rounds shows: the last points, under when they came. */
+export const stuckBody = (pending: "fix" | "moved" | undefined, last: string) =>
+  last === "" || pending === undefined
+    ? last
+    : `${pending === "fix" ? "Before the latest fix" : "Before the newest commit"}:\n\n${last}`;

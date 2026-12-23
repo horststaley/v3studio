@@ -394,6 +394,10 @@ const workflowText = (value: unknown, max: number): string | null => {
   return line === "" ? null : line;
 };
 
+/** Points a workflow gave under a line: a few, each one plain line. */
+const workflowPoints = (points: ReadonlyArray<string> | undefined): ReadonlyArray<string> =>
+  (points ?? []).slice(0, POINTS_SHOWN).flatMap((point) => workflowText(point, POINT_SHOWN) ?? []);
+
 /** A workflow's plain name from its definition, or null when it gives none. */
 const workflowTitleOf = (workflow: Pick<WorkflowSummary, "title"> | undefined) =>
   workflowText(workflow?.title, TITLE_SHOWN);
@@ -652,6 +656,49 @@ const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 const progressTitle = (run: WorkflowRun, name: string): string | null =>
   run.progress?.step?.name === name ? workflowStepTitle(run.progress.step) : null;
 
+// The services a step's failure can name, by what their tools and addresses say in it.
+const FAILING_SERVICES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bgithub\b|\bgh\b/i, "GitHub"],
+  [/\blinear\b/i, "Linear"],
+];
+const NOT_ANSWERING =
+  /timed? ?out|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket hang up|could not resolve host|connection (?:refused|reset)/i;
+
+/**
+ * What a step's failure comes to, in words, when it is a kind a person knows: a service that had a
+ * problem or did not answer, a limit reached, or no permission. Null for any other failure, which
+ * reads as it is.
+ */
+export function workflowFailureCause(detail: string | null, resolve: M = mFallback): string | null {
+  if (detail === null) return null;
+  const service = FAILING_SERVICES.find(([pattern]) => pattern.test(detail))?.[1];
+  if (service === undefined) return null;
+  const code =
+    /\bHTTP(?:\/[\d.]+)?\s+(\d{3})\b/i.exec(detail)?.[1] ??
+    /\b(?:status(?: code)?:?\s*)(\d{3})\b/i.exec(detail)?.[1] ??
+    /\b(\d{3})\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out|Internal Server Error|Too Many Requests|Forbidden|Unauthorized)\b/i.exec(
+      detail,
+    )?.[1];
+  const status = code === undefined ? null : Number(code);
+  if (status === 429 || /rate.?limit|too many requests/i.test(detail)) {
+    return resolve(msg`${{ service }}'s rate limit was reached`);
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    /bad credentials|permission denied|not authori[sz]ed|forbidden/i.test(detail)
+  ) {
+    return status === null
+      ? resolve(msg`${{ service }} refused it: no permission`)
+      : resolve(msg`${{ service }} refused it: no permission (${{ status }})`);
+  }
+  if (status !== null && status >= 500 && status <= 599) {
+    return resolve(msg`${{ service }} had a problem (${{ status }})`);
+  }
+  if (NOT_ANSWERING.test(detail)) return resolve(msg`${{ service }} didn't answer`);
+  return null;
+}
+
 /**
  * What stopped a paused run, in a line: the step that failed, in its workflow's words, and why.
  * The step is `failed` when the run's steps say which, else the one its progress names as failed.
@@ -661,7 +708,7 @@ export function workflowPauseLine(
   resolve: M = mFallback,
   failed?: Pick<WorkflowBeat, "label"> | null,
 ): string {
-  const reason = firstLine(run.detail ?? "");
+  const reason = workflowFailureCause(run.detail, resolve) ?? firstLine(run.detail ?? "");
   const step = run.progress?.step;
   const label = failed?.label ?? (step?.status === "failed" ? workflowStepLabel(step) : undefined);
   if (label === undefined) return reason === "" ? resolve(msg("A step failed")) : reason;
@@ -789,8 +836,14 @@ export interface WorkflowBeat {
   readonly outcome: string | null;
   /** The points under its outcome, such as a reviewer's findings. */
   readonly points: ReadonlyArray<string>;
+  /** What it was asked to do, in its workflow's words, from its start. */
+  readonly task: string | null;
+  /** The points under its task, such as the findings a fix works on. */
+  readonly taskPoints: ReadonlyArray<string>;
   /** The heading it sits under, such as a review round. */
   readonly group: string | null;
+  /** What it and the steps that run at once with it are called together, such as "2 reviews". */
+  readonly together: string | null;
   /** Its workflow marked it bookkeeping, shown only among all steps unless it went wrong. */
   readonly bookkeeping: boolean;
   readonly status: WorkflowStep["status"];
@@ -907,19 +960,18 @@ export function buildWorkflowTimeline(input: {
     }
     flush();
     const outcome = step.status === "completed" ? workflowStepOutcome(step) : null;
+    const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
       name: step.name,
       label: title ?? childRun?.title ?? readableWorkflowStepName(step.name),
       titled: title !== null,
       outcome,
-      points:
-        outcome === null
-          ? []
-          : (step.points ?? [])
-              .slice(0, POINTS_SHOWN)
-              .flatMap((point) => workflowText(point, POINT_SHOWN) ?? []),
+      points: outcome === null ? [] : workflowPoints(step.points),
+      task,
+      taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group: workflowText(step.group, TITLE_SHOWN),
+      together: workflowText(step.together, TITLE_SHOWN),
       bookkeeping,
       status: step.status,
       attempts: step.attempts,
@@ -1039,6 +1091,20 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
   }
   flush();
   return rows;
+}
+
+/**
+ * What steps that ran at the same time are called on their row: what their workflow calls them
+ * together when they all agree, else how many they are.
+ */
+export function workflowTogetherName(
+  beats: ReadonlyArray<Pick<WorkflowBeat, "together">>,
+  resolve: M = mFallback,
+): string {
+  const named = beats[0]?.together ?? null;
+  return named !== null && beats.every((beat) => beat.together === named)
+    ? named
+    : resolve(msg`${{ count: beats.length }} steps at once`);
 }
 
 /** What a beat's row says: what it came to once it completed, else what it is. */

@@ -6,6 +6,7 @@ import {
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowCommitUrl,
+  workflowFailureCause,
   workflowShortCommit,
   workflowStepCommits,
   workflowStepReferences,
@@ -30,7 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, Var, useGT } from "gt-react-native";
+import { T, Var, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -149,6 +150,20 @@ function useLatestSaid(
   return line === "" ? null : line;
 }
 
+/** Why a step failed: a known kind of failure in words first, with what the step said under it. */
+export function FailureText({ detail }: { readonly detail: string }) {
+  const m = useMessages();
+  const cause = workflowFailureCause(detail, m);
+  return cause === null ? (
+    <Text className="text-sm text-danger-foreground">{detail}</Text>
+  ) : (
+    <View className="gap-0.5">
+      <Text className="text-sm text-danger-foreground">{cause}</Text>
+      <Text className="text-xs text-foreground-muted">{detail}</Text>
+    </View>
+  );
+}
+
 /**
  * All of one step, as its sheet shows it. While it runs: how long it has gone and what its agent
  * said last. Once done: what it came to, its points, and links to what it touched. Its result's
@@ -226,6 +241,22 @@ export function BeatCard(props: {
           ))}
         </View>
       )}
+      {beat.task === null ? null : (
+        <View className="gap-1">
+          <Text className="text-xs text-foreground-muted">
+            <T context="what a workflow asked one of its steps to do">Asked to</T>
+          </Text>
+          <Text className="text-sm text-foreground">{beat.task}</Text>
+          {beat.taskPoints.map((point, index) => (
+            // Points can repeat; their place keeps each its own.
+            // oxlint-disable-next-line react/no-array-index-key
+            <View key={index} className="flex-row gap-2">
+              <Text className="text-sm text-foreground-muted">•</Text>
+              <Text className="min-w-0 flex-1 text-sm text-foreground">{point}</Text>
+            </View>
+          ))}
+        </View>
+      )}
       {latest === null ? null : (
         <View className="gap-1">
           <Text className="text-xs text-foreground-muted">
@@ -285,7 +316,7 @@ export function BeatCard(props: {
         <Text className="text-sm text-foreground">{plain(summary.said)}</Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (
-        <Text className="text-sm text-danger-foreground">{beat.detail}</Text>
+        <FailureText detail={beat.detail} />
       ) : null}
       {answer === null && props.all ? <Facts facts={summary.facts} /> : null}
       {thread === null && child === null && touched.length === 0 && commits.length === 0 ? null : (

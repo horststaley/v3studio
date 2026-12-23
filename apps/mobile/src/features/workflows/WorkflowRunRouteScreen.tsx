@@ -7,6 +7,7 @@ import {
   workflowPausedBeat,
   workflowAnswerInput,
   workflowLabel,
+  workflowFailureCause,
   workflowPauseAction,
   workflowPauseLine,
   workflowResultLines,
@@ -304,6 +305,10 @@ function RunBody(props: {
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
       <Text className="text-sm text-foreground">{workflowPauseLine(run, m, pausedAt)}</Text>
+      {/* A known kind of failure leads in words; what the step said goes under it. */}
+      {run.detail === null || workflowFailureCause(run.detail, m) === null ? null : (
+        <Text className="text-xs text-foreground-muted">{run.detail}</Text>
+      )}
       <Text className="text-xs text-foreground-muted">{workflowPauseAction(run, m)}</Text>
       <Button
         label={gt`Resume now`}

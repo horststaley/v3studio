@@ -81,6 +81,7 @@ import {
   workflowAnswerInput,
   workflowBeatText,
   workflowCommitUrl,
+  workflowFailureCause,
   workflowFeedHeadings,
   workflowLabel,
   workflowSaidStart,
@@ -91,6 +92,7 @@ import {
   workflowStepReferences,
   workflowStepTime,
   workflowStepTitle,
+  workflowTogetherName,
   workflowOneLine,
   type WorkflowBeat,
   type WorkflowFeedRow,
@@ -397,10 +399,13 @@ export function WorkflowRunFeed({
   );
   const beatCard = (beat: WorkflowBeat) => {
     if (beat === pausedAt) {
-      // The step's own card stays, so its transcript can be read before resuming.
+      const paused = pause(all ? beat.name : beat.label, beat.attempts, beat.detail ?? run.detail);
+      // A step's own card stays when it has a transcript or a run to read before resuming;
+      // otherwise it would only say again what the pause says.
+      if (beat.thread === null && beat.childRun === null) return paused;
       return (
         <div className="flex flex-col gap-3">
-          {pause(all ? beat.name : beat.label, beat.attempts, beat.detail ?? run.detail)}
+          {paused}
           {stepCard(beat)}
         </div>
       );
@@ -1192,7 +1197,7 @@ function WorkflowTimeline({
                   running > 0 ? "font-medium" : "text-muted-foreground",
                 )}
               >
-                {gt`${{ count: row.beats.length }} in parallel`}
+                {workflowTogetherName(row.beats, m)}
               </span>
               {working ? (
                 <span className="text-xs text-info-foreground">
@@ -1417,7 +1422,9 @@ function WorkflowBeatRow({
     }
   })();
   const aside = (() => {
-    if (failed) return workflowOneLine(beat.detail ?? gt`failed`);
+    if (failed) {
+      return workflowFailureCause(beat.detail, m) ?? workflowOneLine(beat.detail ?? gt`failed`);
+    }
     if (under) return null;
     switch (beat.kind) {
       case "agent":
@@ -1670,6 +1677,8 @@ function WorkflowBeatCard(props: {
   return (
     <>
       <WorkflowStepCard {...props} />
+      {/* An agent's card says what it was asked to do inside it, above what it says. */}
+      {beat.kind === "agent" ? null : <WorkflowTask beat={beat} />}
       {beat.points.length === 0 ? null : (
         <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
           {beat.points.map((point, index) => (
@@ -1697,6 +1706,30 @@ function WorkflowBeatCard(props: {
         </div>
       )}
     </>
+  );
+}
+
+/** What a step was asked to do, as its workflow put it, with the points under that. */
+function WorkflowTask({ beat }: { readonly beat: WorkflowBeat }) {
+  if (beat.task === null) return null;
+  return (
+    <div className="mt-3">
+      <p className="text-xs text-muted-foreground">
+        <T context="what a workflow asked one of its steps to do">Asked to</T>
+      </p>
+      <p className="mt-1 text-sm break-words">{beat.task}</p>
+      {beat.taskPoints.length === 0 ? null : (
+        <ul className="mt-1 list-disc space-y-1 ps-5 text-sm">
+          {beat.taskPoints.map((point, index) => (
+            // Points can repeat; their place keeps each its own.
+            // oxlint-disable-next-line react/no-array-index-key
+            <li key={index} className="break-words">
+              {point}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -2009,6 +2042,7 @@ function WorkflowAgentCard({
           )
         }
       />
+      <WorkflowTask beat={beat} />
       {beat.status === "failed" && beat.detail ? (
         <p className="mt-3 flex gap-1.5 text-sm text-destructive">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
@@ -2072,6 +2106,8 @@ function WorkflowPauseCard({
   const gt = useGT();
   const m = useMessages();
   const resumes = run.resumesAt === null ? Number.NaN : Date.parse(run.resumesAt);
+  // A known kind of failure leads in words, with what the step said under it.
+  const cause = workflowFailureCause(reason, m);
   const next = run.retired
     ? gt`cannot go on until its workflow version is registered again`
     : !Number.isFinite(resumes)
@@ -2100,7 +2136,16 @@ function WorkflowPauseCard({
           </Button>
         }
       />
-      {reason ? <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p> : null}
+      {cause !== null ? (
+        <>
+          <p className="mt-3 text-sm">{cause}</p>
+          <p className="mt-1 text-xs break-words whitespace-pre-wrap text-muted-foreground">
+            {reason}
+          </p>
+        </>
+      ) : reason ? (
+        <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p>
+      ) : null}
       {kept && !run.retired ? (
         <p className="mt-2 text-xs text-muted-foreground">{workflowPauseAction(run, m)}</p>
       ) : null}

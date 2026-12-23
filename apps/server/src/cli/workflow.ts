@@ -69,6 +69,11 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
         step.environmentId === null ? "" : `  in ${step.environmentId}`
       }${step.detail === null ? "" : `  ${step.detail}`}`,
     );
+    // While it runs, what it was asked to do, as its sheet in the apps shows it.
+    if (step.status === "running" && step.task !== undefined) {
+      yield* Console.log(`             asked to: ${step.task}`);
+      for (const point of step.taskPoints ?? []) yield* Console.log(`             - ${point}`);
+    }
     for (const point of step.status === "completed" ? (step.points ?? []) : []) {
       yield* Console.log(`             - ${point}`);
     }

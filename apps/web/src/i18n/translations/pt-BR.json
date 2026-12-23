@@ -22543,7 +22543,6 @@
   "21e5f768537773a1": "O que a execução tocou",
   "16001dc86b606203": "O que aconteceu",
   "7ac83c5d3de4625e": [["names"], " e mais ", ["count"]],
-  "2b2b26d531b9208f": [["count"], " em paralelo"],
   "fcec2af28d2309e2": [["count"], " em execução"],
   "d705a8ecb8581a52": "Pergunta a você",
   "59242bf7656eda70": "Pausada",
@@ -23413,5 +23412,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "ea66047f6a300fe3": "Mais recente do agente",
   "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
-  "9fc5e60fd4671257": "Executam sozinhos"
+  "9fc5e60fd4671257": "Executam sozinhos",
+  "853131dddd00a29b": ["O limite de requisições do ", ["service"], " foi atingido"],
+  "5247912f97d3b7bc": [["service"], " recusou: sem permissão"],
+  "f305972ea32de3f8": [["service"], " recusou: sem permissão (", ["status"], ")"],
+  "3faea085a1548839": ["O ", ["service"], " teve um problema (", ["status"], ")"],
+  "19f6af555bfcfec8": ["O ", ["service"], " não respondeu"],
+  "482d5f28f1a09e5f": [["count"], " etapas ao mesmo tempo"],
+  "7ba94d3765078e6a": "Pedido"
 }

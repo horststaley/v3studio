@@ -22606,7 +22606,6 @@
   "21e5f768537773a1": "Was die Ausführung berührt hat",
   "16001dc86b606203": "Was passiert ist",
   "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
-  "2b2b26d531b9208f": [["count"], " parallel"],
   "fcec2af28d2309e2": [["count"], " laufen"],
   "d705a8ecb8581a52": "Fragt dich",
   "59242bf7656eda70": "Pausiert",
@@ -23478,5 +23477,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "ea66047f6a300fe3": "Zuletzt vom Agenten",
   "4ba32a112c1a46d6": ["Automatisch · ", ["triggers"]],
-  "9fc5e60fd4671257": "Laufen von selbst"
+  "9fc5e60fd4671257": "Laufen von selbst",
+  "853131dddd00a29b": ["Das Ratenlimit von ", ["service"], " ist erreicht"],
+  "5247912f97d3b7bc": [["service"], " hat abgelehnt: keine Berechtigung"],
+  "f305972ea32de3f8": [["service"], " hat abgelehnt: keine Berechtigung (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " hatte ein Problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " hat nicht geantwortet"],
+  "482d5f28f1a09e5f": [["count"], " Schritte gleichzeitig"],
+  "7ba94d3765078e6a": "Auftrag"
 }

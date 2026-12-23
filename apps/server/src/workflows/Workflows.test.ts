@@ -4842,7 +4842,12 @@ const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
         yield* step("plain", { returns: Schema.Number }, Effect.succeed(2));
         const go = yield* wait("go", {
           returns: Schema.String,
-          label: { title: `Waiting for a go ${words}`, outcome: () => `Went ${words}` },
+          label: {
+            title: `Waiting for a go ${words}`,
+            task: { text: `Wait for a go ${words}`, points: ["Say yes", ""] },
+            together: "The go",
+            outcome: () => `Went ${words}`,
+          },
         });
         return `${built} ${Option.getOrElse(go, () => "")}`;
       }),
@@ -4898,6 +4903,12 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
           bookkeeping: undefined,
         });
         assert.equal(words("go").title, "Waiting for a go now");
+        // What it was asked to do shows from its start, with its points.
+        const go = waiting.steps.find((one) => one.name === "go");
+        assert.deepStrictEqual(
+          [go?.task, go?.taskPoints, go?.together],
+          ["Wait for a go now", ["Say yes"], "The go"],
+        );
         // The list's progress names the step the run is on in its words.
         const watched = listed.runs.find((one) => one.runId === runId);
         assert.equal(watched?.progress?.step?.title, "Waiting for a go now");
@@ -4940,6 +4951,10 @@ it("a step's or a workflow's words that a file got wrong are refused, saying wha
   expect(labelled({ title: 3 })).toThrow(/`title` must be a string/);
   expect(labelled({ bookkeeping: "yes" })).toThrow(/`bookkeeping` must be/);
   expect(labelled({ outcome: "Merged" })).toThrow(/`outcome` must be a function/);
+  expect(labelled({ together: 2 })).toThrow(/`together` must be a string/);
+  expect(labelled({ task: 3 })).toThrow(/`task` must be a string, or \{ text, points \}/);
+  expect(labelled({ task: { text: "Fix", points: [1] } })).toThrow(/`task` must be a string/);
+  expect(labelled({ task: { text: "Fix", points: ["a.ts:1: off"] } })).not.toThrow();
   expect(() =>
     workflow(
       "misworded",

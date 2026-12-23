@@ -3624,7 +3624,6 @@
   "5d909061745095f6": "nobody answered",
   "db1c267a8ced14b6": ["withdrawn by ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
-  "2b2b26d531b9208f": [["count"], " in parallel"],
   "fcec2af28d2309e2": [["count"], " running"],
   "68bbd009a6d1b2d9": "Stopped",
   "e7306bac986e531e": "Skipped",
@@ -13353,5 +13352,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["started", " ", { "i": 1, "v": "v" }],
   "4ba32a112c1a46d6": ["Automatic · ", ["triggers"]],
-  "77a8ecaeb2f4744f": "Run by themselves"
+  "77a8ecaeb2f4744f": "Run by themselves",
+  "853131dddd00a29b": [["service"], "'s rate limit was reached"],
+  "5247912f97d3b7bc": [["service"], " refused it: no permission"],
+  "f305972ea32de3f8": [["service"], " refused it: no permission (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " had a problem (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " didn't answer"],
+  "482d5f28f1a09e5f": [["count"], " steps at once"],
+  "7ba94d3765078e6a": "Asked to"
 }

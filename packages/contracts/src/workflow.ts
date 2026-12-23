@@ -114,12 +114,18 @@ export const WorkflowStep = Schema.Struct({
    * on. This and the fields below are the workflow's text: plain, one line, and cut short.
    */
   title: Schema.optional(Schema.String),
+  /** What it was asked to do, in words, from its start: the build a ticket asks for. */
+  task: Schema.optional(Schema.String),
+  /** The points under its task, such as the findings a fix works on. */
+  taskPoints: Schema.optional(Schema.Array(Schema.String)),
   /** What it came to, in words, once it completed. */
   outcome: Schema.optional(Schema.String),
   /** The points under its outcome, such as a reviewer's findings, one line each. */
   points: Schema.optional(Schema.Array(Schema.String)),
   /** The heading it sits under, such as a review round. */
   group: Schema.optional(Schema.String),
+  /** What it and the steps that run at the same time under the same words are called: "2 reviews". */
+  together: Schema.optional(Schema.String),
   /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
   bookkeeping: Schema.optional(Schema.Boolean),
   startedAt: Schema.String,

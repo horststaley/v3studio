@@ -22523,7 +22523,6 @@
   "21e5f768537773a1": "Lo que tocó la ejecución",
   "16001dc86b606203": "Qué ocurrió",
   "7ac83c5d3de4625e": [["names"], " y ", ["count"], " más"],
-  "2b2b26d531b9208f": [["count"], " en paralelo"],
   "fcec2af28d2309e2": [["count"], " en curso"],
   "d705a8ecb8581a52": "Te pregunta",
   "59242bf7656eda70": "En pausa",
@@ -23407,5 +23406,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "ea66047f6a300fe3": "Lo último del agente",
   "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
-  "9fc5e60fd4671257": "Se ejecutan solos"
+  "9fc5e60fd4671257": "Se ejecutan solos",
+  "853131dddd00a29b": ["Se alcanzó el límite de solicitudes de ", ["service"]],
+  "5247912f97d3b7bc": [["service"], " lo rechazó: sin permiso"],
+  "f305972ea32de3f8": [["service"], " lo rechazó: sin permiso (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " tuvo un problema (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " no respondió"],
+  "482d5f28f1a09e5f": [["count"], " pasos a la vez"],
+  "7ba94d3765078e6a": "Se le pidió"
 }

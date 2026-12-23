@@ -3673,7 +3673,6 @@
   "5d909061745095f6": "nadie respondió",
   "db1c267a8ced14b6": ["retirada por ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " y ", ["count"], " más"],
-  "2b2b26d531b9208f": [["count"], " en paralelo"],
   "fcec2af28d2309e2": [["count"], " en curso"],
   "68bbd009a6d1b2d9": "Detenida",
   "e7306bac986e531e": "Omitida",
@@ -13565,5 +13564,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["empezó", " ", { "i": 1, "v": "v" }],
   "4ba32a112c1a46d6": ["Automático · ", ["triggers"]],
-  "77a8ecaeb2f4744f": "Se ejecutan solos"
+  "77a8ecaeb2f4744f": "Se ejecutan solos",
+  "853131dddd00a29b": ["Se alcanzó el límite de solicitudes de ", ["service"]],
+  "5247912f97d3b7bc": [["service"], " lo rechazó: sin permiso"],
+  "f305972ea32de3f8": [["service"], " lo rechazó: sin permiso (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " tuvo un problema (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " no respondió"],
+  "482d5f28f1a09e5f": [["count"], " pasos a la vez"],
+  "7ba94d3765078e6a": "Se le pidió"
 }

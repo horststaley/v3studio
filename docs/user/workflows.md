@@ -53,6 +53,8 @@ const verdict =
     label: {
       title: "Kimi is reviewing", // its row while it runs
       group: "Round 1", // the heading it sits under
+      task: "Review commit 0c1d2e3, round 1", // what it was asked to do, from its start
+      together: "2 reviews", // what it and the steps beside it are called while they run at once
       outcome: (v) =>
         v.approved ? "Kimi approved" : { text: "Kimi asked for 2 changes", points: v.findings },
     },
@@ -60,9 +62,11 @@ const verdict =
 yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookkeeping: true } });
 ```
 
+- `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
+- Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
 - `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway.
 - The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
-- They're shown as one plain line, cut short (titles 120 characters, outcomes 200), never as links. An `outcome` function that throws is ignored; the step goes on.
+- They're shown as one plain line, cut short (titles 120 characters, tasks and outcomes 200), never as links. An `outcome` function that throws is ignored; the step goes on.
 - A server older than these options refuses a workflow file that uses them, so update the server first.
 
 ## CLI commands

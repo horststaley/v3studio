@@ -12,6 +12,7 @@ import {
   buildWorkflowTimeline,
   workflowBeatText,
   workflowCommitUrl,
+  workflowFailureCause,
   workflowFeedHeadings,
   workflowLabel,
   workflowPauseAction,
@@ -22,6 +23,8 @@ import {
   workflowStartGroups,
   workflowStepCommits,
   workflowStepLabel,
+  workflowTogetherName,
+  type WorkflowBeat,
   type WorkflowFeedRow,
 } from "./workflows.ts";
 
@@ -338,6 +341,64 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPauseAction({ ...paused, resumesAt: at(9) })).toBe(
       "It tries the failed step again by itself, or Resume tries it now.",
     );
+    // A known kind of failure leads in words.
+    expect(
+      workflowPauseLine({ ...paused, detail: "gh pr view 7: HTTP 502 Bad Gateway (https://x)" }),
+    ).toBe("Reading the pull request failed: GitHub had a problem (502)");
+  });
+
+  it("names a known kind of failure in words, and leaves any other as it is", () => {
+    expect(workflowFailureCause("gh pr view 7: HTTP 502 Bad Gateway")).toBe(
+      "GitHub had a problem (502)",
+    );
+    expect(workflowFailureCause("Linear GraphQL: status code 503")).toBe(
+      "Linear had a problem (503)",
+    );
+    expect(workflowFailureCause("gh api: HTTP 403: API rate limit exceeded for user")).toBe(
+      "GitHub's rate limit was reached",
+    );
+    expect(workflowFailureCause("gh: HTTP 403: Resource not accessible by integration")).toBe(
+      "GitHub refused it: no permission (403)",
+    );
+    expect(workflowFailureCause("gh: Bad credentials")).toBe("GitHub refused it: no permission");
+    expect(workflowFailureCause("fetch https://api.linear.app: ETIMEDOUT")).toBe(
+      "Linear didn't answer",
+    );
+    expect(workflowFailureCause("gh exited 1")).toBeNull();
+    expect(workflowFailureCause("HTTP 502 from somewhere else")).toBeNull();
+    expect(workflowFailureCause("The agent returned no head")).toBeNull();
+    expect(workflowFailureCause(null)).toBeNull();
+  });
+});
+
+describe("tasks and steps at once", () => {
+  it("keeps what a step was asked to do, with its points, from its start", () => {
+    const timeline = buildWorkflowTimeline({
+      run: run(),
+      steps: [
+        step("fix/1", "agent", at(1), null, {
+          title: "Opus is fixing it",
+          task: "Fix what the reviewers found (1 point)",
+          taskPoints: ["Kimi: a.ts:3: the guard is off by one"],
+        }),
+      ],
+      children: [],
+      nowMs: atMs(5),
+    });
+    const [fix] = timeline.rows;
+    assert(fix !== undefined && fix.kind !== "quick");
+    expect([fix.task, fix.taskPoints]).toEqual([
+      "Fix what the reviewers found (1 point)",
+      ["Kimi: a.ts:3: the guard is off by one"],
+    ]);
+  });
+
+  it("calls steps at once what their workflow calls them together, else how many they are", () => {
+    const beats = (...together: Array<string | null>) =>
+      together.map((name) => ({ together: name }) satisfies Pick<WorkflowBeat, "together">);
+    expect(workflowTogetherName(beats("2 reviews", "2 reviews"))).toBe("2 reviews");
+    expect(workflowTogetherName(beats("2 reviews", null))).toBe("2 steps at once");
+    expect(workflowTogetherName(beats(null, null, null))).toBe("3 steps at once");
   });
 });
 

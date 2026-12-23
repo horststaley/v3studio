@@ -3691,7 +3691,6 @@
   "5d909061745095f6": "personne n’a répondu",
   "db1c267a8ced14b6": ["retirée par ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " et ", ["count"], " de plus"],
-  "2b2b26d531b9208f": [["count"], " en parallèle"],
   "fcec2af28d2309e2": [["count"], " en cours"],
   "68bbd009a6d1b2d9": "Arrêtée",
   "e7306bac986e531e": "Ignorée",
@@ -13610,5 +13609,12 @@
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["démarré", " ", { "i": 1, "v": "v" }],
   "4ba32a112c1a46d6": ["Automatique · ", ["triggers"]],
-  "77a8ecaeb2f4744f": "S’exécutent d’eux-mêmes"
+  "77a8ecaeb2f4744f": "S’exécutent d’eux-mêmes",
+  "853131dddd00a29b": ["La limite de requêtes de ", ["service"], " est atteinte"],
+  "5247912f97d3b7bc": [["service"], " a refusé : pas d’autorisation"],
+  "f305972ea32de3f8": [["service"], " a refusé : pas d’autorisation (", ["status"], ")"],
+  "3faea085a1548839": [["service"], " a eu un problème (", ["status"], ")"],
+  "19f6af555bfcfec8": [["service"], " n’a pas répondu"],
+  "482d5f28f1a09e5f": [["count"], " étapes à la fois"],
+  "7ba94d3765078e6a": "Demande"
 }

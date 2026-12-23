@@ -107,9 +107,12 @@ export interface StepRow {
   readonly ahead: number | bigint | null;
   /** The words its workflow labelled it with; null for a step with no label. */
   readonly title: string | null;
+  readonly task: string | null;
+  readonly task_points_json: string | null;
   readonly outcome: string | null;
   readonly points_json: string | null;
   readonly group_name: string | null;
+  readonly together: string | null;
   readonly bookkeeping: number | bigint | null;
 }
 export interface WaitRow {
@@ -238,6 +241,13 @@ const LABEL_POINTS_KEPT = 12;
 const labelLine = (text: string | null, kept: number) => {
   const line = text === null ? "" : plainLine(text, kept);
   return line === "" ? null : line;
+};
+/** Points under a line, as the store keeps them: a few, each one short line; null for none. */
+const labelPoints = (points: ReadonlyArray<string>) => {
+  const kept = points
+    .slice(0, LABEL_POINTS_KEPT)
+    .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
+  return kept.length === 0 ? null : jsonText(kept);
 };
 const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
@@ -721,6 +731,9 @@ export const make = Effect.gen(function* () {
       name TEXT NOT NULL,
       title TEXT,
       group_name TEXT,
+      task TEXT,
+      task_points_json TEXT,
+      together TEXT,
       bookkeeping INTEGER NOT NULL DEFAULT 0,
       outcome TEXT,
       points_json TEXT,
@@ -1275,18 +1288,25 @@ export const make = Effect.gen(function* () {
         RETURNING attempts
       `;
       // A step run again says what it does now: an earlier attempt's outcome is not this one's.
+      const taskPoints = label === undefined ? null : labelPoints(label.taskPoints);
       const labelled =
         label === undefined
           ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
           : sql`
-              INSERT INTO workflow_step_labels (run_id, name, title, group_name, bookkeeping)
+              INSERT INTO workflow_step_labels (
+                run_id, name, title, group_name, task, task_points_json, together, bookkeeping
+              )
               VALUES (
                 ${runId}, ${name}, ${labelLine(label.title, LABEL_TITLE_KEPT)},
-                ${labelLine(label.group, LABEL_GROUP_KEPT)}, ${label.bookkeeping ? 1 : 0}
+                ${labelLine(label.group, LABEL_GROUP_KEPT)},
+                ${labelLine(label.task, LABEL_OUTCOME_KEPT)}, ${taskPoints},
+                ${labelLine(label.together, LABEL_GROUP_KEPT)}, ${label.bookkeeping ? 1 : 0}
               )
               ON CONFLICT (run_id, name) DO UPDATE
               SET title = excluded.title, group_name = excluded.group_name,
-                  bookkeeping = excluded.bookkeeping, outcome = NULL, points_json = NULL
+                  task = excluded.task, task_points_json = excluded.task_points_json,
+                  together = excluded.together, bookkeeping = excluded.bookkeeping,
+                  outcome = NULL, points_json = NULL
             `;
       // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
       // opens; anything else run under the name drops it, so its output never reads as an answer
@@ -1312,15 +1332,12 @@ export const make = Effect.gen(function* () {
       return Number(rows[0]?.attempts ?? 1);
     }),
     stepOutcome: Effect.fn("WorkflowStore.stepOutcome")(function* (runId, name, end) {
-      const points = end.points
-        .slice(0, LABEL_POINTS_KEPT)
-        .flatMap((point) => labelLine(point, LABEL_POINT_KEPT) ?? []);
       yield* write(
         runId,
         sql`
           UPDATE workflow_step_labels
           SET outcome = ${labelLine(end.outcome, LABEL_OUTCOME_KEPT)},
-              points_json = ${points.length === 0 ? null : jsonText(points)},
+              points_json = ${labelPoints(end.points)},
               bookkeeping = ${end.bookkeeping ? 1 : 0}
           WHERE run_id = ${runId} AND name = ${name}
         `,
@@ -2171,7 +2188,8 @@ export const make = Effect.gen(function* () {
                  JOIN workflow_runs r ON r.run_id = other.run_id AND r.status != 'paused'
                  WHERE me.run_id = s.run_id AND me.name = s.name
                ) END AS ahead,
-               l.title, l.outcome, l.points_json, l.group_name, l.bookkeeping
+               l.title, l.task, l.task_points_json, l.outcome, l.points_json, l.group_name,
+               l.together, l.bookkeeping
         FROM workflow_steps s
         LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         LEFT JOIN workflow_pool_places back

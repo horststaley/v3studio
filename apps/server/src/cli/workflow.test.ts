@@ -190,7 +190,14 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
         points: ["a.ts:3: cut the title short"],
         group: "Round 1",
       }),
-      step("fix/1", { kind: "agent", status: "running", endedAt: null, group: "Round 1" }),
+      step("fix/1", {
+        kind: "agent",
+        status: "running",
+        endedAt: null,
+        group: "Round 1",
+        task: "Fix what the reviewers found (1 point)",
+        taskPoints: ["Kimi: a.ts:3: cut the title short"],
+      }),
     ];
     const answer: McpBridge.McpToolSession["call"] = () =>
       Effect.succeed({ structuredContent: { run: makeRun("running"), steps } });
@@ -203,6 +210,8 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       "  completed  agent  Kimi asked for 1 change  [review/1/kimi]",
       "             - a.ts:3: cut the title short",
       "  running    agent  Fix 1  [fix/1]",
+      "             asked to: Fix what the reviewers found (1 point)",
+      "             - Kimi: a.ts:3: cut the title short",
       "  (1 bookkeeping step not shown: pass --all)",
     ]);
     const before = (yield* TestConsole.logLines).length;
@@ -213,6 +222,8 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       "  completed  agent  Kimi asked for 1 change  [review/1/kimi]",
       "             - a.ts:3: cut the title short",
       "  running    agent  Fix 1  [fix/1]",
+      "             asked to: Fix what the reviewers found (1 point)",
+      "             - Kimi: a.ts:3: cut the title short",
     ]);
     const plain = (yield* TestConsole.logLines).length;
     yield* runCli(["show", "run-1", "--json"], answer);

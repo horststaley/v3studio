@@ -428,9 +428,12 @@ export interface Ended {
     readonly detail: string | null;
     /** How the step reads to a person, as the server keeps it beside the step. */
     readonly title?: string;
+    readonly task?: string;
+    readonly taskPoints?: ReadonlyArray<string>;
     readonly outcome?: string;
     readonly points?: ReadonlyArray<string>;
     readonly group?: string;
+    readonly together?: string;
     readonly bookkeeping?: boolean;
   }>;
 }

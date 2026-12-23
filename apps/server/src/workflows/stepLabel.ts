@@ -18,6 +18,13 @@ export interface StepLabel<A = unknown> {
   readonly title?: string;
   /** The heading it sits under, such as "Round 1". */
   readonly group?: string;
+  /**
+   * What it was asked to do, as its sheet shows from the start: a line, or a line with points
+   * under it, such as the findings a fix works on.
+   */
+  readonly task?: string | { readonly text: string; readonly points?: ReadonlyArray<string> };
+  /** What steps under the same words that run at once are called together: "2 reviews". */
+  readonly together?: string;
   /** Bookkeeping a person need not follow, or what decides it from the step's value. */
   readonly bookkeeping?: boolean | ((value: A) => boolean);
   /** What it came to, from its value: "Kimi approved". */
@@ -28,6 +35,9 @@ export interface StepLabel<A = unknown> {
 export interface LabelStart {
   readonly title: string | null;
   readonly group: string | null;
+  readonly task: string | null;
+  readonly taskPoints: ReadonlyArray<string>;
+  readonly together: string | null;
   readonly bookkeeping: boolean;
 }
 
@@ -38,7 +48,7 @@ export interface LabelEnd {
   readonly bookkeeping: boolean;
 }
 
-const LABEL_OPTIONS = ["title", "group", "bookkeeping", "outcome"];
+const LABEL_OPTIONS = ["title", "group", "task", "together", "bookkeeping", "outcome"];
 
 /** Refuses a label a workflow file got wrong, as `checkOptions` does: the file is not type-checked. */
 export const checkLabel = (what: string, label: unknown) => {
@@ -47,13 +57,29 @@ export const checkLabel = (what: string, label: unknown) => {
     throw new Error(`${what}'s \`label\` must be an object such as { title: "Reads the ticket" }.`);
   }
   checkOptions(`${what}'s label`, label, LABEL_OPTIONS);
-  const { title, group, bookkeeping, outcome } = label as Record<string, unknown>;
+  const { title, group, task, together, bookkeeping, outcome } = label as Record<string, unknown>;
   for (const [key, value] of [
     ["title", title],
     ["group", group],
+    ["together", together],
   ] as const) {
     if (value !== undefined && typeof value !== "string") {
       throw new Error(`${what}'s label \`${key}\` must be a string.`);
+    }
+  }
+  if (task !== undefined && typeof task !== "string") {
+    const { text, points } = (typeof task === "object" && task !== null ? task : {}) as Record<
+      string,
+      unknown
+    >;
+    if (
+      typeof text !== "string" ||
+      (points !== undefined &&
+        (!Array.isArray(points) || points.some((point) => typeof point !== "string")))
+    ) {
+      throw new Error(
+        `${what}'s label \`task\` must be a string, or { text, points } with points a list of strings.`,
+      );
     }
   }
   if (
@@ -68,18 +94,33 @@ export const checkLabel = (what: string, label: unknown) => {
   }
 };
 
-/** A label as its step starts: one decided by the step's value counts as bookkeeping till then. */
-export const labelStart = (label: StepLabel<never> | undefined): LabelStart | undefined =>
-  label === undefined
-    ? undefined
-    : {
-        title: label.title ?? null,
-        group: label.group ?? null,
-        bookkeeping: label.bookkeeping !== undefined && label.bookkeeping !== false,
-      };
-
 const words = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
+
+/** A line and the points under it, as a task or an outcome gives them: points need a line. */
+const lineAndPoints = (given: StepOutcome) => {
+  const text =
+    typeof given === "object" && given !== null ? words(given.text) : words(given ?? null);
+  const points =
+    text !== null && typeof given === "object" && given !== null && Array.isArray(given.points)
+      ? given.points.flatMap((point) => (words(point) === null ? [] : [point]))
+      : [];
+  return { text, points };
+};
+
+/** A label as its step starts: one decided by the step's value counts as bookkeeping till then. */
+export const labelStart = (label: StepLabel<never> | undefined): LabelStart | undefined => {
+  if (label === undefined) return undefined;
+  const task = lineAndPoints(label.task);
+  return {
+    title: label.title ?? null,
+    group: label.group ?? null,
+    task: task.text,
+    taskPoints: task.points,
+    together: label.together ?? null,
+    bookkeeping: label.bookkeeping !== undefined && label.bookkeeping !== false,
+  };
+};
 
 /**
  * A label once its step completed with `value`. The workflow's functions are its own code, so one
@@ -92,22 +133,12 @@ export const labelEnd = <A>(
   label === undefined || (label.outcome === undefined && typeof label.bookkeeping !== "function")
     ? Effect.undefined
     : Effect.sync(() => {
-        const said = attempt(() => label.outcome?.(value));
-        const text =
-          typeof said === "object" && said !== null ? words(said.text) : words(said ?? null);
-        const points =
-          typeof said === "object" && said !== null && Array.isArray(said.points)
-            ? said.points.flatMap((point) => (words(point) === null ? [] : [point]))
-            : [];
+        const { text, points } = lineAndPoints(attempt(() => label.outcome?.(value)));
         const decided =
           typeof label.bookkeeping === "function"
             ? attempt(() => (label.bookkeeping as (value: A) => boolean)(value))
             : label.bookkeeping;
-        return {
-          outcome: text,
-          points: text === null ? [] : points,
-          bookkeeping: decided === true,
-        };
+        return { outcome: text, points, bookkeeping: decided === true };
       });
 
 function attempt<A>(run: () => A): A | undefined {
@@ -134,11 +165,15 @@ const readPoints = (json: string | null): ReadonlyArray<string> => {
 /** A step row's label, as a run's detail lists it: only the parts it has. */
 export const stepLabelFields = (row: StepRow) => {
   const points = readPoints(row.points_json);
+  const taskPoints = readPoints(row.task_points_json);
   return {
     ...(row.title === null ? {} : { title: row.title }),
+    ...(row.task === null ? {} : { task: row.task }),
+    ...(taskPoints.length === 0 ? {} : { taskPoints }),
     ...(row.outcome === null ? {} : { outcome: row.outcome }),
     ...(points.length === 0 ? {} : { points }),
     ...(row.group_name === null ? {} : { group: row.group_name }),
+    ...(row.together === null ? {} : { together: row.together }),
     ...(row.bookkeeping === null || Number(row.bookkeeping) === 0 ? {} : { bookkeeping: true }),
   };
 };

@@ -3,6 +3,7 @@ import {
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowWithdrawal,
+  workflowFailureCause,
   workflowOneLine,
   workflowResultLines,
   workflowRunNow,
@@ -10,6 +11,7 @@ import {
   workflowFeedHeadings,
   workflowStepLabel,
   workflowStepTime,
+  workflowTogetherName,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowRunNode,
@@ -367,7 +369,9 @@ export function WorkflowTimeline(props: {
     }
   };
   const asideOf = (beat: WorkflowBeat): string | null => {
-    if (beat.status === "failed") return workflowOneLine(beat.detail ?? gt`failed`);
+    if (beat.status === "failed") {
+      return workflowFailureCause(beat.detail, m) ?? workflowOneLine(beat.detail ?? gt`failed`);
+    }
     if (beat.status === "running") return null;
     switch (beat.kind) {
       case "agent": {
@@ -518,7 +522,7 @@ export function WorkflowTimeline(props: {
                         : "done"
               }
               palette={palette}
-              name={gt`${{ count: row.beats.length }} in parallel`}
+              name={workflowTogetherName(row.beats, m)}
               aside={null}
               verb={working ? gt`${{ count: running }} running` : null}
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
