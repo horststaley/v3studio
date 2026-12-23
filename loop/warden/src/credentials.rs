@@ -332,8 +332,8 @@ pub fn utc_day(now: u64) -> u64 {
     now / 86400
 }
 
-/// Replaces any reason that holds one of `secrets` (or any 8 bytes of one) with a note that it
-/// was withheld. No reason should; this is the last guard before the log.
+/// Replaces any reason that holds one of `secrets` (as `Secret::appears_in` finds it) with a note
+/// that it was withheld. No reason should; this is the last guard before the log.
 pub fn scrub(reasons: &mut [String], secrets: &[&Secret]) {
     for reason in reasons.iter_mut() {
         if secrets.iter().any(|s| s.appears_in(reason.as_bytes())) {
