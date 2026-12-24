@@ -237,10 +237,10 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   };
   // Fields for something else again, which no value here is for.
   const otherField =
-    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name/;
+    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth/;
   // A person's name is no login, though a page may still mark such a field for the username.
   const personName =
-    /full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|middle|initial|^\\s*name\\b/;
+    /first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|middle|initial|^\\s*name\\b/;
   // A caption's account words, leaving out those that only say where a code goes:
   // "Email verification code", "the code we sent to your phone".
   const accountWords = (text) =>
@@ -295,7 +295,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         (word) =>
           codeTerm.test(word) ||
           codeFiller.test(word) ||
-          /^([a-z]{0,2}|codes?|otp|pin|digit|box|char|cell|input|field)\\d*$/.test(word),
+          /^(([a-z]{1,2}|codes?|otp|pin|digit|box|char|cell|input|field)?\\d+|codes?|otp|pin|digit|box|char|cell|input|field)$/.test(
+            word,
+          ),
       );
   // A code box needn't say so itself, as long as nothing says it's for anything else: its
   // caption and placeholder, if any, only count it ("Digit 2 of 6", "0", "\\u2022").
@@ -411,29 +413,30 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   };
   const fields = choose();
   // Focus runs the page's handlers, which can change, move, repurpose or add fields: the page is
-  // read again and the whole choice made again just before a value goes in, and must be the same.
-  const fits = (input, kind) => {
+  // read again and the whole choice made again just before a value goes in, and must be the same,
+  // down to the same run of boxes. A choice turned unsure is kept to be reported so.
+  let turned = null;
+  const sameRun = (a, b) => a.length === b.length && a.every((box, index) => box === b[index]);
+  const fits = (input, kind, run) => {
     if (!input.isConnected || leaving !== null) return false;
     inputs.length = 0;
     foreign.length = 0;
     collect(document);
     candidates = inputs.filter(usable);
-    const now = choose()[kind];
-    return (
-      now === input ||
-      (kind === "oneTimeCode" && now !== null && now !== UNSURE && boxRun(now).includes(input))
-    );
+    turned = choose()[kind];
+    if (turned === null || turned === UNSURE) return false;
+    return run ? sameRun(boxRun(turned), run) && run.includes(input) : turned === input;
   };
   // Weakly held, so a field the page drops takes its value with it.
   const marks = (globalThis[MARKS] ??= new Set());
   const setterOf = (input) =>
     Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView.HTMLInputElement.prototype, "value")
       .set;
-  const setValue = (input, value, kind) => {
+  const setValue = (input, value, kind, run) => {
     const view = input.ownerDocument.defaultView;
     const setter = setterOf(input);
     input.focus();
-    if (!fits(input, kind)) return false;
+    if (!fits(input, kind, run)) return false;
     const previous = input.value;
     setter.call(input, value);
     // A number field drops what isn't a number; that value wasn't typed.
@@ -455,19 +458,19 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const characters = [...value];
     if (boxes.length !== characters.length) return false;
     const typed = [];
-    for (const [index, character] of characters.entries()) {
-      if (setValue(boxes[index], character, "oneTimeCode")) {
-        typed.push(boxes[index]);
-        continue;
-      }
-      // A box the page took away midway leaves no part of the code behind.
+    // A run the page changes midway, a box taken away or one added, keeps no part of the code.
+    const undo = () => {
       for (const box of typed) {
         setterOf(box).call(box, "");
         box.dispatchEvent(new box.ownerDocument.defaultView.Event("input", { bubbles: true, composed: true }));
       }
       return false;
+    };
+    for (const [index, character] of characters.entries()) {
+      if (!setValue(boxes[index], character, "oneTimeCode", boxes)) return undo();
+      typed.push(boxes[index]);
     }
-    return true;
+    return fits(boxes[0], "oneTimeCode", boxes) || undo();
   };
   const filled = [];
   const unsure = [];
@@ -479,8 +482,10 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       unsure.push(kind);
       continue;
     }
+    turned = null;
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
+    else if (turned === UNSURE) unsure.push(kind);
     if (leaving !== null) break;
   }
   watch.abort();

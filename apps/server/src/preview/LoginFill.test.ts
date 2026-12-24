@@ -824,18 +824,20 @@ describe("sign-in fill", () => {
   });
 
   it("takes a field a page marks for the username even when it's named for a person's name", async () => {
-    await open(
-      `${SITE}/marked-name`,
-      `<header><form><input type="email" name="newsletter" placeholder="Email"></form></header>
-        <form><input name="name" autocomplete="username" placeholder="Username"></form>`,
-    );
-    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
-      outcome: "filled",
-      filled: ["username"],
-      unsure: [],
-    });
-    expect(await value("[name=name]")).toBe(USERNAME);
-    expect(await value("[name=newsletter]")).toBe("");
+    for (const name of ["name", "displayName", "fullName", "firstName", "lastName", "surname"]) {
+      await open(
+        `${SITE}/marked-name`,
+        `<header><form><input type="email" name="newsletter" placeholder="Email"></form></header>
+          <form><input name="${name}" autocomplete="username" placeholder="Username"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { username: USERNAME }), name).toEqual({
+        outcome: "filled",
+        filled: ["username"],
+        unsure: [],
+      });
+      expect(await value(`[name=${name}]`), name).toBe(USERNAME);
+      expect(await value("[name=newsletter]"), name).toBe("");
+    }
     // Captioned for an account beside an email field, it makes the username unsure.
     await open(
       `${SITE}/captioned-name`,
@@ -856,6 +858,8 @@ describe("sign-in fill", () => {
       `<input name="name">`,
       `<input id="name">`,
       `<input name="middleName">`,
+      `<input name="firstName">`,
+      `<input name="surname">`,
       `<input name="employee_code" aria-label="Verification code">`,
     ]) {
       await open(
@@ -1187,15 +1191,37 @@ describe("sign-in fill", () => {
       });
       expect(await value("[name=initial]"), said).toBe("");
     }
-    // Nor is one whose own name says so.
+    // Nor is one whose own name says anything but code words, or a short letter and a number.
+    for (const name of ["middleInitial", "mi"]) {
+      await open(
+        `${SITE}/initial-named`,
+        `<form>${[0, 1, 2, 3, 4]
+          .map((index) => `<input name="i${index}" maxlength="1" autocomplete="one-time-code">`)
+          .join("")}<input name="${name}" maxlength="1"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE }), name).toEqual({
+        outcome: "noField",
+      });
+      expect(await value(`[name=${name}]`), name).toBe("");
+    }
+    // A run the page adds a box to midway keeps no part of the code.
     await open(
-      `${SITE}/initial-named`,
-      `<form>${[0, 1, 2, 3, 4]
-        .map((index) => `<input name="i${index}" maxlength="1" autocomplete="one-time-code">`)
-        .join("")}<input name="middleInitial" maxlength="1"></form>`,
+      `${SITE}/growing`,
+      `<form>${[...CODE]
+        .map(
+          (_, index) =>
+            `<input name="n${index}" maxlength="1" autocomplete="one-time-code" style="width:30px"${
+              index === 0
+                ? ` oninput="if (!document.querySelector('[name=extra]')) this.insertAdjacentHTML('beforebegin', '<input name=extra maxlength=1 autocomplete=one-time-code style=width:30px>')"`
+                : ""
+            }>`,
+        )
+        .join("")}</form>`,
     );
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
-    expect(await value("[name=middleInitial]")).toBe("");
+    for (const name of ["extra", "n0", "n1", "n5"]) {
+      expect(await value(`[name=${name}]`), name).toBe("");
+    }
     // Two runs apart on one row are two codes, so the code goes in neither.
     const group = (from: number) =>
       [0, 1, 2, 3, 4, 5]
@@ -1443,7 +1469,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["password"],
-      unsure: [],
+      unsure: ["username"],
     });
     expect(await value("[name=user]")).toBe("");
     expect(await value("#other")).toBe("");
