@@ -737,7 +737,8 @@ export const ticket = workflow(
           head,
         );
         earlier.push({ round, findings: next.findings, answers: fixed.answers });
-        pending = "fix";
+        // A builder that pushed nothing leaves the head the round just reviewed.
+        pending = fixed.head === head ? undefined : "fix";
         continue;
       }
       const landed = yield* gateAndLand(round, head);

@@ -4,6 +4,7 @@ import {
   builderBrief,
   EARLIER_LIMIT,
   type Earlier,
+  earlierRounds,
   fill,
   fixBrief,
   inline,
@@ -206,7 +207,7 @@ describe("a reviewer's brief in a later round", () => {
     }));
     const text = brief(rounds);
     const earlier = text.slice(text.indexOf("## Earlier rounds"), text.indexOf("## This step"));
-    expect(earlier.length).toBeLessThan(EARLIER_LIMIT + 1_000);
+    expect(earlierRounds(rounds).length).toBeLessThanOrEqual(EARLIER_LIMIT);
     const kept = [...earlier.matchAll(/^### Round (\d+)$/gm)].map((match) => Number(match[1]));
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.length).toBeLessThan(12);
@@ -218,9 +219,36 @@ describe("a reviewer's brief in a later round", () => {
     }
     const left = (12 - kept.length) * 10;
     expect(earlier).toContain(
-      `Left out to keep this brief short: ${left} findings from rounds 1 to ${12 - kept.length}, and the builder's answers to them.`,
+      `Left out to keep this brief short: ${left} findings from rounds 1 to ${12 - kept.length}, and any answers to them.`,
     );
     expect(earlier).not.toContain(`round ${12 - kept.length} point`);
+  });
+
+  it("counts its heading, the line on what it left out and the joins between rounds", () => {
+    const sizes = [
+      [12, 200, 468, 117],
+      [5, 10, 1_950, 487],
+      [12, 10, 900, 225],
+      [1, 35, 1_808, 950],
+      [1, 1, 10, 2],
+    ] as const;
+    for (const [rounds, findings, size, reason] of sizes) {
+      const text = earlierRounds(
+        Array.from({ length: rounds }, (_, at) => ({
+          round: at + 1,
+          findings: Array.from({ length: findings }, () => ({
+            reviewer: "first",
+            summary: "x".repeat(size),
+          })),
+          answers: Array.from({ length: findings }, (_, index) => ({
+            finding: index + 1,
+            answer: "rejected" as const,
+            reason: "y".repeat(reason),
+          })),
+        })),
+      );
+      expect(text.length, `${rounds} rounds of ${findings}`).toBeLessThanOrEqual(EARLIER_LIMIT);
+    }
   });
 
   it("cuts a finding past its own limit, and a newest round past the whole limit, saying so", () => {
@@ -239,7 +267,7 @@ describe("a reviewer's brief in a later round", () => {
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThan(80);
     expect(text).toContain(
-      `Left out to keep this brief short: ${80 - kept} findings from round 1, and the builder's answers to them.`,
+      `Left out to keep this brief short: ${80 - kept} findings from round 1, and any answers to them.`,
     );
   });
 });

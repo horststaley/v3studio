@@ -127,7 +127,7 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 
 ## Tests
 
-`vp run test` from this folder runs the unit tests (briefs, decisions, question bodies, the
+`vp run test` from this folder runs the unit tests (briefs, decisions, a fix step's outcome, question bodies, the
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's

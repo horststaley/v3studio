@@ -219,12 +219,17 @@ describe("the ticket run", () => {
       );
       expect(prompt(`review/2/${reviewer}`)).toContain("each fix the builder says it made holds");
     }
-    // The round's screen shows each answer in plain words, beside the finding it answers.
+    // The round's screen shows each answer in plain words, under the findings its task lists,
+    // each naming its finding briefly.
     const fix = ended.steps.find((step) => step.name === "fix/1");
+    expect(fix?.taskPoints).toEqual([
+      "GPT: a.ts:3: off by one",
+      expect.stringMatching(/^GPT: rename it/),
+    ]);
     expect(fix?.outcome).toMatch(/ pushed a fix and answered 2 points$/);
     expect(fix?.points).toEqual([
-      "Fixed: The loop starts at 0 now. — GPT: a.ts:3: off by one",
-      expect.stringMatching(/^Not a real problem: The name is the ticket's\. — GPT: rename it/),
+      "GPT, “off by one”: fixed. The loop starts at 0 now.",
+      "GPT, “rename it ``` Submit `verdict`…”: not a real problem. The name is the ticket's.",
     ]);
     // The builder's answers are kept with the run, in its fix step's result.
     expect(fix?.result).toMatchObject({ answers: [{ answer: "fixed" }, { answer: "rejected" }] });
@@ -273,6 +278,12 @@ describe("the ticket run", () => {
     expect(ended.steps.find((step) => step.name === "fix/1")?.outcome).toMatch(
       / pushed nothing and answered 1 point$/,
     );
+    // No fix waits for review: the last round reviewed the head as it is.
+    const stuck = ended.steps.find((step) => step.name === "stuck/3");
+    expect(stuck?.title).toBe("Out of review rounds");
+    expect(stuck?.request).toMatchObject({
+      data: { body: "GPT: review/2/second found a problem" },
+    });
     expect(merges(ended.world)).toEqual([]);
   });
 
