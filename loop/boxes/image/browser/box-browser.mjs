@@ -81,11 +81,16 @@ function reachable(raw) {
   return (url.port || (secure ? "443" : "80")) !== RELAY_PORT;
 }
 
-/** The host a refused request named, for the list `errors` gives. */
+/**
+ * The host and port a refused request named, for the list `errors` gives: spelled as the gate
+ * spells the hosts it refuses, so a host refused both ways is listed once.
+ */
 function hostOf(raw) {
   try {
     const url = new URL(raw);
-    return url.host || url.protocol;
+    if (!url.hostname) return url.protocol;
+    const secure = url.protocol === "https:" || url.protocol === "wss:";
+    return `${url.hostname}:${url.port || (secure ? "443" : "80")}`;
   } catch {
     return String(raw).slice(0, 80);
   }
