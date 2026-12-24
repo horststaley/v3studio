@@ -275,15 +275,23 @@ async function serve() {
           return stop();
         }
         let reply;
+        let up;
         try {
-          const { commands } = await ready;
-          const command = Object.hasOwn(commands, request.command)
-            ? commands[request.command]
+          up = await ready;
+          const command = Object.hasOwn(up.commands, request.command)
+            ? up.commands[request.command]
             : undefined;
           if (command === undefined) throw new Error(`no command ${request.command}`);
           reply = { ok: true, text: await limited(request, command(request)) };
         } catch (e) {
           reply = { ok: false, text: e instanceof Error ? e.message : String(e) };
+          // Playwright's own limit came first: a page that no longer answers is stuck, and the
+          // browser closes as it would past the command's limit.
+          if (up && !request.over && e?.name === "TimeoutError" && !(await up.responsive())) {
+            request.over = true;
+            reply.text +=
+              "\nThe page stopped answering, so the browser has closed. Open the page again";
+          }
         }
         touch();
         conn.end(`${JSON.stringify(reply)}\n`);
@@ -574,7 +582,13 @@ async function launch() {
     },
   };
 
-  return { browser, commands };
+  /** Whether the page's own thread still answers. */
+  const responsive = () =>
+    within(page.evaluate("1"), 2000).then(
+      () => true,
+      () => false,
+    );
+  return { browser, commands, responsive };
 }
 
 // The command's side: asks the browser's process, starting it first if it isn't up.
