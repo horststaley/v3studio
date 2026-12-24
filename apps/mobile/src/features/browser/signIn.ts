@@ -19,6 +19,8 @@ export type SignInNotice =
       readonly outcome: "partly";
       readonly unsure: ReadonlyArray<PreviewStreamLoginFieldKind>;
       readonly missing: ReadonlyArray<PreviewStreamLoginFieldKind>;
+      /** Values their field didn't take as they were. */
+      readonly refused?: ReadonlyArray<PreviewStreamLoginFieldKind>;
     };
 
 /** What lets iOS and Android offer a password manager's values for each field. */
@@ -108,14 +110,18 @@ export function afterSignIn(
   switch (result.outcome) {
     case "filled": {
       // A value that went nowhere stays in the sheet, and the sheet says which and why: two
-      // fields fit it, or none on this page is clearly for it.
+      // fields fit it, its field didn't take it as it was, or none on this page is for it.
+      const refused = result.refused ?? [];
       const missing = sent.filter(
-        (kind) => !result.filled.includes(kind) && !result.unsure.includes(kind),
+        (kind) =>
+          !result.filled.includes(kind) && !result.unsure.includes(kind) && !refused.includes(kind),
       );
       return {
         notice:
-          result.unsure.length > 0 || missing.length > 0
-            ? { outcome: "partly", unsure: result.unsure, missing }
+          result.unsure.length > 0 || missing.length > 0 || refused.length > 0
+            ? refused.length > 0
+              ? { outcome: "partly", unsure: result.unsure, missing, refused }
+              : { outcome: "partly", unsure: result.unsure, missing }
             : null,
         next: sent.every((kind) => result.filled.includes(kind)) ? "done" : "nextPage",
       };

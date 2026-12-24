@@ -3336,10 +3336,14 @@ it.live(
           input: {},
         });
         const seen = JSON.stringify({ sent, logged, snapshot });
+        // Searched for as written and as JSON writes it, since the password's quote and
+        // backslash are escaped in `seen`.
         for (const filled of [SIGN_IN.username, SIGN_IN.password, SIGN_IN.code]) {
-          expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
-            filled,
-          );
+          for (const form of [filled, JSON.stringify(filled).slice(1, -1)]) {
+            expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
+              form,
+            );
+          }
         }
         // The fields are in the snapshot, with what was filled hidden.
         expect(JSON.stringify(snapshot)).toContain("textbox");

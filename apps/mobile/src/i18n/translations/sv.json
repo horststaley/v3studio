@@ -13460,5 +13460,8 @@
     ["origin"],
     " medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan."
   ],
-  "f18952464985eaf0": "Sidan lämnade webbplatsen medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan."
+  "f18952464985eaf0": "Sidan lämnade webbplatsen medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan.",
+  "06759559052e6259": "Sidans fält tog inte emot användarnamnet som det är, så det skrevs inte in. Kontrollera det eller skriv in det på sidan själv.",
+  "694fbba71b54c96b": "Sidans fält tog inte emot lösenordet som det är, så det skrevs inte in. Kontrollera det eller skriv in det på sidan själv.",
+  "8c4936efddb30e6c": "Sidans fält tog inte emot engångskoden som den är, så den skrevs inte in. Kontrollera den eller skriv in den på sidan själv."
 }

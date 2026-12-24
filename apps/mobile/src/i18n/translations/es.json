@@ -13599,5 +13599,8 @@
     ["origin"],
     " mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página."
   ],
-  "f18952464985eaf0": "La página salió de este sitio mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página."
+  "f18952464985eaf0": "La página salió de este sitio mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página.",
+  "06759559052e6259": "El campo de la página no aceptó el nombre de usuario tal como está, así que no se escribió. Revísalo o escríbelo tú en la página.",
+  "694fbba71b54c96b": "El campo de la página no aceptó la contraseña tal como está, así que no se escribió. Revísala o escríbela tú en la página.",
+  "8c4936efddb30e6c": "El campo de la página no aceptó el código de un solo uso tal como está, así que no se escribió. Revísalo o escríbelo tú en la página."
 }

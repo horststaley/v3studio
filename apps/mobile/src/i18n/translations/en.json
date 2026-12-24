@@ -13387,5 +13387,8 @@
     ["origin"],
     " as it was being filled, so the rest wasn't typed and the values were cleared. Check the page."
   ],
-  "f18952464985eaf0": "The page left this site as it was being filled, so the rest wasn't typed and the values were cleared. Check the page."
+  "f18952464985eaf0": "The page left this site as it was being filled, so the rest wasn't typed and the values were cleared. Check the page.",
+  "06759559052e6259": "The page's field didn't take the username as it is, so it wasn't typed. Check it, or enter it on the page yourself.",
+  "694fbba71b54c96b": "The page's field didn't take the password as it is, so it wasn't typed. Check it, or enter it on the page yourself.",
+  "8c4936efddb30e6c": "The page's field didn't take the one-time code as it is, so it wasn't typed. Check it, or enter it on the page yourself."
 }

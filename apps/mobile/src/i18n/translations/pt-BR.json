@@ -13587,5 +13587,8 @@
     ["origin"],
     " enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página."
   ],
-  "f18952464985eaf0": "A página saiu deste site enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página."
+  "f18952464985eaf0": "A página saiu deste site enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página.",
+  "06759559052e6259": "O campo da página não aceitou o nome de usuário como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página.",
+  "694fbba71b54c96b": "O campo da página não aceitou a senha como está, então ela não foi digitada. Confira-a ou digite-a você mesmo na página.",
+  "8c4936efddb30e6c": "O campo da página não aceitou o código de uso único como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página."
 }

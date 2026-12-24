@@ -183,6 +183,8 @@ export type PreviewStreamLoginResult =
       readonly filled: ReadonlyArray<PreviewStreamLoginFieldKind>;
       /** Values left untyped because more than one field could take them. */
       readonly unsure: ReadonlyArray<PreviewStreamLoginFieldKind>;
+      /** Values their field took as other than they were (letters for a number field). */
+      readonly refused?: ReadonlyArray<PreviewStreamLoginFieldKind>;
     }
   | { readonly outcome: "unsure"; readonly unsure: ReadonlyArray<PreviewStreamLoginFieldKind> }
   | { readonly outcome: "noField" }
@@ -200,16 +202,19 @@ const LOGIN_FIELD_KINDS: ReadonlyArray<PreviewStreamLoginFieldKind> = [
 
 const decodeLoginResult = (value: unknown): PreviewStreamLoginResult | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { outcome, origin, filled, unsure, typed } = value as Record<string, unknown>;
+  const { outcome, origin, filled, unsure, refused, typed } = value as Record<string, unknown>;
   const kinds = (list: unknown) =>
     Array.isArray(list) ? LOGIN_FIELD_KINDS.filter((kind) => list.includes(kind)) : [];
   switch (outcome) {
     case "site":
       return origin === null || typeof origin === "string" ? { outcome, origin } : null;
-    case "filled":
-      return Array.isArray(filled)
-        ? { outcome, filled: kinds(filled), unsure: kinds(unsure) }
-        : null;
+    case "filled": {
+      if (!Array.isArray(filled)) return null;
+      const turnedDown = kinds(refused);
+      return turnedDown.length > 0
+        ? { outcome, filled: kinds(filled), unsure: kinds(unsure), refused: turnedDown }
+        : { outcome, filled: kinds(filled), unsure: kinds(unsure) };
+    }
     case "unsure":
       return Array.isArray(unsure) ? { outcome, unsure: kinds(unsure) } : null;
     case "siteChanged":

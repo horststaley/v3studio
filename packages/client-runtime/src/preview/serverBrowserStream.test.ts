@@ -473,6 +473,7 @@ describe("preview stream sign-in", () => {
     answer("r10", { outcome: "unsure", unsure: ["oneTimeCode", "other"] });
     answer("r11", { outcome: "siteChanged", origin: "https://other.test", typed: true });
     answer("r12", { outcome: "siteChanged", origin: "", typed: "yes" });
+    answer("r13", { outcome: "filled", filled: [], unsure: [], refused: ["oneTimeCode", "x"] });
     answer("bad", { outcome: "siteChanged" });
     answer("bad", { outcome: "unsure" });
     answer("bad", { outcome: "filled" });
@@ -491,6 +492,7 @@ describe("preview stream sign-in", () => {
       ["r10", { outcome: "unsure", unsure: ["oneTimeCode"] }],
       ["r11", { outcome: "siteChanged", origin: "https://other.test", typed: true }],
       ["r12", { outcome: "siteChanged", origin: "" }],
+      ["r13", { outcome: "filled", filled: [], unsure: [], refused: ["oneTimeCode"] }],
     ]);
   });
 });

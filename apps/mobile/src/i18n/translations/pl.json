@@ -14691,5 +14691,8 @@
     ["origin"],
     ", więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę."
   ],
-  "f18952464985eaf0": "Podczas wypełniania strona opuściła tę witrynę, więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę."
+  "f18952464985eaf0": "Podczas wypełniania strona opuściła tę witrynę, więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę.",
+  "06759559052e6259": "Pole na stronie nie przyjęło nazwy użytkownika w tej postaci, więc jej nie wpisano. Sprawdź ją albo wpisz ją na stronie samodzielnie.",
+  "694fbba71b54c96b": "Pole na stronie nie przyjęło hasła w tej postaci, więc go nie wpisano. Sprawdź je albo wpisz je na stronie samodzielnie.",
+  "8c4936efddb30e6c": "Pole na stronie nie przyjęło kodu jednorazowego w tej postaci, więc go nie wpisano. Sprawdź go albo wpisz go na stronie samodzielnie."
 }

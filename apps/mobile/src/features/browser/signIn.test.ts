@@ -86,6 +86,17 @@ describe("sign-in sheet", () => {
       next: "nextPage",
     });
     expect(afterSignIn(["password", "oneTimeCode"], none)).toEqual({ notice: none, next: "stay" });
+    // A value its field refused is named as refused, not as missing.
+    const refused = {
+      outcome: "filled",
+      filled: ["username"],
+      unsure: [],
+      refused: ["oneTimeCode"],
+    } as const;
+    expect(afterSignIn(["username", "password", "oneTimeCode"], refused)).toEqual({
+      notice: { outcome: "partly", unsure: [], missing: ["password"], refused: ["oneTimeCode"] },
+      next: "nextPage",
+    });
   });
 
   it("clears every value once the page has left the site", () => {

@@ -13644,5 +13644,8 @@
     ["origin"],
     " pendant le remplissage, le reste n'a donc pas été saisi et les valeurs ont été effacées. Vérifiez la page."
   ],
-  "f18952464985eaf0": "La page a quitté ce site pendant le remplissage, le reste n'a donc pas été saisi et les valeurs ont été effacées. Vérifiez la page."
+  "f18952464985eaf0": "La page a quitté ce site pendant le remplissage, le reste n'a donc pas été saisi et les valeurs ont été effacées. Vérifiez la page.",
+  "06759559052e6259": "Le champ de la page n'a pas accepté l'identifiant tel quel, il n'a donc pas été saisi. Vérifiez-le ou saisissez-le vous-même sur la page.",
+  "694fbba71b54c96b": "Le champ de la page n'a pas accepté le mot de passe tel quel, il n'a donc pas été saisi. Vérifiez-le ou saisissez-le vous-même sur la page.",
+  "8c4936efddb30e6c": "Le champ de la page n'a pas accepté le code à usage unique tel quel, il n'a donc pas été saisi. Vérifiez-le ou saisissez-le vous-même sur la page."
 }

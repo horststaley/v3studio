@@ -13633,5 +13633,8 @@
     ["origin"],
     " gewechselt. Daher wurde der Rest nicht eingetippt und die Werte wurden gelöscht. Prüfe die Seite."
   ],
-  "f18952464985eaf0": "Die Seite hat diese Website beim Ausfüllen verlassen. Daher wurde der Rest nicht eingetippt und die Werte wurden gelöscht. Prüfe die Seite."
+  "f18952464985eaf0": "Die Seite hat diese Website beim Ausfüllen verlassen. Daher wurde der Rest nicht eingetippt und die Werte wurden gelöscht. Prüfe die Seite.",
+  "06759559052e6259": "Das Feld der Seite hat den Benutzernamen so nicht angenommen, daher wurde er nicht eingetippt. Prüfe ihn oder gib ihn selbst auf der Seite ein.",
+  "694fbba71b54c96b": "Das Feld der Seite hat das Passwort so nicht angenommen, daher wurde es nicht eingetippt. Prüfe es oder gib es selbst auf der Seite ein.",
+  "8c4936efddb30e6c": "Das Feld der Seite hat den Einmalcode so nicht angenommen, daher wurde er nicht eingetippt. Prüfe ihn oder gib ihn selbst auf der Seite ein."
 }

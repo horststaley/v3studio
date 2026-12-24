@@ -25,6 +25,8 @@ export type LoginFillResult =
       readonly outcome: "filled";
       readonly filled: ReadonlyArray<LoginFieldKind>;
       readonly unsure: ReadonlyArray<LoginFieldKind>;
+      /** Values whose field took them as other than they were (letters for a number field). */
+      readonly refused?: ReadonlyArray<LoginFieldKind>;
     }
   | { readonly outcome: "unsure"; readonly unsure: ReadonlyArray<LoginFieldKind> }
   | { readonly outcome: "noField" }
@@ -59,6 +61,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // nothing more is typed, and the answer says whether the page is leaving the site.
   let leaving = null;
   let typedAny = false;
+  // Whether the last value went to its field and the field refused it (letters for a number).
+  let refusedNow = false;
   const watch = new AbortController();
   globalThis.navigation?.addEventListener(
     "navigate",
@@ -76,7 +80,16 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     // Below the fold is fine, but off to either side or above the page is where honeypots go.
     // A field in a frame is measured against that frame's own viewport.
     const view = element.ownerDocument.defaultView;
-    if (rect.right <= 0 || rect.left >= view.innerWidth || rect.bottom + view.scrollY <= 0) {
+    // A fixed field doesn't scroll into view: it must be on the screen as it is.
+    let pinned = false;
+    for (let at = element; at && !pinned; at = at.parentElement) {
+      pinned = view.getComputedStyle(at).position === "fixed";
+    }
+    if (
+      rect.right <= 0 ||
+      rect.left >= view.innerWidth ||
+      (pinned ? rect.bottom <= 0 || rect.top >= view.innerHeight : rect.bottom + view.scrollY <= 0)
+    ) {
       return false;
     }
     return element.checkVisibility
@@ -151,8 +164,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         Math.abs(rect.height - size.height) <= 1
       );
     };
-    const near = (left, right) =>
-      right.getBoundingClientRect().left - left.getBoundingClientRect().right <= size.width;
+    // The gap between two boxes either way round, so a run laid out right to left is measured too.
+    const near = (one, two) => {
+      const a = one.getBoundingClientRect();
+      const b = two.getBoundingClientRect();
+      return Math.max(b.left - a.right, a.left - b.right) <= size.width;
+    };
     let first = candidates.indexOf(input);
     while (first > 0 && alike(candidates[first - 1]) && near(candidates[first - 1], candidates[first])) {
       first -= 1;
@@ -190,10 +207,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const words = [];
     const walker = node.ownerDocument.createTreeWalker(node, 4);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-      const hidden = text.parentElement?.closest(
-        '[aria-hidden="true"], svg, script, style, [class*="icon" i]',
-      );
-      if (hidden && hidden !== node && node.contains(hidden)) continue;
+      const inside = (element) => element && element !== node && node.contains(element);
+      const hidden = text.parentElement?.closest('[aria-hidden="true"], svg, script, style');
+      // An icon font's ligature is one word ("lock", "person_pin"); words in an icon class aren't.
+      const icon = text.parentElement?.closest('[class*="icon" i]');
+      if (inside(hidden) || (inside(icon) && !/\\s/.test(icon.textContent.trim()))) continue;
       words.push(text.data);
     }
     return words.join(" ");
@@ -260,21 +278,48 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     input.closest(
       'header, footer, nav, aside, [role="banner"], [role="contentinfo"], [role="navigation"], [role="complementary"]',
     );
-  const together = (a, b) => a.form === b.form && (a.form !== null || region(a) === region(b));
+  // Formless fields go together in one region of one document or shadow tree, in one box
+  // narrower than the page's body or main, unless the page marks the field for the username
+  // (a login split across a same-site frame).
+  const sharedBox = (a, b) => {
+    const above = new Set();
+    for (let at = a.parentElement; at; at = at.parentElement) above.add(at);
+    for (let at = b.parentElement; at; at = at.parentElement) {
+      // The page's body or main holds them together only side by side, not in boxes apart.
+      if (above.has(at)) {
+        return (
+          !["BODY", "HTML", "MAIN"].includes(at.tagName) ||
+          (a.parentElement === at && b.parentElement === at)
+        );
+      }
+    }
+    return false;
+  };
+  const together = (a, b) =>
+    a.form === b.form &&
+    (a.form !== null ||
+      tokens(a).includes("username") ||
+      (a.getRootNode() === b.getRootNode() && region(a) === region(b) && sharedBox(a, b)));
   // What each thing the page says of a field claims it for: its mark (autocomplete or type), its
   // own name, and its captions. A name or caption that speaks of both an account and a code
   // claims neither. A placeholder claims nothing, since it's often an example or a hint.
   const claims = (input) => {
     const name = own(input);
     const caption = captioned(input, false);
-    // A caption or placeholder that speaks of a code in other words is for another kind of code
-    // ("Offer code"), whatever the name says.
-    const speaksOther = (text) => proseCode.test(text) && !saysCode(text);
-    const otherCode = speaksOther(caption) || speaksOther((input.placeholder || "").toLowerCase());
+    // A name's code needs its caption, if it has one, to say a sign-in code too: "Offer" over a
+    // field named code is an offer code. A placeholder vetoes only by naming a code in other
+    // words ("Enter offer code"), not by a hint ("Verify email").
+    const nameCode = saysCode(name);
+    const captionCode = saysCode(caption);
+    const placeholder = (input.placeholder || "").toLowerCase();
+    const otherCode = /\\b(codes?|pin|otp|passcode)\\b/.test(placeholder) && !saysCode(placeholder);
+    const code =
+      tokens(input).includes("one-time-code") ||
+      ((captionCode || (nameCode && !caption.trim())) && !otherCode);
     return {
-      code:
-        tokens(input).includes("one-time-code") ||
-        ((saysCode(name) || saysCode(caption)) && !otherCode),
+      code,
+      // Whether anything here speaks of a code at all, which keeps the field from the username.
+      spoken: code || nameCode || captionCode,
       user:
         tokens(input).includes("username") ||
         tokens(input).includes("email") ||
@@ -325,7 +370,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     if (!textual(input) || input.type === "number" || otherField.test(everything(input))) return false;
     if (!markedOnlyFor(input, ["username", "email", "tel", "tel-national"])) return false;
     const claim = claims(input);
-    return claim.user && !claim.code;
+    return claim.user && !claim.spoken;
   };
   // One field, or unsure between several, or none.
   const only = (fits) => (fits.length === 1 ? fits[0] : fits.length > 1 ? UNSURE : null);
@@ -463,6 +508,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     // wasn't typed.
     if (input.value !== value) {
       setter.call(input, previous);
+      refusedNow = true;
       return false;
     }
     typedAny = true;
@@ -496,6 +542,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   };
   const filled = [];
   const unsure = [];
+  const refused = [];
   for (const kind of ["username", "password", "oneTimeCode"]) {
     const value = values[kind];
     const field = fields[kind];
@@ -505,9 +552,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       continue;
     }
     turned = null;
+    refusedNow = false;
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (turned === UNSURE) unsure.push(kind);
+    else if (refusedNow) refused.push(kind);
     if (leaving !== null) break;
   }
   watch.abort();
@@ -522,7 +571,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const origin = /^https?:/.test(to) ? to : "";
     return typedAny ? { outcome: "siteChanged", origin, typed: true } : { outcome: "siteChanged", origin };
   }
-  if (filled.length > 0) return { outcome: "filled", filled, unsure };
+  if (filled.length > 0 || refused.length > 0) {
+    return refused.length > 0
+      ? { outcome: "filled", filled, unsure, refused }
+      : { outcome: "filled", filled, unsure };
+  }
   if (unsure.length > 0) return { outcome: "unsure", unsure };
   if (foreign.length > 0) return { outcome: "crossSiteFrame", origin: foreign[0] };
   return { outcome: "noField" };
@@ -534,10 +587,13 @@ const asResult = (value: unknown): LoginFillResult => {
   const kinds = (list: unknown) =>
     Array.isArray(list) ? KINDS.filter((kind) => list.includes(kind)) : [];
   switch (record.outcome) {
-    case "filled":
-      return Array.isArray(record.filled)
-        ? { outcome: "filled", filled: kinds(record.filled), unsure: kinds(record.unsure) }
-        : { outcome: "failed" };
+    case "filled": {
+      if (!Array.isArray(record.filled)) return { outcome: "failed" };
+      const refused = kinds(record.refused);
+      return refused.length > 0
+        ? { outcome: "filled", filled: kinds(record.filled), unsure: kinds(record.unsure), refused }
+        : { outcome: "filled", filled: kinds(record.filled), unsure: kinds(record.unsure) };
+    }
     case "unsure":
       return Array.isArray(record.unsure)
         ? { outcome: "unsure", unsure: kinds(record.unsure) }

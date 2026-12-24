@@ -273,6 +273,13 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
       // A value goes only into a field the page names for it, so these weren't typed.
       return [
         unsureText(gt, notice.unsure),
+        ...(notice.refused ?? []).map((kind) =>
+          kind === "username"
+            ? gt`The page's field didn't take the username as it is, so it wasn't typed. Check it, or enter it on the page yourself.`
+            : kind === "password"
+              ? gt`The page's field didn't take the password as it is, so it wasn't typed. Check it, or enter it on the page yourself.`
+              : gt`The page's field didn't take the one-time code as it is, so it wasn't typed. Check it, or enter it on the page yourself.`,
+        ),
         ...notice.missing.map((kind) =>
           kind === "username"
             ? gt`No field on this page is clearly for the username, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.`
