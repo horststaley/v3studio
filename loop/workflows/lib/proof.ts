@@ -146,15 +146,25 @@ export const resultLine = (result: Result) => {
   return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${ended}`;
 };
 
-const listed = (properties: ReadonlyArray<Property>, withWhy: boolean) =>
-  properties.length === 0
-    ? "None."
-    : properties
-        .map(
-          (property) =>
-            `- ${property.name}${withWhy && property.why !== "" ? `: ${property.why.replace(/\s+/g, " ")}` : ""}`,
-        )
-        .join("\n");
+/** Each list on the PR's comment keeps to this many properties, and each why to this long. */
+const LISTED = { properties: 25, why: 300 };
+
+/** A list that keeps the comment well under GitHub's 65,536 characters, however long the run. */
+const listed = (properties: ReadonlyArray<Property>, withWhy: boolean) => {
+  if (properties.length === 0) return "None.";
+  const why = (property: Property) => {
+    const said = property.why.replace(/\s+/g, " ");
+    return said.length > LISTED.why ? `${said.slice(0, LISTED.why - 1)}…` : said;
+  };
+  const shown = properties
+    .slice(0, LISTED.properties)
+    .map(
+      (property) =>
+        `- ${property.name}${withWhy && property.why !== "" ? `: ${why(property)}` : ""}`,
+    );
+  const more = properties.length - shown.length;
+  return [...shown, ...(more > 0 ? [`- and ${more} more, on Aristotle`] : [])].join("\n");
+};
 
 const fenced = (text: string) => {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
@@ -191,6 +201,17 @@ export const resultComment = (
       : ["", "Aristotle's summary, with its assumptions and limits:", "", fenced(result.summary)]),
   ].join("\n");
 
+/** The PR's comment on a run Aristotle may have started without the head's files. */
+export const olderComment = (
+  at: { readonly head: string; readonly files: ReadonlyArray<string>; readonly ticket: string },
+  why: string,
+) =>
+  [
+    `${at.ticket}'s proof didn't reach ${at.files.join(", ")} at ${at.head}: ${why}.`,
+    "",
+    "Aristotle may have run on its project's older files instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.",
+  ].join("\n");
+
 // How the proof steps read in the apps, as `words.ts` has the rest.
 
 export const offerTitle = (who: string) => `${who} is looking for something to prove`;
@@ -214,6 +235,17 @@ export const offerOutcome =
 export const answerTitle = (who: string) => `${who} is answering Aristotle`;
 export const answerOutcome = (who: string) => (reply: { readonly decision: "answer" | "owner" }) =>
   reply.decision === "answer" ? `${who} answered` : `${who} left it to you`;
+
+export const replyOutcome = (sent: string) =>
+  sent === "answered"
+    ? "Sent the answer"
+    : sent === "closed"
+      ? "Aristotle took no answer to it any more"
+      : sent === "unsure"
+        ? "The answer may not have reached Aristotle"
+        : sent === "unsent"
+          ? "Not sent: Aristotle couldn't take it"
+          : "Not sent: it held text shaped like a secret";
 
 export const watchOutcome = (watched: { readonly state: string }) =>
   watched.state === "asked"

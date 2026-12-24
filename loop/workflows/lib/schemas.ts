@@ -137,6 +137,10 @@ export const ProofStarted = Schema.Union([
     state: Schema.Literal("started"),
     project: Schema.String,
     task: Schema.NullOr(Schema.String),
+    files: Schema.Union([
+      Schema.Struct({ kind: Schema.Literals(["sent", "unsure"]) }),
+      Schema.Struct({ kind: Schema.Literal("older"), why: Schema.String }),
+    ]),
   }),
   Schema.Struct({ state: Schema.Literal("unknown") }),
   Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),

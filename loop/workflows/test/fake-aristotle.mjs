@@ -7,7 +7,11 @@ import * as NodePath from "node:path";
 const folder = process.env.XDG_CONFIG_HOME ?? "";
 const statePath = NodePath.join(folder, "fake.json");
 const read = () => JSON.parse(NodeFS.readFileSync(statePath, "utf8"));
-const write = (state) => NodeFS.writeFileSync(statePath, JSON.stringify(state, null, 1));
+// Written whole and renamed into place, so a reader never sees half of it.
+const write = (state) => {
+  NodeFS.writeFileSync(`${statePath}.new`, JSON.stringify(state, null, 1));
+  NodeFS.renameSync(`${statePath}.new`, statePath);
+};
 const print = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -48,11 +52,15 @@ const taskJson = (task, status) => ({
     status === "IN_PROGRESS" || status === "QUEUED" ? "" : (task.script.result?.summary ?? ""),
 });
 const allTasks = (s) => s.projects.flatMap((project) => project.tasks);
-const newTask = (s, project, sent, prompt) => {
+// A conversation project's one task has the project's id, and later prompts keep it: the newest
+// with an id is the one it names.
+const taskById = (s, id) => allTasks(s).findLast((each) => each.id === id);
+/** A task of `project` on its files as they stand, taking `prompt`. */
+const newTask = (s, project, prompt) => {
   const task = {
-    id: `t-${allTasks(s).length + 1}`,
+    id: project.conversation ? project.id : `t-${allTasks(s).length + 1}`,
     project: project.id,
-    files: filesOf(sent),
+    files: { ...project.files },
     prompt: NodeFS.readFileSync(prompt, "utf8"),
     script: s.script[allTasks(s).length] ?? {
       result: { status: "COMPLETE", summary: "", properties: [] },
@@ -70,9 +78,15 @@ if (command === "submit" && args.includes("--dry-run")) {
   process.exit(0);
 }
 if (command === "submit") {
-  const project = { id: `p-${state.projects.length + 1}`, name: option("--name"), tasks: [] };
+  const project = {
+    id: `p-${state.projects.length + 1}`,
+    name: option("--name"),
+    conversation: state.conversation === "new",
+    files: filesOf(option("--project-dir")),
+    tasks: [],
+  };
   state.projects.push(project);
-  const task = newTask(state, project, option("--project-dir"), option("--prompt-file"));
+  const task = newTask(state, project, option("--prompt-file"));
   if (state.loseSubmit === true) {
     state.loseSubmit = false;
     write(state);
@@ -89,12 +103,31 @@ if (command === "submit") {
 }
 if (command === "continue") {
   const project = state.projects.find((each) => each.id === args[1]);
-  const task = newTask(state, project, option("--project-dir"), option("--prompt-file"));
+  if (state.oldServer === true) {
+    // An older server starts the task without the folder, on the project's files as they were.
+    const task = newTask(state, project, option("--prompt-file"));
+    write(state);
+    print({ project_id: project.id, task: taskJson(task, "QUEUED"), files_applied: null });
+    process.exit(3);
+  }
+  // Each file sent replaces the project's at its path, or joins them; none is deleted.
+  const sent = filesOf(option("--project-dir"));
+  Object.assign(project.files, sent);
+  // On an account whose new projects are conversation projects, a continue makes an older
+  // project with tasks one for good: its one task then has the project's id.
+  if (state.conversation !== undefined) project.conversation = true;
+  const task = newTask(state, project, option("--prompt-file"));
+  if (state.loseContinue === true) {
+    state.loseContinue = false;
+    write(state);
+    print({ outcome: "unknown", error: "the reply was lost" });
+    process.exit(7);
+  }
   write(state);
   print({
     project_id: project.id,
     task: taskJson(task, "QUEUED"),
-    files_applied: Object.keys(task.files).length,
+    files_applied: project.conversation ? null : Object.keys(sent).length,
   });
   process.exit(0);
 }
@@ -102,7 +135,11 @@ if (command === "tasks") {
   const project = state.projects.find((each) => each.id === args[1]);
   print({
     project_id: project.id,
-    tasks: project.tasks.toReversed().map((task) => taskJson(task, "IN_PROGRESS")),
+    // A conversation project shows its work as one task, and no longer lists the earlier ones.
+    tasks: (project.conversation
+      ? [taskById(state, project.id)].filter((task) => task !== undefined)
+      : project.tasks.toReversed()
+    ).map((task) => taskJson(task, "IN_PROGRESS")),
     pagination_key: null,
   });
   process.exit(0);
@@ -118,7 +155,7 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   process.exit(0);
 }
 if (command === "show") {
-  const task = allTasks(state).find((each) => each.id === option("--task"));
+  const task = taskById(state, option("--task"));
   task.watches++;
   write(state);
   const open = (task.script.questions ?? []).filter((question) => !(question.id in task.answers));
@@ -145,6 +182,14 @@ if (command === "show") {
       process.exit(130);
     });
     setInterval(() => {}, 1000);
+  } else if (task.watches <= (task.script.unreadFor ?? 0)) {
+    // Ended, but its properties couldn't be read: the CLI exits as for the error.
+    print({
+      project_id: task.project,
+      task: taskJson(task, task.script.result.status),
+      properties: null,
+    });
+    process.exit(3);
   } else {
     const result = task.script.result;
     print({
@@ -163,10 +208,32 @@ if (command === "questions") {
     (each.script.questions ?? []).some((question) => question.id === id),
   );
   if (task === undefined || task.script.closed === true) process.exit(4);
+  if (task.script.answers === "lost") process.exit(7);
+  if (task.script.answers === "unsent") {
+    print({ outcome: "not_processed", error: "rate limited" });
+    process.exit(6);
+  }
   task.answers[id] = rest.join("=");
   write(state);
   print({ project_id: task.project, task: taskJson(task, "IN_PROGRESS"), questions: [] });
   process.exit(0);
+}
+if (command === "download") {
+  const project = state.projects.find((each) => each.id === args[1]);
+  const to = option("--destination");
+  const files = [];
+  const missing = [];
+  args.forEach((arg, at) => {
+    if (arg !== "--artifact") return;
+    const path = args[at + 1];
+    if (!(path in project.files)) return missing.push(path);
+    const saved = NodePath.join(to, path);
+    NodeFS.mkdirSync(NodePath.dirname(saved), { recursive: true });
+    NodeFS.writeFileSync(saved, project.files[path]);
+    files.push({ artifact_path: path, saved_path: saved });
+  });
+  print({ files, missing });
+  process.exit(missing.length > 0 ? 4 : 0);
 }
 if (command === "cancel") process.exit(0);
 // A `show` still holding waits for its SIGTERM; anything else is a command the fake doesn't know.

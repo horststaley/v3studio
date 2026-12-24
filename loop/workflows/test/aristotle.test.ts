@@ -1,0 +1,71 @@
+// How the client reads the Aristotle CLI's replies, against the fake CLI: no real run, key or credit.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "@effect/vitest";
+
+import "./globals.ts";
+import * as aristotle from "../lib/aristotle.ts";
+import { type FakeTask, installAristotle } from "./harness.ts";
+
+const proved: FakeTask = {
+  result: { status: "COMPLETE", summary: "", properties: [{ name: "p", outcome: "proved" }] },
+};
+
+/** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
+const started = Effect.fn("started")(function* (script: ReadonlyArray<FakeTask>) {
+  const folder = yield* Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-aristotle-"))),
+    (made) => Effect.sync(() => NodeFS.rmSync(made, { recursive: true, force: true })),
+  );
+  const fake = installAristotle(folder, { script });
+  const upload = NodePath.join(folder, "upload");
+  NodeFS.mkdirSync(NodePath.join(upload, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(upload, "src", "a.c"), "int a;\n");
+  const sent = yield* aristotle.submit(fake.config, {
+    folder: upload,
+    prompt: "Prove it.",
+    name: "loop test",
+  });
+  if (sent.state !== "started") return yield* Effect.die(`The fake didn't start: ${sent.state}`);
+  return { config: fake.config, project: sent.project, task: sent.task };
+});
+
+describe("Aristotle's CLI, as the client reads it", () => {
+  it.live("reads an ended run whose properties couldn't be read as still going, then again", () =>
+    Effect.gen(function* () {
+      const run = yield* started([{ ...proved, unreadFor: 1 }]);
+      const watch = aristotle.watch(run.config, run.project, run.task, 5000);
+      expect(yield* watch).toEqual({ state: "running" });
+      const again = yield* watch;
+      expect(again.state === "ended" && again.result.properties.map((p) => p.name)).toEqual(["p"]);
+    }),
+  );
+
+  it.live(
+    "says a lost answer may have gone in, and one Aristotle surely didn't take wasn't sent",
+    () =>
+      Effect.gen(function* () {
+        const question = { id: "q-1", content: "Overwrite?" };
+        for (const [answers, said] of [
+          ["lost", "unsure"],
+          ["unsent", "unsent"],
+        ] as const) {
+          const run = yield* started([{ ...proved, questions: [question], answers }]);
+          expect(yield* aristotle.answer(run.config, run.project, "q-1", "No.")).toBe(said);
+        }
+      }),
+  );
+
+  it.live("finds the project holds a file only as it was sent", () =>
+    Effect.gen(function* () {
+      const run = yield* started([proved]);
+      const holds = (path: string, content: string) =>
+        aristotle.holds(run.config, run.project, [{ path, content }]);
+      expect(yield* holds("src/a.c", "int a;\n")).toBeNull();
+      expect(yield* holds("src/a.c", "int b;\n")).toBe("Aristotle's project holds another src/a.c");
+      expect(yield* holds("src/b.c", "int b;\n")).toBe("Aristotle's project has no src/b.c");
+    }),
+  );
+});

@@ -228,6 +228,8 @@ export const prove = (
     readonly context: ReadonlyArray<string>;
     readonly properties: ReadonlyArray<string>;
     readonly why: string;
+    /** Whether it continues the last proof's project or starts a new one, and why. */
+    readonly project: string;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -259,6 +261,8 @@ export const prove = (
             : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
           "",
           `Why: ${asked.why}`,
+          "",
+          asked.project,
         ].join("\n"),
       },
       timeout: asked.timeout,
@@ -352,7 +356,12 @@ export const proofLate = (
 /** A proof's start may have gone through, but Aristotle doesn't show it: true to send it again. */
 export const proofLost = (
   name: string,
-  asked: { readonly ticket: string; readonly project: string; readonly timeout: Duration.Input },
+  asked: {
+    readonly ticket: string;
+    /** Where on Aristotle to look for it. */
+    readonly look: string;
+    readonly timeout: Duration.Input;
+  },
   label?: AskLabel,
 ) =>
   Effect.map(
@@ -366,13 +375,14 @@ export const proofLost = (
       choices: [
         {
           value: "Send again",
-          description: "Send it once more, which may start a second run and use its credits too.",
+          description:
+            "Send it once more, to a new project, which may start a second run and use its credits too.",
         },
         { value: "Go on without it", description: "Send nothing more and go on to the merge." },
       ],
       data: {
         ticket: asked.ticket,
-        body: `Look for a project named ${asked.project} on Aristotle before you answer.`,
+        body: `${asked.look} before you answer.`,
       },
       timeout: asked.timeout,
     }),

@@ -252,6 +252,15 @@ export const changedFiles = (config: GitHubConfig, repo: string, number: number,
     return pull.head === head ? { moved: false, changed } : { moved: true, changed: [] };
   });
 
+/** GitHub's refusal of a file over 1 MB, which its contents API gives only raw. */
+const tooLarge = (body: unknown) => {
+  const errors = (body as { readonly errors?: unknown } | null)?.errors;
+  return (
+    Array.isArray(errors) &&
+    errors.some((error) => (error as { readonly code?: unknown } | null)?.code === "too_large")
+  );
+};
+
 /**
  * Each file at exactly commit `head`, as text, or why it can't be read: one GitHub has no file
  * at, one larger than its contents API gives, one that isn't UTF-8.
@@ -270,6 +279,10 @@ export const filesAt = (
       const answer = await call("GET", route);
       if (answer.status === 404) {
         problems.push(`${path}: no such file at ${head.slice(0, 7)}`);
+        continue;
+      }
+      if (answer.status === 403 && tooLarge(answer.json)) {
+        problems.push(`${path}: larger than the 1 MB GitHub's contents API gives`);
         continue;
       }
       if (answer.status !== 200) throw failed("GET", route, answer);

@@ -4,6 +4,7 @@
 // an error. Used only inside steps.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { scrub } from "./proof.ts";
@@ -38,8 +39,22 @@ export interface Result {
   readonly properties: ReadonlyArray<Property>;
 }
 
+/**
+ * Whether the files went with the prompt: `sent` when Aristotle says it took them all, `unsure`
+ * when it doesn't say, and `older` when it took the prompt without them, saying `why`.
+ */
+export type Files =
+  | { readonly kind: "sent" }
+  | { readonly kind: "unsure" }
+  | { readonly kind: "older"; readonly why: string };
+
 export type Started =
-  | { readonly state: "started"; readonly project: string; readonly task: string | null }
+  | {
+      readonly state: "started";
+      readonly project: string;
+      readonly task: string | null;
+      readonly files: Files;
+    }
   | { readonly state: "unknown" }
   | { readonly state: "refused"; readonly why: string };
 
@@ -161,13 +176,12 @@ const taskOf = (reply: Record<string, unknown>) =>
 
 const OUTCOMES = new Set(["proved", "refuted", "in_progress", "unresolved"]);
 
-const resultOf = (reply: Record<string, unknown>): Result => {
-  const listed = field(reply, "properties");
+const resultOf = (reply: Record<string, unknown>, listed: ReadonlyArray<unknown>): Result => {
   return {
     status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
     summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
     url: text(field(reply, "web_url")) || null,
-    properties: (Array.isArray(listed) ? listed : []).map((each): Property => {
+    properties: listed.map((each): Property => {
       const outcome = text(field(each, "outcome"));
       return {
         name: cut(scrub(text(field(each, "name"))), 200),
@@ -235,11 +249,14 @@ export const submit = (
     }),
   );
 
-/** Another task of `project` with the files of `folder`, as the owner's yes asked for. */
+/**
+ * Sends `project` the prompt with the files of `folder`, which replace or join its own: it never
+ * deletes one. The files count as sent only when Aristotle says it applied all `count` of them.
+ */
 export const continueProject = (
   config: AristotleConfig,
   project: string,
-  sent: { readonly folder: string; readonly prompt: string },
+  sent: { readonly folder: string; readonly prompt: string; readonly count: number },
 ) =>
   attempt((signal) =>
     withPrompt(sent.folder, sent.prompt, async (file): Promise<Started> => {
@@ -258,24 +275,54 @@ export const continueProject = (
         CALL_MS,
         signal,
       );
-      const started = startedOf(exit, "continue");
-      return started.state === "started" ? { ...started, project } : started;
+      const reply = json(exit);
+      const task = reply === undefined ? null : taskOf(reply);
+      const applied = field(reply, "files_applied");
+      if (exit.code === 3 && task !== null) {
+        // An older server starts the task without the folder.
+        return {
+          state: "started",
+          project,
+          task,
+          files: { kind: "older", why: "Aristotle took the prompt without the files" },
+        };
+      }
+      if (exit.code === 0 && task !== null) {
+        const files: Files =
+          typeof applied !== "number"
+            ? // A conversation project doesn't say.
+              { kind: "unsure" }
+            : applied === sent.count
+              ? { kind: "sent" }
+              : { kind: "older", why: `Aristotle applied ${applied} of the ${sent.count} files` };
+        return { state: "started", project, task, files };
+      }
+      return notStarted(exit, reply, "continue");
     }),
   );
 
 const startedOf = (exit: Exit, what: string): Started => {
   const reply = json(exit);
-  if (reply !== undefined && text(field(reply, "outcome")) === "not_processed") {
-    return { state: "refused", why: cut(scrub(text(field(reply, "error"))), 300) || what };
-  }
   const project = reply === undefined ? "" : projectOf(reply);
-  if (reply !== undefined && project !== "" && (exit.code === 0 || taskOf(reply) !== null)) {
-    return { state: "started", project, task: taskOf(reply) };
+  if (reply !== undefined && project !== "" && exit.code === 0) {
+    return { state: "started", project, task: taskOf(reply), files: { kind: "sent" } };
+  }
+  return notStarted(exit, reply, what);
+};
+
+/** A reply that didn't start a task: `refused` when it surely went nowhere, else `unknown`. */
+const notStarted = (exit: Exit, reply: Record<string, unknown> | undefined, what: string) => {
+  if (text(field(reply, "outcome")) === "not_processed") {
+    return {
+      state: "refused",
+      why: cut(scrub(text(field(reply, "error"))), 300) || what,
+    } satisfies Started;
   }
   // Exit 7, or any answer that doesn't say: the request may have gone through.
-  if (exit.code === 2 || exit.code === 5)
-    return { state: "refused", why: failure(what, exit).message };
-  return { state: "unknown" };
+  if (exit.code === 2 || exit.code === 5) {
+    return { state: "refused", why: failure(what, exit).message } satisfies Started;
+  }
+  return { state: "unknown" } satisfies Started;
 };
 
 /** The project named `name`, and its latest task, if Aristotle has one by that name. */
@@ -286,16 +333,62 @@ export const findByName = (config: AristotleConfig, name: string) =>
     const reply = json(exit);
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
-    return { state: "started", project, task: taskOf(reply) };
+    return { state: "started", project, task: taskOf(reply), files: { kind: "sent" } };
   });
 
-/** The project's newest task, or null before its first. */
-export const latestTask = (config: AristotleConfig, project: string) =>
+/**
+ * The ids of the tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle
+ * has taken it; null when it doesn't list them, as while Aristotle moves a project.
+ */
+export const taskIds = (config: AristotleConfig, project: string) =>
   attempt(async (signal) => {
     const exit = await exec(config, ["tasks", project, "--json"], CALL_MS, signal);
     const tasks = field(json(exit), "tasks");
-    if (exit.code !== 0 || !Array.isArray(tasks)) throw failure("tasks", exit);
-    return text(field(tasks[0], "agent_task_id")) || null;
+    if (exit.code !== 0 || !Array.isArray(tasks)) return null;
+    return tasks.map((task) => text(field(task, "agent_task_id"))).filter((id) => id !== "");
+  });
+
+/**
+ * Whether `project` holds each of `files` as it is here, read back with `download --artifact`,
+ * and why not when it doesn't.
+ */
+export const holds = (
+  config: AristotleConfig,
+  project: string,
+  files: ReadonlyArray<{ readonly path: string; readonly content: string }>,
+) =>
+  attempt(async (signal) => {
+    const into = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loop-held-"));
+    try {
+      const exit = await exec(
+        config,
+        [
+          "download",
+          project,
+          ...files.flatMap((file) => ["--artifact", file.path]),
+          "--destination",
+          into,
+          "--json",
+        ],
+        CALL_MS,
+        signal,
+      );
+      const missing = field(json(exit), "missing");
+      if (exit.code === 4 && Array.isArray(missing)) {
+        const named = missing.filter((path): path is string => typeof path === "string");
+        return `Aristotle's project has no ${cut(scrub(named.join(", ")), 300) || "such file"}`;
+      }
+      if (exit.code !== 0) throw failure("download", exit);
+      for (const file of files) {
+        const held = await NodeFSP.readFile(NodePath.join(into, file.path), "utf8").catch(
+          () => undefined,
+        );
+        if (held !== file.content) return `Aristotle's project holds another ${file.path}`;
+      }
+      return null;
+    } finally {
+      await NodeFSP.rm(into, { recursive: true, force: true });
+    }
   });
 
 /**
@@ -311,6 +404,10 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
       signal,
     );
     const reply = json(exit);
+    // A server or network error (3), a rate limit (6) or the wait's end (130): look again later.
+    if (reply === undefined && (exit.code === 3 || exit.code === 6 || exit.code === 130)) {
+      return { state: "running" };
+    }
     if (reply === undefined) throw failure("show", exit);
     const status = text(field(field(reply, "task"), "status"));
     const asked = field(reply, "questions");
@@ -336,13 +433,19 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
           .filter((question) => question.id !== ""),
       };
     }
-    if (ENDED.has(status)) return { state: "ended", result: resultOf(reply) };
-    // Cut short by its time (130), or broken off with the task still going (3).
-    if (exit.code === 130 || exit.code === 3) return { state: "running" };
+    const listed = field(reply, "properties");
+    if (ENDED.has(status) && Array.isArray(listed)) {
+      return { state: "ended", result: resultOf(reply, listed) };
+    }
+    // Still going, or ended with its properties unread (null, after an error): look again later.
+    if (status !== "" && exit.code !== 2 && exit.code !== 5) return { state: "running" };
     throw failure("show", exit);
   });
 
-/** Sends one answer. `closed` when the question takes no answer any more. */
+/**
+ * Sends one answer: `closed` when Aristotle takes no answer to the question any more, `unsure`
+ * when the reply was lost after it may have gone in, and `unsent` when it surely didn't go.
+ */
 export const answer = (config: AristotleConfig, project: string, question: string, reply: string) =>
   attempt(async (signal) => {
     const exit = await exec(
@@ -353,5 +456,7 @@ export const answer = (config: AristotleConfig, project: string, question: strin
     );
     if (exit.code === 0) return "answered" as const;
     if (exit.code === 4) return "closed" as const;
+    if (exit.code === 7) return "unsure" as const;
+    if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
     throw failure("questions --answer", exit);
   });

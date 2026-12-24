@@ -174,8 +174,11 @@ export interface Scenario {
    * first waits at the question `at`, as an update that lands while a run is in flight.
    */
   readonly upgrade?: { readonly from: string; readonly at: string };
-  /** The server restarts onto the same file once `when` holds, whatever the run is doing. */
-  readonly restart?: { readonly when: (world: World) => boolean };
+  /**
+   * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
+   * run is doing. It's checked each time the fake's state changes.
+   */
+  readonly restart?: { readonly when: (fake: FakeAristotle) => boolean };
   /** Sets GitHub up before the run starts. */
   readonly github?: (state: GitHubState) => void;
   /** What the fake Aristotle does with each task, in the order they're made. */
@@ -183,6 +186,15 @@ export interface Scenario {
     readonly script: ReadonlyArray<FakeTask>;
     /** The first submit makes its project, then its reply is lost (exit 7). */
     readonly loseSubmit?: boolean;
+    /** The first continue goes in, then its reply is lost (exit 7). */
+    readonly loseContinue?: boolean;
+    /**
+     * An account whose new projects are conversation projects: `new` makes one at each submit,
+     * and `move` makes an older project with tasks one at its next continue.
+     */
+    readonly conversation?: "new" | "move";
+    /** An older server, which starts a continue's task without its folder (exit 3). */
+    readonly oldServer?: boolean;
   };
 }
 
@@ -195,6 +207,10 @@ export interface FakeTask {
   }>;
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
+  /** Answers to its questions are lost after they may have gone in, or surely aren't sent. */
+  readonly answers?: "lost" | "unsent";
+  /** Its first this many watches find it ended, but can't read its properties. */
+  readonly unreadFor?: number;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
@@ -218,8 +234,12 @@ export interface FakeAristotle {
   readonly projects: ReadonlyArray<{
     readonly id: string;
     readonly name: string;
+    readonly conversation: boolean;
+    /** The project's files as they stand. */
+    readonly files: Readonly<Record<string, string>>;
     readonly tasks: ReadonlyArray<{
       readonly id: string;
+      /** The project's files when it started. */
       readonly files: Readonly<Record<string, string>>;
       readonly prompt: string;
       readonly answers: Readonly<Record<string, string>>;
@@ -430,6 +450,12 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
         return send(404, { message: "Not Found" });
       }
+      if (file.length > 1_000_000) {
+        return send(403, {
+          message: "This API returns blobs up to 1 MB in size.",
+          errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+        });
+      }
       return send(200, {
         type: "file",
         encoding: "base64",
@@ -607,6 +633,46 @@ const sweepTwice = Effect.fn("test.sweepTwice")(function* (
 });
 
 /**
+ * Puts the fake Aristotle in `folder`: a launcher `aristotle` for its script, and the login folder
+ * `aristotle-login` it keeps its state in, with the key `aristotle login` would have stored.
+ */
+export const installAristotle = (folder: string, aristotle: NonNullable<Scenario["aristotle"]>) => {
+  const login = NodePath.join(folder, "aristotle-login");
+  const fakeState = NodePath.join(login, "fake.json");
+  const cli = NodePath.join(folder, "aristotle");
+  NodeFS.mkdirSync(NodePath.join(login, "aristotle"), { recursive: true, mode: 0o700 });
+  NodeFS.writeFileSync(
+    NodePath.join(login, "aristotle", "credentials.json"),
+    JSON.stringify({ api_key: ARISTOTLE_KEY }),
+    { mode: 0o600 },
+  );
+  NodeFS.writeFileSync(
+    fakeState,
+    JSON.stringify({
+      key: ARISTOTLE_KEY,
+      ...aristotle,
+      projects: [],
+      calls: [],
+      envs: [],
+      authed: [],
+    }),
+  );
+  NodeFS.writeFileSync(
+    cli,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
+    { mode: 0o700 },
+  );
+  return {
+    config: { cli, config: login },
+    /** Its state, or nothing once its folder is gone. */
+    read: () =>
+      NodeFS.existsSync(fakeState)
+        ? (JSON.parse(NodeFS.readFileSync(fakeState, "utf8")) as FakeAristotle)
+        : undefined,
+  };
+};
+
+/**
  * Runs the scenario's ticket from its start to its end on a fresh server, answering each question
  * as the scenario says, and returns the world and how the run ended.
  */
@@ -621,36 +687,8 @@ export const runTicket = async (scenario: Scenario) => {
     recursive: true,
   });
 
-  // The fake Aristotle: a launcher for its script, and the login folder it keeps its state in.
-  const login = NodePath.join(folder, "aristotle-login");
-  const fakeState = NodePath.join(login, "fake.json");
-  const cli = NodePath.join(folder, "aristotle");
-  if (scenario.aristotle !== undefined) {
-    NodeFS.mkdirSync(NodePath.join(login, "aristotle"), { recursive: true, mode: 0o700 });
-    NodeFS.writeFileSync(
-      NodePath.join(login, "aristotle", "credentials.json"),
-      JSON.stringify({ api_key: ARISTOTLE_KEY }),
-      { mode: 0o600 },
-    );
-    NodeFS.writeFileSync(
-      fakeState,
-      JSON.stringify({
-        key: ARISTOTLE_KEY,
-        script: scenario.aristotle.script,
-        loseSubmit: scenario.aristotle.loseSubmit === true,
-        projects: [],
-        calls: [],
-        envs: [],
-        authed: [],
-      }),
-    );
-    NodeFS.writeFileSync(
-      cli,
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
-      { mode: 0o700 },
-    );
-  }
-
+  const fake =
+    scenario.aristotle === undefined ? undefined : installAristotle(folder, scenario.aristotle);
   let lastFake: FakeAristotle | undefined;
   const world: World = {
     github: new GitHubState(),
@@ -669,9 +707,7 @@ export const runTicket = async (scenario: Scenario) => {
     answered: [],
     aristotle: () => {
       // Read while the run's folder is there, and kept for after.
-      if (scenario.aristotle !== undefined && NodeFS.existsSync(fakeState)) {
-        lastFake = JSON.parse(NodeFS.readFileSync(fakeState, "utf8")) as FakeAristotle;
-      }
+      lastFake = fake?.read() ?? lastFake;
       return lastFake;
     },
   };
@@ -685,7 +721,7 @@ export const runTicket = async (scenario: Scenario) => {
     projects: { example: Record<string, unknown> };
   };
   const settings = {
-    ...(scenario.aristotle === undefined ? {} : { aristotle: { cli, config: login } }),
+    ...(fake === undefined ? {} : { aristotle: fake.config }),
     warden: { port: wardenPort },
     github: {
       api: `http://127.0.0.1:${githubPort}`,
@@ -858,10 +894,19 @@ export const runTicket = async (scenario: Scenario) => {
     });
     const upgrade = scenario.upgrade;
     const restart = scenario.restart;
-    /** Runs until `when` holds, then stops this server, mid-step if a step is running. */
-    const until = (when: (world: World) => boolean) =>
-      Effect.gen(function* () {
-        while (!when(world)) yield* Effect.sleep("50 millis");
+    /** Waits until `when` holds of the fake's state, woken by each change to its folder. */
+    const until = (when: (fake: FakeAristotle) => boolean) =>
+      Effect.callback<void>((resume) => {
+        const check = () => {
+          const fake = world.aristotle();
+          if (fake !== undefined && when(fake)) {
+            watcher.close();
+            resume(Effect.void);
+          }
+        };
+        const watcher = NodeFS.watch(fake!.config.config, check);
+        check();
+        return Effect.sync(() => watcher.close());
       });
     const runId =
       restart !== undefined

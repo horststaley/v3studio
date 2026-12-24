@@ -23,6 +23,8 @@ const H1 = sha("first push");
 const H2 = sha("second push");
 
 const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
+const FIXED =
+  "int ring_push(struct ring *r, int v) { if (r->head >= 8) return -1; r->data[r->head++] = v; return 0; }\n";
 const HEADER = "struct ring { int head; int data[8]; };\n";
 
 const OFFER = {
@@ -100,6 +102,17 @@ const commands = (world: World) =>
     .filter((call) => !call.includes("--dry-run"))
     .map((call) => call[0]);
 const prComments = (world: World) => (world.github.comments.get(7) ?? []).map((c) => c.body);
+const asked = (world: World, name: string) =>
+  world.answered.find((answered) => answered.name === name)!.request as {
+    title: string;
+    choices: Array<string>;
+    data: { body: string };
+  };
+/** The fix the builder pushes for round 1 changes the C file. */
+const fixing: Agent = (turn, world) => {
+  if (turn.step === "fix/1") world.github.files.set("src/ring.c", FIXED);
+  return undefined;
+};
 
 /** Nothing the run keeps, shows or sends anywhere shows the key. */
 const keyNowhere = (ended: Awaited<ReturnType<typeof runTicket>>) => {
@@ -147,7 +160,7 @@ describe("proving a PR with Aristotle", () => {
     expect(commands(ended.world)).toEqual([]);
   });
 
-  it("sends nothing when the owner skips, and asks no more in that run", async () => {
+  it("sends nothing when the owner skips, and the merge question says so", async () => {
     let gates = 0;
     const ended = await runTicket(
       proving({
@@ -172,6 +185,9 @@ describe("proving a PR with Aristotle", () => {
       "Have Aristotle prove src/ring.c for GEN-89? It uses Aristotle credits.",
     );
     expect(ask.choices).toEqual(["Prove it", "Skip"]);
+    expect(asked(ended.world, "proof/1/ask").data.body).toContain(
+      "It starts a new Aristotle project: it's the run's first proof.",
+    );
     const merge = ended.world.answered[1]!.request as { title: string };
     expect(merge.title).toContain("You skipped the proof.");
   });
@@ -201,10 +217,15 @@ describe("proving a PR with Aristotle", () => {
     expect(steps(ended).indexOf("proof/1/ask")).toBeLessThan(steps(ended).indexOf("proof/1/start"));
     // The CLI found the key in its login folder, and ran with nothing of the server's environment.
     expect(fake.authed.every(Boolean)).toBe(true);
+    // Exactly what the run gave it, past what the fake's own launcher, `sh`, adds.
     for (const env of fake.envs) {
-      expect(env).not.toContain("ARISTOTLE_API_KEY");
-      expect(env).not.toContain("LOOP_PROJECTS");
-      expect(env).toContain("XDG_CONFIG_HOME");
+      expect(env.filter((name) => !["PWD", "OLDPWD", "SHLVL", "_"].includes(name))).toEqual([
+        "HOME",
+        "LANG",
+        "NO_COLOR",
+        "PATH",
+        "XDG_CONFIG_HOME",
+      ]);
     }
     for (const call of fake.calls) expect(call.join(" ")).not.toContain(ARISTOTLE_KEY);
     const comment = prComments(ended.world).find((body) => body.startsWith("Aristotle checked"));
@@ -224,7 +245,7 @@ describe("proving a PR with Aristotle", () => {
   });
 
   it("sends a refuted property back like a reviewer's point, and proves the fix only after a new yes", async () => {
-    const ended = await runTicket(proving({ script: [refuted, proved()] }));
+    const ended = await runTicket(proving({ script: [refuted, proved()], agent: fixing }));
     expect(ended.run.status).toBe("completed");
     const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
     expect(fix.prompt).toContain(
@@ -246,11 +267,19 @@ describe("proving a PR with Aristotle", () => {
       "proof/1/ask",
       "proof/2/ask",
     ]);
-    // The second proof continues the first one's project, at the fixed head.
+    // The second proof continues the first one's project, which holds the same files, and the
+    // owner's question says so.
+    expect(asked(ended.world, "proof/2/ask").data.body).toContain(
+      "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less.",
+    );
     const fake = ended.world.aristotle()!;
-    expect(commands(ended.world)).toEqual(["submit", "show", "continue", "show"]);
+    expect(commands(ended.world)).toEqual(["submit", "show", "tasks", "continue", "show"]);
     expect(fake.projects).toHaveLength(1);
     expect(fake.projects[0]!.tasks[1]!.prompt).toContain(`at commit ${H2}`);
+    expect(fake.projects[0]!.tasks[1]!.files).toEqual({
+      "src/ring.c": FIXED,
+      "src/ring.h": HEADER,
+    });
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
     expect(comments).toHaveLength(2);
@@ -328,18 +357,21 @@ describe("proving a PR with Aristotle", () => {
         answer: (name) =>
           name === "proof/1/ask"
             ? "Prove it"
-            : name.startsWith("proof/1/late/")
-              ? "Go on without it"
-              : undefined,
+            : name === "proof/1/late/1"
+              ? "Wait on"
+              : name.startsWith("proof/1/late/")
+                ? "Go on without it"
+                : undefined,
       }),
     );
     expect(ended.run.status).toBe("completed");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual([
       "proof/1/ask",
       "proof/1/late/1",
+      "proof/1/late/2",
     ]);
     // Nothing cancelled it, and nothing went on the PR as its result.
-    expect(commands(ended.world)).toEqual(["submit", "show"]);
+    expect(commands(ended.world)).toEqual(["submit", "show", "show"]);
     expect(prComments(ended.world).some((body) => body.startsWith("Aristotle checked"))).toBe(
       false,
     );
@@ -351,7 +383,7 @@ describe("proving a PR with Aristotle", () => {
       proving({
         script: [{ ...proved(), hold: true, endOnWatch: 2 }],
         restart: {
-          when: (world) => (world.aristotle()?.projects[0]?.tasks[0]?.watches ?? 0) >= 1,
+          when: (fake) => (fake.projects[0]?.tasks[0]?.watches ?? 0) >= 1,
         },
       }),
     );
@@ -366,6 +398,135 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
 
+  it("starts a new project when the last one holds a file this proof doesn't send", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [refuted, proved()],
+        agent: (turn, world) =>
+          turn.step === "proof/2/offer" ? { ...OFFER, context: [] } : fixing(turn, world),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(asked(ended.world, "proof/2/ask").data.body).toContain(
+      "It starts a new Aristotle project: the last one holds src/ring.h, which this proof doesn't send, and Aristotle never deletes a file.",
+    );
+    const fake = ended.world.aristotle()!;
+    expect(commands(ended.world)).toEqual(["submit", "show", "submit", "show"]);
+    expect(fake.projects.map((project) => Object.keys(project.files))).toEqual([
+      ["src/ring.c", "src/ring.h"],
+      ["src/ring.c"],
+    ]);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("counts a continue into a conversation project once its files show there, finding a lost reply by the new task", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [refuted, proved()], conversation: "move", loseContinue: true },
+        agent: fixing,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const fake = ended.world.aristotle()!;
+    // The continue went in once; its task, the project's own id now, is what the lookup found.
+    expect(commands(ended.world)).toEqual([
+      "submit",
+      "show",
+      "tasks",
+      "continue",
+      "tasks",
+      "download",
+      "show",
+    ]);
+    expect(fake.projects).toHaveLength(1);
+    expect(fake.projects[0]!.conversation).toBe(true);
+    expect(fake.calls.at(-1)).toEqual([
+      "show",
+      "p-1",
+      "--task",
+      "p-1",
+      "--non-interactive",
+      "--json",
+    ]);
+    const confirmed = ended.steps.find((step) => step.name === "proof/2/confirm")!;
+    expect(confirmed.outcome).toBe("Aristotle has them");
+    const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
+    expect(comments).toHaveLength(2);
+    expect(comments[1]).toContain(`at ${H2}. Aristotle proved 1`);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("counts no continue taken without its files as a proof of the head, tells the owner, and sends nothing more", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [refuted, proved()], oldServer: true },
+        agent: fixing,
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === `merge/${H2}`
+              ? "Merge"
+              : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const fake = ended.world.aristotle()!;
+    // Aristotle's task ran on the project's older file; the run neither watched it nor sent again.
+    expect(commands(ended.world)).toEqual(["submit", "show", "tasks", "continue"]);
+    expect(fake.projects[0]!.tasks[1]!.files["src/ring.c"]).toBe(RING);
+    const told = prComments(ended.world).find((body) => body.includes("proof didn't reach"))!;
+    expect(told).toContain(
+      `GEN-89's proof didn't reach src/ring.c at ${H2}: Aristotle took the prompt without the files.`,
+    );
+    expect(told).toContain("which uses credits");
+    expect(asked(ended.world, `merge/${H2}`).title).toContain(
+      "No proof of this head: Aristotle ran on its project's older files (Aristotle took the prompt without the files), which may have used credits.",
+    );
+    expect(
+      prComments(ended.world).filter((body) => body.startsWith("Aristotle checked")),
+    ).toHaveLength(1);
+  });
+
+  it("asks the owner about a lost continue it can't find, and never sends it again by itself", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [refuted, proved()], conversation: "new", loseContinue: true },
+        agent: fixing,
+        prove: { watch: "1 second" },
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === "proof/2/lost"
+              ? "Go on without it"
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // A conversation project's prompt keeps its one task, so nothing the docs promise shows it.
+    expect(commands(ended.world)).toEqual([
+      "submit",
+      "show",
+      "tasks",
+      "continue",
+      "tasks",
+      "tasks",
+      "tasks",
+      "tasks",
+    ]);
+    expect(asked(ended.world, "proof/2/lost").data.body).toBe(
+      "Look on Aristotle at the project p-1 for this proof's prompt before you answer.",
+    );
+    expect(ended.world.aristotle()!.projects).toHaveLength(1);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
   it("finds a start whose reply was lost by its name, and never sends it twice", async () => {
     const ended = await runTicket(proving({ aristotle: { script: [proved()], loseSubmit: true } }));
     expect(ended.run.status).toBe("completed");
@@ -377,13 +538,13 @@ describe("proving a PR with Aristotle", () => {
     ).toHaveLength(1);
   });
 
-  it("refuses a file holding text shaped like a secret, by name, and asks and sends nothing", async () => {
+  it("refuses a file holding text shaped like a secret, or too big to read, by name, and asks and sends nothing", async () => {
     const ended = await runTicket(
       proving({
         github: (state) => {
           state.changed = ["src/ring.c"];
           state.files.set("src/ring.c", `// token ghp_${"a".repeat(36)}\n${RING}`);
-          state.files.set("src/ring.h", HEADER);
+          state.files.set("src/ring.h", `${HEADER}// ${"x".repeat(1_000_000)}\n`);
         },
       }),
     );
@@ -391,7 +552,10 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.answered).toEqual([]);
     expect(commands(ended.world)).toEqual([]);
     const check = ended.steps.find((step) => step.name === "proof/1/check")!;
-    expect(check.points).toEqual(["src/ring.c: holds text shaped like a GitHub token"]);
+    expect(check.points).toEqual([
+      "src/ring.h: larger than the 1 MB GitHub's contents API gives",
+      "src/ring.c: holds text shaped like a GitHub token",
+    ]);
     expect(JSON.stringify(ended.steps)).not.toContain("a".repeat(36));
   });
 

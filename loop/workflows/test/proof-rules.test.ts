@@ -141,6 +141,20 @@ describe("how a result reads", () => {
     expect(comment).toContain("```text\nAssumes n < 8.\n```");
   });
 
+  it("keeps the comment well under GitHub's limit, however many properties the run has", () => {
+    const many = Array.from({ length: 400 }, (_, n) => ({
+      name: `p${n}_${"n".repeat(190)}`,
+      outcome: "refuted" as const,
+      why: "w".repeat(1000),
+    }));
+    const comment = resultComment(
+      { head: "b".repeat(40), files: ["src/a.c"] },
+      { ...result, summary: "s".repeat(6000), properties: many },
+    );
+    expect(comment.length).toBeLessThan(60_000);
+    expect(comment).toContain("- and 375 more, on Aristotle");
+  });
+
   it("sends each refuted property back as a point", () => {
     expect(refutedPoints(result)).toEqual([
       { summary: "The property no_overflow doesn't hold: n = 2^31 - 1 overflows" },

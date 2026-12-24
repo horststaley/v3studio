@@ -96,27 +96,47 @@ reviewer approves a head:
    Stripe and Aristotle keys, JSON web tokens), and more than 50 files or 5 MB. The prompt and
    every answer get the same scan. A refusal names the file and the kind, never the text, and the
    run goes on to the gate without a proof.
-3. The owner is asked "Prove it" or "Skip". The question names the files and says it uses
-   Aristotle's credits. Nothing is sent before the yes, and a Skip holds for the rest of the run.
+3. The owner is asked "Prove it" or "Skip". The question names the files, says it uses
+   Aristotle's credits, and says whether the proof continues the last proof's project or starts a
+   new one, and why. Nothing is sent before the yes, and a Skip holds for the rest of the run.
 4. The run fetches each file from GitHub at exactly the reviewed head, and Aristotle's CLI uploads
    that folder alone, once its dry run lists exactly those files. The run's first proof makes a
-   project named after the run; a later one continues it.
-5. The run watches the task. Aristotle's questions go to the builder's model, which answers from
+   project named after the run. A later one continues the last proof's project, which usually
+   costs less, but only when that proof ended with its files confirmed there and this proof still
+   sends every one of them: Aristotle never deletes a project's file, so a file removed or renamed
+   since would stay. Otherwise it starts a new project: after a proof that may still be running,
+   that ran without its files, or whose send the run can't account for.
+5. A proof counts as one of the reviewed head only once Aristotle surely has its files: it says it
+   applied every one, or, where it doesn't say (a conversation project), `aristotle download`
+   reads each back as it was sent. When Aristotle took the prompt without the files, as an older
+   server does, or they don't read back, the run doesn't watch it: the PR and the merge question
+   say plainly that Aristotle may have run on the project's older files, which may have used
+   credits, and that it's no proof of this head. Another proof takes the owner's yes again.
+6. The run watches the task. Aristotle's questions go to the builder's model, which answers from
    the ticket, or leaves a design decision the ticket doesn't settle to the owner, with its
    recommendation. Aristotle waits 15 minutes for an answer, then goes on without it.
-6. Once `prove.wait` has passed without a result, the owner is asked whether to wait on or go on
+7. Once `prove.wait` has passed without a result, the owner is asked whether to wait on or go on
    without it. Going on leaves the proof running on Aristotle: the loop never stops or continues
    an Aristotle run by itself, nor resumes one that ran out of credits.
-7. The result goes on the PR: what was proved, refuted and left unresolved, by name, with
+8. The result goes on the PR: what was proved, refuted and left unresolved, by name, with
    Aristotle's summary and its assumptions. A refuted property goes back to the builder as a point
    from Aristotle, like a reviewer's; its fix is reviewed and offered again, which asks the owner
    again. Then the run gates. The merge question, when the gate asks it, says how the proof
    ended. A proof is no merge requirement: the gate doesn't read it.
 
 Every call is a step. A restart runs the watch it was in again, which only reads. The start notes
-that it is sending before it sends, and a start run again finds the project by its name, or the
-project's newer task, rather than sending a second. If Aristotle can't say whether a start went
-through and doesn't show it, the owner decides whether to send it again.
+that it is sending before it sends, and a start run again, or one whose reply was lost, looks for
+it rather than sending a second: a new project by its name, or a continued project's task that
+`aristotle tasks` didn't list before the send, which it lists once Aristotle has taken the prompt.
+It looks three times, two minutes apart, as a new project can take minutes to show. Where neither
+shows, as for a conversation project, whose one task keeps its id, the owner decides whether to
+send it again, to a new project.
+
+Only a real run can confirm what the fake CLI the tests use takes from Aristotle's CLI reference:
+the dry run's paths, a conversation project's `files_applied` and task id, `aristotle tasks`
+listing a taken prompt, `download --artifact` reading back a sent file unchanged, the JSON of an
+ended or broken-off wait, and that a conversation project's first watch after a continue doesn't
+still show the last run's result.
 
 A run proves only if its project proved when the run started, as the run keeps its project's
 entry from its first step. Runs started before a project turned proving on, or before these steps
@@ -214,8 +234,12 @@ a PR from the wrong branch, the sweep starting a ticket once (also under two fit
 and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
 
-The proof tests run a fake of Aristotle's CLI, never the real one: nothing worth proving, a PR
-with no code Aristotle takes, a skip, a proof, a refuted property fixed and proved again, a
-question the builder answers, one the owner answers, the wait running out, a restart while the
-run waits, a start whose reply was lost, files refused by name, and a run in flight when the proof
-steps land.
+The proof tests run a fake of Aristotle's CLI, never the real one, which behaves as its reference
+describes, conversation projects included: nothing worth proving, a PR with no code Aristotle
+takes, a skip, a proof, a refuted property fixed and proved again in the same project, a new
+project when a file is gone, a continue into a conversation project whose reply was lost, one
+taken without its files, a lost one the run can't find, a question the builder answers, one the
+owner answers, the wait running out and waited on, a restart while the run waits, a start whose
+reply was lost, files refused by name or size, and a run in flight when the proof steps land.
+`aristotle.test.ts` reads the CLI's other replies: a result it couldn't read, a lost or refused
+answer, and a file read back.
