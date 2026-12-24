@@ -670,6 +670,9 @@ async function spawnServer() {
     if (gone) break;
     await new Promise((done) => setTimeout(done, 100));
   }
+  // Ours mustn't start a browser after this says none started: unbound, it just ends; bound,
+  // it closes the browser it may be starting.
+  if (!exited) child.kill("SIGTERM");
   const tail = NodeFS.existsSync(LOG) ? NodeFS.readFileSync(LOG, "utf8").slice(-4000) : "";
   throw new Error(`the browser didn't start. Its log, ${LOG}, ends:\n${tail}`);
 }
