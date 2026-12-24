@@ -22,7 +22,10 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
     /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)/g,
   ],
   ["a GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g],
-  ["a GitLab token", /\bgl(pat|dt|rt|ptt|cbt|ft|imt|agent|soat|oas)-[A-Za-z0-9_-]{20,}/g],
+  [
+    "a GitLab token",
+    /\b(gl(pat|dt|rtr|rt|ptt|cbt|ffct|ft|imt|agent|soat|oas|jsrt|wt|hcat)-[A-Za-z0-9_-]{20,}|_gitlab_session=[0-9a-f]{32,})/g,
+  ],
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["an OpenAI key", /\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g],
   ["an AWS key", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
@@ -143,13 +146,17 @@ const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
 const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
-/** The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the comment lists. */
-export const refutedPoints = (result: Result) => {
+/**
+ * The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the
+ * comment lists. `carried` are those first refuted at a head the PR moved past, which this proof
+ * may not have checked again.
+ */
+export const refutedPoints = (result: Result, carried: ReadonlySet<string> = new Set()) => {
   const refuted = ofOutcome(result, "refuted");
   const more = refuted.length - LISTED.properties;
   return [
     ...refuted.slice(0, LISTED.properties).map((property) => ({
-      summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`,
+      summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}${carried.has(property.id) ? ". Aristotle first refuted it at an earlier head the pull request moved past, so this may come from that head" : ""}`,
     })),
     ...(more > 0
       ? [

@@ -85,7 +85,8 @@ const CALL_MS = 15 * 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
 const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
-const EVENTS = 1000;
+// The most `show --limit` takes; a run with more leaves its earlier changes reading as before.
+const EVENTS = 100;
 /** PROPERTY_ADDED, PROPERTY_MODIFIED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them. */
 // Added and status changed; a property only modified, which reads the same, may not be re-checked.
 const PROPERTY_EVENTS = new Set([19, 21]);
@@ -359,8 +360,9 @@ const notStarted = (exit: Exit, reply: Record<string, unknown> | undefined, what
       why: cut(scrub(text(field(reply, "error"))), 300) || what,
     } satisfies Started;
   }
-  // Exit 7, or any answer that doesn't say: the request may have gone through.
-  if (exit.code === 2 || exit.code === 5) {
+  // A usage error (2), a project the key can't see or an action Aristotle refused (4), or a
+  // credential problem (5) sends nothing. Exit 7, or any answer that doesn't say, may have.
+  if (exit.code === 2 || exit.code === 4 || exit.code === 5) {
     return { state: "refused", why: failure(what, exit).message } satisfies Started;
   }
   return { state: "unknown" } satisfies Started;

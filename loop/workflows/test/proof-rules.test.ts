@@ -17,6 +17,9 @@ import {
   since,
 } from "../lib/proof.ts";
 
+// Every fake credential here is built from parts, so no whole one is in the source.
+const pem = (line: string) => `-----${line} PRIVATE KEY-----`;
+
 const result = {
   status: "COMPLETE",
   updated: null,
@@ -107,16 +110,16 @@ describe("what goes to Aristotle", () => {
     expect(
       secretsIn(
         [
-          "-----BEGIN RSA PRIVATE KEY-----",
+          pem("BEGIN RSA"),
           `sk-ant-api03-${"a".repeat(30)}`,
-          "AKIAABCDEFGHIJKLMNOP",
+          `AKIA${"A".repeat(16)}`,
           `arstl_${"k".repeat(20)}`,
-          "glpat-AbCdEfGhIjKlMnOpQrSt",
-          "xoxe-1-AbCdEfGhIjKl",
-          "xapp-1-A0123456789-1234567890123-abcdef",
-          "glrt-AbCdEfGhIjKlMnOpQrSt",
-          "GOCSPX-AbCdEfGhIjKlMnOpQrSt",
-          `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
+          `glpat-${"a".repeat(20)}`,
+          `xoxe-${"1".repeat(12)}`,
+          `xapp-${"1".repeat(12)}`,
+          `glrt-${"a".repeat(20)}`,
+          `GOCSPX-${"a".repeat(20)}`,
+          [`eyJ${"h".repeat(12)}`, `eyJ${"p".repeat(12)}`, "s".repeat(30)].join("."),
         ].join("\n"),
       ),
     ).toEqual([
@@ -132,9 +135,11 @@ describe("what goes to Aristotle", () => {
     expect(secretsIn("int ring_push(struct ring *r, int v);")).toEqual([]);
     // Each pattern on its own, where one kind would hide another.
     for (const [text, kind] of [
-      ["xoxd-AbCd%2FEfGh%2BIjKl%3D", "a Slack token"],
-      ["glrt-AbCdEfGhIjKlMnOpQrSt", "a GitLab token"],
-      ["whsec_AbCdEfGhIjKlMnOpQrStUvWx", "a Stripe key"],
+      [`xoxd-${"a%2F".repeat(4)}`, "a Slack token"],
+      [`glrt-${"a".repeat(20)}`, "a GitLab token"],
+      [`glffct-${"a".repeat(20)}`, "a GitLab token"],
+      [`_gitlab_session=${"0".repeat(32)}`, "a GitLab token"],
+      [`whsec_${"a".repeat(24)}`, "a Stripe key"],
     ] as const) {
       expect(secretsIn(text)).toEqual([kind]);
     }
@@ -146,10 +151,8 @@ describe("what goes to Aristotle", () => {
 
   it("scrubs secret-shaped text from what the CLI says", () => {
     expect(scrub(`bad key arstl_${"k".repeat(20)} refused`)).toBe("bad key [removed] refused");
-    expect(scrub("a\n-----BEGIN PRIVATE KEY-----\nMIIEvQ\n-----END PRIVATE KEY-----\nb")).toBe(
-      "a\n[removed]\nb",
-    );
-    expect(scrub("a -----BEGIN RSA PRIVATE KEY-----\nMIIEvQ")).toBe("a [removed]");
+    expect(scrub(`a\n${pem("BEGIN")}\nMIIEvQ\n${pem("END")}\nb`)).toBe("a\n[removed]\nb");
+    expect(scrub(`a ${pem("BEGIN RSA")}\nMIIEvQ`)).toBe("a [removed]");
   });
 
   it("asks for the properties at the exact commit, and says why", () => {

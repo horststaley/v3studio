@@ -197,6 +197,8 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
+    /** The last proof's project is gone by the time of a continue (exit 4). */
+    readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
     readonly dropUploads?: boolean;
     /** The CLI's dry run finds nothing it would send (exit 2). */
@@ -270,7 +272,8 @@ export interface FakeAristotle {
 }
 
 /** The key the fake Aristotle's login holds, which nothing the run keeps may show. */
-export const ARISTOTLE_KEY = "arstl_fake_key_never_shown_0123456789";
+// Built from parts, so no whole key shape is in the source.
+export const ARISTOTLE_KEY = ["arstl", "fake", "key", "never", "shown", "0".repeat(10)].join("_");
 
 export interface World {
   readonly github: GitHubState;

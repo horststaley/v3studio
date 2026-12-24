@@ -158,6 +158,11 @@ if (command === "submit") {
 }
 if (command === "continue") {
   const project = state.projects.find((each) => each.id === args[1]);
+  if (state.goneProject === true) {
+    // Deleted or archived since the run read it: nothing is sent.
+    process.stderr.write(`Project ${args[1]} not found\n`);
+    process.exit(4);
+  }
   if (state.oldServer === true) {
     // An older server starts the task without the folder, on the project's files as they were.
     const task = newTask(state, project, option("--prompt-file"));
@@ -210,7 +215,11 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   process.exit(0);
 }
 if (command === "show" && !args.includes("--non-interactive")) {
-  // A look at a task, waiting for nothing: with `--limit`, its latest events.
+  // A look at a task, waiting for nothing: with `--limit`, its latest events, at most 100.
+  if (Number(option("--limit") ?? 0) > 100) {
+    process.stderr.write("--limit must be between 0 and 100\n");
+    process.exit(2);
+  }
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
   print({

@@ -362,6 +362,26 @@ describe("proving a PR with Aristotle", () => {
     });
   });
 
+  it("asks the owner when the builder's answer is empty", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [{ ...proved(), questions: [{ id: "q-1", content: "Overwrite or refuse?" }] }],
+        agent: (turn) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "answer", answer: " ", why: "No idea." }
+            : undefined,
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : name === "proof/1/owner/1"
+              ? { choice: "Answer", reason: "Refuse." }
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.aristotle()!.projects[0]!.tasks[0]!.answers).toEqual({ "q-1": "Refuse." });
+  });
+
   it("asks whether to wait on once the wait runs out, and going on leaves the proof running", async () => {
     const ended = await runTicket(
       proving({
@@ -629,6 +649,35 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 
+  it("takes a continue Aristotle refuses, as for a project gone since, as sent nowhere", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [refuted, proved()], goneProject: true },
+        agent: fixing,
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === `merge/${H2}`
+              ? "Merge"
+              : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // No lookups and no "lost" question: the CLI says nothing went.
+    expect(commands(ended.world)).toEqual(["submit", "show", "tasks", "properties", "continue"]);
+    expect(ended.world.answered.map((answered) => answered.name)).not.toContain("proof/2/lost");
+    expect(asked(ended.world, `merge/${H2}`).title).toContain(
+      "No proof: Aristotle's CLI continue exited 4: Project p-1 not found.",
+    );
+  });
+
   it("counts no continue taken without its files as a proof of the head, tells the owner, and sends nothing more", async () => {
     let gates = 0;
     const ended = await runTicket(
@@ -746,19 +795,41 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
 
-  it("sends nothing back from a head the PR moved past while Aristotle refuted it", async () => {
+  it("sends nothing back from a head the PR moved past, and the next proof continues and sends it", async () => {
+    let gates = 0;
     const ended = await runTicket(
       proving({
-        script: [refuted, proved()],
+        // Round 2's run proves another property and leaves round 1's refutation as it was.
+        script: [refuted, proved("ring_pop_in_bounds")],
+        agent: (turn) =>
+          turn.step.startsWith("fix/")
+            ? {
+                pr: 7,
+                head: H2,
+                answers: [
+                  { finding: 1, answer: "rejected", reason: "Not a real problem at this head." },
+                ],
+              }
+            : undefined,
         answer: (name, world) => {
           if (name === "proof/1/ask") world.github.push(7, H2);
-          return /^proof\/\d+\/ask$/.test(name) ? "Prove it" : undefined;
+          return /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === `merge/${H2}`
+              ? "Merge"
+              : undefined;
+        },
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
         },
       }),
     );
     expect(ended.run.status).toBe("completed");
-    // H1's result still goes on the PR, but the new head is reviewed rather than fixed.
-    expect(ended.world.turns.map((turn) => turn.step)).toEqual([
+    // H1's result goes on the PR, but nothing goes back for it: the new head is reviewed.
+    expect(ended.world.turns.map((turn) => turn.step).slice(0, 8)).toEqual([
       "dispatch",
       "build",
       "review/1/first",
@@ -770,8 +841,26 @@ describe("proving a PR with Aristotle", () => {
     ]);
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
     expect(comments[0]).toContain(`at ${H1}.`);
-    // The next proof starts a new project: a continue would read H1's unsent refutation as earlier.
-    expect(commands(ended.world)).toEqual(["submit", "show", "submit", "show"]);
+    // H2's proof continues the same project, as the owner chose, and counts the unsent
+    // refutation as its own, so it reaches the builder, saying where it may come from.
+    expect(commands(ended.world)).toEqual([
+      "submit",
+      "show",
+      "tasks",
+      "properties",
+      "continue",
+      "show",
+      "show",
+    ]);
+    expect(ended.world.aristotle()!.projects).toHaveLength(1);
+    const fix = ended.world.turns.find((turn) => turn.step.startsWith("fix/"))!;
+    expect(fix.prompt).toContain("The property ring_push_in_bounds doesn't hold");
+    expect(fix.prompt).toContain(
+      "Aristotle first refuted it at an earlier head the pull request moved past",
+    );
+    expect(asked(ended.world, `merge/${H2}`).title).toContain(
+      "Aristotle: 1 proved, 1 refuted, 0 unresolved.",
+    );
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 

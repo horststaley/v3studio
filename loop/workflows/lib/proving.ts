@@ -291,6 +291,7 @@ const planFor = Effect.fn("planFor")(function* (
   ctx: Proving,
   stepName: string,
   last: Last,
+  unsent: ReadonlySet<string>,
   paths: ReadonlyArray<string>,
   group: string,
 ) {
@@ -333,7 +334,11 @@ const planFor = Effect.fn("planFor")(function* (
     kind: "continue",
     why: "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less. The project keeps the earlier proof's properties: the result says which may be from an earlier version of the code.",
     earlier: last,
-    before,
+    // Refutations never sent back count as this proof's, so a standing head's proof reports them.
+    before: {
+      ...before,
+      properties: before.properties.filter((property) => !unsent.has(property.id)),
+    },
   } satisfies Plan;
 });
 
@@ -435,6 +440,7 @@ const prove = Effect.fn("prove")(function* (
   head: string,
   group: string,
   last: Last,
+  unsent: ReadonlySet<string>,
 ) {
   const p = ctx.p;
   const name = (rest: string) => `proof/${round}/${rest}`;
@@ -506,7 +512,7 @@ const prove = Effect.fn("prove")(function* (
   }
 
   const paths = [...offer.files, ...offer.context].toSorted();
-  const plan = yield* planFor(ctx, name("project"), last, paths, group);
+  const plan = yield* planFor(ctx, name("project"), last, unsent, paths, group);
   const yes = yield* cards.prove(
     name("ask"),
     {
@@ -717,7 +723,8 @@ const prove = Effect.fn("prove")(function* (
           ctx.remember(replied.thread),
         );
         const text =
-          replied.value.decision === "answer"
+          // An empty answer is none: the owner is asked instead.
+          replied.value.decision === "answer" && replied.value.answer.trim() !== ""
             ? replied.value.answer
             : yield* cards.proofQuestion(
                 name(`owner/${n}`),
@@ -849,6 +856,11 @@ export interface Proofs {
   last: Last;
   /** The heads the run has proved, or tried or declined to. */
   readonly proved: Set<string>;
+  /**
+   * The ids of properties `last`'s project refuted at a head the PR moved past, which never went
+   * back to the builder: kept until a proof of a standing head reports them.
+   */
+  readonly unsent: Set<string>;
   /** What the merge question says for the head whose proof ended last. */
   /** What the merge question says of each head's proof, as a PR may come back to a head. */
   said: Map<string, string>;
@@ -875,6 +887,7 @@ export const proofsOf = (
         skipped: false,
         last: undefined,
         proved: new Set(),
+        unsent: new Set(),
         said: new Map(),
       };
 
@@ -890,7 +903,8 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
 ) {
   // A head the run proved already, as one the builder answered without pushing, keeps that proof.
   if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
-  const proven = yield* prove(proofs.ctx, round, head, group, proofs.last);
+  const carried = new Set(proofs.unsent);
+  const proven = yield* prove(proofs.ctx, round, head, group, proofs.last, carried);
   const moved = proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven);
   // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
   if (!moved) proofs.proved.add(head);
@@ -900,10 +914,13 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
     proofs.last =
       proven.result.status === "PAUSED"
         ? "the last proof's run is paused on Aristotle"
-        : // Its refutations were never sent back: a continue would read them as earlier ones.
-          moved
-          ? "the last proof's refutations were of a head the pull request moved past"
-          : proven.sent;
+        : proven.sent;
+    // Refutations the PR moved past wait for the next proof; a standing head's proof reported them.
+    if (moved) {
+      for (const property of proven.result.properties) {
+        if (property.outcome === "refuted" && property.id !== "") proofs.unsent.add(property.id);
+      }
+    } else proofs.unsent.clear();
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") {
@@ -912,10 +929,12 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
       : "the last proof ran on its project's older files";
   }
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
+  // A new project holds none of them, and proves its files afresh.
+  if (typeof proofs.last === "string") proofs.unsent.clear();
   if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
   if (line !== undefined) proofs.said.set(head, line);
-  const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result) : [];
+  const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result, carried) : [];
   return refuted.length === 0
     ? ({ kind: "gate" } as const)
     : ({
