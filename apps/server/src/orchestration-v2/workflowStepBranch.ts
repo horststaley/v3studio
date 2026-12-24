@@ -200,7 +200,7 @@ export const make = Effect.gen(function* () {
         `it is checked out at ${unknown.path}, which no earlier try of step "${input.origin.step}" has as its checkout, so whose it is can't be told. The step did not start: remove that checkout and rename or delete the branch to run it again.`,
       );
     }
-    const pushed =
+    const remote =
       input.remoteName === null
         ? null
         : yield* git.fetchWorktreeBaseCommit({
@@ -226,11 +226,12 @@ export const make = Effect.gen(function* () {
         probe("isAncestor", ["merge-base", "--is-ancestor", ancestor, descendant]),
         (result) => result.exitCode === 0,
       );
-    // A pushed branch holding nothing past the base is no one's work. One that holds more is the
-    // last try's only when it builds on a push made from here of a commit the leftover has and the
-    // base lacks: git logs each push against the remote's branch. A branch of that name anyone
-    // else pushed shows none, whether or not the leftover holds what it has.
-    if (pushed !== null && !(yield* contains(pushed.commitSha, commit(input.start)))) {
+    // A pushed branch holding nothing past the base is no one's work: the try starts from the base.
+    // One holding more is the last try's only when it builds on a push made from here (git logs
+    // each against the remote's branch) of a commit the leftover has and the base lacks.
+    const pushed =
+      remote === null || (yield* contains(remote.commitSha, commit(input.start))) ? null : remote;
+    if (pushed !== null) {
       const log = yield* probe("pushes", [
         "log",
         "--walk-reflogs",

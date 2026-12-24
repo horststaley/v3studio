@@ -471,7 +471,7 @@ const make = Effect.gen(function* () {
       signal: "branch-rename",
       title: "Branch not renamed",
       message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
-    }).pipe(Effect.ignore);
+    }).pipe(Effect.ignoreCause);
   };
 
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
