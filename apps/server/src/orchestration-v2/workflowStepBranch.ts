@@ -104,9 +104,9 @@ export const make = Effect.gen(function* () {
 
   /**
    * Clears `branch` for a new try of the step `origin`, on `thread`, and has `say` tell the run
-   * what it did. Returns where the new branch starts, which is what the last try pushed when there
-   * is that, or nothing when the branch was not there. Fails, changing nothing, when any of it may
-   * be someone else's.
+   * what it did. Returns where the new branch starts, which is what the last try pushed when that
+   * holds more than the base, or nothing when the branch was not there. Fails, changing nothing,
+   * when any of it may be someone else's.
    */
   const reclaim = Effect.fn("workflowStepBranch.reclaim")(function* (input: {
     readonly commandId: CommandId;
@@ -348,11 +348,9 @@ export const make = Effect.gen(function* () {
         }
       }
       // A try started again before it let go has its turn by now; after, it no longer reuses the
-      // checkout. Every earlier try is checked, those whose checkout stays among them, and so is
-      // any thread that took up one of the checkouts since they were first looked at.
+      // checkout. Every earlier try is checked, and so is every thread bound to a checkout since
+      // the first look, whether new, known, or one that let go of its checkout and took it back.
       const letGo = leaving.flatMap((entry) => entry.holders);
-      // Who is still bound to which checkout, so a thread that binds one since is seen, known or
-      // not, and so is one that let go of its checkout and took it back.
       const binding = (thread: { readonly threadId: ThreadId; readonly home: string | null }) =>
         `${thread.threadId}\0${thread.home}`;
       const bound = new Set(
@@ -408,24 +406,15 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      const pathsIn = (reals: ReadonlySet<string>) =>
+        checkouts
+          .filter((worktree) => reals.has(worktree.real))
+          .map((worktree) => worktree.path)
+          .join(", ");
       const left = [
         ...(ahead > 0 ? [`${ahead} commit${ahead === 1 ? "" : "s"}`] : []),
-        ...(changed.size > 0
-          ? [
-              `changes or untracked files in ${checkouts
-                .filter((worktree) => changed.has(worktree.real))
-                .map((worktree) => worktree.path)
-                .join(", ")}`,
-            ]
-          : []),
-        ...(held.size > 0
-          ? [
-              `the checkout ${checkouts
-                .filter((worktree) => held.has(worktree.real))
-                .map((worktree) => worktree.path)
-                .join(", ")}, which its try still holds`,
-            ]
-          : []),
+        ...(changed.size > 0 ? [`changes or untracked files in ${pathsIn(changed)}`] : []),
+        ...(held.size > 0 ? [`the checkout ${pathsIn(held)}, which its try still holds`] : []),
       ].join(" and ");
       const notice =
         kept === null
