@@ -253,7 +253,7 @@ async function serve() {
     conn.setEncoding("utf8");
     conn.on("data", (chunk) => {
       input += chunk;
-      if (input.length > MAX_REQUEST) conn.destroy();
+      if (input.length > MAX_REQUEST) return conn.destroy();
       const end = input.indexOf("\n");
       if (end === -1) return;
       conn.removeAllListeners("data");
@@ -633,6 +633,9 @@ async function start() {
 }
 
 async function send(request) {
+  if (JSON.stringify(request).length >= MAX_REQUEST) {
+    return { ok: false, text: `the command is too long: at most ${MAX_REQUEST / 1024} KB` };
+  }
   if (request.command === "close" || request.command === "status") {
     if (!(await answers())) return { ok: true, text: "no browser is running" };
   } else if (!(await answers())) {
