@@ -12,6 +12,7 @@ import {
   workflowShownResult,
   workflowResultWords,
   workflowPausedStepLabel,
+  workflowRunNowMs,
   workflowRunOutcome,
   workflowPauseDetail,
   workflowPauseLine,
@@ -212,8 +213,12 @@ function RunBody(props: {
   const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
-  // Ticks while the run goes on, so a bookkeeping step that hangs shows without a new snapshot.
-  const nowMs = Math.max(useNowMinuteMs(node.run.endedAt === null), openedAtMs);
+  // Ticks while the run goes on, so a bookkeeping step that hangs shows without a new snapshot;
+  // an ended run reads as it stood when it ended.
+  const nowMs = workflowRunNowMs(
+    node.run,
+    Math.max(useNowMinuteMs(node.run.endedAt === null), openedAtMs),
+  );
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   const act = async (work: () => Promise<void>) => {

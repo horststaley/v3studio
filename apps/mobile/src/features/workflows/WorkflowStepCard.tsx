@@ -8,6 +8,7 @@ import {
   workflowCommitUrl,
   workflowFailureCause,
   workflowShownResult,
+  workflowLatestReplyId,
   workflowShortCommit,
   workflowStepCommits,
   workflowStepReferences,
@@ -110,11 +111,11 @@ function useLatestSaid(
   const items = useAtomValue(
     ref === null ? NO_ITEMS : environmentThreadDetails.quietVisibleTurnItemsAtom(ref),
   );
-  const latest = items.findLast((entry) => entry.item.type === "assistant_message");
+  const latest = workflowLatestReplyId(items);
   const said = useAtomValue(
-    ref === null || latest === undefined
+    ref === null || latest === null
       ? NO_TEXT
-      : environmentThreadDetails.assistantMessageTextAtom(ref, latest.item.id),
+      : environmentThreadDetails.assistantMessageTextAtom(ref, latest),
   );
   const line = said === null ? "" : plainLine(plain(said), LATEST_SHOWN);
   return line === "" ? null : line;

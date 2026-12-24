@@ -663,6 +663,29 @@ const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 export const workflowRunOutcome = (run: Pick<WorkflowRun, "status" | "detail">) =>
   run.status === "completed" ? workflowText(run.detail, OUTCOME_SHOWN) : null;
 
+/** The time a run is read at: now while it goes on; once it ended, when it ended. */
+export const workflowRunNowMs = (run: Pick<WorkflowRun, "endedAt">, clockMs: number): number =>
+  run.endedAt === null ? clockMs : Date.parse(run.endedAt);
+
+/**
+ * The reply an agent at work gave last in its thread: its own, at the top level, after the last
+ * message the thread was sent. An earlier turn's reply or a helper agent's is not it.
+ */
+export function workflowLatestReplyId<Id extends string>(
+  items: ReadonlyArray<{
+    readonly visibility: string;
+    readonly item: { readonly type: string; readonly id: Id; readonly parentItemId: string | null };
+  }>,
+): Id | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const { visibility, item } = items[index]!;
+    if (item.parentItemId !== null) continue;
+    if (item.type === "user_message") return null;
+    if (item.type === "assistant_message" && visibility === "local") return item.id;
+  }
+  return null;
+}
+
 /** The title of the step `name`, when the run's progress names that step and it has one. */
 const progressTitle = (run: WorkflowRun, name: string): string | null =>
   run.progress?.step?.name === name ? workflowStepTitle(run.progress.step) : null;
@@ -875,7 +898,7 @@ export function workflowResultLines(
   if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
   return Object.entries(result).map(([label, value]) => ({
     label,
-    value: typeof value === "string" ? workflowShortCommit(value) : JSON.stringify(value),
+    value: typeof value === "string" ? fieldText(label, value) : JSON.stringify(value),
   }));
 }
 
@@ -1291,18 +1314,26 @@ const words = (key: string) =>
     .toLowerCase();
 
 const COMMIT = /^[0-9a-f]{40}$/;
+// A field that holds a commit says so in its name, such as `head`, `sha` or `mergeCommit`.
+const COMMIT_FIELD = /(?:^| )(?:sha|commit|head|base|rev|revision|oid)$/;
 
 /** A full commit id as its first seven characters, as a person reads one; anything else as it is. */
 export const workflowShortCommit = (value: string) =>
   COMMIT.test(value) ? value.slice(0, 7) : value;
 
-/** The full commit ids a step's result names at its top level, each once. */
+/** A result's field as it reads: a commit, in a field named for one, by its first seven characters. */
+const fieldText = (key: string, value: string) =>
+  COMMIT_FIELD.test(words(key)) ? workflowShortCommit(value) : value;
+
+/** The full commit ids a step's result names at its top level, in fields named for them, each once. */
 export function workflowStepCommits(result: WorkflowStep["result"]): ReadonlyArray<string> {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return [];
   return [
     ...new Set(
-      Object.values(result).filter(
-        (value): value is string => typeof value === "string" && COMMIT.test(value),
+      Object.entries(result).flatMap(([key, value]) =>
+        typeof value === "string" && COMMIT.test(value) && COMMIT_FIELD.test(words(key))
+          ? [value]
+          : [],
       ),
     ),
   ];
@@ -1311,9 +1342,9 @@ export function workflowStepCommits(result: WorkflowStep["result"]): ReadonlyArr
 const PULL_PATH = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/\d+\/?$/;
 
 /**
- * Where a commit opens: in the one repository every pull request the run touched is in, by their
- * recorded addresses, at a web address `https://<host>/<owner>/<repo>/pull/<n>` one of them has
- * there. Null otherwise, so no link goes where the commit may not be.
+ * Where a commit opens: in the one repository, on the one host, every pull request the run touched
+ * is in by its recorded address, at the one web address `https://<host>/<owner>/<repo>/pull/<n>`
+ * they have that agrees with it. Null otherwise, so no link goes where the commit may not be.
  */
 export function workflowCommitUrl(
   commit: string,
@@ -1321,32 +1352,43 @@ export function workflowCommitUrl(
 ): string | null {
   if (!COMMIT.test(commit)) return null;
   const repositories = new Set<string>();
-  let web: string | null = null;
+  const hosts = new Set<string>();
+  const webs = new Set<string>();
   for (const reference of references) {
     if (reference.kind !== WorkflowReferenceKind.pullRequest) continue;
     const pullRequest = workflowReferencePullRequest(reference);
     if (pullRequest === null) return null;
     const repository = pullRequest.repository.toLowerCase();
+    const host = pullRequest.host?.toLowerCase();
     repositories.add(repository);
+    if (host !== undefined) hosts.add(host);
     const url = reference.url === null ? null : parseUrl(reference.url);
     const path = url?.protocol === "https:" ? PULL_PATH.exec(url.pathname) : null;
-    if (url != null && path != null && `${path[1]}/${path[2]}`.toLowerCase() === repository) {
-      web = `https://${url.host}/${path[1]}/${path[2]}`;
-    }
+    if (url == null || path == null) continue;
+    const at = `${url.host}/${path[1]}/${path[2]}`.toLowerCase();
+    if (at === `${host ?? url.host.toLowerCase()}/${repository}`) webs.add(at);
   }
-  return repositories.size === 1 && web !== null ? `${web}/commit/${commit}` : null;
+  const [web] = webs;
+  const [host] = hosts;
+  return repositories.size === 1 &&
+    hosts.size <= 1 &&
+    webs.size === 1 &&
+    (host === undefined || web!.startsWith(`${host}/`))
+    ? `https://${web}/commit/${commit}`
+    : null;
 }
 
-function factValue(value: unknown): string | null {
+/** A short fact's value as it reads; `commit` for a field named for one, whose ids read short. */
+function factValue(value: unknown, commit: boolean): string | null {
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") return String(value);
-  if (typeof value === "string" && COMMIT.test(value)) return workflowShortCommit(value);
+  if (typeof value === "string" && commit && COMMIT.test(value)) return value.slice(0, 7);
   if (typeof value === "string") {
     const text = value.trim();
     return text !== "" && text.length <= FACT_LENGTH && !text.includes("\n") ? text : null;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 4) {
-    const parts = value.map(factValue);
+    const parts = value.map((part) => factValue(part, commit));
     const joined = parts.join(", ");
     return parts.every((part) => part !== null) && joined.length <= FACT_LENGTH ? joined : null;
   }
@@ -1384,7 +1426,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
     said: kept !== "" ? kept : (prose?.[1].trim() ?? null),
     facts: entries
       .flatMap(([key, value]) => {
-        const text = factValue(value);
+        const text = factValue(value, COMMIT_FIELD.test(words(key)));
         return text === null ? [] : [{ label: words(key), value: text }];
       })
       .slice(0, FACTS_SHOWN),

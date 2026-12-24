@@ -1840,25 +1840,32 @@ export const make = Effect.gen(function* () {
            WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title,
           failed_step.name AS failed_name, failed_label.title AS failed_title
         FROM (
-          SELECT run_id, name, kind, status, started_at,
-            SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
-            SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
-            -- With steps in parallel, one still running is the current one, not the last started.
+          SELECT s.run_id, s.name, s.kind, s.status, s.started_at,
+            SUM(s.status = 'completed') OVER (PARTITION BY s.run_id) AS done,
+            SUM(s.status = 'failed') OVER (PARTITION BY s.run_id) AS failed,
+            -- With steps in parallel, one still running is the current one, not the last started;
+            -- the one the run says it waits for first, so the two read as the same step.
             ROW_NUMBER() OVER (
-              PARTITION BY run_id ORDER BY status = 'running' DESC, started_at DESC, rowid DESC
+              PARTITION BY s.run_id
+              ORDER BY s.status = 'running'
+                  AND coalesce(r.detail, '') IN (s.name, 'agent ' || s.name, 'sleep ' || s.name) DESC,
+                s.status = 'running' DESC, s.started_at DESC, s.rowid DESC
             ) AS latest
-          FROM workflow_steps
-          WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
-            AND kind != 'queue'
+          FROM workflow_steps AS s
+          JOIN workflow_runs AS r ON r.run_id = s.run_id
+          WHERE s.run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
+            AND s.kind != 'queue'
         ) AS latest_step
         -- The failed step a paused run's reason is about: a step's failure pauses the run with
-        -- "<name>: <reason>", so its detail names it, even with steps failing at once. A failure
-        -- the workflow took as an answer and went on from is named by no later pause.
+        -- "<name>: <reason>", its own reason, so the detail names it even with steps failing at
+        -- once. A failure the workflow took as an answer is named by no later pause, nor by a
+        -- break of its own that starts with the step's name. Both are cut long, so the starts.
         LEFT JOIN workflow_steps AS failed_step ON failed_step.rowid = (
           SELECT f.rowid FROM workflow_steps AS f
           JOIN workflow_runs AS r ON r.run_id = f.run_id
           WHERE f.run_id = latest_step.run_id AND f.status = 'failed'
             AND substr(coalesce(r.detail, ''), 1, length(f.name) + 2) = f.name || ': '
+            AND substr(r.detail, length(f.name) + 3, 200) = substr(coalesce(f.detail, ''), 1, 200)
         )
         LEFT JOIN workflow_step_labels AS failed_label
           ON failed_label.run_id = failed_step.run_id AND failed_label.name = failed_step.name

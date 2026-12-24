@@ -76,7 +76,9 @@ import {
   workflowPauseDetail,
   workflowPausedStepLabel,
   workflowPausedBeat,
+  workflowLatestReplyId,
   workflowResultLines,
+  workflowRunNowMs,
   workflowRunNow,
   workflowRunOutcome,
   workflowRunState,
@@ -286,7 +288,7 @@ export function WorkflowRunFeed({
   const m = useMessages();
   const clockMs = useRunNowMs(node.run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
-  const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
+  const nowMs = workflowRunNowMs(node.run, clockMs);
   const panel = useRef<HTMLElement | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   // Every step, bookkeeping too, by its name and with its result's own fields.
@@ -1984,11 +1986,10 @@ function WorkflowStepCard({
 // What an agent at work said last, as its card shows it: a few lines of plain text.
 const LATEST_SHOWN = 400;
 
-/** The latest reply of the agent in `thread`, as this client holds the thread; null for none. */
+/** The latest reply of the agent in `thread` to what it was last sent; null for none yet. */
 function useLatestSaid(thread: ScopedThreadRef | null): string | null {
-  const items = useQuietThreadVisibleTurnItems(thread);
-  const latest = items.findLast((entry) => entry.item.type === "assistant_message");
-  const text = useAssistantMessageText(latest === undefined ? null : thread, latest?.item.id);
+  const latest = workflowLatestReplyId(useQuietThreadVisibleTurnItems(thread));
+  const text = useAssistantMessageText(latest === null ? null : thread, latest ?? undefined);
   const line = text === null ? "" : plainLine(text, LATEST_SHOWN);
   return line === "" ? null : line;
 }

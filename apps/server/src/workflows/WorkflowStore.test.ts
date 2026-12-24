@@ -345,6 +345,21 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r4", "tags/a", "failed", "the token expired");
       yield* store.runPaused("r4", "the body broke");
       assert.isUndefined((yield* store.progress(["r4"])).get("r4")?.failedStep);
+      // Nor a break of the body's own that starts with that step's name.
+      yield* start("r5");
+      yield* store.stepStarted("r5", "build", "agent");
+      yield* store.stepEnded("r5", "build", "failed", "exit 1");
+      yield* store.runPaused("r5", "build: the state is invalid");
+      assert.isUndefined((yield* store.progress(["r5"])).get("r5")?.failedStep);
+
+      // Agents at work at once: the current step is the one the run says it waits for, which
+      // the step started last need not be.
+      yield* start("r6");
+      yield* store.stepStarted("r6", "review/first", "agent");
+      yield* store.stepStarted("r6", "review/second", "agent");
+      yield* store.runResumed("r6");
+      assert.strictEqual((yield* store.run("r6"))?.detail, "agent review/first");
+      assert.strictEqual((yield* store.progress(["r6"])).get("r6")?.step?.name, "review/first");
     }),
   ),
 );

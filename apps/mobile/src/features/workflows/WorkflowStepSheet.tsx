@@ -3,6 +3,7 @@ import {
   groupWorkflowRuns,
   withWorkflowRun,
   workflowBeatText,
+  workflowRunNowMs,
   workflowShownResult,
   workflowStepText,
 } from "@t3tools/client-runtime/workflows";
@@ -50,7 +51,8 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
         ).find((candidate) => candidate.run.runId === route.params.runId);
   const all = route.params.all === true;
   // Ticks while the run goes on, as its run screen does, so both leave out the same steps.
-  const nowMs = useNowMinuteMs(node !== undefined && node.run.endedAt === null);
+  const clockMs = useNowMinuteMs(node !== undefined && node.run.endedAt === null);
+  const nowMs = node === undefined ? clockMs : workflowRunNowMs(node.run, clockMs);
   const feedOf = (every: boolean) =>
     node === undefined || detail.data === null
       ? []

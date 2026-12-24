@@ -13,6 +13,8 @@ import {
   workflowBeatText,
   workflowCommitUrl,
   workflowFailureCause,
+  workflowLatestReplyId,
+  workflowRunNowMs,
   workflowPauseDetail,
   workflowPausedBeat,
   workflowResultWords,
@@ -83,6 +85,7 @@ const step = (
 });
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const OTHER = "fedcba9876543210fedcba9876543210fedcba98";
 
 /** A ticket's run part way through its first review round, as the server sends it. */
 const ticketSteps: ReadonlyArray<WorkflowStep> = [
@@ -672,11 +675,11 @@ describe("tasks and steps at once", () => {
 });
 
 describe("commits", () => {
-  const pull = (url: string | null, repository = "acme/app"): WorkflowRunReference =>
+  const pull = (url: string | null, repository = "acme/app", host?: string): WorkflowRunReference =>
     ({
       kind: "pullRequest",
       key: `${repository}#5`,
-      address: { projectId: "p1", repository, number: 5 },
+      address: { projectId: "p1", repository, number: 5, ...(host === undefined ? {} : { host }) },
       title: "Readable runs",
       url,
       state: "open",
@@ -692,6 +695,14 @@ describe("commits", () => {
       { label: "number", value: "5" },
     ]);
     expect(workflowStepCommits({ head: COMMIT, base: COMMIT, note: "x" })).toEqual([COMMIT]);
+    expect(workflowStepCommits({ mergeCommit: COMMIT, headSha: OTHER })).toEqual([COMMIT, OTHER]);
+  });
+
+  it("takes forty hex characters for a commit only in a field named for one", () => {
+    expect(workflowStepCommits({ deploymentId: COMMIT, head: OTHER })).toEqual([OTHER]);
+    expect(workflowResultLines({ deploymentId: COMMIT })).toEqual([
+      { label: "deploymentId", value: COMMIT },
+    ]);
   });
 
   it("links only on the forge of a pull request the run touched, of a checked shape", () => {
@@ -727,6 +738,73 @@ describe("commits", () => {
     expect(
       workflowCommitUrl(COMMIT, [pull("https://github.com/acme/lib/pull/5", "acme/app")]),
     ).toBeNull();
+  });
+
+  it("links only on the host the pull requests were recorded on, and only one", () => {
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5", "acme/app", "github.com"),
+      ]),
+    ).toBe(`https://github.com/acme/app/commit/${COMMIT}`);
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://git.example/acme/app/pull/5", "acme/app", "github.com"),
+      ]),
+    ).toBeNull();
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5", "acme/app", "github.com"),
+        pull("https://git.example/acme/app/pull/6", "acme/app", "git.example"),
+      ]),
+    ).toBeNull();
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5"),
+        pull("https://git.example/acme/app/pull/6"),
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("an agent at work", () => {
+  const entry = (
+    type: string,
+    id: string,
+    { visibility = "local", parentItemId = null as string | null } = {},
+  ) => ({ visibility, item: { type, id, parentItemId } });
+
+  it("reads its own latest reply to what it was last sent, and none before it replies", () => {
+    expect(
+      workflowLatestReplyId([
+        entry("user_message", "u1"),
+        entry("assistant_message", "a1"),
+        entry("tool_call", "t1"),
+        entry("assistant_message", "a2"),
+        entry("assistant_message", "sub", { parentItemId: "t1" }),
+      ]),
+    ).toBe("a2");
+    // A new turn on a thread that already had one: the earlier turn's reply is not its words.
+    expect(
+      workflowLatestReplyId([
+        entry("user_message", "u1"),
+        entry("assistant_message", "a1"),
+        entry("user_message", "u2"),
+        entry("tool_call", "t2"),
+      ]),
+    ).toBeNull();
+    expect(
+      workflowLatestReplyId([
+        entry("assistant_message", "a0", { visibility: "inherited" }),
+        entry("tool_call", "t1"),
+      ]),
+    ).toBeNull();
+  });
+
+  it("is read as it stood when its run ended, once it ended", () => {
+    expect(workflowRunNowMs({ endedAt: null }, 5)).toBe(5);
+    expect(workflowRunNowMs({ endedAt: "2026-01-01T00:00:00.000Z" }, 5)).toBe(
+      Date.parse("2026-01-01T00:00:00.000Z"),
+    );
   });
 });
 

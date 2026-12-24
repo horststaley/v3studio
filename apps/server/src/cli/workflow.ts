@@ -63,8 +63,10 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
 ) {
   if (json) return yield* printJson(result);
   yield* Console.log(runLine(result.run));
-  // As the apps show a run: bookkeeping only when asked for, or when it failed or is stuck.
-  const nowMs = yield* Clock.currentTimeMillis;
+  // As the apps show a run: bookkeeping only when asked for, or when it failed or is stuck,
+  // which for an ended run is as it stood when it ended.
+  const nowMs =
+    result.run.endedAt === null ? yield* Clock.currentTimeMillis : Date.parse(result.run.endedAt);
   const shown = result.steps.filter((step) => all || workflowStepShown(step, nowMs));
   let group: string | undefined;
   for (const step of shown) {
