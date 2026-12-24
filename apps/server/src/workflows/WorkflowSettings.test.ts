@@ -499,10 +499,17 @@ it.effect("undo of a save made after the files brought in an entry undoes only t
     const { service, load } = yield* loaded(input);
     withWeb = true;
     yield* load();
-    const first = valuesOf((yield* service.list).groups[0]!);
+    // Bringing web in is a version of the files' own, with nothing for the app to undo.
+    const brought = (yield* service.list).groups[0]!;
+    assert.strictEqual(brought.version, 2);
+    assert.deepStrictEqual(
+      [brought.history[0]?.savedBy, brought.history[0]?.note, brought.history[0]?.changes],
+      ["projects.json", "Brought in web from projects.json", []],
+    );
+    const first = valuesOf(brought);
     assert.deepStrictEqual(Object.keys(first.entries), ["app", "web"]);
     yield* service.save(
-      { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 6 }) },
+      { name: "loop", baseVersion: 2, values: withEntry(first, "app", { rounds: 6 }) },
       app,
     );
     // The history gives the save only what it changed, not web, which the files brought in.
@@ -510,12 +517,105 @@ it.effect("undo of a save made after the files brought in an entry undoes only t
     assert.deepStrictEqual(saved?.changes, [
       { entry: "app", field: "rounds", before: 3, after: 6 },
     ]);
-    yield* service.undo({ name: "loop", baseVersion: 2, version: 2 }, app);
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 3 }, app);
     const [group] = (yield* service.list).groups;
-    assert.strictEqual(group?.version, 3);
+    assert.strictEqual(group?.version, 4);
     assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
     assert.deepStrictEqual(Object.keys(group?.values.entries ?? {}), ["app", "web"]);
   }),
+);
+
+it.effect("the first save to an entry the files brought in is in its history, and undoes", () =>
+  Effect.gen(function* () {
+    let withWeb = false;
+    const input: SettingsInput = {
+      ...loop(),
+      seed: () => {
+        const given = seeded()!()!;
+        const app = given.values.entries!["app"]!;
+        return withWeb
+          ? {
+              ...given,
+              values: {
+                entries: { app, web: { values: { ...app.values, project: "p2", rounds: 6 } } },
+              },
+            }
+          : given;
+      },
+    };
+    const { service, load } = yield* loaded(input);
+    withWeb = true;
+    yield* load();
+    const first = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 2, values: withEntry(first, "web", { rounds: 9 }) },
+      app,
+    );
+    const saved = (yield* service.list).groups[0]?.history[0];
+    assert.deepStrictEqual(saved?.changes, [
+      { entry: "web", field: "rounds", before: 6, after: 9 },
+    ]);
+    // Loading again brings nothing new in, so it keeps no version.
+    yield* load();
+    assert.strictEqual((yield* service.list).groups[0]?.version, 3);
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 3 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 4);
+    assert.strictEqual(group?.values.entries["web"]?.values["rounds"], 6);
+  }),
+);
+
+it.effect(
+  "a confirm field the files changed is no version's change, even once its entry goes",
+  () =>
+    Effect.gen(function* () {
+      let files: "first" | "changed" | "gone" = "first";
+      const input: SettingsInput = {
+        ...loop(),
+        seed: () => {
+          const given = seeded()!()!;
+          const app = given.values.entries!["app"]!;
+          const changed = {
+            values: { ...app.values, reviewers: [{ name: "b", model: model("o") }] },
+          };
+          const web = { values: { ...app.values, project: "p2" } };
+          return {
+            ...given,
+            values: {
+              entries:
+                files === "first" ? { app } : files === "changed" ? { app: changed } : { web },
+            },
+          };
+        },
+      };
+      const { service, load } = yield* loaded(input);
+      files = "changed";
+      yield* load();
+      const first = valuesOf((yield* service.list).groups[0]!);
+      yield* service.save(
+        { name: "loop", baseVersion: 1, values: { ...first, shared: { sweep: "30 minutes" } } },
+        app,
+      );
+      // app leaves the files (web comes in), so its saved reviewers are all that's left of it.
+      files = "gone";
+      yield* load();
+      const history = (yield* service.list).groups[0]?.history ?? [];
+      assert.deepStrictEqual(
+        history.map((one) => [
+          one.version,
+          one.changes.map((change) => [change.entry, change.field]),
+        ]),
+        [
+          [3, []],
+          [2, [[null, "sweep"]]],
+          [1, []],
+        ],
+      );
+      yield* service.undo({ name: "loop", baseVersion: 3, version: 2 }, app);
+      const [group] = (yield* service.list).groups;
+      assert.strictEqual(group?.version, 4);
+      assert.strictEqual(group?.values.shared["sweep"], "15 minutes");
+    }),
 );
 
 it.effect("an entry the files take out keeps its saved values through saves made meanwhile", () =>
@@ -593,13 +693,13 @@ it.effect("undo of a version from before the files brought an entry in leaves th
     yield* load();
     const first = valuesOf((yield* service.list).groups[0]!);
     yield* service.save(
-      { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 5 }) },
+      { name: "loop", baseVersion: 2, values: withEntry(first, "app", { rounds: 5 }) },
       app,
     );
     // The files trimmed: web's rounds fall back to the default there, its saved 6 stands.
     web = {};
     yield* load();
-    yield* service.undo({ name: "loop", baseVersion: 2, version: 2 }, app);
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 3 }, app);
     const [group] = (yield* service.list).groups;
     assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
     assert.strictEqual(group?.values.entries["web"]?.values["rounds"], 6);

@@ -41,14 +41,15 @@ describe("spans", () => {
 });
 
 describe("branchNames", () => {
-  it("offers a branch only a remote has, by its own name, once", () => {
+  it("offers a branch only origin has, by its own name, once, and no other remote's", () => {
     expect(
       branchNames([
         { name: "main" },
-        { name: "origin/main", isRemote: true, remoteName: "origin" },
-        { name: "origin/develop", isRemote: true, remoteName: "origin" },
-        { name: "origin/HEAD", isRemote: true, remoteName: "origin" },
-        { name: "upstream/develop", isRemote: true, remoteName: "upstream" },
+        { name: "origin/main", isRemote: true },
+        { name: "origin/develop", isRemote: true },
+        { name: "origin/HEAD", isRemote: true },
+        { name: "upstream/develop", isRemote: true },
+        { name: "upstream/release", isRemote: true },
       ]),
     ).toEqual(["main", "develop"]);
   });

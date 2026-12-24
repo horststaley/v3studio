@@ -551,7 +551,6 @@ const withConfirmed = (
   declaration: WorkflowSettingsDeclaration,
   values: WorkflowSettingsValues,
   from: WorkflowSettingsValues,
-  entriesFrom: "files" | "values" = "files",
 ): WorkflowSettingsValues => {
   const take = (
     fields: ReadonlyArray<WorkflowSettingsField>,
@@ -568,10 +567,7 @@ const withConfirmed = (
     return next;
   };
   const filesDecide = declaration.fields.some((field) => field.confirm);
-  const names =
-    filesDecide && entriesFrom === "files"
-      ? Object.keys(from.entries)
-      : Object.keys(values.entries);
+  const names = filesDecide ? Object.keys(from.entries) : Object.keys(values.entries);
   return {
     shared: take(declaration.shared, values.shared, from.shared),
     entries: Object.fromEntries(
@@ -616,8 +612,8 @@ export const entriesFromFiles = (declared: Pick<Declared, "declaration" | "seed"
 
 /**
  * Two versions read for what the later one changed (its history, its undo), leaving out what the
- * files changed: their confirm fields over both, and where they say which entries there are,
- * only the entries both versions have.
+ * files changed: no confirm fields (the app can't change one), and where the files say which
+ * entries there are, only the entries both versions have.
  */
 export const compared = (
   declared: Pick<Declared, "declaration" | "seed">,
@@ -625,13 +621,28 @@ export const compared = (
   after: WorkflowSettingsValues,
   later: ReadonlyArray<WorkflowSettingsValues>,
 ) => {
-  const read = (values: WorkflowSettingsValues) =>
-    filled(
-      declared.declaration,
-      declared.seed === undefined
-        ? values
-        : withConfirmed(declared.declaration, values, declared.seed.values, "values"),
+  const { declaration } = declared;
+  const unconfirmed = (
+    fields: ReadonlyArray<WorkflowSettingsField>,
+    given: Record<string, Schema.Json>,
+  ) =>
+    Object.fromEntries(
+      Object.entries(given).filter(
+        ([key]) => !fields.some((field) => field.key === key && field.confirm),
+      ),
     );
+  const read = (values: WorkflowSettingsValues): WorkflowSettingsValues => {
+    const full = filled(declaration, values);
+    return {
+      shared: unconfirmed(declaration.shared, full.shared),
+      entries: Object.fromEntries(
+        Object.entries(full.entries).map(([name, entry]) => [
+          name,
+          { on: entry.on, values: unconfirmed(declaration.fields, entry.values) },
+        ]),
+      ),
+    };
+  };
   const both = (one: WorkflowSettingsValues, other: WorkflowSettingsValues) =>
     entriesFromFiles(declared) === undefined
       ? one

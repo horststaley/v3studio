@@ -300,7 +300,7 @@ function GroupEditor({
                 <label className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Switch
                     checked={shownEntry.on}
-                    disabled={!canSave}
+                    disabled={!canSave || busy}
                     onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
                     aria-label={gt`Starts runs`}
                   />

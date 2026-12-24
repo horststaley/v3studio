@@ -217,7 +217,11 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
     return undefined;
   };
 
-  /** Takes `file`'s declarations, and imports what a seed holds where nothing is saved yet. */
+  /**
+   * Takes `file`'s declarations, and imports what a seed holds where nothing is saved yet. An
+   * entry the files bring in once values are saved gets a version of its own, so a later save
+   * changes it from the values it came in with.
+   */
   const accept = Effect.fn("WorkflowSettings.accept")(function* (
     file: string,
     made: ReadonlyArray<Declared>,
@@ -228,7 +232,27 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
     for (const one of made) {
       const name = one.declaration.name;
       declared.set(name, { file, declared: one });
-      if (live.has(name) || one.seed === undefined) continue;
+      if (one.seed === undefined) continue;
+      const saved = live.get(name);
+      if (saved !== undefined) {
+        const brought = Object.entries(entriesFromFiles(one) ?? {})
+          .filter(([entry]) => entryOf(saved.values, entry) === undefined)
+          .toSorted(([a], [b]) => a.localeCompare(b));
+        if (brought.length === 0) continue;
+        const values = {
+          ...saved.values,
+          entries: { ...saved.values.entries, ...Object.fromEntries(brought) },
+        };
+        const version = yield* store.insert(
+          name,
+          saved.version,
+          values,
+          { label: one.seed.from },
+          `Brought in ${brought.map(([entry]) => entry).join(", ")} from ${one.seed.from}`,
+        );
+        if (version !== "stale") live.set(name, { version, values });
+        continue;
+      }
       const version = yield* store.insert(
         name,
         0,

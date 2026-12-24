@@ -23,24 +23,17 @@ export const spanText = (amount: number, unit: SpanUnit) =>
   `${amount} ${amount === 1 && unit !== "millis" ? unit.slice(0, -1) : unit}`;
 
 /**
- * The branch names a base can be: local branches, then branches only a remote has, under the
- * name the repository knows them by ("origin/develop" as "develop"), each once.
+ * The branch names a base can be: local branches, then branches only origin has, under the name
+ * the repository knows them by ("origin/develop" as "develop"), each once. A run's worktree
+ * starts from a local or an origin branch, so another remote's would not be the base it gets.
  */
 export const branchNames = (
-  refs: ReadonlyArray<{
-    readonly name: string;
-    readonly isRemote?: boolean | undefined;
-    readonly remoteName?: string | undefined;
-  }>,
+  refs: ReadonlyArray<{ readonly name: string; readonly isRemote?: boolean | undefined }>,
 ) => {
   const local = refs.filter((ref) => ref.isRemote !== true).map((ref) => ref.name);
   const remote = refs
-    .filter((ref) => ref.isRemote === true)
-    .map((ref) =>
-      ref.remoteName !== undefined && ref.name.startsWith(`${ref.remoteName}/`)
-        ? ref.name.slice(ref.remoteName.length + 1)
-        : ref.name,
-    )
+    .filter((ref) => ref.isRemote === true && ref.name.startsWith("origin/"))
+    .map((ref) => ref.name.slice("origin/".length))
     .filter((name) => name !== "HEAD");
   return [...new Set([...local, ...remote])];
 };
