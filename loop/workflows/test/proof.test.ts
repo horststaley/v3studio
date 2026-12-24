@@ -237,9 +237,7 @@ describe("proving a PR with Aristotle", () => {
     expect(comment).toContain("**Refuted**:\nNone.");
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H1}`)!
       .request as { title: string };
-    expect(merge.title).toContain(
-      "Aristotle proved 1, refuted 0 and left 0 unresolved of 1 property.",
-    );
+    expect(merge.title).toContain("Aristotle proved 1, refuted 0 and left 0 unresolved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     keyNowhere(ended);
   });
@@ -509,7 +507,7 @@ describe("proving a PR with Aristotle", () => {
     // refutation isn't sent back again.
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/2");
     expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle proved 1, refuted 0 and left 0 unresolved of 1 property. 1 proved and 1 refuted maybe on an earlier version of the code.",
+      "Aristotle proved 1, refuted 0 and left 0 unresolved; 2 more maybe on an earlier version, 1 of them refuted.",
     );
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
@@ -663,7 +661,7 @@ describe("proving a PR with Aristotle", () => {
       `merge/${H1}`,
     ]);
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "Aristotle proved 0, refuted 1 and left 0 unresolved of 1 property.",
+      "Aristotle proved 0, refuted 1 and left 0 unresolved.",
     );
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
@@ -692,6 +690,52 @@ describe("proving a PR with Aristotle", () => {
     ]);
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
     expect(comments[0]).toContain(`at ${H1}.`);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("sends a lost continue again to a new project only on the owner's word, and reads it as a new project", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: {
+          script: [refuted, proved(), proved()],
+          conversation: "new",
+          loseContinue: true,
+        },
+        agent: fixing,
+        prove: { watch: "1 second" },
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === "proof/2/lost"
+              ? "Send again"
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(commands(ended.world)).toEqual([
+      "submit",
+      "show",
+      "tasks",
+      "properties",
+      "continue",
+      "tasks",
+      "tasks",
+      "tasks",
+      "tasks",
+      "submit",
+      "show",
+    ]);
+    const fake = ended.world.aristotle()!;
+    expect(fake.projects.map((project) => project.name)).toEqual([
+      expect.stringMatching(/ proof\/1\/start$/),
+      expect.stringMatching(/ proof\/2\/again$/),
+    ]);
+    // A new project's result is all its own: nothing in it reads as a continued one's.
+    const comment = prComments(ended.world).filter((body) =>
+      body.startsWith("Aristotle checked"),
+    )[1]!;
+    expect(comment).not.toContain("continued");
+    expect(comment).not.toContain("earlier version");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 

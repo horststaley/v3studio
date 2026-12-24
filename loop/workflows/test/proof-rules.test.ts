@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import "./globals.ts";
 import {
   contentProblems,
+  mergeLine,
   pathProblems,
   provable,
   proofPrompt,
@@ -186,6 +187,10 @@ describe("how a result reads", () => {
     expect(view.earlier?.map((property) => property.name)).toEqual(["in_bounds"]);
     expect(resultLine(view)).toBe(
       "Aristotle proved 0, refuted 1 and left 1 unresolved of 2 properties. 1 proved maybe on an earlier version of the code.",
+    );
+    // The merge question's title, which is cut at 200 characters, says how the run ended first.
+    expect(mergeLine({ ...view, status: "OUT_OF_BUDGET" })).toBe(
+      "Aristotle's run ended out of budget. Aristotle proved 0, refuted 1 and left 1 unresolved; 1 more maybe on an earlier version.",
     );
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, view);
     expect(comment).toContain("This proof continued the Aristotle project of an earlier one");

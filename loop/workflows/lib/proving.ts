@@ -183,7 +183,7 @@ const provenLine = (proven: Proven) => {
     case "left":
       return "Aristotle's proof was still running when the run went on.";
     case "ended":
-      return proof.resultLine(proven.result);
+      return proof.mergeLine(proven.result);
   }
 };
 
@@ -539,6 +539,8 @@ const prove = Effect.fn("prove")(function* (
     }
     return started;
   });
+  // The plan the send went by: a send again after a lost one starts a new project.
+  let to: Plan = plan;
   let started = yield* startStep(name("start"), plan);
   if (started.state === "unknown") {
     const again = yield* cards.proofLost(
@@ -555,10 +557,18 @@ const prove = Effect.fn("prove")(function* (
     );
     if (!again) return { kind: "lost", why: LOST } satisfies Proven;
     // The run can't tell what the project holds now, so the send again starts a new one.
-    started = yield* startStep(name("again"), {
+    to = {
       kind: "fresh",
       why: "It starts a new Aristotle project: the last send may or may not have reached it.",
-    });
+    };
+    started = yield* startStep(name("again"), to);
+    // Whatever became of the first send, the run still can't account for it.
+    if (started.state === "refused") {
+      return {
+        kind: "lost",
+        why: `${started.why}, and the first send may have reached Aristotle`,
+      } satisfies Proven;
+    }
   }
   if (started.state === "unknown") return { kind: "lost", why: LOST } satisfies Proven;
   if (started.state === "refused") return { kind: "failed", why: started.why } satisfies Proven;
@@ -586,7 +596,7 @@ const prove = Effect.fn("prove")(function* (
   const sent: Sent = { project: started.project, task: started.task, paths, updated: null };
   // A conversation project's one task keeps its id from run to run.
   const reused =
-    plan.kind === "continue" && sent.task !== null && plan.before.tasks.includes(sent.task);
+    to.kind === "continue" && sent.task !== null && to.before.tasks.includes(sent.task);
 
   const waitMs = Duration.toMillis(span(ctx.wait));
   const handled = new Set<string>();
@@ -617,8 +627,8 @@ const prove = Effect.fn("prove")(function* (
     if (
       watched.state === "ended" &&
       reused &&
-      plan.kind === "continue" &&
-      !newer(watched.result.updated, plan.earlier.updated)
+      to.kind === "continue" &&
+      !newer(watched.result.updated, to.earlier.updated)
     ) {
       // Still the last run's result: this one hasn't shown yet.
       yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
@@ -627,7 +637,7 @@ const prove = Effect.fn("prove")(function* (
     }
     if (watched.state === "ended") {
       const changed =
-        plan.kind === "continue" && !reused && sent.task !== null
+        to.kind === "continue" && !reused && sent.task !== null
           ? yield* step(
               name("events"),
               {
@@ -638,8 +648,8 @@ const prove = Effect.fn("prove")(function* (
             )
           : null;
       const view =
-        plan.kind === "continue"
-          ? proof.since(watched.result, plan.before.properties, changed ?? [])
+        to.kind === "continue"
+          ? proof.since(watched.result, to.before.properties, changed ?? [])
           : watched.result;
       const done = yield* ended(
         ctx,
@@ -772,9 +782,9 @@ const older = Effect.fn("older")(function* (
   return { kind: "older", why } satisfies Proven;
 });
 
-/** Whether `updated` is later than `than`; when either is missing, it can't tell, and says so. */
+/** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
 const newer = (updated: string | null, than: string | null) =>
-  updated === null || than === null || updated > than;
+  updated !== null && than !== null && updated > than;
 
 /** Puts the result on the PR, once however often the step runs. */
 const ended = Effect.fn("ended")(function* (

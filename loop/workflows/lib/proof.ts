@@ -242,6 +242,27 @@ const capped = (body: string) =>
     ? body
     : `${body.slice(0, COMMENT_MAX - 80)}\n\n(Cut here: GitHub takes no longer comment.)`;
 
+/**
+ * The result in the merge question's title, which is cut at 200 characters: how the run ended
+ * first, then the counts, and what may be on an earlier version, with no list of names.
+ */
+export const mergeLine = (result: View) => {
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const open = result.properties.length - proved - refuted;
+  const earlier = result.earlier ?? [];
+  const earlierRefuted = earlier.filter((property) => property.outcome === "refuted").length;
+  const ended =
+    result.status === "COMPLETE"
+      ? ""
+      : `Aristotle's run ended ${result.status.toLowerCase().replaceAll("_", " ")}. `;
+  const before =
+    earlier.length === 0
+      ? ""
+      : `; ${earlier.length} more maybe on an earlier version${earlierRefuted === 0 ? "" : `, ${earlierRefuted} of them refuted`}`;
+  return `${ended}Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved${before}.`;
+};
+
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */
 export const resultComment = (
   at: { readonly head: string; readonly files: ReadonlyArray<string> },

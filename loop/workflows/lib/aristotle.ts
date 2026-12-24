@@ -486,7 +486,6 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
       signal,
     );
     const reply = json(exit);
-    // A server or network error (3), a rate limit (6) or the wait's end (130): look again later.
     // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
     // handler (130) or before it (a signal): look again later.
     if (reply === undefined && [3, 4, 6, 130, null].includes(exit.code)) {
