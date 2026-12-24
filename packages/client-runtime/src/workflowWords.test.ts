@@ -17,6 +17,7 @@ import {
   workflowRunNowMs,
   workflowPauseDetail,
   workflowPausedBeat,
+  workflowPausedStepLabel,
   workflowResultWords,
   workflowShownResult,
   workflowRunOutcome,
@@ -345,6 +346,7 @@ describe("what a run is at, in its workflow's words", () => {
           startedAt: at(1),
           title: "Reading the pull request",
         },
+        failedStep: { name: "pr", title: "Reading the pull request" },
       },
     });
     expect(workflowPauseLine(paused)).toBe("Reading the pull request failed: gh exited 1");
@@ -420,7 +422,10 @@ describe("what a run is at, in its workflow's words", () => {
       buildWorkflowTimeline({
         run: run(both),
         steps: [
-          step("review/1/a", "agent", at(1), at(3), { status: "failed", detail: "expired" }),
+          step("review/1/a", "agent", at(1), at(3), {
+            status: "failed",
+            detail: "the token expired",
+          }),
           step("review/1/b", "agent", at(2), at(3), { status: "failed", detail: "full" }),
         ],
         children: [],
@@ -447,6 +452,12 @@ describe("what a run is at, in its workflow's words", () => {
     };
     expect(workflowPauseLine(run(broke))).toBe("the body broke");
     expect(workflowPausedBeat(failedAtOnce, "paused", broke.detail)).toBeNull();
+    // Nor when the body's break starts with that step's name: it is not the step's own failure.
+    const brokeNamed = { ...broke, detail: "review/1/b: the state is invalid" };
+    expect(workflowPausedBeat(failedAtOnce, "paused", brokeNamed.detail)).toBeNull();
+    expect(workflowPausedStepLabel(run(brokeNamed))).toBeNull();
+    expect(workflowPauseLine(run(brokeNamed))).toBe("review/1/b: the state is invalid");
+    expect(workflowRunNow(node(brokeNamed))).toBe("review/1/b: the state is invalid");
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",

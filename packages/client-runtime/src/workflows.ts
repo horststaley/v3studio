@@ -733,27 +733,26 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
   return null;
 }
 
-/** A step's failure pauses its run with "<name>: <reason>", so the run's detail names the step. */
-const namedBy = (detail: string | null, name: string) => detail?.startsWith(`${name}: `) === true;
+// How much of a failure's reason is compared: the server keeps the step's and the run's cut long.
+const REASON_COMPARED = 200;
+
+/**
+ * A step's failure pauses its run with "<name>: <reason>", its own reason, so the run's detail is
+ * that step's failure. A break in the workflow's own code that starts with the name is not.
+ */
+const pausedBy = (detail: string | null, name: string, reason: string | null) =>
+  detail?.startsWith(`${name}: `) === true &&
+  detail.slice(name.length + 2, name.length + 2 + REASON_COMPARED) ===
+    (reason ?? "").slice(0, REASON_COMPARED);
 
 /**
  * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
- * which with steps in parallel need not be the latest one; else the latest, when it failed and the
- * reason names it, from a server that sends no failed step. A failure the workflow took as an
- * answer before pausing elsewhere is not it.
+ * which with steps in parallel need not be the latest one. A server that sends none names none.
  */
-const pausedStepOf = (run: Pick<WorkflowRun, "progress" | "detail">) => {
-  const step = run.progress?.step;
-  return (
-    run.progress?.failedStep ??
-    (step?.status === "failed" && namedBy(run.detail, step.name) ? step : null)
-  );
-};
+const pausedStepOf = (run: Pick<WorkflowRun, "progress">) => run.progress?.failedStep ?? null;
 
 /** The step a paused run stopped at, in its workflow's words; null when its progress names none. */
-export const workflowPausedStepLabel = (
-  run: Pick<WorkflowRun, "progress" | "detail">,
-): string | null => {
+export const workflowPausedStepLabel = (run: Pick<WorkflowRun, "progress">): string | null => {
   const step = pausedStepOf(run);
   return step === null ? null : workflowStepLabel(step);
 };
@@ -1251,15 +1250,18 @@ export function workflowPausedBeat(
   rows: ReadonlyArray<WorkflowFeedRow>,
   status: WorkflowRun["status"],
   /**
-   * The run's reason, which names the step it is about first, when steps failed at once too. Given,
-   * only a failed step it names is where the run paused; a body that broke names none.
+   * The run's reason, which is the failure of the step it is about, when steps failed at once too.
+   * Given, only a failed step whose failure it is is where the run paused; a body that broke, even
+   * with a step's name in front, is none.
    */
   detail?: string | null,
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
   const failures = beatsOf(rows).filter((beat) => beat.status === "failed");
   const failed =
-    detail === undefined ? failures.at(-1) : failures.find((beat) => namedBy(detail, beat.name));
+    detail === undefined
+      ? failures.at(-1)
+      : failures.find((beat) => pausedBy(detail, beat.name, beat.detail));
   if (failed === undefined) return null;
   // The reason names it: that is where the run paused, whatever started beside it.
   if (detail !== undefined) return failed;
