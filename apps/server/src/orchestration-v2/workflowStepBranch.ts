@@ -194,25 +194,27 @@ export const make = Effect.gen(function* () {
       );
     // The pushed branch is the last try's when it holds nothing past the leftover, or holds
     // commits the leftover made itself: a branch of that name anyone else pushed shows neither.
+    // The leftover's own commits are those since its branch was made, which the branch's log
+    // keeps; the base may have moved since.
     if (pushed !== null && (yield* count(`${ref}..${pushed.commitSha}`)) > 0) {
-      const shared = yield* driver.execute({
-        operation: "workflowStepBranch.mergeBase",
-        cwd,
-        args: ["merge-base", ref, pushed.commitSha],
-        allowNonZeroExit: true,
-      });
-      const fork = shared.exitCode === 0 ? shared.stdout.trim() : null;
-      // Past the base means after it: a base the leftover doesn't build on shows nothing.
-      const pastBase =
-        fork !== null &&
-        (yield* driver.execute({
-          operation: "workflowStepBranch.isAncestor",
+      const probe = (operation: string, args: ReadonlyArray<string>) =>
+        driver.execute({
+          operation: `workflowStepBranch.${operation}`,
           cwd,
-          args: ["merge-base", "--is-ancestor", commit(input.start), fork],
+          args,
           allowNonZeroExit: true,
-        })).exitCode === 0 &&
-        (yield* count(`${commit(input.start)}..${fork}`)) > 0;
-      if (!pastBase) {
+        });
+      const log = yield* probe("branchMadeAt", ["log", "--walk-reflogs", "--format=%H", ref, "--"]);
+      const madeAt = log.exitCode === 0 ? (log.stdout.trim().split("\n").at(-1) ?? "") : "";
+      const shared = yield* probe("mergeBase", ["merge-base", ref, pushed.commitSha]);
+      const fork = shared.exitCode === 0 ? shared.stdout.trim() : "";
+      const ownPushed =
+        madeAt !== "" &&
+        fork !== "" &&
+        (yield* probe("isAncestor", ["merge-base", "--is-ancestor", madeAt, fork])).exitCode ===
+          0 &&
+        (yield* count(`${madeAt}..${fork}`)) > 0;
+      if (!ownPushed) {
         return yield* taken(
           `${pushed.remoteRefName} has commits no earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
         );

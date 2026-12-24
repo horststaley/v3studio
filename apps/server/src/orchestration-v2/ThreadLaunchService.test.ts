@@ -1206,6 +1206,15 @@ it.live("a step's second try starts from its push when the remote has more on to
           yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
           // The leftover has what it pushed, but not what came after.
           yield* run(worktree, ["reset", "--quiet", "--hard", "HEAD~1"]);
+          // And the base moves on meanwhile.
+          const common = yield* run(worktree, [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+          ]);
+          const root = common.replace(/\/\.git$/, "");
+          yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "the base moves on"]);
+          yield* run(root, ["push", "--quiet", "origin", "main"]);
         }),
     },
     ({ repo, second, run }) =>
