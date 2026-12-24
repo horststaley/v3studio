@@ -327,7 +327,6 @@ export const proofLate = (
   asked: {
     readonly ticket: string;
     readonly waited: string;
-    readonly url: string | null;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -348,7 +347,7 @@ export const proofLate = (
             "Go on to the merge without the result. The proof keeps running on Aristotle.",
         },
       ],
-      data: { ticket: asked.ticket, body: asked.url ?? "" },
+      data: { ticket: asked.ticket, body: "" },
       timeout: asked.timeout,
     }),
     (answer) => chosen(answer) === "Wait on",

@@ -8,7 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { scrub } from "./proof.ts";
+import { scrub, sendable } from "./proof.ts";
 
 export interface AristotleConfig {
   /** The `aristotle` command. */
@@ -87,8 +87,8 @@ const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
 // The most `show --limit` takes; a run with more leaves its earlier changes reading as before.
 const EVENTS = 100;
-/** PROPERTY_ADDED, PROPERTY_MODIFIED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them. */
-// Added and status changed; a property only modified, which reads the same, may not be re-checked.
+// PROPERTY_ADDED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them: a property
+// only modified (20), which reads the same, may not be re-checked.
 const PROPERTY_EVENTS = new Set([19, 21]);
 
 interface Exit {
@@ -96,6 +96,9 @@ interface Exit {
   readonly stdout: string;
   readonly stderr: string;
 }
+
+/** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
+const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -168,7 +171,6 @@ const field = (from: unknown, key: string): unknown =>
   typeof from === "object" && from !== null ? (from as Record<string, unknown>)[key] : undefined;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-/** What went wrong, in the CLI's last words on stderr, with anything shaped like a secret gone. */
 /** The most of an answer sent: 4 bytes a character at most keeps it well within one argument. */
 const ANSWER_MAX = 20_000;
 
@@ -373,7 +375,7 @@ export const findByName = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Started> => {
     const exit = await exec(config, ["show", "--json", "--", name], CALL_MS, signal);
     // Not found yet (4), or a server error, a rate limit or a cut-off wait: look again later.
-    if ([3, 4, 6, 130, null].includes(exit.code)) return { state: "unknown" };
+    if (LOOK_AGAIN.includes(exit.code)) return { state: "unknown" };
     const reply = json(exit);
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
@@ -507,7 +509,7 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     const reply = json(exit);
     // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
     // handler (130) or before it (a signal): look again later.
-    if (reply === undefined && [3, 4, 6, 130, null].includes(exit.code)) {
+    if (reply === undefined && LOOK_AGAIN.includes(exit.code)) {
       return { state: "running" };
     }
     if (reply === undefined) throw failure("show", exit);
@@ -556,7 +558,7 @@ export const answer = (config: AristotleConfig, project: string, question: strin
   attempt(async (signal) => {
     // One argument holds at most 128 KiB on Linux, and none holds a NUL (`proof.sendable` drops
     // them before the secret scan; this keeps the call safe on its own).
-    const sent = cut(reply.replaceAll("\u0000", ""), ANSWER_MAX);
+    const sent = cut(sendable(reply), ANSWER_MAX);
     const exit = await exec(
       config,
       ["questions", project, "--answer", `${question}=${sent}`, "--json"],

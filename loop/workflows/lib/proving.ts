@@ -774,7 +774,7 @@ const prove = Effect.fn("prove")(function* (
     if (waited >= waitMs) {
       const on = yield* cards.proofLate(
         name(`late/${watch}`),
-        { ticket: ctx.ticket.displayKey, waited: ctx.wait, url: null, timeout: question },
+        { ticket: ctx.ticket.displayKey, waited: ctx.wait, timeout: question },
         { title: "Asks you whether to wait on", group },
       );
       // Going on leaves the proof running: the loop never stops an Aristotle run.

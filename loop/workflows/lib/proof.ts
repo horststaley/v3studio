@@ -1,6 +1,8 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
 import type { Property, Result } from "./aristotle.ts";
+import { quoted } from "./briefs.ts";
+import { count } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
 const SOURCES = /\.(c|cc|cpp|cxx|c\+\+|rs|v|sv)$/i;
@@ -36,6 +38,9 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
   ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g],
 ];
 
+/** Each pattern without its `g`, so `test` keeps no position from call to call. */
+const PROBES = SECRETS.map(([kind, pattern]) => [kind, new RegExp(pattern.source)] as const);
+
 /** An answer as it goes to Aristotle: one argument holds no NUL. Scan this, not the text typed. */
 export const sendable = (text: string) => text.replaceAll("\u0000", "");
 
@@ -43,10 +48,10 @@ export const sendable = (text: string) => text.replaceAll("\u0000", "");
  * The kinds of secret `text` holds, each once. NULs are dropped first, so none can split a token
  * past the scan in a file, the prompt or an answer.
  */
-export const secretsIn = (text: string) =>
-  SECRETS.flatMap(([kind, pattern]) =>
-    new RegExp(pattern.source).test(sendable(text)) ? [kind] : [],
-  );
+export const secretsIn = (text: string) => {
+  const seen = sendable(text);
+  return PROBES.flatMap(([kind, probe]) => (probe.test(seen) ? [kind] : []));
+};
 
 /** `text` with anything shaped like a secret taken out, and its NULs with them. */
 export const scrub = (text: string) =>
@@ -147,9 +152,6 @@ export const proofPrompt = (
 
 const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
   result.properties.filter((property) => property.outcome === outcome);
-
-const count = (number: number, one: string, many: string) =>
-  `${number} ${number === 1 ? one : many}`;
 
 /**
  * The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the
@@ -261,12 +263,6 @@ const listedWith = (properties: ReadonlyArray<Property>) => {
   return [...shown, ...(more > 0 ? [`- and ${more} more, on Aristotle`] : [])].join("\n");
 };
 
-const fenced = (text: string) => {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence}text\n${text}\n${fence}`;
-};
-
 /** GitHub takes a comment of at most 65,536 characters, its marker included. */
 const COMMENT_MAX = 60_000;
 const capped = (body: string) =>
@@ -339,7 +335,7 @@ export const resultComment = (
             "",
             "Aristotle's summary, with its assumptions and limits:",
             "",
-            fenced(result.summary),
+            quoted(result.summary),
           ]),
     ].join("\n"),
   );

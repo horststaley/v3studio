@@ -48,7 +48,7 @@ export const reviewerWords = (
 
 export const round = (number: number) => `Round ${number}`;
 
-const count = (number: number, one: string, many: string) =>
+export const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
 /**
