@@ -182,6 +182,8 @@ describe("sign-in fill", () => {
       `<form>
         <input name="loginTrap" style="text-indent:-9999px">
         <input name="indentPass" type="password" autocomplete="current-password" style="text-indent:9999px">
+        <input name="percentPass" type="password" autocomplete="current-password" style="text-indent:100%">
+        <input name="minusPass" type="password" autocomplete="current-password" style="text-indent:-100%">
         <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
         <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
         <input name="trapPass" type="password"
@@ -197,7 +199,15 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=pass]")).toBe(PASSWORD);
-    for (const trap of ["loginTrap", "indentPass", "hiddenUser", "offUser", "trapPass"]) {
+    for (const trap of [
+      "loginTrap",
+      "indentPass",
+      "percentPass",
+      "minusPass",
+      "hiddenUser",
+      "offUser",
+      "trapPass",
+    ]) {
       expect(await value(`[name=${trap}]`), trap).toBe("");
     }
 
@@ -554,6 +564,33 @@ describe("sign-in fill", () => {
       expect(await value("input:not([type=password])"), field).toBe("");
     }
 
+    // A caption the rules can't read, in any language, could be for anything: no username there.
+    for (const caption of [
+      "Best&auml;tigungscode",
+      "C&oacute;digo de verificaci&oacute;n",
+      "Kennung",
+    ]) {
+      await open(
+        `${SITE}/foreign`,
+        `<form><label for="c">${caption}</label><input id="c" name="token">
+          <input name="password" type="password"></form>`,
+      );
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD });
+      expect(await value("[name=token]"), caption).toBe("");
+    }
+    // The two verification codes are code fields.
+    for (const caption of ["Best&auml;tigungscode", "C&oacute;digo de verificaci&oacute;n"]) {
+      await open(
+        `${SITE}/foreign-code`,
+        `<form><label for="c">${caption}</label><input id="c" name="token"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE }), caption).toEqual({
+        outcome: "filled",
+        filled: ["oneTimeCode"],
+        unsure: [],
+      });
+    }
+
     // Two such fields in that form, and no name to choose by: neither gets it.
     await open(
       `${SITE}/two-unnamed`,
@@ -638,6 +675,15 @@ describe("sign-in fill", () => {
       `<input name="password_new" type="password">`,
       `<input name="passwordNew" type="password">`,
       `<input name="setPassword" type="password">`,
+      `<input name="setpassword" type="password" placeholder="Password">`,
+      `<input name="resetpassword" type="password">`,
+      `<input name="passwordreset" type="password">`,
+      `<input name="passwordset" type="password">`,
+      `<label for="p">Nouveau mot de passe</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Nueva contrase&ntilde;a</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Neues Passwort</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Passwort setzen</label><input id="p" name="pw" type="password">`,
+      `<label for="p">R&eacute;initialiser le mot de passe</label><input id="p" name="pw" type="password">`,
       `<label for="p">Reset password</label><input id="p" name="pw" type="password">`,
       `<label for="p"><span class="material-icons">lock</span> New password</label><input id="p" name="pw" type="password">`,
     ]) {
@@ -679,7 +725,24 @@ describe("sign-in fill", () => {
       ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
       expect(await value("[name=code_client]"), caption).toBe(USERNAME);
     }
-    // An icon's ligature isn't part of the caption.
+    // An icon's ligature, hidden text and an SVG's title aren't part of the caption.
+    for (const mark of [
+      `<span class="material-icons">pin</span>`,
+      `<span aria-hidden="true">pin</span>`,
+      `<svg><title>pin</title></svg>`,
+    ]) {
+      await open(
+        `${SITE}/hidden-mark`,
+        `<form><label for="e">${mark} Email</label><input id="e" name="f">
+          <label for="p">${mark} Password</label><input id="p" name="p" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        mark,
+      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+      expect(await value("[name=f]"), mark).toBe(USERNAME);
+      expect(await value("[name=p]"), mark).toBe(PASSWORD);
+    }
     await open(
       `${SITE}/icon-user`,
       `<form><label for="u"><span class="material-icons">person_pin</span> Username</label>
@@ -690,7 +753,8 @@ describe("sign-in fill", () => {
     ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=u]")).toBe(USERNAME);
 
-    // Helper text in a nested element is an aside, as after a comma, so the code doesn't go there.
+    // The whole caption counts, nested text too: one that speaks of an account and a code
+    // decides neither, so a field with no name of its own gets nothing.
     await open(
       `${SITE}/nested-aside`,
       `<form><label>Email or username <span>We'll send you a one-time code</span><input name="uname"></label>
@@ -700,22 +764,29 @@ describe("sign-in fill", () => {
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
     ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
     expect(await value("[name=uname]")).toBe("");
-    // Nor does the username, with a caption that names a code in its markup.
+    // A caption whose code is in its markup is a code field's.
     await open(
       `${SITE}/strong-code`,
       `<form><label for="c">Email <strong>verification code</strong></label><input id="c" name="token"></form>`,
     );
-    await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE });
-    expect(await value("[name=token]")).not.toBe(USERNAME);
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+      unsure: [],
+    });
+    expect(await value("[name=token]")).toBe(CODE);
     await open(
       `${SITE}/nested-phone`,
       `<form><label>Mobile number <small>We'll text you a one-time code</small><input name="mobile" type="tel"></label>
         <input name="password" type="password"></form>`,
     );
-    await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE });
-    expect(await value("[name=mobile]")).not.toBe(CODE);
+    // A field named for the account is the account's, whatever its caption promises.
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+    expect(await value("[name=mobile]")).toBe(USERNAME);
 
-    // A mark or icon before the words isn't the lead.
+    // A mark before the words leaves them whole.
     await open(
       `${SITE}/marked-caption`,
       `<form><label for="t"><span aria-hidden="true">*</span> Verification code</label><input id="t" name="t"></form>`,
@@ -752,7 +823,7 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=u]")).toBe(USERNAME);
 
-    // With no code named in its lead, a field whose caption speaks of a code is no username.
+    // A field whose caption speaks of a code is no username.
     await open(
       `${SITE}/code-aside`,
       `<form><input name="password" type="password">
