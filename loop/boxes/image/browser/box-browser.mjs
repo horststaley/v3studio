@@ -228,7 +228,7 @@ function socksGate(refuse) {
 
 // The browser's side: one process that holds the browser and answers commands on a socket.
 
-async function serve() {
+async function serve(starter) {
   NodeFS.mkdirSync(STATE, { recursive: true, mode: 0o700 });
   let idle;
   const touch = () => {
@@ -332,6 +332,12 @@ async function serve() {
   } catch (e) {
     if (e.code === "EADDRINUSE") return; // Another serves, or is starting to.
     throw e;
+  }
+  // The command that started this is waiting for it, or a close or status that saw it go may
+  // have said none is running: then this mustn't start a browser.
+  if (process.ppid !== starter) {
+    server.close();
+    return;
   }
   server.on("error", (e) => {
     process.stderr.write(`box-browser: ${e.message}\n`);
@@ -650,7 +656,7 @@ async function spawnServer() {
   const log = NodeFS.openSync(LOG, "a", 0o600);
   const child = NodeChildProcess.spawn(
     process.execPath,
-    [NodeURL.fileURLToPath(import.meta.url), "serve"],
+    [NodeURL.fileURLToPath(import.meta.url), "serve", String(process.pid)],
     {
       detached: true,
       stdio: ["ignore", log, log],
@@ -903,7 +909,7 @@ async function selftest() {
 }
 
 async function main(argv) {
-  if (argv[0] === "serve") return serve();
+  if (argv[0] === "serve") return serve(Number(argv[1]));
   if (argv[0] === "--version") {
     process.stdout.write(`${versions()}\n`);
     return;
