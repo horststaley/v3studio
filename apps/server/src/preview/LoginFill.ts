@@ -477,9 +477,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       }
       typed.push(boxes[index]);
     }
-    if (fits(boxes[0], "oneTimeCode", boxes)) return true;
-    clear(typed);
-    return false;
+    // Each box was checked as it took its character; what the page does once the code is in,
+    // like submitting it or clearing the boxes away, is the page taking it.
+    return true;
   };
   const filled = [];
   const refused = [];
@@ -547,7 +547,10 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY,
       const view = element.ownerDocument.defaultView;
       for (let at = element; at; at = at.parentElement || at.getRootNode().host || null) {
         const each = view.getComputedStyle(at);
-        if (each.transform !== "none" || each.rotate !== "none" || each.scale !== "none" || parseFloat(each.zoom) !== 1) {
+        // A transform that only moves the frame maps the point as it is.
+        const matrix = each.transform === "none" ? null : new view.DOMMatrixReadOnly(each.transform);
+        const moved = !matrix || (matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1);
+        if (!moved || each.rotate !== "none" || (each.scale !== "none" && each.scale !== "1") || parseFloat(each.zoom) !== 1) {
           return { field: null };
         }
       }

@@ -149,6 +149,14 @@ function BrowserPreviewScreen({
   const login: PreviewStreamRef["login"] = (request) =>
     streamRef.current?.login(request) ?? Promise.resolve({ outcome: "notSent" });
   const asking = useRef<string | null>(null);
+  // The Sign in open as of the last commit: one dropped by leaving the screen opens no alert
+  // when its answer comes after coming back, as it can while picture in picture keeps the stream.
+  const openRequest = useRef<string | null>(null);
+  const openRequestId = signIn?.requestId ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the open Sign in for late site answers; a layout effect, so it is set before an answer is read
+  useLayoutEffect(() => {
+    openRequest.current = openRequestId;
+  }, [openRequestId]);
   // The tab on screen as of the last commit, which a site answer that comes late is checked
   // against: the old tab's stream answers connectionLost as it goes.
   const shownTab = useRef(tabId);
@@ -159,6 +167,8 @@ function BrowserPreviewScreen({
   const openSignIn = (opening: string) => {
     const requestId = signInRequestId();
     asking.current = requestId;
+    // Set here too: an answer that can't be sent comes before the sheet's commit.
+    openRequest.current = requestId;
     setSignIn({ tabId: opening, requestId, origin: null });
     void login({ type: "loginSite", requestId }).then((result) => {
       // An answer to an earlier Sign in, or for a tab since left, opens nothing.
@@ -170,7 +180,8 @@ function BrowserPreviewScreen({
         return origin === null ? null : { ...current, origin };
       });
       // Leaving the screen or the tab while it was asked drops the request, alert and all.
-      if (origin !== null || shownTab.current !== opening) return;
+      if (origin !== null || shownTab.current !== opening || openRequest.current !== requestId)
+        return;
       if (!navigation.isFocused() || !isAppForeground()) return;
       Dialog.alert(
         m(msg("Can't sign in here")),

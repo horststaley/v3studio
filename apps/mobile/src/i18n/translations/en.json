@@ -13374,12 +13374,6 @@
   "1b760bda921b7957": "The page didn't take the values. Check it before you try again.",
   "1f8b21bbb3a2bd48": "The page left this site after you opened this, so nothing was typed and the values were cleared.",
   "e2bd29e4da44b6e6": "This page has no site to sign in to, as with a blank or sandboxed page.",
-  "676b00a66b975833": [
-    "The page moved to ",
-    ["origin"],
-    " as it was being filled, so the rest wasn't typed and the values were cleared. Check the page."
-  ],
-  "f18952464985eaf0": "The page left this site as it was being filled, so the rest wasn't typed and the values were cleared. Check the page.",
   "06759559052e6259": "The page's field didn't take the username as it is, so it wasn't typed. Check it, or enter it on the page yourself.",
   "694fbba71b54c96b": "The page's field didn't take the password as it is, so it wasn't typed. Check it, or enter it on the page yourself.",
   "8c4936efddb30e6c": "The page's field didn't take the one-time code as it is, so it wasn't typed. Check it, or enter it on the page yourself.",
@@ -13413,5 +13407,11 @@
   "011ae67f125ce9e5": "One-time code typed into the text field.",
   "3f06ff32a886e593": "The sign-in fields look to be in a frame that can't be typed into from here, so nothing was typed.",
   "a8ec011c37f8a746": "Nothing under that tap can take the value, so nothing was typed. Tap the field itself, or type the value into the page yourself.",
-  "54db019ade6e992f": "That field is in a frame that can't be typed into from here, so nothing was typed."
+  "54db019ade6e992f": "That field is in a frame that can't be typed into from here, so nothing was typed.",
+  "8dbaa2f08e647e76": [
+    "The page moved to ",
+    ["origin"],
+    " as it was being filled, so the values were cleared. Check what it took before you go on."
+  ],
+  "d70d73dfa2d0c16e": "The page left this site as it was being filled, so the values were cleared. Check what it took before you go on."
 }

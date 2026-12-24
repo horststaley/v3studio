@@ -502,6 +502,28 @@ describe("sign-in fill", () => {
     expect(await value("[name=otp]")).toBe("");
   });
 
+  it("keeps a split code the page takes as its last box fills", async () => {
+    const boxes = (last: string) =>
+      [0, 1, 2, 3, 4, 5]
+        .map(
+          (index) =>
+            `<input name="b${index}" maxlength="1"${index === 0 ? ' autocomplete="one-time-code"' : ""}${index === 5 ? ` oninput="${last}"` : ""}>`,
+        )
+        .join("");
+    pages.set(`${SITE}/done`, page(`<p>signed in</p>`));
+    // The page submits the code to its next page, or takes the boxes away.
+    for (const last of [
+      "location.href = '/done'",
+      "document.querySelectorAll('input').forEach((box) => (box.disabled = true))",
+    ]) {
+      await open(`${SITE}/split-${last.length}`, `<form>${boxes(last)}</form>`);
+      expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE }), last).toEqual({
+        outcome: "filled",
+        filled: ["oneTimeCode"],
+      });
+    }
+  });
+
   it("keeps a box the page marks for something else out of a code's run", async () => {
     const box = (index: number, mark = "") =>
       `<input name="b${index}" maxlength="1"${mark ? ` autocomplete="${mark}"` : ""}>`;
@@ -1249,6 +1271,27 @@ describe("sign-in fill", () => {
       kind: "password",
       field: "password",
     });
+  });
+
+  it("takes a tap into a frame CSS only moves", async () => {
+    pages.set(`${SITE}/frame`, page(`<input name="password" type="password">`));
+    for (const style of [
+      "transform:translate(20px, 10px)",
+      "transform:translate3d(0, 0, 0)",
+      "transform:scale(1)",
+    ]) {
+      await open(
+        `${SITE}/moved-frame`,
+        `<div style="${style}"><iframe src="${SITE}/frame" style="width:400px;height:200px;border:0"></iframe></div>`,
+      );
+      const frame = tab.frame({ url: `${SITE}/frame` })!;
+      await frame.waitForLoadState();
+      expect(
+        await place("password", PASSWORD, await centre("[name=password]", `${SITE}/frame`)),
+        style,
+      ).toEqual({ outcome: "placed", kind: "password", field: "password" });
+      expect(await frame.locator("input").inputValue()).toBe(PASSWORD);
+    }
   });
 
   it("types nothing into a frame that CSS turns or flips, which a tap doesn't map onto", async () => {

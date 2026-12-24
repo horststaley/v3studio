@@ -13574,12 +13574,6 @@
   "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo.",
   "1f8b21bbb3a2bd48": "A página saiu deste site depois que você abriu isto, então nada foi digitado e os valores foram apagados.",
   "e2bd29e4da44b6e6": "Esta página não tem um site em que entrar, como acontece com uma página em branco ou isolada.",
-  "676b00a66b975833": [
-    "A página foi para ",
-    ["origin"],
-    " enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página."
-  ],
-  "f18952464985eaf0": "A página saiu deste site enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página.",
   "06759559052e6259": "O campo da página não aceitou o nome de usuário como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página.",
   "694fbba71b54c96b": "O campo da página não aceitou a senha como está, então ela não foi digitada. Confira-a ou digite-a você mesmo na página.",
   "8c4936efddb30e6c": "O campo da página não aceitou o código de uso único como está, então ele não foi digitado. Confira-o ou digite-o você mesmo na página.",
@@ -13613,5 +13607,11 @@
   "011ae67f125ce9e5": "Código de uso único digitado no campo de texto.",
   "3f06ff32a886e593": "Os campos de login parecem estar em um quadro em que não dá para digitar daqui, então nada foi digitado.",
   "a8ec011c37f8a746": "Nada sob esse toque pode receber o valor, então nada foi digitado. Toque no próprio campo ou digite o valor na página você mesmo.",
-  "54db019ade6e992f": "Esse campo está em um quadro em que não dá para digitar daqui, então nada foi digitado."
+  "54db019ade6e992f": "Esse campo está em um quadro em que não dá para digitar daqui, então nada foi digitado.",
+  "8dbaa2f08e647e76": [
+    "A página foi para ",
+    ["origin"],
+    " enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar."
+  ],
+  "d70d73dfa2d0c16e": "A página saiu deste site enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar."
 }

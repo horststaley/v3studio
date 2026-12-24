@@ -1366,6 +1366,38 @@ it.effect("sends a fresh still after a sign-in tap it refused, even one alike th
         }
       }
       expect(answers).toEqual([{ outcome: "moved" }]);
+
+      // A live frame alike the last, landing while the fresh still is taken, sends the still
+      // again, still fresh.
+      const capture = Promise.withResolvers<void>();
+      const capturing = Promise.withResolvers<void>();
+      heldStill = () => {
+        capturing.resolve();
+        return capture.promise;
+      };
+      yield* Effect.addFinalizer(() => Effect.sync(() => (heldStill = null)));
+      yield* viewer.input({
+        type: "loginPlace",
+        requestId: "stale-again",
+        origin: "https://login.example.test",
+        kind: "username",
+        value: "fixture-user@example.test",
+        x: 10,
+        y: 10,
+        seen: { document: "an-older-document", scrollX: 0, scrollY: 0, at: 1 },
+      });
+      yield* Effect.promise(() => capturing.promise);
+      const viewerSession = contexts[0]!.sessions.at(-1)!;
+      viewerSession.emit("Page.screencastFrame", { data: "ZnJhbWU=", sessionId: 9, metadata: {} });
+      heldStill = null;
+      capture.resolve();
+      for (;;) {
+        const item = yield* Queue.take(viewer.output);
+        if (item._tag === "frame") {
+          yield* item.ack;
+          break;
+        }
+      }
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -421,8 +421,8 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
       // A page that left as it was being filled got some of it first.
       if (notice.typed) {
         return notice.origin
-          ? gt`The page moved to ${{ origin: notice.origin }} as it was being filled, so the rest wasn't typed and the values were cleared. Check the page.`
-          : gt`The page left this site as it was being filled, so the rest wasn't typed and the values were cleared. Check the page.`;
+          ? gt`The page moved to ${{ origin: notice.origin }} as it was being filled, so the values were cleared. Check what it took before you go on.`
+          : gt`The page left this site as it was being filled, so the values were cleared. Check what it took before you go on.`;
       }
       // An empty origin is a page with no site to name, like about:blank.
       return notice.origin

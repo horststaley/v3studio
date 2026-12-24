@@ -13586,12 +13586,6 @@
   "1b760bda921b7957": "La página no aceptó los valores. Revísala antes de volver a intentarlo.",
   "1f8b21bbb3a2bd48": "La página salió de este sitio después de que abrieras esto, así que no se escribió nada y se borraron los valores.",
   "e2bd29e4da44b6e6": "Esta página no tiene un sitio en el que iniciar sesión, como ocurre con una página en blanco o aislada.",
-  "676b00a66b975833": [
-    "La página se fue a ",
-    ["origin"],
-    " mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página."
-  ],
-  "f18952464985eaf0": "La página salió de este sitio mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página.",
   "06759559052e6259": "El campo de la página no aceptó el nombre de usuario tal como está, así que no se escribió. Revísalo o escríbelo tú en la página.",
   "694fbba71b54c96b": "El campo de la página no aceptó la contraseña tal como está, así que no se escribió. Revísala o escríbela tú en la página.",
   "8c4936efddb30e6c": "El campo de la página no aceptó el código de un solo uso tal como está, así que no se escribió. Revísalo o escríbelo tú en la página.",
@@ -13625,5 +13619,11 @@
   "011ae67f125ce9e5": "Código de un solo uso escrito en el campo de texto.",
   "3f06ff32a886e593": "Los campos de inicio de sesión parecen estar en un marco en el que no se puede escribir desde aquí, así que no se escribió nada.",
   "a8ec011c37f8a746": "Nada bajo ese toque puede recibir el valor, así que no se escribió nada. Toca el propio campo o escribe el valor en la página tú mismo.",
-  "54db019ade6e992f": "Ese campo está en un marco en el que no se puede escribir desde aquí, así que no se escribió nada."
+  "54db019ade6e992f": "Ese campo está en un marco en el que no se puede escribir desde aquí, así que no se escribió nada.",
+  "8dbaa2f08e647e76": [
+    "La página pasó a ",
+    ["origin"],
+    " mientras se rellenaba, así que se borraron los valores. Comprueba lo que recibió antes de continuar."
+  ],
+  "d70d73dfa2d0c16e": "La página dejó este sitio mientras se rellenaba, así que se borraron los valores. Comprueba lo que recibió antes de continuar."
 }

@@ -14678,12 +14678,6 @@
   "1b760bda921b7957": "Strona nie przyjęła wartości. Sprawdź ją, zanim spróbujesz ponownie.",
   "1f8b21bbb3a2bd48": "Strona opuściła tę witrynę po otwarciu tego okna, więc nic nie zostało wpisane, a wartości zostały wyczyszczone.",
   "e2bd29e4da44b6e6": "Ta strona nie ma witryny, do której można się zalogować, jak w przypadku pustej lub odizolowanej strony.",
-  "676b00a66b975833": [
-    "Podczas wypełniania strona przeszła do ",
-    ["origin"],
-    ", więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę."
-  ],
-  "f18952464985eaf0": "Podczas wypełniania strona opuściła tę witrynę, więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę.",
   "06759559052e6259": "Pole na stronie nie przyjęło nazwy użytkownika w tej postaci, więc jej nie wpisano. Sprawdź ją albo wpisz ją na stronie samodzielnie.",
   "694fbba71b54c96b": "Pole na stronie nie przyjęło hasła w tej postaci, więc go nie wpisano. Sprawdź je albo wpisz je na stronie samodzielnie.",
   "8c4936efddb30e6c": "Pole na stronie nie przyjęło kodu jednorazowego w tej postaci, więc go nie wpisano. Sprawdź go albo wpisz go na stronie samodzielnie.",
@@ -14717,5 +14711,11 @@
   "011ae67f125ce9e5": "Wpisano kod jednorazowy w pole tekstowe.",
   "3f06ff32a886e593": "Pola logowania wydają się być w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane.",
   "a8ec011c37f8a746": "Nic pod tym dotknięciem nie może przyjąć wartości, więc nic nie zostało wpisane. Dotknij samego pola albo wpisz wartość na stronie samodzielnie.",
-  "54db019ade6e992f": "To pole jest w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane."
+  "54db019ade6e992f": "To pole jest w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane.",
+  "8dbaa2f08e647e76": [
+    "Podczas wypełniania strona przeszła do ",
+    ["origin"],
+    ", więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała."
+  ],
+  "d70d73dfa2d0c16e": "Podczas wypełniania strona opuściła tę witrynę, więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała."
 }

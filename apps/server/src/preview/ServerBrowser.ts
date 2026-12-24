@@ -3868,6 +3868,7 @@ const make = Effect.gen(function* () {
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;
+    let freshWanted = false;
     let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
@@ -3940,7 +3941,9 @@ const make = Effect.gen(function* () {
           recentFrames.length = 0;
           void startScreencast(1);
         }
-        void pushStill(true);
+        const wanted = freshWanted;
+        freshWanted = false;
+        void pushStill(true, wanted);
       }, SCREENCAST_SETTLE_MS);
     };
     const pushStill = async (crispRecovery: boolean, fresh = false) => {
@@ -3988,10 +3991,12 @@ const make = Effect.gen(function* () {
       }
       if (liveFrameGeneration !== captureGeneration) {
         if (crispRecovery) {
+          // A fresh still asked for stays fresh when it is taken again.
           if (settleTimer !== null) {
             mayHaveDropped = true;
+            freshWanted ||= fresh;
           } else {
-            void pushStill(true);
+            void pushStill(true, fresh);
           }
         }
         return;

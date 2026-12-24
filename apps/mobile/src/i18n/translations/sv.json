@@ -13447,12 +13447,6 @@
   "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen.",
   "1f8b21bbb3a2bd48": "Sidan lämnade den här webbplatsen efter att du öppnade det här, så inget skrevs och värdena rensades.",
   "e2bd29e4da44b6e6": "Den här sidan har ingen webbplats att logga in på, som en tom eller isolerad sida.",
-  "676b00a66b975833": [
-    "Sidan gick till ",
-    ["origin"],
-    " medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan."
-  ],
-  "f18952464985eaf0": "Sidan lämnade webbplatsen medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan.",
   "06759559052e6259": "Sidans fält tog inte emot användarnamnet som det är, så det skrevs inte in. Kontrollera det eller skriv in det på sidan själv.",
   "694fbba71b54c96b": "Sidans fält tog inte emot lösenordet som det är, så det skrevs inte in. Kontrollera det eller skriv in det på sidan själv.",
   "8c4936efddb30e6c": "Sidans fält tog inte emot engångskoden som den är, så den skrevs inte in. Kontrollera den eller skriv in den på sidan själv.",
@@ -13486,5 +13480,11 @@
   "011ae67f125ce9e5": "Engångskoden skrevs in i textfältet.",
   "3f06ff32a886e593": "Inloggningsfälten verkar ligga i en ram som inte går att skriva i härifrån, så inget skrevs in.",
   "a8ec011c37f8a746": "Inget under det trycket kan ta emot värdet, så inget skrevs in. Tryck på själva fältet, eller skriv in värdet på sidan själv.",
-  "54db019ade6e992f": "Det fältet ligger i en ram som inte går att skriva i härifrån, så inget skrevs in."
+  "54db019ade6e992f": "Det fältet ligger i en ram som inte går att skriva i härifrån, så inget skrevs in.",
+  "8dbaa2f08e647e76": [
+    "Sidan gick till ",
+    ["origin"],
+    " medan den fylldes i, så värdena rensades. Kontrollera vad den fick innan du fortsätter."
+  ],
+  "d70d73dfa2d0c16e": "Sidan lämnade den här webbplatsen medan den fylldes i, så värdena rensades. Kontrollera vad den fick innan du fortsätter."
 }
