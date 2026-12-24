@@ -38,6 +38,8 @@ const TIMEOUT_MS = 30_000;
 const COMMAND_MS = { eval: TIMEOUT_MS, wait: 75_000, shot: 180_000 };
 const DEFAULT_COMMAND_MS = 120_000;
 const START_MS = 60_000;
+/** How long the self-test may take, all told; the image test's limit for it is longer. */
+const SELFTEST_MS = 5 * 60_000;
 const MAX_EVENTS = 500;
 const MAX_LINE = 1000;
 const MAX_TEXT = 40_000;
@@ -229,15 +231,22 @@ async function serve() {
   // Chrome, once it has started: commands that come before wait for it.
   let ready;
   let queue = Promise.resolve();
-  // A command past its time is answered so, and marked: what it still does can't be taken for
-  // its answer, so a shot past its time keeps no picture.
+  // A command past its time is answered so and marked, and the browser closes: what the command
+  // still does can't change the page under the next one, nor be taken for its answer.
   const limited = (request, work) => {
     const ms = COMMAND_MS[request.command] ?? DEFAULT_COMMAND_MS;
-    const why = `${request.command} didn't finish in ${ms / 1000} s: the page may be stuck. box-browser close, then open it again`;
-    return within(work, ms, why).catch((e) => {
-      request.over = true;
-      throw e;
+    let timer;
+    const late = new Promise((_, fail) => {
+      timer = setTimeout(() => {
+        request.over = true;
+        fail(
+          new Error(
+            `${request.command} didn't finish in ${ms / 1000} s: the page may be stuck, so the browser has closed. Open the page again`,
+          ),
+        );
+      }, ms);
     });
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
   };
   const server = NodeNet.createServer((conn) => {
     let input = "";
@@ -252,9 +261,8 @@ async function serve() {
       let request;
       try {
         request = JSON.parse(input.slice(0, end));
-      } catch {
-        request = {};
-      }
+      } catch {}
+      if (typeof request !== "object" || request === null) request = {};
       const run = async () => {
         let reply;
         try {
@@ -269,6 +277,7 @@ async function serve() {
         }
         touch();
         conn.end(`${JSON.stringify(reply)}\n`);
+        if (request.over) stop();
       };
       // Status and close answer at once, even while a command is stuck.
       if (request.command === "status" || request.command === "close") run();
@@ -321,8 +330,17 @@ async function serve() {
 /** Starts Chrome behind the gate, and answers it with the commands that drive it. */
 async function launch(stop) {
   const { chromium } = await import("playwright-core");
+  // The outside hosts refused since the last open, as many as `errors` lists, and a count of
+  // the rest.
   const refused = new Set();
-  const gate = await socksGate((target) => refused.add(target));
+  let unlisted = 0;
+  const refuse = (host) => {
+    const name = cut(host, 255);
+    if (refused.has(name)) return;
+    if (refused.size < MAX_EVENTS) refused.add(name);
+    else unlisted++;
+  };
+  const gate = await socksGate(refuse);
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
     if (/^(https?|all|no)_proxy$/i.test(name)) delete env[name];
@@ -359,14 +377,14 @@ async function launch(stop) {
     (route) => {
       const url = route.request().url();
       if (reachable(url)) return route.continue();
-      refused.add(hostOf(url));
+      refuse(hostOf(url));
       return route.abort("blockedbyclient");
     },
   );
   await context.routeWebSocket(
     (url) => !reachable(url.href),
     (ws) => {
-      refused.add(hostOf(ws.url()));
+      refuse(hostOf(ws.url()));
       return ws.close({ code: 1008, reason: "box-browser: outside the box" });
     },
   );
@@ -394,8 +412,8 @@ async function launch(stop) {
   const summary = () => {
     const parts = [];
     if (events.length > 0) parts.push(`${events.length} problem${events.length === 1 ? "" : "s"}`);
-    if (refused.size > 0)
-      parts.push(`${refused.size} outside host${refused.size === 1 ? "" : "s"} refused`);
+    const hosts = refused.size + unlisted;
+    if (hosts > 0) parts.push(`${hosts} outside host${hosts === 1 ? "" : "s"} refused`);
     return parts.length === 0 ? "" : `\n${parts.join(", ")}: box-browser errors lists them`;
   };
   const settle = () => page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
@@ -416,6 +434,7 @@ async function launch(stop) {
       }
       events.length = 0;
       refused.clear();
+      unlisted = 0;
       const answer = await page.goto(url, { waitUntil: "load", timeout: TIMEOUT_MS });
       return `${answer ? `HTTP ${answer.status()}` : "opened"} ${await where()}${summary()}`;
     },
@@ -446,9 +465,13 @@ async function launch(stop) {
       return `${await where()}\n${cut(text, MAX_TEXT)}${summary()}`;
     },
     async errors() {
-      const lines = [...events];
-      if (refused.size > 0) lines.push(`refused, outside the box: ${[...refused].join(", ")}`);
-      return lines.length === 0 ? "no errors since the last open" : lines.join("\n");
+      const lines = [];
+      if (refused.size > 0) {
+        const more = unlisted > 0 ? `, and ${unlisted} more` : "";
+        lines.push(`refused, outside the box: ${[...refused].join(", ")}${more}`);
+      }
+      lines.push(...events);
+      return lines.length === 0 ? "no errors since the last open" : cut(lines.join("\n"), MAX_TEXT);
     },
     async eval({ expression }) {
       const value = await page.evaluate(expression);
@@ -458,11 +481,13 @@ async function launch(stop) {
       const { name, views, themes, full } = request;
       NodeFS.mkdirSync(PICTURES, { recursive: true });
       const file = (view, theme) => NodePath.join(PICTURES, `${name}-${view}-${theme}.png`);
-      // An older picture by a name this shot takes would read as this one's, if it fails.
+      // A shot keeps all its pictures or none: an older picture by a name it takes, or part of
+      // its own set, would read as its answer.
       for (const view of views) {
         for (const theme of themes) NodeFS.rmSync(file(view, theme), { force: true });
       }
       const lines = [];
+      const taken = [];
       let failed = false;
       try {
         for (const view of views) {
@@ -510,8 +535,8 @@ async function launch(stop) {
               lines.push(
                 `${view} ${theme}: ${(png.length / 1048576).toFixed(1)} MB, over the 4 MB a run keeps: take it without --full`,
               );
-            } else if (!request.over) {
-              NodeFS.writeFileSync(file(view, theme), png, { mode: 0o644 });
+            } else {
+              taken.push([file(view, theme), png]);
               const kb = Math.ceil(png.length / 1024);
               lines.push(
                 `${file(view, theme)} (${size.width}x${size.height}, ${kb} KB)${clipped ? `, cut at ${MAX_WIDTH}x${MAX_HEIGHT} px` : ""}`,
@@ -523,7 +548,14 @@ async function launch(stop) {
         await page.setViewportSize(VIEWS[state.view]).catch(() => {});
         await page.emulateMedia({ colorScheme: state.theme }).catch(() => {});
       }
-      if (failed) throw new Error(lines.join("\n"));
+      if (failed) throw new Error(`${lines.join("\n")}\nno pictures kept`);
+      if (request.over) return "";
+      try {
+        for (const [path, png] of taken) NodeFS.writeFileSync(path, png, { mode: 0o644 });
+      } catch (e) {
+        for (const [path] of taken) NodeFS.rmSync(path, { force: true });
+        throw new Error(`no pictures kept: ${e.message}`, { cause: e });
+      }
       return lines.join("\n") + summary();
     },
     async status() {
@@ -825,8 +857,15 @@ async function main(argv) {
     return;
   }
   if (argv[0] === "selftest") {
-    process.exitCode = (await selftest()) ? 0 : 1;
-    return;
+    let passed = false;
+    try {
+      passed = await within(selftest(), SELFTEST_MS, `didn't finish in ${SELFTEST_MS / 1000} s`);
+    } catch (e) {
+      process.stdout.write(`not ok - the self-test ${e.message}\nselftest failed\n`);
+      await send({ command: "close" }).catch(() => {});
+    }
+    // Its page server may still be waiting on a stuck browser.
+    process.exit(passed ? 0 : 1);
   }
   let request;
   try {

@@ -17,9 +17,11 @@ use common::{TEST_LIMIT, git, run_within, skip, watch};
 /// The longest one image's build may take, and one look into it.
 const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
 const RUN_LIMIT: Duration = Duration::from_secs(120);
+/// Longer than `box-browser selftest` gives itself, five minutes.
+const SELFTEST_LIMIT: Duration = Duration::from_secs(6 * 60);
 /// The longest the whole image test may take: both roles' builds, the builder's browser image's,
 /// and their looks, inside the Loop Box job's 60 minutes.
-const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(45 * 60);
+const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(50 * 60);
 
 const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/image/git-credential-loop");
 
@@ -790,7 +792,7 @@ fn the_browser_image_pictures_a_local_page_in_a_box(podman: &Path, box_image: &s
             .env("LOOP_BOX_BRANCH", "loop/image-test")
             .env("LOOP_BOX_REPO", "o/r"),
         b"",
-        RUN_LIMIT,
+        SELFTEST_LIMIT,
     );
     let said = text(&out);
     assert!(out.status.success(), "{}", common::show(&out));

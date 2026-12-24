@@ -805,7 +805,7 @@ say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub
 as the runner's user, and sets `LOOP_BOX_CI=1`, which makes a skip fail. That shows the box works
 on a stock runner; the owner runs the tests on their own machine once after the setup. No test
 can hang a run. Every test ends the run if it is still going after five minutes (a real box's,
-its image's first pull included, after fifteen; the image test after 45), naming itself and
+its image's first pull included, after fifteen; the image test after 50), naming itself and
 what its stand-ins were given; and a command a test starts through the bed is killed after four
 minutes, with everything it started, and the test fails with what it printed. Building a role's
 image may take twelve minutes and each look into it two.
