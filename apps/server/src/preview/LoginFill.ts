@@ -35,13 +35,11 @@ const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCo
  */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
-  if (
-    (location.protocol !== "https:" && location.protocol !== "http:") ||
-    location.origin !== expected
-  ) {
-    // An opaque document's origin reads "null", which names no site.
-    const http = location.protocol === "https:" || location.protocol === "http:";
-    return { outcome: "siteChanged", origin: http ? location.origin : "" };
+  // The document's own origin: a page sandboxed by its CSP keeps its address but is opaque,
+  // and an opaque origin reads "null", which names no site.
+  const http = location.protocol === "https:" || location.protocol === "http:";
+  if (!http || self.origin === "null" || self.origin !== expected) {
+    return { outcome: "siteChanged", origin: http && self.origin !== "null" ? self.origin : "" };
   }
   const inputs = [];
   const foreign = [];
@@ -49,7 +47,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
     // Below the fold is fine, but off to either side or above the page is where honeypots go.
-    if (rect.right <= 0 || rect.left >= innerWidth || rect.bottom + scrollY <= 0) return false;
+    // A field in a frame is measured against that frame's own viewport.
+    const view = element.ownerDocument.defaultView;
+    if (rect.right <= 0 || rect.left >= view.innerWidth || rect.bottom + view.scrollY <= 0) {
+      return false;
+    }
     return element.checkVisibility
       ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       : true;
@@ -107,14 +109,15 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
   const named = (input) => textual(input) && tokens(input).includes("one-time-code");
-  // A hint names a code field only when nothing marks or names it as a username or email field.
+  // A hint names a code field only when nothing marks it as a username or email field, and its
+  // name says so only alongside a code.
   const isCode = (input) =>
     named(input) ||
     (textual(input) &&
       input.type !== "email" &&
       !tokens(input).includes("username") &&
       !tokens(input).includes("email") &&
-      !/e-?mail|user.?name/.test(hint(input)) &&
+      (!/e-?mail|user.?name/.test(hint(input)) || /code|otp|pin/.test(hint(input))) &&
       codeHint.test(hint(input)));
   const passwords = candidates.filter(
     (input) => input.type === "password" && !tokens(input).includes("new-password"),
@@ -132,14 +135,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         input.type === "email" ||
         userHint.test(hint(input))),
   );
+  // Candidates come in page order, frames and shadow roots in place, which comparing nodes
+  // across documents or shadow trees doesn't give.
   const before = (input) =>
-    candidates.filter(
-      (other) =>
-        textual(other) &&
-        other.type !== "number" &&
-        !isCode(other) &&
-        other.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    candidates
+      .slice(0, candidates.indexOf(input))
+      .filter((other) => textual(other) && other.type !== "number" && !isCode(other));
   // Outside a form, the field just before the password is its username, not any email field.
   // Without a password, a field named for an account beats one that only takes an email.
   const username = !password
@@ -285,8 +286,10 @@ export const loginValues = (message: Record<string, unknown>): LoginValues | nul
   return Object.keys(values).length > 0 ? values : null;
 };
 
+// The document's own origin, so a page its CSP sandboxes reads as the opaque page it is.
 const SITE_SCRIPT = `function () {
-  return location.protocol === "https:" || location.protocol === "http:" ? location.origin : null;
+  const http = location.protocol === "https:" || location.protocol === "http:";
+  return http && self.origin !== "null" ? self.origin : null;
 }`;
 
 // A renderer stuck in a page script answers nothing; the tab's control queue must not wait on it.

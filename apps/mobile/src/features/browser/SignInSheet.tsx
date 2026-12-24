@@ -1,6 +1,6 @@
 import type { PreviewStreamLoginFieldKind } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, View, type TextInputInstance } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -36,11 +36,16 @@ interface FillingSheet {
 
 /**
  * What the sheet does with a fill's answer. Built outside the component, so a pending answer
- * holds the sheet's setters and the kinds sent, but no render's values: closing the sheet while
- * a fill is on its way lets go of them.
+ * holds only a box the sheet empties when it goes, and the kinds sent. A state setter would keep
+ * the sheet's last values reachable, so the setters live in the box, not in the answer.
  */
-function answerFill(sheet: FillingSheet, sent: ReadonlyArray<PreviewStreamLoginFieldKind>) {
+function answerFill(
+  box: { current: FillingSheet | null },
+  sent: ReadonlyArray<PreviewStreamLoginFieldKind>,
+) {
   return (result: PreviewStreamViewerLoginResult) => {
+    const sheet = box.current;
+    if (!sheet) return;
     sheet.setBusy(false);
     const step = afterSignIn(sent, result);
     // The fields are locked while a fill is on its way, so what was sent is what they hold.
@@ -80,6 +85,14 @@ export function SignInSheet(props: {
   const nextPageRef = useRef(false);
   const passwordField = useRef<TextInputInstance>(null);
   const codeField = useRef<TextInputInstance>(null);
+  const filling = useRef<FillingSheet | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fill still on its way when the sheet goes must not keep its setters, and with them its values
+  useEffect(
+    () => () => {
+      filling.current = null;
+    },
+    [],
+  );
   const canFill = props.ready && !busy && !siteLost && hasSignInValues(values);
 
   const close = () => {
@@ -90,18 +103,16 @@ export function SignInSheet(props: {
     if (!canFill) return;
     setBusy(true);
     setNotice(null);
-    const answer = answerFill(
-      {
-        setBusy,
-        setValues,
-        setNotice,
-        setSiteLost,
-        setNextPage,
-        nextPageRef,
-        onClose: props.onClose,
-      },
-      signInKinds(values),
-    );
+    filling.current = {
+      setBusy,
+      setValues,
+      setNotice,
+      setSiteLost,
+      setNextPage,
+      nextPageRef,
+      onClose: props.onClose,
+    };
+    const answer = answerFill(filling, signInKinds(values));
     void props.login(signInRequest(signInRequestId(), site.origin, values)).then(answer);
   };
   const noticeText = notice ? signInNoticeText(gt, notice) : null;

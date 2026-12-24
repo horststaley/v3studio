@@ -192,6 +192,31 @@ describe("sign-in fill", () => {
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=shadowUser]")).toBe("");
 
+    // A field outside its own frame's viewport is hidden, wherever it sits on the page.
+    pages.set(
+      `${SITE}/clipped-frame`,
+      page(
+        `<input name="clipped" type="password" style="position:absolute;left:600px;top:0;width:200px;height:30px">`,
+      ),
+    );
+    await open(
+      `${SITE}/clipping`,
+      `<iframe src="${SITE}/clipped-frame" style="width:400px;height:200px"></iframe>
+        <input name="pass" type="password">`,
+    );
+    await tab.frame({ url: `${SITE}/clipped-frame` })!.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+    });
+    expect(await value("[name=pass]")).toBe(PASSWORD);
+    expect(
+      await tab
+        .frame({ url: `${SITE}/clipped-frame` })!
+        .locator("input")
+        .inputValue(),
+    ).toBe("");
+
     // And from above a same-site frame.
     pages.set(`${SITE}/hidden-frame`, page(`<input name="framePass" type="password">`));
     await open(
@@ -226,6 +251,18 @@ describe("sign-in fill", () => {
     expect(await value("[name=verificationEmail]")).toBe(USERNAME);
     expect(await value("[name=otp]")).toBe(CODE);
 
+    // A code sent by email is still a code field.
+    await open(
+      `${SITE}/emailed-code`,
+      `<form><input name="pass" type="password">
+        <input name="code" aria-label="Email verification code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD, oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["password", "oneTimeCode"],
+    });
+    expect(await value("[name=code]")).toBe(CODE);
+
     // Named for an email without saying so in its type, it still isn't the code field.
     await open(
       `${SITE}/verify-text`,
@@ -252,6 +289,25 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=loginId]")).toBe(USERNAME);
     expect(await value("[name=newsletter]")).toBe("");
+
+    // Page order holds across a same-site frame that loads after the password field exists.
+    pages.set(`${SITE}/id-frame`, page(`<input name="frameId" placeholder="Your id">`));
+    await open(
+      `${SITE}/framed-id`,
+      `<iframe src="${SITE}/id-frame" style="width:400px;height:100px"></iframe>
+        <div><input name="password" type="password"></div>`,
+    );
+    await tab.frame({ url: `${SITE}/id-frame` })!.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+    });
+    expect(
+      await tab
+        .frame({ url: `${SITE}/id-frame` })!
+        .locator("input")
+        .inputValue(),
+    ).toBe(USERNAME);
 
     // With no password yet, a field named for the account beats a newsletter's email field.
     await open(
@@ -438,6 +494,23 @@ describe("sign-in fill", () => {
       outcome: "siteChanged",
       origin: "",
     });
+
+    // A page its CSP sandboxes keeps its address but has an opaque origin.
+    await context.route(`${SITE}/csp-sandboxed`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        headers: { "content-security-policy": "sandbox allow-scripts" },
+        body: page(`<input name="password" type="password">`),
+      }),
+    );
+    await tab.goto(`${SITE}/csp-sandboxed`);
+    expect(await readLoginSite(cdp), "CSP sandbox").toEqual(opaque);
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "siteChanged",
+      origin: "",
+    });
+    expect(await value("[name=password]")).toBe("");
 
     pages.set("https://xn--bcher-kva.example.test/", page("<p>books</p>"));
     await tab.goto("https://bücher.example.test/");
