@@ -156,12 +156,14 @@ function BrowserPreviewScreen({
         if (current?.requestId !== requestId) return current;
         return origin === null ? null : { ...current, origin };
       });
-      // Leaving the screen while it was asked drops the request, alert and all.
-      if (origin !== null || !navigation.isFocused() || !isAppForeground()) return;
+      // Leaving the screen or the tab while it was asked drops the request, alert and all; a
+      // stream that ended, as the old tab's does, answers connectionLost.
+      if (origin !== null || result.outcome === "connectionLost") return;
+      if (!navigation.isFocused() || !isAppForeground()) return;
       Dialog.alert(
         m(msg("Can't sign in here")),
         result.outcome === "site"
-          ? m(msg("This page has no http or https address, so there's nowhere to sign in."))
+          ? m(msg("This page has no site to sign in to, as with a blank or sandboxed page."))
           : result.outcome === "notInControl"
             ? m(msg("Take control of the tab to fill."))
             : result.outcome === "notSent"

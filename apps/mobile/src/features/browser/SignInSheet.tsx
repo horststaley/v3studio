@@ -143,6 +143,9 @@ export function SignInSheet(props: {
   return (
     <Sheet
       title={gt({ context: "sheet title, fills a web page's login" })`Sign in`}
+      // A fill's answer decides whether the sheet closes or gives way to the banner, so the
+      // sheet can't start closing while one is on its way.
+      dismissDisabled={busy}
       onClose={() => {
         // Unmounting the form for the banner may still report a dismissal.
         if (!nextPageRef.current) close();

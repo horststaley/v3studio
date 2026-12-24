@@ -13593,7 +13593,6 @@
   "75cb64fdfbce23da": ["Ausführung auf ", ["environment"], " starten"],
   "c85769280573010d": [["name"], " starten"],
   "82c292a215e760c5": "Hier ist keine Anmeldung möglich",
-  "97c0f4655f202832": "Diese Seite hat keine http- oder https-Adresse, also gibt es nichts, wo du dich anmelden könntest.",
   "10dee50e7312b49e": "Der Browser hat nicht geantwortet. Übernimm die Steuerung des Tabs und versuch es erneut.",
   "4e6462d52d53224e": "Anmelden",
   "300fc3a825802ed9": "Ausgefüllt, was diese Seite verlangt. Mach auf der Seite weiter und fülle dann hier den Rest aus.",
@@ -13621,5 +13620,6 @@
   "5f8d41e4173e6c97": "Der Browser ist nicht verbunden, daher wurde nichts gesendet.",
   "91ba0075f235246d": "Die Verbindung brach ab, bevor die Seite antwortete. Prüfe die Seite, bevor du es erneut versuchst.",
   "1b760bda921b7957": "Die Seite hat die Werte nicht übernommen. Prüfe sie, bevor du es erneut versuchst.",
-  "1f8b21bbb3a2bd48": "Die Seite hat diese Website verlassen, nachdem du dies geöffnet hast. Daher wurde nichts eingetippt und die Werte wurden gelöscht."
+  "1f8b21bbb3a2bd48": "Die Seite hat diese Website verlassen, nachdem du dies geöffnet hast. Daher wurde nichts eingetippt und die Werte wurden gelöscht.",
+  "e2bd29e4da44b6e6": "Diese Seite hat keine Website, bei der du dich anmelden könntest, etwa bei einer leeren oder abgeschirmten Seite."
 }

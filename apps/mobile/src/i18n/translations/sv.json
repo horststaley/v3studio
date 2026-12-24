@@ -13420,7 +13420,6 @@
   "75cb64fdfbce23da": ["Starta en körning på ", ["environment"]],
   "c85769280573010d": ["Starta ", ["name"]],
   "82c292a215e760c5": "Det går inte att logga in här",
-  "97c0f4655f202832": "Sidan har ingen http- eller https-adress, så det finns inget att logga in på.",
   "10dee50e7312b49e": "Webbläsaren svarade inte. Ta kontrollen över fliken och försök igen.",
   "4e6462d52d53224e": "Logga in",
   "300fc3a825802ed9": "Fyllde i det som sidan frågar efter. Fortsätt på sidan och fyll sedan i resten här.",
@@ -13448,5 +13447,6 @@
   "5f8d41e4173e6c97": "Webbläsaren är inte ansluten, så inget skickades.",
   "91ba0075f235246d": "Anslutningen bröts innan sidan svarade. Kontrollera sidan innan du försöker igen.",
   "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen.",
-  "1f8b21bbb3a2bd48": "Sidan lämnade den här webbplatsen efter att du öppnade det här, så inget skrevs och värdena rensades."
+  "1f8b21bbb3a2bd48": "Sidan lämnade den här webbplatsen efter att du öppnade det här, så inget skrevs och värdena rensades.",
+  "e2bd29e4da44b6e6": "Den här sidan har ingen webbplats att logga in på, som en tom eller isolerad sida."
 }

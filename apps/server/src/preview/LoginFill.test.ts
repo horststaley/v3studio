@@ -263,6 +263,33 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=code]")).toBe(CODE);
 
+    // Joined names count: email_otp and sms_otp are code fields.
+    await open(
+      `${SITE}/joined`,
+      `<form><input name="email_otp"><input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["password", "oneTimeCode"] });
+    expect(await value("[name=email_otp]")).toBe(CODE);
+    await open(`${SITE}/sms`, `<input name="sms_otp">`);
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+    });
+    expect(await value("[name=sms_otp]")).toBe(CODE);
+
+    // A placeholder that promises a code doesn't make the email field the code field.
+    await open(
+      `${SITE}/promise`,
+      `<form><input name="email" placeholder="Enter your email to receive a one-time code">
+        <input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    expect(await value("[name=email]")).toBe(USERNAME);
+
     // Named for an email without saying so in its type, it still isn't the code field.
     await open(
       `${SITE}/verify-text`,
@@ -422,6 +449,16 @@ describe("sign-in fill", () => {
       filled: ["oneTimeCode"],
     });
     expect(await value("[name=otp]")).toBe(CODE);
+    expect(await value("[name=pin]")).toBe("");
+
+    // Nor is that field the account's password field.
+    await open(
+      `${SITE}/pin-only`,
+      `<form><input name="pin" type="password" autocomplete="one-time-code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD, oneTimeCode: CODE })).toEqual({
+      outcome: "noField",
+    });
     expect(await value("[name=pin]")).toBe("");
 
     // A number field drops letters, so a code with letters isn't reported as typed.

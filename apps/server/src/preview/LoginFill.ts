@@ -100,27 +100,32 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
-  const hint = (input) =>
-    [input.name, input.id, input.getAttribute("aria-label"), input.placeholder]
-      .join(" ")
-      .toLowerCase();
+  const label = (input) =>
+    [input.name, input.id, input.getAttribute("aria-label")].join(" ").toLowerCase();
+  const hint = (input) => (label(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
-  const codeHint = /one.?time|\\botp\\b|totp|2fa|two.?factor|mfa|verification|passcode|security.?code|auth(entication)?.?code|sms.?code/;
+  // Names join words with "_" or camel case, so "otp" counts anywhere in one.
+  const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode|(security|auth(entication)?|sms|e-?mail|login|access|verify).?(code|pin)/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
   const named = (input) => textual(input) && tokens(input).includes("one-time-code");
-  // A hint names a code field only when nothing marks it as a username or email field, and its
-  // name says so only alongside a code.
+  // A hint names a code field only when nothing marks it as a username or email field. A field
+  // named for an email or username counts only when its name or label, not its placeholder,
+  // also says code: "enter your email to get a code" is still the email field.
   const isCode = (input) =>
     named(input) ||
     (textual(input) &&
       input.type !== "email" &&
       !tokens(input).includes("username") &&
       !tokens(input).includes("email") &&
-      (!/e-?mail|user.?name/.test(hint(input)) || /code|otp|pin/.test(hint(input))) &&
+      (!/e-?mail|user.?name/.test(hint(input)) || /code|otp/.test(label(input))) &&
       codeHint.test(hint(input)));
+  // A password field for a new password or a one-time code isn't the account's.
   const passwords = candidates.filter(
-    (input) => input.type === "password" && !tokens(input).includes("new-password"),
+    (input) =>
+      input.type === "password" &&
+      !tokens(input).includes("new-password") &&
+      !tokens(input).includes("one-time-code"),
   );
   const password =
     passwords.find((input) => tokens(input).includes("current-password")) || passwords[0] || null;

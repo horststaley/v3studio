@@ -13347,7 +13347,6 @@
   "75cb64fdfbce23da": ["Start a run on ", ["environment"]],
   "c85769280573010d": ["Start ", ["name"]],
   "82c292a215e760c5": "Can't sign in here",
-  "97c0f4655f202832": "This page has no http or https address, so there's nowhere to sign in.",
   "10dee50e7312b49e": "The browser didn't answer. Take control of the tab and try again.",
   "4e6462d52d53224e": "Sign in",
   "300fc3a825802ed9": "Filled what this page asks for. Continue on the page, then fill the rest here.",
@@ -13375,5 +13374,6 @@
   "5f8d41e4173e6c97": "The browser isn't connected, so nothing was sent.",
   "91ba0075f235246d": "The connection dropped before the page answered. Check the page before you try again.",
   "1b760bda921b7957": "The page didn't take the values. Check it before you try again.",
-  "1f8b21bbb3a2bd48": "The page left this site after you opened this, so nothing was typed and the values were cleared."
+  "1f8b21bbb3a2bd48": "The page left this site after you opened this, so nothing was typed and the values were cleared.",
+  "e2bd29e4da44b6e6": "This page has no site to sign in to, as with a blank or sandboxed page."
 }
