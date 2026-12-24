@@ -22,6 +22,29 @@ export const spanParts = (
 export const spanText = (amount: number, unit: SpanUnit) =>
   `${amount} ${amount === 1 && unit !== "millis" ? unit.slice(0, -1) : unit}`;
 
+/**
+ * The branch names a base can be: local branches, then branches only a remote has, under the
+ * name the repository knows them by ("origin/develop" as "develop"), each once.
+ */
+export const branchNames = (
+  refs: ReadonlyArray<{
+    readonly name: string;
+    readonly isRemote?: boolean | undefined;
+    readonly remoteName?: string | undefined;
+  }>,
+) => {
+  const local = refs.filter((ref) => ref.isRemote !== true).map((ref) => ref.name);
+  const remote = refs
+    .filter((ref) => ref.isRemote === true)
+    .map((ref) =>
+      ref.remoteName !== undefined && ref.name.startsWith(`${ref.remoteName}/`)
+        ? ref.name.slice(ref.remoteName.length + 1)
+        : ref.name,
+    )
+    .filter((name) => name !== "HEAD");
+  return [...new Set([...local, ...remote])];
+};
+
 /** The fields in the order they are declared, under their groups in the order each first shows. */
 export const fieldGroups = (fields: ReadonlyArray<WorkflowSettingsField>) => {
   const groups: Array<{ group: string | null; fields: Array<WorkflowSettingsField> }> = [];

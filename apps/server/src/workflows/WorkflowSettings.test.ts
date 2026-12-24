@@ -155,6 +155,9 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   wrong(shared({ kind: "span", spans: ["soon"] }), `field "a"'s spans: A is a length of time`);
   wrong(shared({ kind: "span", spans: "1 hour" }), `field "a"'s spans are a list`);
   wrong(shared({ kind: "switch" }, "constructor"), "name a field with letters");
+  // A typo must not leave a protected field writable.
+  wrong(shared({ kind: "switch", confirm: "true" }), `field "a"'s confirm is true or false`);
+  wrong(shared({ kind: "switch", optional: 1 }), `field "a"'s optional is true or false`);
   wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
 });
@@ -430,6 +433,26 @@ it.effect("undo takes out an entry a version added, and puts back one a version 
     const back = valuesOf((yield* service.list).groups[0]!);
     assert.deepStrictEqual(back.entries["web"], web);
     assert.strictEqual(back.entries["app"]?.values["rounds"], 5);
+
+    // Taken out (6) and added again with other values (7): undoing the first addition leaves
+    // the second one alone.
+    yield* service.save(
+      { name: "loop", baseVersion: 5, values: { ...back, entries: { app: back.entries["app"]! } } },
+      app,
+    );
+    const readded = { on: true, values: { ...web.values, rounds: 9 } };
+    const taken = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 6,
+        values: { ...taken, entries: { ...taken.entries, web: readded } },
+      },
+      app,
+    );
+    yield* service.undo({ name: "loop", baseVersion: 7, version: 2 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.deepStrictEqual(group?.values.entries["web"], readded);
   }),
 );
 
@@ -506,8 +529,12 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
       .pipe(Effect.flip);
     assert.deepStrictEqual(
       removed.problems.map((problem) => [problem.entry, problem.field]),
-      [["app", "reviewers"]],
+      [
+        ["app", null],
+        ["app", "reviewers"],
+      ],
     );
+    assert.include(removed.message, "Which entries there are comes from projects.json");
     const added = yield* service
       .save(
         {
@@ -526,9 +553,12 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
       .pipe(Effect.flip);
     assert.deepStrictEqual(
       added.problems.map((problem) => [problem.entry, problem.field]),
-      [["web", "reviewers"]],
+      [
+        ["web", null],
+        ["web", "reviewers"],
+      ],
     );
-    // An entry with nothing in its confirm fields comes and goes freely.
+    // An entry with nothing in its confirm fields is still one the files don't list.
     const bare = {
       on: true,
       values: Object.fromEntries(
@@ -545,12 +575,39 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
         app,
       )
       .pipe(Effect.flip);
-    // Refused only for lacking the reviewers the field needs, not as a confirm change.
-    assert.deepStrictEqual(noReviewers.problems, [
-      { entry: "web", field: "reviewers", message: "Reviewers needs a value." },
-    ]);
+    // Refused as an entry the files don't list and for lacking reviewers, not as a confirm change.
+    assert.deepStrictEqual(
+      noReviewers.problems.map((problem) => [problem.entry, problem.field]),
+      [
+        ["web", null],
+        ["web", "reviewers"],
+      ],
+    );
+    assert.include(noReviewers.message, "Reviewers needs a value.");
   }),
 );
+
+it("where entries have confirm fields, the files say which entries there are, after a save too", () => {
+  // Saved while the files gave nothing: only the shared sweep, no entries.
+  const saved: WorkflowSettingsValues = { shared: { sweep: "1 hour" }, entries: {} };
+  const source: SettingsSource = { get: () => ({ version: 1, values: saved }) };
+  const withApp = declare("loop", loop(seeded()), source).handle.now();
+  assert.deepStrictEqual(Object.keys(withApp.entries), ["app"], "the files' new entry comes in");
+  assert.strictEqual(withApp.shared["sweep"], "1 hour", "the saved values still stand");
+
+  // An entry the files no longer have goes; its saved values come back with it.
+  const both: WorkflowSettingsValues = {
+    shared: { sweep: "1 hour" },
+    entries: {
+      app: { on: false, values: { ...withApp.entries["app"]!.values, rounds: 7 } },
+      gone: { on: true, values: { ...withApp.entries["app"]!.values, project: "p9" } },
+    },
+  };
+  const later = declare("loop", loop(seeded()), { get: () => ({ version: 2, values: both }) });
+  assert.deepStrictEqual(Object.keys(later.handle.now().entries), ["app"]);
+  assert.strictEqual(later.handle.now().entries["app"]?.values["rounds"], 7);
+  assert.strictEqual(later.handle.now().entries["app"]?.on, false);
+});
 
 it("once values are saved, the workflow's rules still hold for the confirm fields the files give", () => {
   const saved = declare("loop", loop(seeded())).handle.now();

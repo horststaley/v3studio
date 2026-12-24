@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type { WorkflowDefinitionFiles } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -621,6 +622,40 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
       const [again] = (yield* settings.list).groups;
       assert.strictEqual(again?.declaration.title, "Again");
       assert.strictEqual(again?.version, 1);
+
+      // A file that loaded, then clashed after an edit, lets everything go once it is deleted.
+      const titles = Effect.map(settings.list, ({ groups }) =>
+        groups.map((group) => group.declaration.title),
+      );
+      const settle = (
+        done: (read: WorkflowDefinitionFiles, now: ReadonlyArray<string>) => boolean,
+      ) =>
+        Effect.all([definitions.read, titles]).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("200 millis"),
+            until: ([read, now]) => done(read, now),
+          }),
+        );
+      const other = (declares: string) =>
+        `T3.settings(${JSON.stringify(declares)}, { title: "Other" });\nT3.workflow("otherflow", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n`;
+      yield* fileSystem.writeFileString(at("other.ts"), other("other"));
+      yield* Queue.offer(changed, { _tag: "Create", path: at("other.ts") });
+      yield* settle((_, now) => now.includes("Other"));
+      yield* fileSystem.writeFileString(at("other.ts"), other("tuned"));
+      yield* Queue.offer(changed, { _tag: "Update", path: at("other.ts") });
+      yield* settle(
+        ({ files }) => (files.find((file) => file.name === "other.ts")?.problems.length ?? 0) > 0,
+      );
+      yield* fileSystem.remove(at("other.ts"));
+      yield* Queue.offer(changed, { _tag: "Remove", path: at("other.ts") });
+      const [gone, left] = yield* settle(
+        ({ files, problem }, now) =>
+          !files.some((file) => file.name === "other.ts") &&
+          !now.includes("Other") &&
+          !(problem ?? "").includes("other.ts"),
+      );
+      assert.deepStrictEqual(left, ["Again"]);
+      assert.notInclude(gone.problem ?? "", "other.ts");
     }).pipe(
       Effect.provide(runtime),
       Effect.scoped,

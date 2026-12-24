@@ -336,7 +336,28 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         ...place,
         message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
       }));
-      const found = [...unconfirmed, ...problems(at.declared, values)];
+      // Where entries have confirm fields, the files say which entries there are (`now` reads
+      // them so): one added or taken out here would not stay.
+      const fromSeed =
+        seed !== undefined && declaration.fields.some((field) => field.confirm)
+          ? seed.values.entries
+          : undefined;
+      const unlisted =
+        fromSeed === undefined
+          ? []
+          : [...new Set([...Object.keys(values.entries), ...Object.keys(fromSeed)])]
+              .filter(
+                (entry) =>
+                  (entryOf(values, entry) === undefined) !==
+                  (entryOf({ shared: {}, entries: fromSeed }, entry) === undefined),
+              )
+              .toSorted()
+              .map((entry) => ({
+                entry,
+                field: null,
+                message: `Which entries there are comes from ${seed?.from ?? "the workflow's files"}: add or take out ${entry} there.`,
+              }));
+      const found = [...unlisted, ...unconfirmed, ...problems(at.declared, values)];
       if (found.length > 0) {
         return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
       }
@@ -387,10 +408,20 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           );
         }
         const now = at.declared.handle.now();
-        const back = undone(at.declared.declaration, before.values, after.values, {
-          shared: now.shared,
-          entries: now.entries,
-        });
+        const later = yield* Effect.forEach(
+          Array.from(
+            { length: Math.max(0, now.version - input.version) },
+            (_, offset) => input.version + 1 + offset,
+          ),
+          (version) => store.version(input.name, version),
+        );
+        const back = undone(
+          at.declared.declaration,
+          before.values,
+          after.values,
+          { shared: now.shared, entries: now.entries },
+          later.flatMap((row) => (row === undefined ? [] : [row.values])),
+        );
         if (back.missing.length > 0) {
           return yield* refusal(
             `Version ${input.version} changed ${back.missing.join(", ")}, which ${back.missing.length === 1 ? "is" : "are"} no longer there.`,

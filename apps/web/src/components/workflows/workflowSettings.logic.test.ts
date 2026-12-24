@@ -6,6 +6,7 @@ import {
   fieldGroups,
   formKey,
   problemsAt,
+  branchNames,
   spanParts,
   spanText,
   valueText,
@@ -36,6 +37,20 @@ describe("spans", () => {
     expect(spanParts("500 millis")).toEqual({ amount: 500, unit: "millis" });
     expect(spanText(1, "millis")).toBe("1 millis");
     expect(spanText(500, "millis")).toBe("500 millis");
+  });
+});
+
+describe("branchNames", () => {
+  it("offers a branch only a remote has, by its own name, once", () => {
+    expect(
+      branchNames([
+        { name: "main" },
+        { name: "origin/main", isRemote: true, remoteName: "origin" },
+        { name: "origin/develop", isRemote: true, remoteName: "origin" },
+        { name: "origin/HEAD", isRemote: true, remoteName: "origin" },
+        { name: "upstream/develop", isRemote: true, remoteName: "upstream" },
+      ]),
+    ).toEqual(["main", "develop"]);
   });
 });
 

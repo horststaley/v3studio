@@ -381,6 +381,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
   const seen = new Map<string, string>();
+  // Files turned away because another file declares their settings: tried again on every
+  // reload, though unchanged, until the other file lets the settings go.
+  const clashing = new Set<string>();
   /** The local files each file imported when it last loaded. */
   const helpers = new Map<string, ReadonlyArray<string>>();
   const snapshot = (source: string, files: ReadonlyArray<string>) =>
@@ -577,21 +580,20 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
+      if (unchanged && !clashing.has(name) && !retried.has(name)) continue;
       changed = true;
       const loaded = yield* load(file, name);
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if ("clashed" in loaded && !retried.has(name)) {
         retried.add(name);
-        seen.delete(name);
         queue.push(name);
         continue;
       }
+      if ("clashed" in loaded) clashing.add(name);
+      else clashing.delete(name);
       if (loaded.definitions === undefined) {
-        // Still clashing: not marked seen, so a later reload tries it again once the other file
-        // lets the settings go.
-        if ("clashed" in loaded) seen.delete(name);
         broken.set(name, loaded.problem);
         pending.delete(name);
         yield* Effect.logWarning("A workflow definitions file was not loaded", loaded.problem);
@@ -604,6 +606,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       registry.forget(name);
       seen.delete(name);
+      clashing.delete(name);
       helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);

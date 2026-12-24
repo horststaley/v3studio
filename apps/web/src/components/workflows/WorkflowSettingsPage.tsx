@@ -56,6 +56,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import {
+  branchNames,
   changedCount,
   fieldGroups,
   formKey,
@@ -1061,7 +1062,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
     useMessages(),
   );
   const saved = typeof value === "string" ? value : null;
-  const names = branches.refs.filter((ref) => ref.isRemote !== true).map((ref) => ref.name);
+  const names = branchNames(branches.refs);
   const items = saved === null || names.includes(saved) ? names : [saved, ...names];
   const missing =
     saved !== null && branches.data !== null && query === "" && !names.includes(saved);
@@ -1235,20 +1236,27 @@ function History({
   const describe = (change: WorkflowSettingsGroup["history"][number]["changes"][number]) => {
     const where = change.entry === null ? "" : `${change.entry}: `;
     if (change.field === null) {
-      return change.after === false
-        ? gt`${{ where }}turned off`
-        : change.before === undefined
-          ? gt`${{ where }}added`
-          : change.after === undefined
-            ? gt`${{ where }}removed`
+      return change.before === undefined
+        ? gt`${{ where }}added`
+        : change.after === undefined
+          ? gt`${{ where }}removed`
+          : change.after === false
+            ? gt`${{ where }}turned off`
             : gt`${{ where }}turned on`;
     }
     const field = fields.get(change.field);
     const title = field?.title ?? change.field;
     if (field === undefined || field.kind === "long-text")
       return gt`${{ where }}${{ title }} edited`;
-    const before = valueText(field, change.before) ?? gt`none`;
-    const after = valueText(field, change.after) ?? gt`none`;
+    // valueText leaves a switch to its caller.
+    const text = (value: Json | undefined) =>
+      field.kind === "switch" && typeof value === "boolean"
+        ? value
+          ? gt`on`
+          : gt`off`
+        : (valueText(field, value) ?? gt`none`);
+    const before = text(change.before);
+    const after = text(change.after);
     return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;
   };
   return (

@@ -299,6 +299,12 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
       throw new Error(`${at}'s ${bound} is a number.`);
     }
   }
+  // A protected field must not turn writable through a typo such as confirm: "true".
+  for (const flag of ["optional", "confirm"] as const) {
+    if (input[flag] !== undefined && typeof input[flag] !== "boolean") {
+      throw new Error(`${at}'s ${flag} is true or false.`);
+    }
+  }
   if (input.options !== undefined && !Array.isArray(input.options)) {
     throw new Error(`${at}'s options are a list.`);
   }
@@ -482,13 +488,14 @@ export const changes = (
 /**
  * `current` with each field the change from `before` to `after` made set back to how it was
  * before, an entry it added taken out and one it removed put back, or the entries it changed
- * that are no longer there.
+ * that are no longer there. `later` are the versions saved after `after`, oldest first.
  */
 export const undone = (
   declaration: WorkflowSettingsDeclaration,
   before: WorkflowSettingsValues,
   after: WorkflowSettingsValues,
   current: WorkflowSettingsValues,
+  later: ReadonlyArray<WorkflowSettingsValues> = [],
 ): { readonly values: WorkflowSettingsValues; readonly missing: ReadonlyArray<string> } => {
   const shared: Record<string, Schema.Json> = { ...current.shared };
   const entries: Record<string, WorkflowSettingsEntry> = { ...current.entries };
@@ -509,9 +516,11 @@ export const undone = (
     const was = entryOf(before, change.entry);
     const made = entryOf(after, change.entry);
     const now = entryOf({ shared, entries }, change.entry);
-    // The version added the entry: undone, it goes, if it is still there.
+    // The version added the entry: undone, it goes, unless a later version took it out and the
+    // one there now was added again since, which is that version's to undo.
     if (was === undefined) {
-      delete entries[change.entry];
+      const name = change.entry;
+      if (later.every((version) => entryOf(version, name) !== undefined)) delete entries[name];
       continue;
     }
     // The version removed it: undone, it comes back as it was, unless it was added again since.
@@ -530,7 +539,12 @@ export const undone = (
   return { values: { shared, entries }, missing: [...missing] };
 };
 
-/** `values` with each `confirm` field as `from` has it, for the entries both have. */
+/**
+ * `values` with each `confirm` field as `from` has it, for the entries both have. Where each
+ * entry has confirm fields, the app can neither add nor remove one, so `from` (the files) says
+ * which entries there are: one only the files have comes in as they hold it, and one they no
+ * longer have goes, its saved values kept in the history should it come back.
+ */
 const withConfirmed = (
   declaration: WorkflowSettingsDeclaration,
   values: WorkflowSettingsValues,
@@ -550,16 +564,22 @@ const withConfirmed = (
     }
     return next;
   };
+  const filesDecide = declaration.fields.some((field) => field.confirm);
+  const names = filesDecide ? Object.keys(from.entries) : Object.keys(values.entries);
   return {
     shared: take(declaration.shared, values.shared, from.shared),
     entries: Object.fromEntries(
-      Object.entries(values.entries).map(([name, entry]) => {
+      names.flatMap((name) => {
+        const entry = entryOf(values, name);
         const source = entryOf(from, name);
+        if (entry === undefined) return source === undefined ? [] : [[name, source]];
         return [
-          name,
-          source === undefined
-            ? entry
-            : { on: entry.on, values: take(declaration.fields, entry.values, source.values) },
+          [
+            name,
+            source === undefined
+              ? entry
+              : { on: entry.on, values: take(declaration.fields, entry.values, source.values) },
+          ],
         ];
       }),
     ),
