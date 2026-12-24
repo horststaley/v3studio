@@ -693,6 +693,33 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
           .map((file) => file.problems),
         [[], []],
       );
+
+      // A third file that takes a name another file has just taken in the same change is still
+      // turned away: only files waiting for their second try are looked past.
+      yield* fileSystem.writeFileString(at("three.ts"), swapping("three", "third"));
+      yield* Queue.offer(changed, { _tag: "Create", path: at("three.ts") });
+      yield* settle((_, now) => now.includes("three"));
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "first"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "second"));
+      yield* fileSystem.writeFileString(at("three.ts"), swapping("three", "first"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Update", path: at("one.ts") },
+        { _tag: "Update", path: at("two.ts") },
+        { _tag: "Update", path: at("three.ts") },
+      ]);
+      const [threeWay] = yield* Effect.all([definitions.read, declaredBy]).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ([read, by]) =>
+            by["first"] === "one" &&
+            by["second"] === "two" &&
+            (read.files.find((file) => file.name === "three.ts")?.problems.length ?? 0) > 0,
+        }),
+      );
+      assert.include(
+        threeWay.files.find((file) => file.name === "three.ts")?.problems[0]?.message ?? "",
+        'settings("first") are declared in one.ts',
+      );
     }).pipe(
       Effect.provide(runtime),
       Effect.scoped,

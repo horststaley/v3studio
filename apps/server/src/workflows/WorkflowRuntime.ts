@@ -576,6 +576,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     // as one that moves the declaration from another file may sort before it.
     const queue = [...present];
     const retried = new Set<string>();
+    // Files waiting for their second try: what they declared before may be about to go.
+    const awaiting = new Set<string>();
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       const name = next;
       const file = path.join(directory, name);
@@ -584,18 +586,21 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
       if (unchanged && !clashing.has(name) && !retried.has(name)) continue;
       changed = true;
-      // On its second try a file looks past what the other files trying again declared: two
-      // files that swap their settings each clash at first with what the other declared before.
+      // On its second try a file looks past what the files still waiting for theirs declared
+      // before: two files that swap their settings each clash at first with the other's old
+      // declaration. Once a file's second try is over, what it declares counts again.
+      awaiting.delete(name);
       const loaded = yield* load(
         file,
         name,
         registry.source,
-        retried.has(name) ? retried : undefined,
+        retried.has(name) ? awaiting : undefined,
       );
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if ("clashed" in loaded && !retried.has(name)) {
         retried.add(name);
+        awaiting.add(name);
         queue.push(name);
         continue;
       }

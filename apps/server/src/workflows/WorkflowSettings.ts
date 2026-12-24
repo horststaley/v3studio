@@ -29,9 +29,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
 import {
-  asNow,
   changes,
+  compared,
   type Declared,
+  entriesFromFiles,
   entryOf,
   filled,
   problems,
@@ -261,6 +262,16 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       values: WorkflowSettingsValues,
     ) => Effect.Effect<string | undefined>;
   }) => {
+    /** What a version changed from the one before it, leaving out what the files changed. */
+    const changedBy = (
+      one: Declared,
+      before: WorkflowSettingsValues,
+      after: WorkflowSettingsValues,
+    ) => {
+      const read = compared(one, before, after, []);
+      return changes(one.declaration, read.before, read.after);
+    };
+
     const group = Effect.fn("WorkflowSettings.group")(function* (
       file: string,
       one: Declared,
@@ -276,8 +287,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
             savedAt: row.savedAt,
             savedBy: row.savedBy,
             note: row.note,
-            changes:
-              before === undefined ? [] : changes(one.declaration, before.values, row.values),
+            changes: before === undefined ? [] : changedBy(one, before.values, row.values),
           };
         });
       const now = one.handle.now();
@@ -346,10 +356,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       }));
       // Where entries have confirm fields, the files say which entries there are (`now` reads
       // them so): one added or taken out here would not stay.
-      const fromSeed =
-        seed !== undefined && declaration.fields.some((field) => field.confirm)
-          ? seed.values.entries
-          : undefined;
+      const fromSeed = entriesFromFiles(at.declared);
       const unlisted =
         fromSeed === undefined
           ? []
@@ -370,20 +377,31 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
       }
       if (same(values, current)) return { version: now.version };
-      const unloadable = yield* deps.verify(at.file, name, values);
+      // An entry the files took out is hidden, not gone: its saved values go on into the new
+      // version, so they come back with it.
+      const hidden =
+        fromSeed === undefined
+          ? {}
+          : Object.fromEntries(
+              Object.entries(live.get(name)?.values.entries ?? {}).filter(
+                ([entry]) => entryOf(values, entry) === undefined,
+              ),
+            );
+      const kept = { ...values, entries: { ...hidden, ...values.entries } };
+      const unloadable = yield* deps.verify(at.file, name, kept);
       if (unloadable !== undefined) {
         return yield* refusal(
           `Nothing was saved: ${at.file} would not load with these settings: ${unloadable}`,
           [{ entry: null, field: null, message: unloadable }],
         );
       }
-      const version = yield* store.insert(name, baseVersion, values, by, note);
+      const version = yield* store.insert(name, baseVersion, kept, by, note);
       if (version === "stale") {
         return yield* refusal(
           "These settings were changed on another device since you opened them. Look at them again, then save.",
         );
       }
-      live.set(name, { version, values });
+      live.set(name, { version, values: kept });
       yield* deps.changed(at.file);
       return { version };
     });
@@ -423,15 +441,20 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           ),
           (version) => store.version(input.name, version),
         );
-        // Each version read as it counts now, so what the files did between versions (an entry
-        // they brought in or took out, a confirm field) is not taken for the version's change.
-        const counted = (values: WorkflowSettingsValues) => asNow(at.declared, values);
+        // What the files did between versions (an entry they brought in or took out, a confirm
+        // field) is not taken for the version's change.
+        const read = compared(
+          at.declared,
+          before.values,
+          after.values,
+          later.flatMap((row) => (row === undefined ? [] : [row.values])),
+        );
         const back = undone(
           at.declared.declaration,
-          counted(before.values),
-          counted(after.values),
+          read.before,
+          read.after,
           { shared: now.shared, entries: now.entries },
-          later.flatMap((row) => (row === undefined ? [] : [counted(row.values)])),
+          read.later,
         );
         if (back.missing.length > 0) {
           return yield* refusal(

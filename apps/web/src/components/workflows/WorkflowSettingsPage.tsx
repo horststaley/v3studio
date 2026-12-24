@@ -139,6 +139,11 @@ function GroupEditor({
   const [draft, setDraft] = useState<WorkflowSettingsValues>(group.values);
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
   const [saving, setSaving] = useState(false);
+  // The version a save or undo made. Until the server lists it (the file loads again first),
+  // the form waits: a save over the old version would be refused, and edits made meanwhile lost
+  // when the new version starts the form again.
+  const [made, setMade] = useState<number | null>(null);
+  const busy = saving || (made !== null && group.version < made);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
   const canSave = useAtomValue(
@@ -173,7 +178,7 @@ function GroupEditor({
     });
   };
   const saveNow = async () => {
-    if (saving || changed === 0) return;
+    if (busy || changed === 0) return;
     setSaving(true);
     const result = await save({
       environmentId,
@@ -184,19 +189,19 @@ function GroupEditor({
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
+    setMade(result.value.version);
     setProblems([]);
   };
   const undoNow = async (version: number) => {
-    if (saving) return;
+    if (busy) return;
     setSaving(true);
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
     });
     setSaving(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      fail(squashAtomCommandFailure(result));
-    }
+    if (result._tag === "Success") setMade(result.value.version);
+    else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
   };
 
   const setShared = (key: string, value: Json | undefined) =>
@@ -311,7 +316,7 @@ function GroupEditor({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={changed === 0 || saving}
+                disabled={changed === 0 || busy}
                 onClick={() => {
                   setDraft(group.values);
                   setProblems([]);
@@ -322,7 +327,7 @@ function GroupEditor({
               </Button>
               <Button
                 size="sm"
-                disabled={changed === 0 || saving || !canSave}
+                disabled={changed === 0 || busy || !canSave}
                 onClick={() => void saveNow()}
               >
                 {gt`${plural(
@@ -391,7 +396,7 @@ function GroupEditor({
                     field={field}
                     value={values[field.key]}
                     project={projectOf(field)}
-                    disabled={!canSave || saving || field.confirm}
+                    disabled={!canSave || busy || field.confirm}
                     onChange={(value) =>
                       shownShared
                         ? setShared(field.key, value)
@@ -409,7 +414,7 @@ function GroupEditor({
           <History
             group={group}
             onUndo={(version) => void undoNow(version)}
-            busy={saving || !canSave}
+            busy={busy || !canSave}
           />
         </div>
       </div>

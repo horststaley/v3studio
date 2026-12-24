@@ -505,11 +505,104 @@ it.effect("undo of a save made after the files brought in an entry undoes only t
       { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 6 }) },
       app,
     );
+    // The history gives the save only what it changed, not web, which the files brought in.
+    const saved = (yield* service.list).groups[0]?.history[0];
+    assert.deepStrictEqual(saved?.changes, [
+      { entry: "app", field: "rounds", before: 3, after: 6 },
+    ]);
     yield* service.undo({ name: "loop", baseVersion: 2, version: 2 }, app);
     const [group] = (yield* service.list).groups;
     assert.strictEqual(group?.version, 3);
     assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
     assert.deepStrictEqual(Object.keys(group?.values.entries ?? {}), ["app", "web"]);
+  }),
+);
+
+it.effect("an entry the files take out keeps its saved values through saves made meanwhile", () =>
+  Effect.gen(function* () {
+    let web: Readonly<Record<string, unknown>> | undefined = { rounds: 6 };
+    const input: SettingsInput = {
+      ...loop(),
+      seed: () => {
+        const given = seeded()!()!;
+        const app = given.values.entries!["app"]!;
+        return web === undefined
+          ? given
+          : {
+              ...given,
+              values: {
+                entries: { app, web: { values: { ...app.values, project: "p2", ...web } } },
+              },
+            };
+      },
+    };
+    const { service, load } = yield* loaded(input);
+    const first = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: withEntry(first, "web", { rounds: 9 }, false) },
+      app,
+    );
+    // Taken out of the files, then a save while it is out, then back in the files.
+    web = undefined;
+    yield* load();
+    const without = valuesOf((yield* service.list).groups[0]!);
+    assert.deepStrictEqual(Object.keys(without.entries), ["app"]);
+    yield* service.save(
+      { name: "loop", baseVersion: 2, values: withEntry(without, "app", { rounds: 5 }) },
+      app,
+    );
+    web = { rounds: 6 };
+    yield* load();
+    const back = valuesOf((yield* service.list).groups[0]!);
+    assert.strictEqual(back.entries["web"]?.values["rounds"], 9);
+    assert.strictEqual(back.entries["web"]?.on, false);
+    assert.strictEqual(back.entries["app"]?.values["rounds"], 5);
+
+    // The files trimmed to the entry's own defaults: an undo of the save before doesn't take
+    // the files' values for the entry's saved ones.
+    web = {};
+    yield* load();
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 3 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 4);
+    assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
+    assert.strictEqual(group?.values.entries["web"]?.values["rounds"], 9);
+  }),
+);
+
+it.effect("undo of a version from before the files brought an entry in leaves that entry be", () =>
+  Effect.gen(function* () {
+    let web: Readonly<Record<string, unknown>> | undefined;
+    const input: SettingsInput = {
+      ...loop(),
+      seed: () => {
+        const given = seeded()!()!;
+        const app = given.values.entries!["app"]!;
+        return web === undefined
+          ? given
+          : {
+              ...given,
+              values: {
+                entries: { app, web: { values: { ...app.values, project: "p2", ...web } } },
+              },
+            };
+      },
+    };
+    const { service, load } = yield* loaded(input);
+    web = { rounds: 6 };
+    yield* load();
+    const first = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 5 }) },
+      app,
+    );
+    // The files trimmed: web's rounds fall back to the default there, its saved 6 stands.
+    web = {};
+    yield* load();
+    yield* service.undo({ name: "loop", baseVersion: 2, version: 2 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
+    assert.strictEqual(group?.values.entries["web"]?.values["rounds"], 6);
   }),
 );
 
@@ -685,6 +778,22 @@ it("where entries have confirm fields, the files say which entries there are, af
   );
   assert.throws(
     () => declare("loop", withWeb({ base: "forbidden" }), source),
+    "web: That base is not allowed.",
+  );
+  // An older saved value out of bounds doesn't keep the rules from the new entry.
+  const outOfDate: SettingsSource = {
+    get: () => ({
+      version: 1,
+      values: {
+        shared: {},
+        entries: {
+          app: { on: true, values: { ...withApp.entries["app"]!.values, rounds: 99 } },
+        },
+      },
+    }),
+  };
+  assert.throws(
+    () => declare("loop", withWeb({ base: "forbidden" }), outOfDate),
     "web: That base is not allowed.",
   );
   assert.deepStrictEqual(Object.keys(declare("loop", withWeb({}), source).handle.now().entries), [

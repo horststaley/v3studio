@@ -551,6 +551,7 @@ const withConfirmed = (
   declaration: WorkflowSettingsDeclaration,
   values: WorkflowSettingsValues,
   from: WorkflowSettingsValues,
+  entriesFrom: "files" | "values" = "files",
 ): WorkflowSettingsValues => {
   const take = (
     fields: ReadonlyArray<WorkflowSettingsField>,
@@ -567,7 +568,10 @@ const withConfirmed = (
     return next;
   };
   const filesDecide = declaration.fields.some((field) => field.confirm);
-  const names = filesDecide ? Object.keys(from.entries) : Object.keys(values.entries);
+  const names =
+    filesDecide && entriesFrom === "files"
+      ? Object.keys(from.entries)
+      : Object.keys(values.entries);
   return {
     shared: take(declaration.shared, values.shared, from.shared),
     entries: Object.fromEntries(
@@ -593,7 +597,7 @@ const withConfirmed = (
  * say) has no value, fields it no longer declares left out, and the files' confirm fields and,
  * where the files decide them, entries over them.
  */
-export const asNow = (
+const asNow = (
   declared: Pick<Declared, "declaration" | "seed">,
   values: WorkflowSettingsValues,
 ): WorkflowSettingsValues =>
@@ -603,6 +607,43 @@ export const asNow = (
       ? values
       : withConfirmed(declared.declaration, values, declared.seed.values),
   );
+
+/** The entries the files list, where they say which entries there are; else undefined. */
+export const entriesFromFiles = (declared: Pick<Declared, "declaration" | "seed">) =>
+  declared.seed !== undefined && declared.declaration.fields.some((field) => field.confirm)
+    ? declared.seed.values.entries
+    : undefined;
+
+/**
+ * Two versions read for what the later one changed (its history, its undo), leaving out what the
+ * files changed: their confirm fields over both, and where they say which entries there are,
+ * only the entries both versions have.
+ */
+export const compared = (
+  declared: Pick<Declared, "declaration" | "seed">,
+  before: WorkflowSettingsValues,
+  after: WorkflowSettingsValues,
+  later: ReadonlyArray<WorkflowSettingsValues>,
+) => {
+  const read = (values: WorkflowSettingsValues) =>
+    filled(
+      declared.declaration,
+      declared.seed === undefined
+        ? values
+        : withConfirmed(declared.declaration, values, declared.seed.values, "values"),
+    );
+  const both = (one: WorkflowSettingsValues, other: WorkflowSettingsValues) =>
+    entriesFromFiles(declared) === undefined
+      ? one
+      : {
+          ...one,
+          entries: Object.fromEntries(
+            Object.entries(one.entries).filter(([name]) => entryOf(other, name) !== undefined),
+          ),
+        };
+  const [was, made] = [read(before), read(after)];
+  return { before: both(was, made), after: both(made, was), later: later.map(read) };
+};
 
 /** The declaration with only its `confirm` fields. */
 const confirmOnly = (declaration: WorkflowSettingsDeclaration): WorkflowSettingsDeclaration => ({
@@ -714,15 +755,21 @@ export const declare = (
         ? problems({ declaration, check: input.check }, seed.values)
         : [
             ...problems({ declaration: confirmOnly(declaration), check: undefined }, seed.values),
-            ...problems({ declaration, check: input.check }, merged).filter(
-              (problem) =>
-                (problem.entry !== null && brought.includes(problem.entry)) ||
-                problem.field === null,
+            // Each field of an entry the files brought in.
+            ...problems({ declaration, check: undefined }, merged).filter(
+              (problem) => problem.entry !== null && brought.includes(problem.entry),
             ),
+            // The workflow's rules, run whatever an older saved value's own field says, so one
+            // out of date there can't let a new entry or a file's confirm value past them.
             ...problems(
               { declaration: { ...declaration, shared: [], fields: [] }, check: input.check },
               merged,
-            ).filter((problem) => problem.field !== null && confirmKeys.has(problem.field)),
+            ).filter(
+              (problem) =>
+                (problem.field !== null && confirmKeys.has(problem.field)) ||
+                (problem.entry !== null && brought.includes(problem.entry)) ||
+                problem.field === null,
+            ),
           ];
     const seen = new Set<string>();
     const distinct = wrong.filter((problem) => {
