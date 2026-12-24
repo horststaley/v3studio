@@ -1,7 +1,7 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
-import type { SendBack } from "./briefs.ts";
-import type { Ci, Finding, Gate, Landed, Pull, Verdict } from "./schemas.ts";
+import { answersTo, point, type SendBack } from "./briefs.ts";
+import type { Answer, Ci, Finding, Fixed, Gate, Landed, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -51,11 +51,6 @@ export const round = (number: number) => `Round ${number}`;
 const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
-const point = (finding: Finding) =>
-  finding.file === undefined
-    ? finding.summary
-    : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: ${finding.summary}`;
-
 /**
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.
@@ -98,6 +93,56 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
           text: `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
           points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
         };
+
+const answerWords = (answer: Answer | undefined) =>
+  answer === undefined
+    ? "no answer."
+    : `${answer.answer === "fixed" ? "fixed" : "not a real problem"}. ${answer.reason}`;
+
+const BRIEFLY = 32;
+// The points the server keeps under a step's outcome.
+const POINTS_SHOWN = 12;
+
+/** A finding by its first few words, cut at a word's end: its step's task lists it in full. */
+const briefly = (finding: Finding) => {
+  const words = finding.summary.split(/\s+/).filter((word) => word !== "");
+  const first = words[0] ?? "";
+  let kept = first.slice(0, BRIEFLY);
+  let count = 1;
+  while (count < words.length && kept.length + 1 + words[count]!.length <= BRIEFLY) {
+    kept += ` ${words[count]}`;
+    count++;
+  }
+  const cut = count < words.length || first.length > BRIEFLY;
+  return cut ? `“${kept.replace(/[,;:.]+$/, "")}…”` : `“${kept}”`;
+};
+
+/**
+ * What a builder sent back did, from `before`, the head it was sent back from: for findings, the
+ * builder's answer to each, under a short name for the finding the step's task lists above.
+ */
+export const fixOutcome =
+  (builder: string, why: SendBack, before: string, who: (reviewer: string) => string) =>
+  (fixed: Fixed) => {
+    const pushed = fixed.head === before ? `${builder} pushed nothing` : `${builder} pushed a fix`;
+    if (why.kind !== "review" || fixed.answers === undefined) return pushed;
+    const answers = answersTo(why.findings, fixed.answers);
+    const points = why.findings.map(
+      (finding, index) =>
+        `${who(finding.reviewer)}, ${briefly(finding)}: ${answerWords(answers[index])}`,
+    );
+    const more = points.length - (POINTS_SHOWN - 1);
+    return {
+      text: `${pushed} and answered ${count(answers.filter((answer) => answer !== undefined).length, "point", "points")}`,
+      points:
+        points.length <= POINTS_SHOWN
+          ? points
+          : [
+              ...points.slice(0, POINTS_SHOWN - 1),
+              `${count(more, "more point", "more points")}: the next round's reviewers get each with its answer`,
+            ],
+    };
+  };
 
 /** What a builder sent back does while it works. */
 export const fixTitle = (who: string, why: SendBack) =>
