@@ -125,7 +125,8 @@ export function SignInSheet(props: {
             gt`Filled what this page asks for. Continue on the page, then fill the rest here.`}
         </AppText>
         <View className="flex-row justify-end gap-3">
-          <Button label={gt`Cancel`} tone="text" onPress={close} />
+          {/* Like the sheet, the banner stays while a fill is on its way. */}
+          <Button label={gt`Cancel`} tone="text" disabled={busy} onPress={close} />
           {siteLost ? null : (
             <Button
               label={gt`Fill the rest`}

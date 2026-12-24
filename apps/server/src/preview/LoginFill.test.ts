@@ -305,6 +305,32 @@ describe("sign-in fill", () => {
     expect(await value("[name=zipcode]")).toBe("");
     expect(await value("[name=email_pin]")).toBe("");
 
+    // An account named by a code is a username field.
+    for (const field of [
+      `<input name="employee_code" aria-label="Employee code">`,
+      `<input name="code_client" aria-label="Code client">`,
+    ]) {
+      await open(
+        `${SITE}/account-code`,
+        `<form>${field}<input name="password" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        field,
+      ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+      expect(await value("input:not([type=password])"), field).toBe(USERNAME);
+    }
+
+    // A visible <label> names a field too.
+    await open(
+      `${SITE}/labelled`,
+      `<form><label for="challenge">Verification code</label><input id="challenge" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD, oneTimeCode: CODE })).toEqual({
+      outcome: "noField",
+    });
+    expect(await value("#challenge")).toBe("");
+
     // A placeholder that promises a code doesn't make the email field the code field.
     await open(
       `${SITE}/promise`,

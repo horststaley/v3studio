@@ -100,14 +100,24 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
+  // What names the field: its name, id, aria-label and the text of its <label>s.
   const label = (input) =>
-    [input.name, input.id, input.getAttribute("aria-label")].join(" ").toLowerCase();
+    [
+      input.name,
+      input.id,
+      input.getAttribute("aria-label"),
+      ...[...(input.labels || [])].map((each) => each.textContent),
+    ]
+      .join(" ")
+      .toLowerCase();
   const hint = (input) => (label(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
   // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count.
   const codeWords = /code|otp|pin(?![a-z])/;
-  const otherCodes = /(zip|post(al)?|country|area|promo|coupon|discount|gift|bar|invite|referral).?code/;
+  // Some logins name the account itself a code: an employee or customer code is the username.
+  const otherCodes =
+    /(zip|post(al)?|country|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|code.?(client|agent|employ|adh[eé]rent)/;
   const saysCode = (input) => codeWords.test(label(input)) && !otherCodes.test(label(input));
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
