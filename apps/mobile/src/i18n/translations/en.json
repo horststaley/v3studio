@@ -13374,5 +13374,6 @@
   "b516f53e993358e7": "Take control of the tab first. Nothing was typed.",
   "5f8d41e4173e6c97": "The browser isn't connected, so nothing was sent.",
   "91ba0075f235246d": "The connection dropped before the page answered. Check the page before you try again.",
-  "1b760bda921b7957": "The page didn't take the values. Check it before you try again."
+  "1b760bda921b7957": "The page didn't take the values. Check it before you try again.",
+  "1f8b21bbb3a2bd48": "The page left this site after you opened this, so nothing was typed and the values were cleared."
 }

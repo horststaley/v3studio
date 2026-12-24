@@ -13620,5 +13620,6 @@
   "b516f53e993358e7": "Übernimm zuerst die Steuerung des Tabs. Es wurde nichts eingetippt.",
   "5f8d41e4173e6c97": "Der Browser ist nicht verbunden, daher wurde nichts gesendet.",
   "91ba0075f235246d": "Die Verbindung brach ab, bevor die Seite antwortete. Prüfe die Seite, bevor du es erneut versuchst.",
-  "1b760bda921b7957": "Die Seite hat die Werte nicht übernommen. Prüfe sie, bevor du es erneut versuchst."
+  "1b760bda921b7957": "Die Seite hat die Werte nicht übernommen. Prüfe sie, bevor du es erneut versuchst.",
+  "1f8b21bbb3a2bd48": "Die Seite hat diese Website verlassen, nachdem du dies geöffnet hast. Daher wurde nichts eingetippt und die Werte wurden gelöscht."
 }

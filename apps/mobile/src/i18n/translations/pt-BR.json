@@ -13574,5 +13574,6 @@
   "b516f53e993358e7": "Assuma o controle da aba primeiro. Nada foi digitado.",
   "5f8d41e4173e6c97": "O navegador não está conectado, então nada foi enviado.",
   "91ba0075f235246d": "A conexão caiu antes que a página respondesse. Verifique a página antes de tentar de novo.",
-  "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo."
+  "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo.",
+  "1f8b21bbb3a2bd48": "A página saiu deste site depois que você abriu isto, então nada foi digitado e os valores foram apagados."
 }

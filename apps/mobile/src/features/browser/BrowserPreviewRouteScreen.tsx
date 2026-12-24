@@ -99,10 +99,13 @@ function BrowserPreviewScreen({
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
-  // The origin the server answered when Sign in was chosen; the sheet holds the values.
-  const [signIn, setSignIn] = useState<{ readonly tabId: string; readonly origin: string } | null>(
-    null,
-  );
+  // The origin the server answered when Sign in was chosen, null while it is asked; the sheet
+  // holds the values. A tab change or leaving the screen drops it, and with it any late answer.
+  const [signIn, setSignIn] = useState<{
+    readonly tabId: string;
+    readonly requestId: string;
+    readonly origin: string | null;
+  } | null>(null);
   const streamRef = useRef<PreviewStreamRef>(null);
   const heldControl = useRef<PreviewStreamHeldControl | null>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
@@ -127,6 +130,7 @@ function BrowserPreviewScreen({
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
     setSignIn(null);
+    asking.current = null;
   };
   const live = (focused && foreground) || pictureInPicture.active;
   // Leaving the screen ends a sign-in, and its values with the sheet.
@@ -137,13 +141,21 @@ function BrowserPreviewScreen({
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
   const login: PreviewStreamRef["login"] = (request) =>
     streamRef.current?.login(request) ?? Promise.resolve({ outcome: "notSent" });
+  const asking = useRef<string | null>(null);
   const openSignIn = (opening: string) => {
-    void login({ type: "loginSite", requestId: signInRequestId() }).then((result) => {
+    const requestId = signInRequestId();
+    asking.current = requestId;
+    setSignIn({ tabId: opening, requestId, origin: null });
+    void login({ type: "loginSite", requestId }).then((result) => {
+      // An answer to an earlier Sign in, or for a tab since left, opens nothing.
+      if (asking.current !== requestId) return;
+      asking.current = null;
       const origin = result.outcome === "site" ? pinnableSignInOrigin(result.origin) : null;
-      if (origin !== null) {
-        setSignIn({ tabId: opening, origin });
-        return;
-      }
+      setSignIn((current) => {
+        if (current?.requestId !== requestId) return current;
+        return origin === null ? null : { ...current, origin };
+      });
+      if (origin !== null) return;
       Dialog.alert(
         m(msg("Can't sign in here")),
         result.outcome === "site"
@@ -265,13 +277,17 @@ function BrowserPreviewScreen({
                     if (next.retake) command({ type: "takeControl" });
                   }}
                 />
-                {signIn?.tabId === tab.tabId && signInShown ? (
+                {signIn?.tabId === tab.tabId && signIn.origin !== null && signInShown ? (
                   <SignInSheet
-                    key={`${signIn.tabId}:${signIn.origin}`}
+                    key={signIn.requestId}
                     origin={signIn.origin}
                     login={login}
                     ready={ready}
-                    onClose={() => setSignIn(null)}
+                    // A late answer to a closed sheet must not close the one opened since.
+                    onClose={() => {
+                      const closing = signIn;
+                      setSignIn((current) => (current === closing ? null : current));
+                    }}
                   />
                 ) : null}
               </View>

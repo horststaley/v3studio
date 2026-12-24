@@ -255,9 +255,18 @@ const withoutTreeDataPayloads = (tree: string) =>
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_ANSWER_MS = 1_000;
 
-// Include password and CSS-masked text in open shadow roots, normalized like accessible text.
+/** The isolated world snapshots read hidden values in; the sign-in fill marks its fields there. */
+export const SNAPSHOT_WORLD = "t3-preview";
+/** That world's global holding the fields a sign-in filled, wherever their frame is. */
+export const SIGNED_IN_FIELDS = "__t3PreviewSignedIn";
+
+// Include password and CSS-masked text in open shadow roots, normalized like accessible text,
+// and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
+// own text anyway.
 const DOTTED_SCRIPT = `(() => {
   const values = [];
+  const push = (value) =>
+    values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
   const visit = (root) => {
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) visit(element.shadowRoot);
@@ -267,10 +276,14 @@ const DOTTED_SCRIPT = `(() => {
       if (element.type !== "password" && (dots === "none" || dots === "")) continue;
       // Raw as page text shows it, and normalized as the tree does.
       for (const value of field ? [element.value, element.defaultValue] : [element.textContent ?? ""])
-        values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
+        push(value);
     }
   };
   visit(document);
+  const marks = globalThis[${JSON.stringify(SIGNED_IN_FIELDS)}];
+  if (marks instanceof Set) {
+    for (const field of marks) if (typeof field.value === "string") push(field.value);
+  }
   return [...new Set(values.filter((value) => value.trim()))];
 })()`;
 
@@ -364,7 +377,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
         ids(frameTree).map(async (frameId) => {
           const world = await session.send("Page.createIsolatedWorld", {
             frameId,
-            worldName: "t3-preview",
+            worldName: SNAPSHOT_WORLD,
           });
           return world.executionContextId;
         }),

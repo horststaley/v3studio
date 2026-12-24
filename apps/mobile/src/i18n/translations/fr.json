@@ -13631,5 +13631,6 @@
   "b516f53e993358e7": "Prenez d’abord le contrôle de l’onglet. Rien n’a été saisi.",
   "5f8d41e4173e6c97": "Le navigateur n’est pas connecté, rien n’a donc été envoyé.",
   "91ba0075f235246d": "La connexion a été coupée avant que la page ne réponde. Vérifiez la page avant de réessayer.",
-  "1b760bda921b7957": "La page n’a pas accepté les valeurs. Vérifiez-la avant de réessayer."
+  "1b760bda921b7957": "La page n’a pas accepté les valeurs. Vérifiez-la avant de réessayer.",
+  "1f8b21bbb3a2bd48": "La page a quitté ce site après que vous avez ouvert ceci : rien n’a été saisi et les valeurs ont été effacées."
 }

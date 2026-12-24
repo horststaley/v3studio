@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { scriptLiteral } from "./preview-stream-document";
 import {
   afterSignIn,
+  keptSignInValues,
   NO_SIGN_IN_VALUES,
   pinnableSignInOrigin,
   signInFieldProps,
+  signInKinds,
   signInRequest,
   signInSite,
 } from "./signIn";
@@ -46,23 +48,25 @@ describe("sign-in sheet", () => {
   });
 
   it("drops filled values and keeps the rest for the login's next page", () => {
-    expect(afterSignIn(values, { outcome: "filled", filled: ["username"] })).toEqual({
-      values: { username: "", password: "made-up", oneTimeCode: "424242" },
-      notice: null,
-      next: "nextPage",
+    const filled = { outcome: "filled", filled: ["username"] } as const;
+    expect(signInKinds(values)).toEqual(["username", "password", "oneTimeCode"]);
+    expect(keptSignInValues(values, filled)).toEqual({
+      username: "",
+      password: "made-up",
+      oneTimeCode: "424242",
     });
-    expect(
-      afterSignIn(values, { outcome: "filled", filled: ["username", "password", "oneTimeCode"] }),
-    ).toEqual({ values: NO_SIGN_IN_VALUES, notice: null, next: "done" });
+    expect(afterSignIn(signInKinds(values), filled)).toEqual({ notice: null, next: "nextPage" });
+    const all = { outcome: "filled", filled: ["username", "password", "oneTimeCode"] } as const;
+    expect(keptSignInValues(values, all)).toEqual(NO_SIGN_IN_VALUES);
+    expect(afterSignIn(signInKinds(values), all)).toEqual({ notice: null, next: "done" });
+    // Only what was sent counts: a value typed while the fill was on its way stays for later.
+    expect(afterSignIn(["username"], filled)).toEqual({ notice: null, next: "done" });
   });
 
   it("clears every value once the page has left the site", () => {
     const result = { outcome: "siteChanged", origin: "https://other.test" } as const;
-    expect(afterSignIn(values, result)).toEqual({
-      values: NO_SIGN_IN_VALUES,
-      notice: result,
-      next: "siteLost",
-    });
+    expect(keptSignInValues(values, result)).toEqual(NO_SIGN_IN_VALUES);
+    expect(afterSignIn(signInKinds(values), result)).toEqual({ notice: result, next: "siteLost" });
   });
 
   it("keeps the values and says why when nothing was typed", () => {
@@ -74,7 +78,8 @@ describe("sign-in sheet", () => {
       { outcome: "connectionLost" },
       { outcome: "failed" },
     ] as const) {
-      expect(afterSignIn(values, result)).toEqual({ values, notice: result, next: "stay" });
+      expect(keptSignInValues(values, result)).toBe(values);
+      expect(afterSignIn(signInKinds(values), result)).toEqual({ notice: result, next: "stay" });
     }
   });
 

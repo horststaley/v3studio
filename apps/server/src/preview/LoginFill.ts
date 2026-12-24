@@ -1,4 +1,7 @@
+// oxlint-disable effecttsgo/global-timers -- CDP calls run outside the Effect runtime.
 import type { CDPSession } from "playwright-core";
+
+import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
 export type LoginFieldKind = "username" | "password" | "oneTimeCode";
 
@@ -22,27 +25,31 @@ export type LoginAnswer =
   | { readonly outcome: "site"; readonly origin: string | null }
   | { readonly outcome: "notInControl" };
 
-const LOGIN_WORLD = "t3-preview-login";
 const MAX_VALUE_LENGTH = 4_096;
 const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCode"];
 
 /**
- * Runs in an isolated world of the main frame, in one synchronous turn: the origin it checks is
- * the document's it types into, and no page script can run between the two.
+ * Runs in the snapshot's isolated world of the main frame, in one synchronous turn: the origin it
+ * checks is the document's it types into, since the page's focus handlers can change fields but
+ * can't move a document to another site.
  */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
+  const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
   if (
     (location.protocol !== "https:" && location.protocol !== "http:") ||
     location.origin !== expected
   ) {
-    return { outcome: "siteChanged", origin: location.origin };
+    // An opaque document's origin reads "null", which names no site.
+    const http = location.protocol === "https:" || location.protocol === "http:";
+    return { outcome: "siteChanged", origin: http ? location.origin : "" };
   }
   const inputs = [];
   const foreign = [];
   const visible = (element) => {
     const rect = element.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
-    if (rect.right + scrollX <= 0 || rect.bottom + scrollY <= 0) return false;
+    // Below the fold is fine, but off to either side or above the page is where honeypots go.
+    if (rect.right <= 0 || rect.left >= innerWidth || rect.bottom + scrollY <= 0) return false;
     return element.checkVisibility
       ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       : true;
@@ -67,16 +74,18 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         try {
           origin = new URL(element.src, location.href).origin;
         } catch {}
-        foreign.push(origin === "null" ? "" : origin);
+        // A sandboxed frame from the pinned site, or one sent elsewhere, has no origin to name.
+        foreign.push(origin === "null" || origin === expected ? "" : origin);
       }
     }
   };
   collect(document);
   const usable = (input) =>
-    !input.disabled &&
+    !input.matches(":disabled") &&
     !input.readOnly &&
     input.tabIndex >= 0 &&
-    input.getAttribute("aria-hidden") !== "true" &&
+    !input.closest('[aria-hidden="true"], [inert]') &&
+    parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
   const hint = (input) =>
@@ -87,14 +96,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const codeHint = /one.?time|\\botp\\b|totp|2fa|two.?factor|mfa|verification|passcode|security.?code|auth(entication)?.?code|sms.?code/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
+  const named = (input) => tokens(input).includes("one-time-code");
+  // A hint names a code field only when nothing marks it as a username or email field.
   const isCode = (input) =>
-    textual(input) && (tokens(input).includes("one-time-code") || codeHint.test(hint(input)));
+    textual(input) &&
+    (named(input) ||
+      (input.type !== "email" &&
+        !tokens(input).includes("username") &&
+        !tokens(input).includes("email") &&
+        codeHint.test(hint(input))));
   const passwords = candidates.filter(
     (input) => input.type === "password" && !tokens(input).includes("new-password"),
   );
   const password =
     passwords.find((input) => tokens(input).includes("current-password")) || passwords[0] || null;
-  const code = candidates.find(isCode) || null;
+  const code = candidates.find(named) || candidates.find(isCode) || null;
   const usernames = candidates.filter(
     (input) =>
       textual(input) &&
@@ -113,40 +129,65 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         !isCode(other) &&
         other.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
-  const username = password
-    ? usernames.find((input) => input.form === password.form) ||
-      before(password).filter((input) => input.form === password.form).at(-1) ||
-      null
-    : usernames.find((input) => tokens(input).includes("username")) || usernames[0] || null;
+  // Outside a form, the field just before the password is its username, not any email field.
+  const username = !password
+    ? usernames.find((input) => tokens(input).includes("username")) || usernames[0] || null
+    : password.form
+      ? usernames.find((input) => input.form === password.form) ||
+        before(password).filter((input) => input.form === password.form).at(-1) ||
+        null
+      : before(password).filter((input) => !input.form).at(-1) || null;
   const fields = { username, password, oneTimeCode: code };
-  const setValue = (input, value) => {
+  // Focus runs the page's handlers, which can change or move a field: what was chosen is checked
+  // again just before its value goes in, so a password never lands in a field that shows text.
+  const fits = (input, kind) =>
+    input.isConnected &&
+    usable(input) &&
+    (kind === "password"
+      ? input.type === "password"
+      : textual(input) && (kind !== "username" || input.type !== "number"));
+  const marks = (globalThis[MARKS] ??= new Set());
+  const setValue = (input, value, kind) => {
     const view = input.ownerDocument.defaultView;
     const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value").set;
     input.focus();
+    if (!fits(input, kind)) return false;
     setter.call(input, value);
+    // The agent's snapshot reads this world's marks and hides what was filled.
+    marks.add(input);
     input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new view.Event("change", { bubbles: true }));
+    return true;
   };
-  // Code boxes of one character each take one character apiece.
+  // Code boxes of one character each take one character apiece: a run of alike boxes in a row,
+  // one per character, or none of them.
   const setCode = (input, value) => {
-    if (input.maxLength !== 1 || value.length < 2) return setValue(input, value);
-    const boxes = candidates.filter(
-      (other) =>
+    if (input.maxLength !== 1 || value.length < 2) return setValue(input, value, "oneTimeCode");
+    const size = input.getBoundingClientRect();
+    const boxes = [];
+    for (const other of candidates.slice(candidates.indexOf(input))) {
+      const rect = other.getBoundingClientRect();
+      const alike =
         other.maxLength === 1 &&
         textual(other) &&
-        (other === input || input.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING),
+        other.form === input.form &&
+        Math.abs(rect.width - size.width) <= 1 &&
+        Math.abs(rect.height - size.height) <= 1;
+      if (!alike) break;
+      boxes.push(other);
+    }
+    if (boxes.length !== [...value].length) return false;
+    return [...value].every((character, index) =>
+      setValue(boxes[index], character, "oneTimeCode"),
     );
-    if (boxes.length < value.length) return setValue(input, value);
-    [...value].forEach((character, index) => setValue(boxes[index], character));
   };
   const filled = [];
   for (const kind of ["username", "password", "oneTimeCode"]) {
     const value = values[kind];
     const field = fields[kind];
     if (typeof value !== "string" || value === "" || !field) continue;
-    if (kind === "oneTimeCode") setCode(field, value);
-    else setValue(field, value);
-    filled.push(kind);
+    const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
+    if (done) filled.push(kind);
   }
   if (filled.length > 0) return { outcome: "filled", filled };
   if (foreign.length > 0) return { outcome: "crossSiteFrame", origin: foreign[0] };
@@ -204,50 +245,95 @@ const SITE_SCRIPT = `function () {
   return location.protocol === "https:" || location.protocol === "http:" ? location.origin : null;
 }`;
 
+// A renderer stuck in a page script answers nothing; the tab's control queue must not wait on it.
+const ANSWER_MS = 3_000;
+
+/** The call's answer, or undefined once ANSWER_MS has passed. */
+const within = <A>(promise: Promise<A>): Promise<A | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ANSWER_MS);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
 const inMainWorld = async (cdp: CDPSession) => {
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // A navigation destroys this world, so a call into it cannot reach a newer document.
   const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
-    worldName: LOGIN_WORLD,
+    worldName: SNAPSHOT_WORLD,
   });
   return executionContextId;
 };
 
-/** The main frame's origin as its document has it, ASCII; null unless it is http(s). */
-export const readLoginSite = async (cdp: CDPSession): Promise<string | null> => {
+/** The main frame's origin as its document has it, ASCII and null unless it is http(s). */
+const siteOf = async (cdp: CDPSession): Promise<{ readonly origin: string | null } | undefined> => {
   try {
-    const { result } = await cdp.send("Runtime.callFunctionOn", {
-      functionDeclaration: SITE_SCRIPT,
-      executionContextId: await inMainWorld(cdp),
-      returnByValue: true,
-    });
-    return loginOrigin(result.value);
+    const executionContextId = await within(inMainWorld(cdp));
+    if (executionContextId === undefined) return undefined;
+    const answer = await within(
+      cdp.send("Runtime.callFunctionOn", {
+        functionDeclaration: SITE_SCRIPT,
+        executionContextId,
+        returnByValue: true,
+      }),
+    );
+    if (answer === undefined || answer.exceptionDetails) return undefined;
+    return { origin: loginOrigin(answer.result.value) };
   } catch {
-    return null;
+    return undefined;
   }
+};
+
+/** The page's site for the sheet to pin, or failed when the browser didn't answer. */
+export const readLoginSite = async (
+  cdp: CDPSession,
+): Promise<
+  { readonly outcome: "site"; readonly origin: string | null } | { readonly outcome: "failed" }
+> => {
+  const site = await siteOf(cdp);
+  return site ? { outcome: "site", origin: site.origin } : { outcome: "failed" };
 };
 
 /**
  * Types sign-in values into the main frame's login fields when its document is still on
  * `origin`, without submitting. Errors become `failed` and carry nothing on, since a CDP error
- * may quote the call that raised it.
+ * may quote the call that raised it; one that came of the page leaving the site says so.
  */
 export const fillLogin = async (
   cdp: CDPSession,
   origin: string,
   values: LoginValues,
 ): Promise<LoginFillResult> => {
-  try {
-    const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
-      functionDeclaration: FILL_LOGIN_SCRIPT,
-      executionContextId: await inMainWorld(cdp),
-      arguments: [{ value: origin }, { value: values }],
-      returnByValue: true,
-      userGesture: true,
-    });
-    return exceptionDetails ? { outcome: "failed" } : asResult(result.value);
-  } catch {
-    return { outcome: "failed" };
-  }
+  let silent = false;
+  const result = await (async (): Promise<LoginFillResult> => {
+    try {
+      // A renderer that doesn't answer gets no fill. One that stops answering once the call has
+      // gone may run it later, behind the same site check.
+      const executionContextId = await within(inMainWorld(cdp));
+      silent = executionContextId === undefined;
+      if (executionContextId === undefined) return { outcome: "failed" };
+      const answer = await within(
+        cdp.send("Runtime.callFunctionOn", {
+          functionDeclaration: FILL_LOGIN_SCRIPT,
+          executionContextId,
+          arguments: [{ value: origin }, { value: values }],
+          returnByValue: true,
+          userGesture: true,
+        }),
+      );
+      silent = answer === undefined;
+      if (answer === undefined || answer.exceptionDetails) return { outcome: "failed" };
+      return asResult(answer.result.value);
+    } catch {
+      return { outcome: "failed" };
+    }
+  })();
+  if (result.outcome !== "failed" || silent) return result;
+  // A navigation destroys the world mid-call; the page's site now tells whether it left.
+  const now = await siteOf(cdp);
+  return now && now.origin !== origin
+    ? { outcome: "siteChanged", origin: now.origin ?? "" }
+    : result;
 };

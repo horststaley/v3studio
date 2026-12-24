@@ -13447,5 +13447,6 @@
   "b516f53e993358e7": "Ta kontrollen över fliken först. Inget skrevs.",
   "5f8d41e4173e6c97": "Webbläsaren är inte ansluten, så inget skickades.",
   "91ba0075f235246d": "Anslutningen bröts innan sidan svarade. Kontrollera sidan innan du försöker igen.",
-  "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen."
+  "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen.",
+  "1f8b21bbb3a2bd48": "Sidan lämnade den här webbplatsen efter att du öppnade det här, så inget skrevs och värdena rensades."
 }

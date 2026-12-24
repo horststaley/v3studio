@@ -11,8 +11,10 @@ import type { PreviewStreamRef } from "./PreviewStreamWebView";
 import {
   afterSignIn,
   hasSignInValues,
+  keptSignInValues,
   NO_SIGN_IN_VALUES,
   signInFieldProps,
+  signInKinds,
   signInRequest,
   signInRequestId,
   signInSite,
@@ -53,13 +55,13 @@ export function SignInSheet(props: {
     if (!canFill) return;
     setBusy(true);
     setNotice(null);
-    const sent = values;
-    void props.login(signInRequest(signInRequestId(), site.origin, sent)).then((result) => {
+    // The answer remembers only which kinds went, so closing the sheet lets go of every value.
+    const sent = signInKinds(values);
+    void props.login(signInRequest(signInRequestId(), site.origin, values)).then((result) => {
       setBusy(false);
       const step = afterSignIn(sent, result);
-      setValues((current) =>
-        step.next === "siteLost" || current === sent ? step.values : current,
-      );
+      // Edits made while the fill was in flight stay, but what was filled goes.
+      setValues((current) => keptSignInValues(current, result));
       setNotice(step.notice);
       if (step.next === "siteLost") setSiteLost(true);
       if (step.next === "done") close();
@@ -195,7 +197,10 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
     case "noField":
       return gt`This page has no sign-in field for these values, so nothing was typed.`;
     case "siteChanged":
-      return gt`The page moved to ${{ origin: notice.origin }} after you opened this, so nothing was typed and the values were cleared. Open Sign in again to fill that site.`;
+      // An empty origin is a page with no site to name, like about:blank.
+      return notice.origin
+        ? gt`The page moved to ${{ origin: notice.origin }} after you opened this, so nothing was typed and the values were cleared. Open Sign in again to fill that site.`
+        : gt`The page left this site after you opened this, so nothing was typed and the values were cleared.`;
     case "crossSiteFrame":
       return notice.origin
         ? gt`The sign-in fields look to be in a frame from ${{ origin: notice.origin }}, another site, so nothing was typed.`

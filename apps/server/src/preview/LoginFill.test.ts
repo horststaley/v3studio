@@ -68,7 +68,7 @@ describe("sign-in fill", () => {
         <input name="password" type="password" autocomplete="current-password">
         <button>Sign in</button></form>`,
     );
-    expect(await readLoginSite(cdp)).toBe(SITE);
+    expect(await readLoginSite(cdp)).toEqual({ outcome: "site", origin: SITE });
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username", "password"],
@@ -130,6 +130,81 @@ describe("sign-in fill", () => {
     expect(await value("[name=pin]")).toBe("");
   });
 
+  it("checks a field again after the page's focus handlers run, and skips one they changed", async () => {
+    // The username's input handler makes the code field a password field before its turn.
+    await open(
+      `${SITE}/tricky`,
+      `<form><input name="user" autocomplete="username"
+          oninput="document.querySelector('[name=otp]').type = 'password'">
+        <input name="pass" type="password" onfocus="this.type = 'text'">
+        <input name="otp" autocomplete="one-time-code"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username"] });
+    expect(await value("[name=user]")).toBe(USERNAME);
+    expect(await value("[name=pass]"), "a field turned to text gets no password").toBe("");
+    expect(await value("[name=otp]"), "a field turned to password gets no code").toBe("");
+
+    await open(
+      `${SITE}/gone`,
+      `<form><input name="pass" type="password" onfocus="this.remove()"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
+  });
+
+  it("skips honeypot and hidden fields for the real ones", async () => {
+    await open(
+      `${SITE}/traps`,
+      `<form>
+        <input name="loginTrap" style="text-indent:-9999px">
+        <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
+        <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
+        <input name="trapPass" type="password"
+          style="position:absolute;left:3000px;top:10px;width:200px;height:30px">
+        <input name="user" autocomplete="username">
+        <input name="pass" type="password">
+      </form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+    });
+    expect(await value("[name=user]")).toBe(USERNAME);
+    expect(await value("[name=pass]")).toBe(PASSWORD);
+    for (const trap of ["loginTrap", "hiddenUser", "offUser", "trapPass"]) {
+      expect(await value(`[name=${trap}]`), trap).toBe("");
+    }
+  });
+
+  it("takes a field marked as email for the username, even when its name says verification", async () => {
+    await open(
+      `${SITE}/verify`,
+      `<form><input name="verificationEmail" type="email" aria-label="Email">
+        <input name="pass" type="password">
+        <input name="otp" autocomplete="one-time-code"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"] });
+    expect(await value("[name=verificationEmail]")).toBe(USERNAME);
+    expect(await value("[name=otp]")).toBe(CODE);
+  });
+
+  it("takes the field just before a password outside any form, not an email field elsewhere", async () => {
+    await open(
+      `${SITE}/formless`,
+      `<header><input name="newsletter" type="email" placeholder="Email"></header>
+        <div><input name="loginId" placeholder="Your id"><input name="password" type="password"></div>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+    });
+    expect(await value("[name=loginId]")).toBe(USERNAME);
+    expect(await value("[name=newsletter]")).toBe("");
+  });
+
   it("leaves a sign-up form's new password alone", async () => {
     await open(
       `${SITE}/join`,
@@ -162,13 +237,25 @@ describe("sign-in fill", () => {
     });
     const boxes = await Promise.all([...CODE].map((_, index) => value(`[name=d${index}]`)));
     expect(boxes.join("")).toBe(CODE);
+
+    // Too few boxes, or a different field after them, gets no digit at all.
+    const five = [0, 1, 2, 3, 4]
+      .map((index) => `<input name="e${index}" maxlength="1" autocomplete="one-time-code">`)
+      .join("");
+    await open(
+      `${SITE}/five`,
+      `<form>${five}<input name="initial" maxlength="1" aria-label="Middle initial" style="width:30px"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    for (const name of ["e0", "e1", "e4", "initial"]) {
+      expect(await value(`[name=${name}]`), name).toBe("");
+    }
   });
 
   it("types nothing once the page has moved to another site", async () => {
     await open(`${SITE}/login`, `<input name="password" type="password">`);
-    const pinned = await readLoginSite(cdp);
     await open(`${OTHER}/login`, `<input name="password" type="password">`);
-    expect(await fillLogin(cdp, pinned!, { password: PASSWORD })).toEqual({
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "siteChanged",
       origin: OTHER,
     });
@@ -205,21 +292,37 @@ describe("sign-in fill", () => {
       origin: OTHER,
     });
     expect(await foreign.locator("input").inputValue()).toBe("");
+
+    // A sandboxed frame from this site is another origin, which its address doesn't name.
+    await open(
+      `${SITE}/sandboxed`,
+      `<iframe sandbox src="${SITE}/frame" style="width:400px;height:200px"></iframe>`,
+    );
+    await tab.frame({ url: `${SITE}/frame` })!.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "crossSiteFrame",
+      origin: "",
+    });
   });
 
   it("pins only an http(s) origin, in ASCII", async () => {
     await tab.setContent("<p>blank</p>");
-    expect(await readLoginSite(cdp), "about:blank").toBeNull();
+    const opaque = { outcome: "site", origin: null };
+    expect(await readLoginSite(cdp), "about:blank").toEqual(opaque);
     await tab.goto("data:text/html,<input type=password>");
-    expect(await readLoginSite(cdp), "data:").toBeNull();
-    expect(await fillLogin(cdp, "null", { password: PASSWORD })).toEqual({
+    expect(await readLoginSite(cdp), "data:").toEqual(opaque);
+    // An opaque page's origin reads "null", which isn't a site to name.
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "siteChanged",
-      origin: "null",
+      origin: "",
     });
 
     pages.set("https://xn--bcher-kva.example.test/", page("<p>books</p>"));
     await tab.goto("https://bücher.example.test/");
-    expect(await readLoginSite(cdp)).toBe("https://xn--bcher-kva.example.test");
+    expect(await readLoginSite(cdp)).toEqual({
+      outcome: "site",
+      origin: "https://xn--bcher-kva.example.test",
+    });
 
     expect(loginOrigin("https://xn--bcher-kva.example.test")).toBe(
       "https://xn--bcher-kva.example.test",
@@ -256,5 +359,41 @@ describe("sign-in fill", () => {
     const result = await fillLogin(throwing, SITE, { password: PASSWORD });
     expect(result).toEqual({ outcome: "failed" });
     expect(JSON.stringify(result)).not.toContain(PASSWORD);
+    expect(await readLoginSite(throwing), "not taken for a page without a site").toEqual({
+      outcome: "failed",
+    });
+  });
+
+  it("says the page left the site when a navigation cuts the fill short", async () => {
+    await open(`${SITE}/login`, `<input name="password" type="password">`);
+    await open(`${OTHER}/login`, `<input name="password" type="password">`);
+    // The page moves on as the fill is sent, so the call finds its world gone.
+    const racing = {
+      send: (method: string, params?: Record<string, unknown>) =>
+        method === "Runtime.callFunctionOn" && Array.isArray(params?.arguments)
+          ? Promise.reject(new Error("Execution context was destroyed."))
+          : cdp.send(method as "Page.getFrameTree", params as undefined),
+    } as unknown as CDPSession;
+    expect(await fillLogin(racing, SITE, { password: PASSWORD })).toEqual({
+      outcome: "siteChanged",
+      origin: OTHER,
+    });
+    expect(await value("[name=password]")).toBe("");
+  });
+
+  it("answers failed, and sends no fill, when a page script never yields", async () => {
+    await open(`${SITE}/busy`, `<input name="password" type="password">`);
+    // Calls on one session run in order, so everything after this waits behind the loop.
+    void cdp.send("Runtime.evaluate", { expression: "for (;;) {}" }).catch(() => undefined);
+    const sent: Array<unknown> = [];
+    const watched = {
+      send: (method: string, params?: Record<string, unknown>) => {
+        if (method === "Runtime.callFunctionOn") sent.push(params?.arguments);
+        return cdp.send(method as "Page.getFrameTree", params as undefined);
+      },
+    } as unknown as CDPSession;
+    expect(await readLoginSite(watched)).toEqual({ outcome: "failed" });
+    expect(await fillLogin(watched, SITE, { password: PASSWORD })).toEqual({ outcome: "failed" });
+    expect(sent, "no fill call reached the stuck renderer").toEqual([]);
   });
 });

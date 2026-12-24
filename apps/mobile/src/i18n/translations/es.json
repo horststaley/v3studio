@@ -13586,5 +13586,6 @@
   "b516f53e993358e7": "Primero toma el control de la pestaña. No se escribió nada.",
   "5f8d41e4173e6c97": "El navegador no está conectado, así que no se envió nada.",
   "91ba0075f235246d": "La conexión se cortó antes de que la página respondiera. Revisa la página antes de volver a intentarlo.",
-  "1b760bda921b7957": "La página no aceptó los valores. Revísala antes de volver a intentarlo."
+  "1b760bda921b7957": "La página no aceptó los valores. Revísala antes de volver a intentarlo.",
+  "1f8b21bbb3a2bd48": "La página salió de este sitio después de que abrieras esto, así que no se escribió nada y se borraron los valores."
 }

@@ -59,33 +59,58 @@ export const signInRequest = (
   ...(values.oneTimeCode ? { oneTimeCode: values.oneTimeCode } : {}),
 });
 
+const SIGN_IN_KINDS: ReadonlyArray<PreviewStreamLoginFieldKind> = [
+  "username",
+  "password",
+  "oneTimeCode",
+];
+
+/** The kinds holding a value, which is all a fill's answer needs to remember of what it sent. */
+export const signInKinds = (values: SignInValues) =>
+  SIGN_IN_KINDS.filter((kind) => values[kind] !== "");
+
 /**
- * The sheet after a fill. Filled values go at once; the rest stay for a login's next page, unless
- * the page left the site, which ends the sheet's use and clears everything.
+ * What the sheet keeps after a fill. Filled values go at once; the rest stay for a login's next
+ * page, unless the page left the site, which ends the sheet's use and clears everything.
  */
-export function afterSignIn(
+export function keptSignInValues(
   values: SignInValues,
   result: PreviewStreamViewerLoginResult,
-): {
-  readonly values: SignInValues;
-  readonly notice: SignInNotice | null;
-  readonly next: "done" | "nextPage" | "stay" | "siteLost";
-} {
+): SignInValues {
   switch (result.outcome) {
-    case "filled": {
-      const rest: SignInValues = {
+    case "filled":
+      return {
         username: result.filled.includes("username") ? "" : values.username,
         password: result.filled.includes("password") ? "" : values.password,
         oneTimeCode: result.filled.includes("oneTimeCode") ? "" : values.oneTimeCode,
       };
-      return { values: rest, notice: null, next: hasSignInValues(rest) ? "nextPage" : "done" };
-    }
     case "siteChanged":
-      return { values: NO_SIGN_IN_VALUES, notice: result, next: "siteLost" };
-    case "site":
-      return { values, notice: { outcome: "failed" }, next: "stay" };
+      return NO_SIGN_IN_VALUES;
     default:
-      return { values, notice: result, next: "stay" };
+      return values;
+  }
+}
+
+/** What the sheet does after a fill of the `sent` kinds, and what it says. */
+export function afterSignIn(
+  sent: ReadonlyArray<PreviewStreamLoginFieldKind>,
+  result: PreviewStreamViewerLoginResult,
+): {
+  readonly notice: SignInNotice | null;
+  readonly next: "done" | "nextPage" | "stay" | "siteLost";
+} {
+  switch (result.outcome) {
+    case "filled":
+      return {
+        notice: null,
+        next: sent.every((kind) => result.filled.includes(kind)) ? "done" : "nextPage",
+      };
+    case "siteChanged":
+      return { notice: result, next: "siteLost" };
+    case "site":
+      return { notice: { outcome: "failed" }, next: "stay" };
+    default:
+      return { notice: result, next: "stay" };
   }
 }
 

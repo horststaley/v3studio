@@ -3323,7 +3323,9 @@ it.live(
             oneTimeCode: SIGN_IN.code,
           }),
         ).toEqual([{ outcome: "filled", filled: ["username", "password", "oneTimeCode"] }]);
+        expect(yield* value("[name=user]")).toBe(SIGN_IN.username);
         expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+        expect(yield* value("[name=otp]")).toBe(SIGN_IN.code);
 
         const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
           scope,
@@ -3332,11 +3334,13 @@ it.live(
           input: {},
         });
         const seen = JSON.stringify({ sent, logged, snapshot });
-        expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
-          SIGN_IN.password,
-        );
-        expect(JSON.stringify({ sent, logged })).not.toContain(SIGN_IN.username);
-        expect(JSON.stringify({ sent, logged })).not.toContain(SIGN_IN.code);
+        for (const filled of [SIGN_IN.username, SIGN_IN.password, SIGN_IN.code]) {
+          expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
+            filled,
+          );
+        }
+        // The fields are in the snapshot, with what was filled hidden.
+        expect(JSON.stringify(snapshot)).toContain("textbox");
       }),
     ).pipe(Effect.provide(layer)),
 );

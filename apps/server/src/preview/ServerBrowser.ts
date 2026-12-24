@@ -3747,9 +3747,9 @@ const make = Effect.gen(function* () {
   };
 
   // Sign-in values reach only the page: no log, span, error or other output carries them.
+  // The tab's own session, since its snapshot world holds the marks that hide what was filled.
   const answerLogin = async (
     tab: ServerTab,
-    session: CDPSession,
     viewer: ViewerState,
     message: Record<string, unknown>,
   ) => {
@@ -3757,13 +3757,13 @@ const make = Effect.gen(function* () {
     if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > 64) return;
     const run = async (): Promise<LoginFill.LoginAnswer> => {
       if (message.type === "loginSite") {
-        return { outcome: "site", origin: await LoginFill.readLoginSite(session) };
+        return LoginFill.readLoginSite(tab.cdp);
       }
       const origin = LoginFill.loginOrigin(message.origin);
       const values = LoginFill.loginValues(message);
       // A JavaScript dialog holds the page's scripts, so the fill would wait behind it.
       if (origin === null || values === null || tab.dialog) return { outcome: "failed" };
-      return LoginFill.fillLogin(session, origin, values);
+      return LoginFill.fillLogin(tab.cdp, origin, values);
     };
     const result = await tab.control
       .human(viewer.id, run)
@@ -4144,7 +4144,7 @@ const make = Effect.gen(function* () {
               broadcastControl(tab);
               await releasing;
             } else if (message.type === "loginSite" || message.type === "login") {
-              await answerLogin(tab, session, viewer, message);
+              await answerLogin(tab, viewer, message);
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&
