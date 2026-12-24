@@ -23138,7 +23138,6 @@
   "ac3140520860ff19": "weeks",
   "420d6223a90d1083": "Unit",
   "81d6edcfb8f05e58": "Pick the project first.",
-  "9d5e2a29ce8ee826": "Search branches",
   "4eca866525b47030": "Use the server's default",
   "83557aa9b4d1c4a9": [["where"], "turned off"],
   "25778e90bcffb8c0": [["where"], "added"],
@@ -23185,7 +23184,6 @@
   "b22deab3a031b37c": "The saved value is not among the choices now. It stays until you pick another.",
   "746590dd269a274e": "No labels",
   "99425b3c1e3bc56c": "A saved label the tracker no longer lists stays until you take it off.",
-  "447eb3f53f738414": "No branches",
   "2681d6a48e7ed226": "The project isn't on this server, so its branches can't be listed.",
   "33316a402bd9e927": [
     {

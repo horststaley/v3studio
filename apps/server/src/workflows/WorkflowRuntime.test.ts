@@ -728,6 +728,59 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a file removed before the reload its settings save asked for lets its settings go", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    // Set, listing the folder waits for it: the save's reload is held there while the file goes.
+    let gate: Deferred.Deferred<void> | undefined;
+    const listing = yield* Deferred.make<void>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+      readDirectory: (path, options) => {
+        const held = gate;
+        return held === undefined
+          ? fileSystem.readDirectory(path, options)
+          : Deferred.succeed(listing, undefined).pipe(
+              Effect.andThen(Deferred.await(held)),
+              Effect.andThen(fileSystem.readDirectory(path, options)),
+            );
+      },
+    }));
+    yield* fileSystem.writeFileString(at("tuned.ts"), tuned("Tuned"));
+    yield* Effect.gen(function* () {
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      assert.strictEqual((yield* settings.list).groups.length, 1);
+      const release = yield* Deferred.make<void>();
+      gate = release;
+      yield* settings.save(
+        {
+          name: "tuned",
+          baseVersion: 0,
+          values: { shared: { word: "howdy", every: "1 hour" }, entries: {} },
+        },
+        { label: "Laptop", sessionId: "s" },
+      );
+      yield* Deferred.await(listing);
+      yield* fileSystem.remove(at("tuned.ts"));
+      gate = undefined;
+      yield* Deferred.succeed(release, undefined);
+      const groups = yield* settings.list.pipe(
+        Effect.map((listed) => listed.groups),
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: (groups) => groups.length === 0,
+        }),
+      );
+      assert.deepStrictEqual(groups, []);
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 // A rescan loads a file again only when it or a helper it imports changed, so a load that fails
 // on a missing helper must count that helper as imported for its creation to be seen.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>

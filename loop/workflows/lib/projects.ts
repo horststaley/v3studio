@@ -65,20 +65,25 @@ const Entry = Schema.Struct({
 
 /**
  * A project's entry in the file. What moved to the app is read once, as its first settings, and
- * may then be left out.
+ * may then be left out. Read as it is here: the settings' declaration checks it where it counts
+ * (as the first settings, or for a project the file brings in), so a value left stale in the
+ * file once the app holds the field can't stop the loop loading.
  */
+const Moved = Schema.optional(Schema.Unknown);
 const FileEntry = Schema.Struct({
   ...Entry.fields,
-  project: Schema.optional(Entry.fields.project),
-  repo: Schema.optional(Entry.fields.repo),
-  base: Schema.optional(Entry.fields.base),
-  labels: Schema.optional(Entry.fields.labels),
-  done: Schema.optional(Entry.fields.done),
-  builder: Schema.optional(Entry.fields.builder),
-  rounds: Schema.optional(Entry.fields.rounds),
-  merge_method: Schema.optional(Entry.fields.merge_method),
-  timeouts: Schema.optional(Entry.fields.timeouts),
-  ci: Schema.optional(Entry.fields.ci),
+  project: Moved,
+  repo: Moved,
+  base: Moved,
+  labels: Moved,
+  started: Moved,
+  done: Moved,
+  dispatch: Moved,
+  builder: Moved,
+  rounds: Moved,
+  merge_method: Moved,
+  timeouts: Moved,
+  ci: Moved,
 });
 type FileEntry = typeof FileEntry.Type;
 
@@ -95,8 +100,8 @@ const Machine = Schema.Struct({
   }),
   /** `loop-box`, whose `clean RUN` removes a run's boxes at its end. */
   boxes: Schema.optional(Schema.String),
-  /** Read once into the app's settings, as their first sweep. */
-  sweep: Schema.optional(Span),
+  /** Read once into the app's settings, as their first sweep, which checks it. */
+  sweep: Moved,
   projects: Schema.Record(Schema.String, FileEntry),
 });
 export type Machine = typeof Machine.Type;
@@ -179,6 +184,12 @@ const brief = (folder: string | undefined, role: string) => {
   return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
 };
 
+/** `key` of a group such as `timeouts`; a group that isn't one is passed on, for its check. */
+const inside = (group: unknown, key: string) =>
+  group !== null && typeof group === "object" && !Array.isArray(group)
+    ? (group as Record<string, unknown>)[key]
+    : group;
+
 /** A file entry's values as the app's fields hold them, leaving out what it leaves out. */
 const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
   const fields: Record<string, unknown> = {
@@ -192,12 +203,12 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     reviewers: entry.reviewers,
     dispatch: entry.dispatch,
     builder: entry.builder,
-    timeout_dispatch: entry.timeouts?.dispatch,
-    timeout_build: entry.timeouts?.build,
-    timeout_review: entry.timeouts?.review,
-    timeout_question: entry.timeouts?.question,
-    ci_poll: entry.ci?.poll,
-    ci_polls: entry.ci?.polls,
+    timeout_dispatch: inside(entry.timeouts, "dispatch"),
+    timeout_build: inside(entry.timeouts, "build"),
+    timeout_review: inside(entry.timeouts, "review"),
+    timeout_question: inside(entry.timeouts, "question"),
+    ci_poll: inside(entry.ci, "poll"),
+    ci_polls: inside(entry.ci, "polls"),
     merge_method: entry.merge_method,
     brief_dispatch: brief(entry.briefs, "dispatch"),
     brief_builder: brief(entry.briefs, "builder"),

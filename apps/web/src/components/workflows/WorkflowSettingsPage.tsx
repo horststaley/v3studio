@@ -28,9 +28,11 @@ import { usePaginatedBranches } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { vcsEnvironment } from "../../state/vcs";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { BranchPicker } from "../BranchPicker";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -1067,25 +1069,63 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
     useMessages(),
   );
   const saved = typeof value === "string" ? value : null;
+  // Looked up by name, as the list loads a page at a time: one past the pages loaded so far is
+  // still a branch of the project.
+  const lookup = useEnvironmentQuery(
+    open && cwd !== null && saved !== null
+      ? vcsEnvironment.listRefs({ environmentId, input: { cwd, query: saved, limit: 200 } })
+      : null,
+  );
   const names = branchNames(branches.refs);
-  const items = saved === null || names.includes(saved) ? names : [saved, ...names];
+  const shownSaved =
+    saved !== null && !names.includes(saved) && saved.toLowerCase().includes(query.toLowerCase());
+  const items = shownSaved ? [saved, ...names] : names;
   const missing =
-    saved !== null && branches.data !== null && query === "" && !names.includes(saved);
+    saved !== null &&
+    lookup.data !== null &&
+    lookup.data.nextCursor === null &&
+    !branchNames(lookup.data.refs).includes(saved);
+  const hasNextPage = branches.data?.nextCursor != null;
+  const close = (next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  };
+  const pick = (name: string) => {
+    onChange(name);
+    close(false);
+  };
   return (
     <div className="space-y-1">
-      <Combobox
+      <BranchPicker
         items={items}
+        filteredItems={items}
         value={saved}
-        inputValue={query}
-        onInputValueChange={setQuery}
+        query={query}
+        onQueryChange={setQuery}
         open={open}
-        onOpenChange={setOpen}
-        disabled={disabled || cwd === null}
-        onValueChange={(next) => {
-          if (typeof next === "string") onChange(next);
-        }}
+        onOpenChange={close}
+        onSelectItem={pick}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={branches.isFetchingNextPage}
+        onLoadNext={branches.loadNext}
+        statusText={
+          branches.error ??
+          (branches.isLoadingFirstPage
+            ? gt`Loading refs...`
+            : branches.isFetchingNextPage
+              ? gt`Loading more refs...`
+              : null)
+        }
+        isLoadingRefs={branches.isLoadingFirstPage}
+        popupProps={{ align: "start", side: "bottom", className: "flex w-72 flex-col" }}
+        renderItem={(name, index) => (
+          <ComboboxItem key={name} index={index} value={name} onClick={() => pick(name)}>
+            {name}
+          </ComboboxItem>
+        )}
       >
         <ComboboxTrigger
+          disabled={disabled || cwd === null}
           render={<Button variant="outline" size="sm" />}
           className="w-full justify-between"
           aria-label={field.title}
@@ -1094,18 +1134,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
           <span className="flex-1 truncate text-left">{saved ?? gt`None`}</span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
         </ComboboxTrigger>
-        <ComboboxPopup align="start" className="w-72">
-          <ComboboxSearchInput placeholder={gt`Search branches`} />
-          <ComboboxEmpty>{branches.error ?? <T>No branches</T>}</ComboboxEmpty>
-          <ComboboxList>
-            {(item: string) => (
-              <ComboboxItem key={item} value={item}>
-                {item}
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </ComboboxPopup>
-      </Combobox>
+      </BranchPicker>
       {cwd === null ? (
         <p className="text-xs text-muted-foreground">
           <T>The project isn't on this server, so its branches can't be listed.</T>

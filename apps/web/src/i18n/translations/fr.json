@@ -23546,7 +23546,6 @@
   "ac3140520860ff19": "semaines",
   "420d6223a90d1083": "Unité",
   "81d6edcfb8f05e58": "Choisissez d'abord le projet.",
-  "9d5e2a29ce8ee826": "Rechercher des branches",
   "4eca866525b47030": "Utiliser la valeur par défaut du serveur",
   "83557aa9b4d1c4a9": [["where"], "désactivé"],
   "25778e90bcffb8c0": [["where"], "ajouté"],
@@ -23593,7 +23592,6 @@
   "b22deab3a031b37c": "La valeur enregistrée ne figure plus parmi les choix. Elle reste jusqu'à ce que vous en choisissiez une autre.",
   "746590dd269a274e": "Aucune étiquette",
   "99425b3c1e3bc56c": "Une étiquette enregistrée que le tracker ne liste plus reste jusqu'à ce que vous la retiriez.",
-  "447eb3f53f738414": "Aucune branche",
   "2681d6a48e7ed226": "Le projet n'est pas sur ce serveur, ses branches ne peuvent donc pas être listées.",
   "33316a402bd9e927": [
     {

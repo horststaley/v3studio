@@ -384,6 +384,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   // Files turned away because another file declares their settings: tried again on every
   // reload, though unchanged, until the other file lets the settings go.
   const clashing = new Set<string>();
+  // Files a settings save loads again, though unchanged. Kept apart from `seen`, which says
+  // which files were there, so one removed before that reload still lets its settings go.
+  const again = new Set<string>();
   /** The local files each file imported when it last loaded. */
   const helpers = new Map<string, ReadonlyArray<string>>();
   const snapshot = (source: string, files: ReadonlyArray<string>) =>
@@ -584,8 +587,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
       const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
-      if (unchanged && !clashing.has(name) && !retried.has(name)) continue;
+      if (unchanged && !clashing.has(name) && !retried.has(name) && !again.has(name)) continue;
       changed = true;
+      again.delete(name);
       // On its second try a file looks past what the files still waiting for theirs declared
       // before: two files that swap their settings each clash at first with the other's old
       // declaration. Once a file's second try is over, what it declares counts again.
@@ -620,6 +624,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       registry.forget(name);
       seen.delete(name);
       clashing.delete(name);
+      again.delete(name);
       helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
@@ -926,7 +931,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       }).pipe(Effect.map((loaded) => ("problem" in loaded ? loaded.problem.message : undefined))),
     // Loaded again, so the triggers it makes from its settings follow them.
     changed: (file) =>
-      Effect.sync(() => seen.delete(file)).pipe(
+      Effect.sync(() => again.add(file)).pipe(
         Effect.andThen(lock.withPermits(1)(reload())),
         Effect.catchCause((cause) =>
           Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),

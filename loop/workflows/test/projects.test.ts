@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 import { afterEach } from "vite-plus/test";
 
+import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import "./globals.ts";
 import { LOOP, projectsOn, readProject } from "../lib/projects.ts";
 
@@ -19,12 +20,17 @@ afterEach(() => {
   delete process.env["LOOP_PROJECTS"];
 });
 
-const settingsWith = (entry: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+const settingsWith = (
+  entry: Record<string, unknown>,
+  more: Record<string, unknown> = {},
+  machine: Record<string, unknown> = {},
+) => {
   const file = NodePath.join(folder, "projects.json");
   NodeFS.writeFileSync(
     file,
     JSON.stringify({
       ...example,
+      ...machine,
       projects: { example: { ...example.projects.example, briefs, ...entry }, ...more },
     }),
   );
@@ -111,6 +117,20 @@ describe("the loop's settings", () => {
       field: "reviewers",
       message: 'name each reviewer with letters, digits, dashes and underscores, not "two words"',
     });
+  });
+  it("leaves a value the app holds now be in the file, but checks it as the first settings", () => {
+    settingsWith({});
+    const saved = declared().now();
+    // Left stale in the file after the import: the app's values count, and the loop loads.
+    settingsWith({ rounds: 0, timeouts: "soon", merge_method: "fast" }, {}, { sweep: 5 });
+    const loop = declare("loop", LOOP, {
+      get: () => ({ version: 2, values: { shared: saved.shared, entries: saved.entries } }),
+    });
+    expect(loop.handle.now().entries["example"]?.values["rounds"]).toBe(
+      saved.entries["example"]?.values["rounds"],
+    );
+    // As the first settings, the declaration checks them.
+    expect(declared).toThrow("Review rounds");
   });
 });
 
