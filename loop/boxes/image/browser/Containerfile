@@ -62,11 +62,16 @@ RUN set -eu; unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; \
 COPY --from=fetch --chown=root:root /out /usr/local/lib/box-browser
 COPY --chown=root:root --chmod=0644 image/browser/box-browser.mjs /usr/local/lib/box-browser/box-browser.mjs
 COPY --chown=root:root image/browser/skills /etc/claude-code/.claude/skills
-RUN chmod -R a+rX,go-w /usr/local/lib/box-browser /etc/claude-code \
-    && ln -s /usr/local/lib/box-browser/box-browser.mjs /usr/local/bin/box-browser \
-    && chmod 0755 /usr/local/lib/box-browser/box-browser.mjs \
-    && missing="$(ldd /usr/local/lib/box-browser/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found' || true)" \
-    && if [ -n "${missing}" ]; then echo "${missing}" >&2; exit 1; fi \
-    && box-browser --version
+# Chrome must load: ldd must succeed and find every library, and Chrome must run and name the
+# pinned version.
+RUN set -eu; . /usr/local/share/loop-box/browser-pins; \
+    chmod -R a+rX,go-w /usr/local/lib/box-browser /etc/claude-code; \
+    ln -s /usr/local/lib/box-browser/box-browser.mjs /usr/local/bin/box-browser; \
+    chmod 0755 /usr/local/lib/box-browser/box-browser.mjs; \
+    chrome=/usr/local/lib/box-browser/chrome-headless-shell-linux64/chrome-headless-shell; \
+    libraries="$(ldd "${chrome}")"; \
+    if printf '%s\n' "${libraries}" | grep 'not found' >&2; then exit 1; fi; \
+    "${chrome}" --no-sandbox --version | grep -F "${CHROME_VERSION}"; \
+    box-browser --version
 
 LABEL org.opencontainers.image.description="The loop boxes' agent image, with a browser"

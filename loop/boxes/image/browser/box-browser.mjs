@@ -31,8 +31,11 @@ const RELAY_PORT = "3128";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const IDLE_MS = 30 * 60_000;
 const TIMEOUT_MS = 30_000;
-/** How long a command may take before its answer says so; a stuck page can't hold the rest. */
-const COMMAND_MS = { eval: TIMEOUT_MS, wait: 75_000 };
+/**
+ * How long a command may take before its answer says so; a stuck page can't hold the rest. A
+ * shot's four pictures may each take 2 + 5 + 30 s, its own limits.
+ */
+const COMMAND_MS = { eval: TIMEOUT_MS, wait: 75_000, shot: 180_000 };
 const DEFAULT_COMMAND_MS = 120_000;
 const START_MS = 60_000;
 const MAX_EVENTS = 500;
@@ -300,9 +303,12 @@ async function serve() {
   });
   process.on("SIGTERM", () => stop());
   touch();
-  ready = launch(stop).catch((e) => {
-    throw new Error(`the browser didn't start: ${e instanceof Error ? e.message : String(e)}`);
-  });
+  // Chrome's start has its own limit; this one bounds the setting up after it too.
+  ready = within(launch(stop), 2 * START_MS, `no browser in ${(2 * START_MS) / 1000} s`).catch(
+    (e) => {
+      throw new Error(`the browser didn't start: ${e instanceof Error ? e.message : String(e)}`);
+    },
+  );
   try {
     (await ready).browser.on("disconnected", () => stop());
   } catch (e) {
