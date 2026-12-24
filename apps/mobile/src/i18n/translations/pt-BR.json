@@ -13581,5 +13581,11 @@
   "55030794be720f90": "A página tem mais de um campo onde o código de uso único poderia entrar, então ele não foi digitado. Digite-o você mesmo na página.",
   "ba53983dcbc072bf": "Nenhum campo desta página é claramente para o nome de usuário, então ele não foi digitado. Se a página pedir, digite-o você mesmo, ou siga para a próxima página e preencha o resto aqui.",
   "72d3a33d91f3bc7d": "Nenhum campo desta página é claramente para a senha, então ela não foi digitada. Se a página pedir, digite-a você mesmo, ou siga para a próxima página e preencha o resto aqui.",
-  "d478f5bcbaac1b9b": "Nenhum campo desta página é claramente para o código de uso único, então ele não foi digitado. Se a página pedir, digite-o você mesmo, ou siga para a próxima página e preencha o resto aqui."
+  "d478f5bcbaac1b9b": "Nenhum campo desta página é claramente para o código de uso único, então ele não foi digitado. Se a página pedir, digite-o você mesmo, ou siga para a próxima página e preencha o resto aqui.",
+  "676b00a66b975833": [
+    "A página foi para ",
+    ["origin"],
+    " enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página."
+  ],
+  "f18952464985eaf0": "A página saiu deste site enquanto era preenchida, então o resto não foi digitado e os valores foram apagados. Confira a página."
 }

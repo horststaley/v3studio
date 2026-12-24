@@ -13627,5 +13627,11 @@
   "55030794be720f90": "Die Seite hat mehr als ein Feld, in das der Einmalcode gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein.",
   "ba53983dcbc072bf": "Kein Feld auf dieser Seite ist eindeutig für den Benutzernamen, daher wurde er nicht eingetippt. Wenn die Seite danach fragt, gib ihn selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus.",
   "72d3a33d91f3bc7d": "Kein Feld auf dieser Seite ist eindeutig für das Passwort, daher wurde es nicht eingetippt. Wenn die Seite danach fragt, gib es selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus.",
-  "d478f5bcbaac1b9b": "Kein Feld auf dieser Seite ist eindeutig für den Einmalcode, daher wurde er nicht eingetippt. Wenn die Seite danach fragt, gib ihn selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus."
+  "d478f5bcbaac1b9b": "Kein Feld auf dieser Seite ist eindeutig für den Einmalcode, daher wurde er nicht eingetippt. Wenn die Seite danach fragt, gib ihn selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus.",
+  "676b00a66b975833": [
+    "Die Seite ist beim Ausfüllen zu ",
+    ["origin"],
+    " gewechselt. Daher wurde der Rest nicht eingetippt und die Werte wurden gelöscht. Prüfe die Seite."
+  ],
+  "f18952464985eaf0": "Die Seite hat diese Website beim Ausfüllen verlassen. Daher wurde der Rest nicht eingetippt und die Werte wurden gelöscht. Prüfe die Seite."
 }

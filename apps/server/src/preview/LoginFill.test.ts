@@ -743,6 +743,9 @@ describe("sign-in fill", () => {
       `<input name="user_code">`,
       `<input name="account_pin">`,
       `<input name="userPinInput" placeholder="PIN">`,
+      `<input id="code" name="code" aria-label="Offer code">`,
+      `<input id="code" name="code" aria-label="Code de r&eacute;duction">`,
+      `<input id="otp" name="otp" placeholder="Enter your offer code">`,
     ]) {
       await open(
         `${SITE}/unsaid-code`,
@@ -853,6 +856,9 @@ describe("sign-in fill", () => {
 
   it("takes as the username fallback no field named for a person's name or claimed for a code", async () => {
     for (const field of [
+      `<label for="site">Website</label><input id="site" name="user_website">`,
+      `<input name="user_website">`,
+      `<input name="fname">`,
       `<input name="fullName">`,
       `<input name="displayName">`,
       `<input name="name">`,
@@ -1443,6 +1449,19 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "siteChanged",
       origin: OTHER,
+    });
+    await tab.waitForURL(`${OTHER}/login`);
+    expect(await value("[name=password]")).toBe("");
+    // One that leaves after a value went in says so, and types nothing more.
+    await open(
+      `${SITE}/left-after`,
+      `<form><input name="user" autocomplete="username" oninput="location.href='${OTHER}/login'">
+        <input name="password" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "siteChanged",
+      origin: OTHER,
+      typed: true,
     });
     await tab.waitForURL(`${OTHER}/login`);
     expect(await value("[name=password]")).toBe("");

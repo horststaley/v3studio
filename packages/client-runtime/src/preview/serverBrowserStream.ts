@@ -186,7 +186,8 @@ export type PreviewStreamLoginResult =
     }
   | { readonly outcome: "unsure"; readonly unsure: ReadonlyArray<PreviewStreamLoginFieldKind> }
   | { readonly outcome: "noField" }
-  | { readonly outcome: "siteChanged"; readonly origin: string }
+  /** `typed`: the page left as it was being filled, after a value went in. */
+  | { readonly outcome: "siteChanged"; readonly origin: string; readonly typed?: true }
   | { readonly outcome: "crossSiteFrame"; readonly origin: string }
   | { readonly outcome: "notInControl" }
   | { readonly outcome: "failed" };
@@ -199,7 +200,7 @@ const LOGIN_FIELD_KINDS: ReadonlyArray<PreviewStreamLoginFieldKind> = [
 
 const decodeLoginResult = (value: unknown): PreviewStreamLoginResult | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { outcome, origin, filled, unsure } = value as Record<string, unknown>;
+  const { outcome, origin, filled, unsure, typed } = value as Record<string, unknown>;
   const kinds = (list: unknown) =>
     Array.isArray(list) ? LOGIN_FIELD_KINDS.filter((kind) => list.includes(kind)) : [];
   switch (outcome) {
@@ -212,6 +213,8 @@ const decodeLoginResult = (value: unknown): PreviewStreamLoginResult | null => {
     case "unsure":
       return Array.isArray(unsure) ? { outcome, unsure: kinds(unsure) } : null;
     case "siteChanged":
+      if (typeof origin !== "string") return null;
+      return typed === true ? { outcome, origin, typed } : { outcome, origin };
     case "crossSiteFrame":
       return typeof origin === "string" ? { outcome, origin } : null;
     case "noField":

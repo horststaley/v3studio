@@ -13593,5 +13593,11 @@
   "55030794be720f90": "La página tiene más de un campo donde podría ir el código de un solo uso, así que no se escribió. Escríbelo tú en la página.",
   "ba53983dcbc072bf": "Ningún campo de esta página es claramente para el nombre de usuario, así que no se escribió. Si la página lo pide, escríbelo tú, o pasa a la página siguiente y rellena el resto aquí.",
   "72d3a33d91f3bc7d": "Ningún campo de esta página es claramente para la contraseña, así que no se escribió. Si la página la pide, escríbela tú, o pasa a la página siguiente y rellena el resto aquí.",
-  "d478f5bcbaac1b9b": "Ningún campo de esta página es claramente para el código de un solo uso, así que no se escribió. Si la página lo pide, escríbelo tú, o pasa a la página siguiente y rellena el resto aquí."
+  "d478f5bcbaac1b9b": "Ningún campo de esta página es claramente para el código de un solo uso, así que no se escribió. Si la página lo pide, escríbelo tú, o pasa a la página siguiente y rellena el resto aquí.",
+  "676b00a66b975833": [
+    "La página se fue a ",
+    ["origin"],
+    " mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página."
+  ],
+  "f18952464985eaf0": "La página salió de este sitio mientras se rellenaba, así que el resto no se escribió y los valores se borraron. Revisa la página."
 }

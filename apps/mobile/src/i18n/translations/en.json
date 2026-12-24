@@ -13381,5 +13381,11 @@
   "55030794be720f90": "The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself.",
   "ba53983dcbc072bf": "No field on this page is clearly for the username, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.",
   "72d3a33d91f3bc7d": "No field on this page is clearly for the password, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.",
-  "d478f5bcbaac1b9b": "No field on this page is clearly for the one-time code, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here."
+  "d478f5bcbaac1b9b": "No field on this page is clearly for the one-time code, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.",
+  "676b00a66b975833": [
+    "The page moved to ",
+    ["origin"],
+    " as it was being filled, so the rest wasn't typed and the values were cleared. Check the page."
+  ],
+  "f18952464985eaf0": "The page left this site as it was being filled, so the rest wasn't typed and the values were cleared. Check the page."
 }

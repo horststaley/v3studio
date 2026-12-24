@@ -471,6 +471,8 @@ describe("preview stream sign-in", () => {
     answer("r8", { outcome: "failed" });
     answer("r9", { outcome: "filled", filled: ["password"], unsure: ["username"] });
     answer("r10", { outcome: "unsure", unsure: ["oneTimeCode", "other"] });
+    answer("r11", { outcome: "siteChanged", origin: "https://other.test", typed: true });
+    answer("r12", { outcome: "siteChanged", origin: "", typed: "yes" });
     answer("bad", { outcome: "siteChanged" });
     answer("bad", { outcome: "unsure" });
     answer("bad", { outcome: "filled" });
@@ -487,6 +489,8 @@ describe("preview stream sign-in", () => {
       ["r8", { outcome: "failed" }],
       ["r9", { outcome: "filled", filled: ["password"], unsure: ["username"] }],
       ["r10", { outcome: "unsure", unsure: ["oneTimeCode"] }],
+      ["r11", { outcome: "siteChanged", origin: "https://other.test", typed: true }],
+      ["r12", { outcome: "siteChanged", origin: "" }],
     ]);
   });
 });

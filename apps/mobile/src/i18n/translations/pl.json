@@ -14685,5 +14685,11 @@
   "55030794be720f90": "Strona ma więcej niż jedno pole, w które mógłby trafić kod jednorazowy, więc go nie wpisano. Wpisz go na stronie samodzielnie.",
   "ba53983dcbc072bf": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na nazwę użytkownika, więc jej nie wpisano. Jeśli strona o nią prosi, wpisz ją samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj.",
   "72d3a33d91f3bc7d": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na hasło, więc go nie wpisano. Jeśli strona o nie prosi, wpisz je samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj.",
-  "d478f5bcbaac1b9b": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na kod jednorazowy, więc go nie wpisano. Jeśli strona o niego prosi, wpisz go samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj."
+  "d478f5bcbaac1b9b": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na kod jednorazowy, więc go nie wpisano. Jeśli strona o niego prosi, wpisz go samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj.",
+  "676b00a66b975833": [
+    "Podczas wypełniania strona przeszła do ",
+    ["origin"],
+    ", więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę."
+  ],
+  "f18952464985eaf0": "Podczas wypełniania strona opuściła tę witrynę, więc reszty nie wpisano, a wartości wyczyszczono. Sprawdź stronę."
 }

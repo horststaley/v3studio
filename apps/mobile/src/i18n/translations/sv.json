@@ -13454,5 +13454,11 @@
   "55030794be720f90": "Sidan har mer än ett fält där engångskoden kan höra hemma, så den skrevs inte in. Skriv in den på sidan själv.",
   "ba53983dcbc072bf": "Inget fält på sidan är tydligt avsett för användarnamnet, så det skrevs inte in. Om sidan frågar efter det, skriv in det själv, eller gå vidare till nästa sida och fyll i resten här.",
   "72d3a33d91f3bc7d": "Inget fält på sidan är tydligt avsett för lösenordet, så det skrevs inte in. Om sidan frågar efter det, skriv in det själv, eller gå vidare till nästa sida och fyll i resten här.",
-  "d478f5bcbaac1b9b": "Inget fält på sidan är tydligt avsett för engångskoden, så den skrevs inte in. Om sidan frågar efter den, skriv in den själv, eller gå vidare till nästa sida och fyll i resten här."
+  "d478f5bcbaac1b9b": "Inget fält på sidan är tydligt avsett för engångskoden, så den skrevs inte in. Om sidan frågar efter den, skriv in den själv, eller gå vidare till nästa sida och fyll i resten här.",
+  "676b00a66b975833": [
+    "Sidan gick till ",
+    ["origin"],
+    " medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan."
+  ],
+  "f18952464985eaf0": "Sidan lämnade webbplatsen medan den fylldes i, så resten skrevs inte in och värdena rensades. Kontrollera sidan."
 }

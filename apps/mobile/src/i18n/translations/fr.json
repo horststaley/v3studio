@@ -13638,5 +13638,11 @@
   "55030794be720f90": "La page a plus d'un champ où le code à usage unique pourrait aller, il n'a donc pas été saisi. Saisissez-le vous-même sur la page.",
   "ba53983dcbc072bf": "Aucun champ de cette page n'est clairement destiné à l'identifiant, il n'a donc pas été saisi. Si la page le demande, saisissez-le vous-même, ou passez à la page suivante et remplissez le reste ici.",
   "72d3a33d91f3bc7d": "Aucun champ de cette page n'est clairement destiné au mot de passe, il n'a donc pas été saisi. Si la page le demande, saisissez-le vous-même, ou passez à la page suivante et remplissez le reste ici.",
-  "d478f5bcbaac1b9b": "Aucun champ de cette page n'est clairement destiné au code à usage unique, il n'a donc pas été saisi. Si la page le demande, saisissez-le vous-même, ou passez à la page suivante et remplissez le reste ici."
+  "d478f5bcbaac1b9b": "Aucun champ de cette page n'est clairement destiné au code à usage unique, il n'a donc pas été saisi. Si la page le demande, saisissez-le vous-même, ou passez à la page suivante et remplissez le reste ici.",
+  "676b00a66b975833": [
+    "La page est passée à ",
+    ["origin"],
+    " pendant le remplissage, le reste n'a donc pas été saisi et les valeurs ont été effacées. Vérifiez la page."
+  ],
+  "f18952464985eaf0": "La page a quitté ce site pendant le remplissage, le reste n'a donc pas été saisi et les valeurs ont été effacées. Vérifiez la page."
 }

@@ -28,7 +28,8 @@ export type LoginFillResult =
     }
   | { readonly outcome: "unsure"; readonly unsure: ReadonlyArray<LoginFieldKind> }
   | { readonly outcome: "noField" }
-  | { readonly outcome: "siteChanged"; readonly origin: string }
+  /** `typed`: the page left as it was being filled, after a value went in. */
+  | { readonly outcome: "siteChanged"; readonly origin: string; readonly typed?: true }
   | { readonly outcome: "crossSiteFrame"; readonly origin: string }
   | { readonly outcome: "failed" };
 
@@ -57,6 +58,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // A page handler can start a navigation as a field is focused or typed into: from then on
   // nothing more is typed, and the answer says whether the page is leaving the site.
   let leaving = null;
+  let typedAny = false;
   const watch = new AbortController();
   globalThis.navigation?.addEventListener(
     "navigate",
@@ -241,15 +243,18 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // A person's name is no login, though a page may still mark such a field for the username.
   const personName =
     /first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|middle|initial|^\\s*name\\b/;
-  // A caption's account words, leaving out those that only say where a code goes:
-  // "Email verification code", "the code we sent to your phone".
-  const accountWords = (text) =>
-    userHint.test(
-      text.replace(
-        /(e-?mail|sms|phone|text|app)\\W{0,3}((verification|one.?time|security|login|sign.?in)\\W{0,3})?(code|pin|otp|passcode)|to\\W+your\\W+(e-?mail|phone|mobile|device)/g,
-        " ",
-      ),
-    );
+  // A name or caption claims an account in words that all say one, as with codes: "Email or
+  // phone number" does, "user_website" or "Username, we'll text you a code" doesn't.
+  const accountTerm =
+    /^(user|username|userid|usuario|utilisateur|benutzer|benutzername|login|loginid|logon|signin|email|mail|correo|account|identifier|phone|mobile|cell|tel|telephone)$/;
+  const accountFiller =
+    /^(\\d+|[a-z]|id|your|the|enter|address|adresse|number|no|name|nom|or|and|of|here|sign|in|required|optional|de|du|votre|ihre|txt|input|field|form|electr[o\\u00f3]nico)$/;
+  const wordsOf = (text) => text.split(/[^\\p{L}\\p{N}]+/u).filter(Boolean);
+  const saysAccount = (text) => {
+    const words = wordsOf(text);
+    return words.some((word) => accountTerm.test(word)) &&
+      words.every((word) => accountTerm.test(word) || accountFiller.test(word));
+  };
   let candidates = inputs.filter(usable);
   // What each thing the page says of a field claims it for: its mark (autocomplete or type), its
   // own name, and its captions. A name or caption that speaks of both an account and a code
@@ -257,24 +262,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const claims = (input) => {
     const name = own(input);
     const caption = captioned(input, false);
-    const nameCode = saysCode(name);
-    const nameUser =
-      userHint.test(name) &&
-      (!codeWords.test(name) || accountCodes.test(name)) &&
-      !codeHint.test(name);
-    const captionCode = saysCode(caption);
-    const captionUser = accountWords(caption);
+    // A caption or placeholder that speaks of a code in other words is for another kind of code
+    // ("Offer code"), whatever the name says.
+    const shown = captioned(input);
+    const otherCode = proseCode.test(shown) && !saysCode(shown);
     return {
       code:
         tokens(input).includes("one-time-code") ||
-        nameCode ||
-        (captionCode && !captionUser),
+        ((saysCode(name) || saysCode(caption)) && !otherCode),
       user:
         tokens(input).includes("username") ||
         tokens(input).includes("email") ||
         input.type === "email" ||
-        nameUser ||
-        (captionUser && !proseCode.test(caption)),
+        saysAccount(name) ||
+        (accountCodes.test(name) && !codeHint.test(name)) ||
+        saysAccount(caption),
     };
   };
   // Anything about the field, placeholder included, that says another kind of code or field.
@@ -375,7 +377,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       // rules can't read, in any language, could be for anything.
       !claims(input).code &&
       (accountCodes.test(everything(input)) ||
-        (!captioned(input).trim() && !codeWords.test(own(input)) && !codeHint.test(own(input))));
+        (!captioned(input).trim() &&
+          // A name it can't read ("fname") could be for anything too.
+          wordsOf(own(input)).every(
+            (word) => accountTerm.test(word) || accountFiller.test(word) || /^[a-z]{0,2}\\d*$/.test(word),
+          )));
     const form = password && password !== UNSURE ? password.form : null;
     const scope = form ? candidates.filter((input) => input.form === form) : candidates;
     const said = scope.filter(saysUser);
@@ -439,6 +445,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     if (!fits(input, kind, run)) return false;
     const previous = input.value;
     setter.call(input, value);
+    typedAny = true;
     // A number field drops what isn't a number; that value wasn't typed.
     if (input.value !== value) {
       setter.call(input, previous);
@@ -496,7 +503,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     } catch {}
     // Where it's going unknown, or still on the site: the values weren't all taken.
     if (to === "" || to === expected) return { outcome: "failed" };
-    return { outcome: "siteChanged", origin: /^https?:/.test(to) ? to : "" };
+    // A value already in the page when it left says so: not "nothing was typed".
+    const origin = /^https?:/.test(to) ? to : "";
+    return typedAny ? { outcome: "siteChanged", origin, typed: true } : { outcome: "siteChanged", origin };
   }
   if (filled.length > 0) return { outcome: "filled", filled, unsure };
   if (unsure.length > 0) return { outcome: "unsure", unsure };
@@ -521,6 +530,11 @@ const asResult = (value: unknown): LoginFillResult => {
     case "noField":
       return { outcome: "noField" };
     case "siteChanged":
+      return typeof record.origin !== "string"
+        ? { outcome: "failed" }
+        : record.typed === true
+          ? { outcome: "siteChanged", origin: record.origin, typed: true }
+          : { outcome: "siteChanged", origin: record.origin };
     case "crossSiteFrame":
       return typeof record.origin === "string"
         ? { outcome: record.outcome, origin: record.origin }
