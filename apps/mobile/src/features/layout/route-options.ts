@@ -71,7 +71,7 @@ export interface SheetRouteOptions {
   readonly header?: HeaderStyle;
   /** The initial detent, or "full" for a sheet that always covers the window. */
   readonly detent: number | "full";
-  /** The largest detent. Defaults to the full window on iOS, where the Duo needs it. */
+  /** The largest detent. Defaults to the full window on iOS. */
   readonly maxDetent?: number;
   /** Android's expanded detent when `maxDetent` is unset. */
   readonly androidMaxDetent?: number;
@@ -82,10 +82,7 @@ export interface SheetRouteOptions {
    * full screen (Android formSheets can't host a keyboard-driven composer).
    */
   readonly android?: "sheet" | "card" | "fullScreen";
-  /**
-   * The sheet keeps the Duo's rail and spans it, and its content insets itself. Other sheets move
-   * the status bar above the sheet at the full detent.
-   */
+  /** The sheet spans the Duo's rail, and its content insets itself. */
   readonly spansRail?: boolean;
   readonly itemStyle?: "editor" | "standard";
   readonly duoMinimize?: "never" | "onScrollUp";
@@ -97,7 +94,10 @@ function sheetDetents(options: SheetRouteOptions): number[] {
   return formSheetDetents(options.detent, options.androidMaxDetent);
 }
 
-/** A sheet over the workspace: a formSheet with a grabber that closes, never goes back. */
+/**
+ * A sheet over the workspace: a formSheet with a grabber that closes, never goes back. It keeps the
+ * Duo's rail: moving the status bar above a sheet dragged across its full detent hung the app.
+ */
 export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   const header = headerOptions(options.header ?? "glass", options.itemStyle ?? "standard");
   const shared = {
@@ -118,8 +118,6 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   return {
     ...shared,
     presentation: "formSheet",
-    // Moving the bar off the rail while a rail-spanning sheet is dragged hung the Duo (GEN-163).
-    sheetPrefersHorizontalBars: !options.spansRail,
     sheetGrabberVisible: true,
     sheetAllowedDetents:
       Platform.OS === "android" && options.androidFit ? "fitToContents" : sheetDetents(options),
