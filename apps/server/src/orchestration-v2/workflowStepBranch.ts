@@ -192,10 +192,9 @@ export const make = Effect.gen(function* () {
       Effect.map(read(cwd, "count", ["rev-list", "--count", range, "--"]), (result) =>
         Number(result.stdout.trim()),
       );
-    // The pushed branch is the last try's when it holds nothing past the leftover, or holds
-    // commits the leftover made itself: a branch of that name anyone else pushed shows neither.
-    // The leftover's own commits are those since its branch was made, which the branch's log
-    // keeps; the base may have moved since.
+    // The pushed branch is the last try's when it holds nothing past the leftover, or builds on
+    // a push made from here of a commit the leftover has and the base lacks: git logs each push
+    // against the remote's branch. A branch of that name anyone else pushed shows neither.
     if (pushed !== null && (yield* count(`${ref}..${pushed.commitSha}`)) > 0) {
       const probe = (operation: string, args: ReadonlyArray<string>) =>
         driver.execute({
@@ -204,16 +203,38 @@ export const make = Effect.gen(function* () {
           args,
           allowNonZeroExit: true,
         });
-      const log = yield* probe("branchMadeAt", ["log", "--walk-reflogs", "--format=%H", ref, "--"]);
-      const madeAt = log.exitCode === 0 ? (log.stdout.trim().split("\n").at(-1) ?? "") : "";
-      const shared = yield* probe("mergeBase", ["merge-base", ref, pushed.commitSha]);
-      const fork = shared.exitCode === 0 ? shared.stdout.trim() : "";
-      const ownPushed =
-        madeAt !== "" &&
-        fork !== "" &&
-        (yield* probe("isAncestor", ["merge-base", "--is-ancestor", madeAt, fork])).exitCode ===
-          0 &&
-        (yield* count(`${madeAt}..${fork}`)) > 0;
+      const contains = (ancestor: string, descendant: string) =>
+        Effect.map(
+          probe("isAncestor", ["merge-base", "--is-ancestor", ancestor, descendant]),
+          (result) => result.exitCode === 0,
+        );
+      const log = yield* probe("pushes", [
+        "log",
+        "--walk-reflogs",
+        "--format=%H %gs",
+        `refs/remotes/${pushed.remoteRefName}`,
+        "--",
+      ]);
+      const pushes =
+        log.exitCode === 0
+          ? log.stdout.split("\n").flatMap((line) => {
+              const [sha, ...subject] = line.split(" ");
+              return sha !== undefined && subject.join(" ").startsWith("update by push")
+                ? [sha]
+                : [];
+            })
+          : [];
+      let ownPushed = false;
+      for (const sha of new Set(pushes)) {
+        if (
+          (yield* contains(sha, pushed.commitSha)) &&
+          (yield* contains(sha, ref)) &&
+          !(yield* contains(sha, commit(input.start)))
+        ) {
+          ownPushed = true;
+          break;
+        }
+      }
       if (!ownPushed) {
         return yield* taken(
           `${pushed.remoteRefName} has commits no earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,

@@ -1194,6 +1194,37 @@ it.live("a step stops on a pushed branch when its base no longer leads to the le
   ),
 );
 
+/** A clone of the test repository's origin beside `worktree`, as someone else's checkout. */
+const elsewhere = (worktree: string, run: RunGit) =>
+  Effect.gen(function* () {
+    const common = yield* run(worktree, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]);
+    const root = common.replace(/\/\.git$/, "");
+    const other = `${worktree}-elsewhere`;
+    yield* run(root, [
+      "clone",
+      "--quiet",
+      yield* run(root, ["remote", "get-url", "origin"]),
+      other,
+    ]);
+    const commit = (message: string) =>
+      run(other, [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message,
+      ]);
+    return { root, other, commit };
+  });
+
 it.live("a step's second try starts from its push when the remote has more on top", () =>
   stepRetried(
     "launch-step-pushed-on-",
@@ -1202,17 +1233,12 @@ it.live("a step's second try starts from its push when the remote has more on to
       leave: ({ worktree, run }) =>
         Effect.gen(function* () {
           yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]);
-          yield* run(worktree, ["commit", "--allow-empty", "-m", "added on the remote"]);
           yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
-          // The leftover has what it pushed, but not what came after.
-          yield* run(worktree, ["reset", "--quiet", "--hard", "HEAD~1"]);
-          // And the base moves on meanwhile.
-          const common = yield* run(worktree, [
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-          ]);
-          const root = common.replace(/\/\.git$/, "");
+          // Someone adds to the pushed branch, and the base moves on meanwhile.
+          const { root, other, commit } = yield* elsewhere(worktree, run);
+          yield* run(other, ["checkout", "--quiet", stepBranch]);
+          yield* commit("added on the remote");
+          yield* run(other, ["push", "--quiet", "origin", stepBranch]);
           yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "the base moves on"]);
           yield* run(root, ["push", "--quiet", "origin", "main"]);
         }),
@@ -1224,6 +1250,61 @@ it.live("a step's second try starts from its push when the remote has more on to
           "added on the remote",
         );
         assert.equal(yield* run(repo, ["branch", "--list", `${stepBranch}-kept*`]), "");
+      }),
+  ),
+);
+
+it.live("a step's try on a branch made again from its push still starts from that push", () =>
+  stepRetried(
+    "launch-step-remade-",
+    {
+      withOrigin: true,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "pushed work"]);
+          yield* run(worktree, ["push", "--quiet", "origin", stepBranch]);
+          // As a later try leaves it: the branch made again at what was pushed.
+          yield* run(worktree, ["checkout", "--quiet", "--detach"]);
+          yield* run(worktree, ["branch", "-D", stepBranch]);
+          yield* run(worktree, ["checkout", "--quiet", "-b", stepBranch]);
+          const { other, commit } = yield* elsewhere(worktree, run);
+          yield* run(other, ["checkout", "--quiet", stepBranch]);
+          yield* commit("added on the remote");
+          yield* run(other, ["push", "--quiet", "origin", stepBranch]);
+        }),
+    },
+    ({ second, run }) =>
+      Effect.gen(function* () {
+        assert.equal(
+          yield* run(second.thread.worktreePath!, ["log", "-1", "--format=%s"]),
+          "added on the remote",
+        );
+      }),
+  ),
+);
+
+it.live("a step stops on a pushed branch built on a base its leftover caught up with", () =>
+  stepRetried(
+    "launch-step-caught-up-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          const { root, other, commit } = yield* elsewhere(worktree, run);
+          // The base moves on, and the leftover catches up with it, making nothing of its own.
+          yield* run(root, ["commit", "--quiet", "--allow-empty", "-m", "the base moves on"]);
+          yield* run(root, ["push", "--quiet", "origin", "main"]);
+          yield* run(worktree, ["merge", "--quiet", "--ff-only", "main"]);
+          // Someone else pushes a branch of the step's name on that base.
+          yield* run(other, ["pull", "--quiet", "origin", "main"]);
+          yield* commit("theirs");
+          yield* run(other, ["push", "--quiet", "origin", `HEAD:${stepBranch}`]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
       }),
   ),
 );
