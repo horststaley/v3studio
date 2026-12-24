@@ -183,6 +183,36 @@ describe("the ticket run", () => {
     ]);
   });
 
+  it("reads in plain words: titles and outcomes, a round under its heading, bookkeeping marked", async () => {
+    const ended = await runTicket(scenario({}));
+    const read = (name: string) => {
+      const found = ended.steps.find((step) => step.name === name);
+      return [found?.title, found?.outcome, found?.group];
+    };
+    expect(ended.run.detail).toBe("Merged owner/repo#7");
+    expect(read("build")).toEqual([
+      expect.stringMatching(/ is building it$/),
+      expect.stringMatching(/ built it$/),
+      undefined,
+    ]);
+    expect(read("pr")).toEqual(["Reading the pull request", "Opened pull request #7", undefined]);
+    expect(read("review/1/first")).toEqual([
+      expect.stringMatching(/ is reviewing$/),
+      expect.stringMatching(/ approved$/),
+      "Round 1",
+    ]);
+    // An agent's sheet says what it was asked to do from the start; a round's reviews are named.
+    const review = ended.steps.find((step) => step.name === "review/1/first");
+    expect(review?.task).toBe(`Review commit ${H1.slice(0, 7)} of pull request #7, round 1`);
+    expect(review?.together).toBe("2 reviews");
+    expect(ended.steps.find((step) => step.name === "build")?.task).toMatch(/^Build /);
+    // What a person need not follow is marked so; every step a person cares about is titled.
+    for (const step of ended.steps) {
+      if (step.name.includes("kept")) expect(step.bookkeeping, step.name).toBe(true);
+      if (step.bookkeeping !== true) expect(step.title, step.name).toBeTypeOf("string");
+    }
+  });
+
   it("asks whether to go on once the rounds run out, and stops when the owner says so", async () => {
     const base = agents();
     const ended = await runTicket(
@@ -197,6 +227,24 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("stopped");
     expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/3"]);
+    // The question says the last round's fix is already pushed and waits only for review, and
+    // that the points it shows came before that fix.
+    const stuck = ended.steps.find((step) => step.name === "stuck/3");
+    expect(stuck?.title).toBe("Latest fix not reviewed yet");
+    expect(stuck?.request).toMatchObject({
+      kind: "stuck",
+      data: {
+        body: expect.stringMatching(
+          /^Before the latest fix:\n\nGPT: review\/2\/second found a problem$/,
+        ),
+      },
+    });
+    // The fix it follows says which points it was asked to fix, by who made each.
+    const fix = ended.steps.find((step) => step.name === "fix/2");
+    expect(fix?.task).toBe("Fix what the reviewers found (1 point)");
+    expect(fix?.taskPoints).toEqual([
+      expect.stringMatching(/: a\.ts:1: review\/2\/second found a problem$/),
+    ]);
     expect(merges(ended.world)).toEqual([]);
     expect(ended.world.wardenRequests.filter((request) => request["op"] === "gate")).toEqual([]);
     expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([

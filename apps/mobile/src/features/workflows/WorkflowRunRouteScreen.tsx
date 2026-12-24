@@ -6,8 +6,19 @@ import {
   workflowAnswer,
   workflowPausedBeat,
   workflowAnswerInput,
-  workflowResultLines,
+  workflowLabel,
+  workflowFailureCause,
+  workflowPauseAction,
+  workflowShownResult,
+  workflowResultWords,
+  workflowResultBeyondWords,
+  workflowPausedStepLabel,
+  workflowRunNowMs,
+  workflowRunOutcome,
+  workflowPauseDetail,
+  workflowPauseLine,
   workflowRunState,
+  workflowStepTitle,
   type WorkflowBeat,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
@@ -27,20 +38,15 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  Card,
-  Facts,
-  plain,
-  reportFailure,
-  useWorkflowThreadOpener,
-  workflowRunFeedOf,
-} from "./WorkflowStepCard";
+import { Card, Facts, plain, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -61,6 +67,10 @@ function QuestionCard(props: {
   readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
   /** Under its step in the timeline, which already says that it asks. */
   readonly inline?: boolean;
+  /** Its step's title, which can say where the run stands. */
+  readonly stepTitle?: string | null;
+  /** Under its step's own row, which already says the step in its words. */
+  readonly stepNamed?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
@@ -107,6 +117,11 @@ function QuestionCard(props: {
         </View>
       )}
       <Text className="font-t3-medium text-base text-foreground">{view.title}</Text>
+      {props.stepNamed === true ||
+      props.stepTitle == null ||
+      props.stepTitle === view.title ? null : (
+        <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
+      )}
       {view.body === null ? null : (
         <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
       )}
@@ -170,7 +185,12 @@ function QuestionCard(props: {
   );
 }
 
-function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: WorkflowRunNode }) {
+function RunBody(props: {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+  /** What a person calls the run's workflow. */
+  readonly workflow: string;
+}) {
   const { environmentId, node } = props;
   const { run } = node;
   const navigation = useNavigation();
@@ -194,9 +214,16 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
+  const [all, setAll] = useState(false);
   const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
+  // Ticks while the run goes on, so a bookkeeping step that hangs shows without a new snapshot;
+  // an ended run reads as it stood when it ended.
+  const nowMs = workflowRunNowMs(
+    node.run,
+    Math.max(useNowMinuteMs(node.run.endedAt === null), openedAtMs),
+  );
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   const act = async (work: () => Promise<void>) => {
@@ -240,11 +267,17 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   );
   const openStep = (step: string) =>
     navigation.dispatch(
-      StackActions.push("WorkflowStep", { environmentId, runId: run.runId, step }),
+      StackActions.push("WorkflowStep", {
+        environmentId,
+        runId: run.runId,
+        step,
+        ...(all ? { all } : {}),
+      }),
     );
 
   const state = workflowRunState(node, m);
-  const feed = detail.data === null ? null : workflowRunFeedOf(node, detail.data);
+  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs);
+  const feed = read?.rows ?? null;
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -255,15 +288,21 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
-  const question = (asked: WorkflowQuestion, inline = false) => {
+  const stepTitleOf = (name: string) => {
+    const step = detail.data?.steps.find((candidate) => candidate.name === name);
+    return step === undefined ? null : workflowStepTitle(step);
+  };
+  const question = (asked: WorkflowQuestion, inline = false, stepNamed = inline) => {
     // A step asked again is a new question, so what was typed for the last one does not follow.
     const reasonKey = `${asked.name}:${asked.askedAt}`;
     return (
       <QuestionCard
         inline={inline}
+        stepNamed={stepNamed}
         key={`question:${asked.name}`}
         environmentId={environmentId}
         question={asked}
+        stepTitle={stepTitleOf(asked.name)}
         canAnswer={canOperate}
         onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
         reason={reasons[reasonKey] ?? null}
@@ -271,19 +310,30 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       />
     );
   };
-  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status, run.detail);
+  const pauseDetail = workflowPauseDetail(run, pausedAt);
   const pause = (
     <Card tone="failed">
       <Text className="font-t3-medium text-sm text-danger-foreground">
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
-      <Text className="text-sm text-foreground">{run.detail ?? gt`A step failed.`}</Text>
+      <Text className="text-sm text-foreground">
+        {workflowPauseLine(
+          run,
+          m,
+          // Among all steps a step goes by its name, as the web's pause card names it.
+          pausedAt === null || !all ? pausedAt : { ...pausedAt, label: pausedAt.name },
+        )}
+      </Text>
+      {/* A known kind of failure leads in words, and the line above holds only the first of
+          several: what the step said goes under it in full. */}
+      {pauseDetail === null ||
+      (workflowFailureCause(pauseDetail, m) === null &&
+        !pauseDetail.trim().includes("\n")) ? null : (
+        <Text className="text-xs text-foreground-muted">{pauseDetail}</Text>
+      )}
       <Text className="text-xs text-foreground-muted">
-        {run.retired
-          ? gt`It cannot go on until its workflow version is registered again.`
-          : run.resumesAt === null
-            ? gt`It waits for you to resume it.`
-            : gt`It tries again by itself, or resume it now.`}
+        {workflowPauseAction(run, m, pausedAt !== null || workflowPausedStepLabel(run) !== null)}
       </Text>
       <Button
         label={gt`Resume now`}
@@ -296,13 +346,26 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   );
   const ended = run.endedAt !== null;
   // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
+  const result = detail.data?.run.result ?? run.result;
+  // What a completed run came to, in its workflow's words, as the web's end card says it.
+  const outcome = workflowRunOutcome(run);
+  // Its fields show among all steps; otherwise only a result that is words, as one plain line,
+  // when the run gave no outcome, as on the web.
+  const resultLines = workflowShownResult(
+    all || (run.detail?.trim() ?? "") === "" ? result : null,
+    all,
+  );
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
   const resultSaysMore =
     resultLines.length > 0 &&
-    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
+    !(
+      resultLines.length === 1 &&
+      answered !== null &&
+      // Its line is cleaned, so the answer is too before they are compared.
+      [answered.choice, workflowResultWords(answered.choice)].includes(resultLines[0]?.value ?? "")
+    );
 
   return (
     <ScreenScrollView
@@ -323,7 +386,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           <WorkflowChip name={run.workflow} />
           <Text className="text-xs text-foreground-muted">
             <T>
-              <Var>{run.workflow}</Var> · started{" "}
+              <Var>{props.workflow}</Var> · started{" "}
               <Var>
                 <RelativeTime timestamp={run.startedAt} />
               </Var>
@@ -359,22 +422,44 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           {node.questions.map((asked) => question(asked))}
         </>
       ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
-        // Paused before any step: the pause is all there is to say.
-        pause
+        // Paused before any step shown: the pause is all there is to say, and all steps reach
+        // any bookkeeping it has.
+        <View className="gap-4">
+          {pause}
+          {(detail.data?.steps.length ?? 0) > 0 ? (
+            <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
+          ) : null}
+        </View>
       ) : (
         <View className="gap-4">
           <WorkflowTimeline
             rows={feed}
+            all={all}
             node={node}
             sessionId={sessionId}
             question={questionOf}
             loose={loose}
-            renderQuestion={(asked) => question(asked, true)}
+            renderQuestion={(asked, stepNamed) => question(asked, true, stepNamed)}
             pausedAt={pausedAt}
             pause={pause}
             onOpenStep={openStep}
             openedAtMs={openedAtMs}
           />
+          {/* Always there: besides bookkeeping, all steps show names and each result's fields, a
+              run's with no steps too. */}
+          {(detail.data?.steps.length ?? 0) > 0 ||
+          workflowResultBeyondWords(detail.data?.run.result ?? run.result) ? (
+            <Button
+              tone="text"
+              label={all ? gt`Show fewer steps` : gt`Show all steps`}
+              onPress={() => setAll((shown) => !shown)}
+            />
+          ) : null}
+          {/* What a completed run came to, in its workflow's words. */}
+          {ended && outcome !== null ? (
+            <Text className="text-sm text-foreground">{outcome}</Text>
+          ) : null}
+          {/* A result's fields are the workflow's code: they show only among all steps. */}
           {ended && run.status === "completed" && resultSaysMore ? (
             <View className="gap-2 border-t border-border pt-3">
               <Facts
@@ -429,10 +514,13 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
     groups === null
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
+  const summary = snapshot?.workflows.find((workflow) => workflow.name === node?.run.workflow);
+  const workflow =
+    node === undefined ? null : summary === undefined ? node.run.workflow : workflowLabel(summary);
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={node?.run.workflow ?? gt({ context: "noun, page title for one workflow run" })`Run`}
+        title={workflow ?? gt({ context: "noun, page title for one workflow run" })`Run`}
         onBack={() => {
           if (navigation.canGoBack()) navigation.goBack();
         }}
@@ -450,7 +538,12 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           detail={unlisted.error ?? gt`It may be older than the runs this server still lists.`}
         />
       ) : (
-        <RunBody key={node.run.runId} environmentId={environmentId} node={node} />
+        <RunBody
+          key={node.run.runId}
+          environmentId={environmentId}
+          node={node}
+          workflow={workflow ?? node.run.workflow}
+        />
       )}
     </View>
   );
