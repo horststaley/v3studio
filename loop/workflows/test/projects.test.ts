@@ -78,6 +78,14 @@ describe("loadSettings", () => {
       watch: "20 minutes",
     });
   });
+  it("refuses a relative path to Aristotle's CLI or login", () => {
+    settingsWith(
+      { prove: { wait: "6 hours" } },
+      {},
+      { aristotle: { cli: "/usr/local/bin/aristotle", config: "./aristotle-login" } },
+    );
+    expect(() => loadSettings()).toThrow();
+  });
   it("refuses a proof wait that isn't a span", () => {
     settingsWith(
       { prove: { wait: "soon" } },

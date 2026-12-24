@@ -366,10 +366,17 @@ describe("proving a PR with Aristotle", () => {
   it("asks the owner when the builder's answer is empty", async () => {
     const ended = await runTicket(
       proving({
-        script: [{ ...proved(), questions: [{ id: "q-1", content: "Overwrite or refuse?" }] }],
+        script: [
+          {
+            ...proved(),
+            questions: [
+              { id: "q-1", content: "Overwrite or refuse?", suggestions: ["\u0000", "Overwrite"] },
+            ],
+          },
+        ],
         agent: (turn) =>
           turn.step === "proof/1/answer/1"
-            ? { decision: "answer", answer: " ", why: "No idea." }
+            ? { decision: "answer", answer: " \u0000", why: "No idea." }
             : undefined,
         answer: (name) =>
           name === "proof/1/ask"
@@ -381,6 +388,8 @@ describe("proving a PR with Aristotle", () => {
     );
     expect(ended.run.status).toBe("completed");
     expect(ended.world.aristotle()!.projects[0]!.tasks[0]!.answers).toEqual({ "q-1": "Refuse." });
+    // The card offers only choices that would send something.
+    expect(asked(ended.world, "proof/1/owner/1").choices).toEqual(["Choice 1", "Answer"]);
   });
 
   it("asks whether to wait on once the wait runs out, and going on leaves the proof running", async () => {

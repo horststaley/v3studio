@@ -131,7 +131,7 @@ To set it up for a project:
    `XDG_CONFIG_HOME` and an environment with nothing else of the server's, its proxy settings
    among them, so the CLI alone reads the key. No box mounts the folder.
 
-3. Name the CLI and the folder at the top of `projects.json`, and give the project a `prove`
+3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`, and give the project a `prove`
    entry: `wait`, how long the run waits for a result before it asks, and `watch`, how long one
    watch lasts (20 minutes unless set). Without `prove`, a project proves nothing.
 

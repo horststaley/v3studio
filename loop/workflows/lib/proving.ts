@@ -729,17 +729,21 @@ const prove = Effect.fn("prove")(function* (
           { returns: Schema.Void, label: kept },
           ctx.remember(replied.thread),
         );
+        // As each would go: an empty answer is none, and the owner is asked instead.
+        const recommended = proof.sendable(replied.value.answer);
         const text =
-          // An empty answer is none: the owner is asked instead.
-          replied.value.decision === "answer" && proof.sendable(replied.value.answer).trim() !== ""
-            ? replied.value.answer
+          replied.value.decision === "answer" && recommended.trim() !== ""
+            ? recommended
             : yield* cards.proofQuestion(
                 name(`owner/${n}`),
                 {
                   ticket: ctx.ticket.displayKey,
                   question: open.content,
-                  suggestions: open.suggestions,
-                  recommendation: replied.value.answer,
+                  // Only choices that send something.
+                  suggestions: open.suggestions
+                    .map(proof.sendable)
+                    .filter((suggestion) => suggestion.trim() !== ""),
+                  recommendation: recommended,
                   why: replied.value.why,
                   timeout: question,
                 },
@@ -868,7 +872,6 @@ export interface Proofs {
    * back to the builder: kept until a proof of a standing head reports them.
    */
   readonly unsent: Set<string>;
-  /** What the merge question says for the head whose proof ended last. */
   /** What the merge question says of each head's proof, as a PR may come back to a head. */
   said: Map<string, string>;
 }

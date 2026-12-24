@@ -67,7 +67,9 @@ const Entry = Schema.Struct({
  * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
  * the run passes the folder, never the key.
  */
-const Aristotle = Schema.Struct({ cli: Schema.String, config: Schema.String });
+// Absolute: the CLI runs in the login folder, where a relative path would mean another one.
+const Absolute = Schema.String.check(Schema.isPattern(/^\//));
+const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 
 const Settings = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
