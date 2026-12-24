@@ -131,6 +131,35 @@ describe("sign-in fill", () => {
     await open(`${SITE}/only-password`, `<form><input name="pin" type="password"></form>`);
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
     expect(await value("[name=pin]")).toBe("");
+    // A field whose mark, name or caption say contrary things gets nothing; nor does one only a
+    // placeholder speaks for.
+    for (const [field, values] of [
+      [
+        `<input name="challenge" autocomplete="one-time-code" aria-label="Username">`,
+        { oneTimeCode: CODE },
+      ],
+      [
+        `<input name="challenge" autocomplete="username" aria-label="Verification code">`,
+        { username: USERNAME },
+      ],
+      [
+        `<input name="challenge" type="email" aria-label="Verification code">`,
+        { username: USERNAME },
+      ],
+      [`<input name="token" placeholder="Verification code">`, { oneTimeCode: CODE }],
+    ] as const) {
+      await open(`${SITE}/contrary`, `<form>${field}</form>`);
+      expect(await fillLogin(cdp, SITE, values), field).toEqual({ outcome: "noField" });
+      expect(await value("input"), field).toBe("");
+    }
+    // A field its focus handler turns into a new-password field gets no password.
+    await open(
+      `${SITE}/repurposed`,
+      `<form><input name="p" type="password" autocomplete="current-password"
+        onfocus="this.setAttribute('autocomplete', 'new-password'); this.setAttribute('aria-label', 'New password')"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
+    expect(await value("[name=p]")).toBe("");
     // A field marked for a code but typed email says two contrary things: it gets nothing.
     await open(
       `${SITE}/email-code`,
@@ -342,9 +371,9 @@ describe("sign-in fill", () => {
     for (const field of [
       `<input name="phone_code" inputmode="numeric">`,
       `<input name="code" placeholder="Enter the code sent to your email">`,
-      `<input name="user_code">`,
-      `<input name="account_pin">`,
       `<input name="email_pin" aria-label="Verification PIN">`,
+      `<input name="pinInput">`,
+      `<input name="pinNumber">`,
     ]) {
       await open(`${SITE}/says-code`, `<form>${field}</form>`);
       expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE }), field).toEqual({
@@ -702,6 +731,43 @@ describe("sign-in fill", () => {
     expect(await value("[name=newsletter]")).toBe("");
   });
 
+  it("claims a code field only in words that all say a sign-in code", async () => {
+    for (const field of [
+      `<label for="c">Code de r&eacute;duction</label><input id="c" name="code">`,
+      `<input name="code_reduction">`,
+      `<label for="c">Code de suivi</label><input id="c" name="c">`,
+      `<input name="offer_code">`,
+      `<label for="c">Bestellcode</label><input id="c" name="c">`,
+      `<input name="user_code">`,
+      `<input name="account_pin">`,
+      `<input name="userPinInput" placeholder="PIN">`,
+    ]) {
+      await open(
+        `${SITE}/unsaid-code`,
+        `<form><input name="password" type="password">${field}</form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        field,
+      ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
+      expect(await value("input:not([type=password])"), field).toBe("");
+    }
+  });
+
+  it("types a username on a page with no password only where no other text field could take it", async () => {
+    await open(
+      `${SITE}/newsletter`,
+      `<form><label for="cid">Customer ID</label><input id="cid" name="customer_id"></form>
+        <footer><form><input type="email" name="newsletter" placeholder="E-mail"></form></footer>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
+      outcome: "unsure",
+      unsure: ["username"],
+    });
+    expect(await value("[name=customer_id]")).toBe("");
+    expect(await value("[name=newsletter]")).toBe("");
+  });
+
   it("leaves a sign-up form's new password alone", async () => {
     await open(
       `${SITE}/join`,
@@ -731,6 +797,11 @@ describe("sign-in fill", () => {
       `<label for="p">R&eacute;initialiser le mot de passe</label><input id="p" name="pw" type="password">`,
       `<label for="p">Reset password</label><input id="p" name="pw" type="password">`,
       `<label for="p"><span class="material-icons">lock</span> New password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Select a password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Cree una contrase&ntilde;a</label><input id="p" name="pw" type="password">`,
+      `<label for="p">W&auml;hlen Sie ein Passwort</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Scegli una password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">D&eacute;finissez un mot de passe</label><input id="p" name="pw" type="password">`,
     ]) {
       await open(`${SITE}/join-named`, `<form><input name="email" type="email">${field}</form>`);
       expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD }), field).toEqual(
@@ -742,7 +813,8 @@ describe("sign-in fill", () => {
       );
       expect(await value("input[type=password]"), field).toBe("");
     }
-    // Beside a new one, a confirm field in words the rules don't know isn't the account's either.
+    // Beside a new one, a confirm field in words the rules don't know isn't the account's either:
+    // two password fields in one form, neither named for the current password, are unsure.
     for (const [fresh, confirm] of [
       ["Nuova password", "Conferma password"],
       ["Neues Passwort", "Passwort erneut eingeben"],
@@ -755,10 +827,24 @@ describe("sign-in fill", () => {
           <label for="p2">${confirm}</label><input id="p2" name="p2" type="password"></form>`,
       );
       expect(await fillLogin(cdp, SITE, { password: PASSWORD }), confirm).toEqual({
-        outcome: "noField",
+        outcome: "unsure",
+        unsure: ["password"],
       });
+      expect(await value("[name=p1]"), confirm).toBe("");
       expect(await value("[name=p2]"), confirm).toBe("");
     }
+    // A second password field in words that say nothing of new, or say verify, is as unsure.
+    await open(
+      `${SITE}/verify-pair`,
+      `<form><label for="pw">Password</label><input id="pw" name="password" type="password">
+        <label for="vpw">Verify password</label><input id="vpw" name="verify_password" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "unsure",
+      unsure: ["password"],
+    });
+    expect(await value("[name=password]")).toBe("");
+    expect(await value("[name=verify_password]")).toBe("");
     // Beside a new one, the password field named for the old one is the account's.
     await open(
       `${SITE}/change`,
@@ -967,6 +1053,48 @@ describe("sign-in fill", () => {
       unsure: ["oneTimeCode"],
     });
     expect(await value("[name=r0]")).toBe("");
+
+    // A box beside the code's that's for something else isn't one of them.
+    await open(
+      `${SITE}/initial`,
+      `<form>${[0, 1, 2, 3, 4]
+        .map((index) => `<input name="i${index}" maxlength="1" autocomplete="one-time-code">`)
+        .join("")}<input name="initial" maxlength="1" aria-label="Middle initial"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    expect(await value("[name=initial]")).toBe("");
+    // Two runs apart on one row are two codes, so the code goes in neither.
+    const group = (from: number) =>
+      [0, 1, 2, 3, 4, 5]
+        .map(
+          (index) =>
+            `<input name="g${from + index}" maxlength="1" autocomplete="one-time-code" style="width:30px">`,
+        )
+        .join("");
+    await open(
+      `${SITE}/two-groups`,
+      `<form style="white-space:nowrap">${group(0)}<span style="display:inline-block;width:200px"></span>${group(6)}</form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "unsure",
+      unsure: ["oneTimeCode"],
+    });
+    expect(await value("[name=g0]")).toBe("");
+    // Boxes captioned only by their place still make one code.
+    await open(
+      `${SITE}/digits`,
+      `<form>${[...CODE]
+        .map(
+          (_, index) =>
+            `<input name="d${index}" maxlength="1"${index === 0 ? ' autocomplete="one-time-code"' : ""} aria-label="Digit ${index + 1} of 6">`,
+        )
+        .join("")}</form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+      unsure: [],
+    });
 
     // A box the page takes away midway leaves none of the code behind.
     await open(
