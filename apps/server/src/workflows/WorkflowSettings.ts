@@ -29,6 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
 import {
+  asNow,
   changes,
   type Declared,
   entryOf,
@@ -193,15 +194,22 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
   const declared = new Map<string, { readonly file: string; readonly declared: Declared }>();
   const source: SettingsSource = { get: (name) => live.get(name) };
 
-  /** Why `file` cannot declare these, when another file declares one of them already. */
-  const clash = (file: string, made: ReadonlyArray<Declared>): string | undefined => {
+  /**
+   * Why `file` cannot declare these, when another file declares one of them already. What files
+   * in `reloading` declared is left out: they load again now, so it may be about to go.
+   */
+  const clash = (
+    file: string,
+    made: ReadonlyArray<Declared>,
+    reloading: ReadonlySet<string> = new Set(),
+  ): string | undefined => {
     for (const one of made) {
       const name = one.declaration.name;
       if (made.filter((other) => other.declaration.name === name).length > 1) {
         return `It declares settings("${name}") twice.`;
       }
       const other = declared.get(name);
-      if (other !== undefined && other.file !== file) {
+      if (other !== undefined && other.file !== file && !reloading.has(other.file)) {
         return `settings("${name}") are declared in ${other.file} already.`;
       }
     }
@@ -415,12 +423,15 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           ),
           (version) => store.version(input.name, version),
         );
+        // Each version read as it counts now, so what the files did between versions (an entry
+        // they brought in or took out, a confirm field) is not taken for the version's change.
+        const counted = (values: WorkflowSettingsValues) => asNow(at.declared, values);
         const back = undone(
           at.declared.declaration,
-          before.values,
-          after.values,
+          counted(before.values),
+          counted(after.values),
           { shared: now.shared, entries: now.entries },
-          later.flatMap((row) => (row === undefined ? [] : [row.values])),
+          later.flatMap((row) => (row === undefined ? [] : [counted(row.values)])),
         );
         if (back.missing.length > 0) {
           return yield* refusal(

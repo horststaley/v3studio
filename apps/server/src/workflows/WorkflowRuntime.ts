@@ -509,6 +509,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     from: string,
     name: string,
     source: SettingsSource = registry.source,
+    reloading?: ReadonlySet<string>,
   ) {
     const load = ++loads;
     const imports = new Set<string>();
@@ -521,7 +522,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
     }
-    const clash = registry.clash(name, settings.declared);
+    const clash = registry.clash(name, settings.declared, reloading);
     if (clash !== undefined) {
       return { problem: { message: clash, file: name }, helpers, clashed: true } as const;
     }
@@ -583,7 +584,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
       if (unchanged && !clashing.has(name) && !retried.has(name)) continue;
       changed = true;
-      const loaded = yield* load(file, name);
+      // On its second try a file looks past what the other files trying again declared: two
+      // files that swap their settings each clash at first with what the other declared before.
+      const loaded = yield* load(
+        file,
+        name,
+        registry.source,
+        retried.has(name) ? retried : undefined,
+      );
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if ("clashed" in loaded && !retried.has(name)) {

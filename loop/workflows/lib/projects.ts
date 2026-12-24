@@ -451,14 +451,19 @@ export const LOOP = {
 
 type Loop = ReturnType<typeof T3.settings>;
 
-/** The projects turned on, each with its V3 Studio project and labels, for the triggers. */
+/**
+ * The projects turned on, each with its V3 Studio project and labels, for the triggers. With no
+ * machine file there are none, whatever is saved: a run could not read its project.
+ */
 export const projectsOn = (loop: Loop) =>
   Object.fromEntries(
-    Object.entries(loop.now().entries).flatMap(([name, entry]) => {
-      if (!entry.on) return [];
-      const fields = entry.values as unknown as Fields;
-      return [[name, { project: fields.project, labels: fields.labels }]];
-    }),
+    Object.entries(loadMachine() === undefined ? {} : loop.now().entries).flatMap(
+      ([name, entry]) => {
+        if (!entry.on) return [];
+        const fields = entry.values as unknown as Fields;
+        return [[name, { project: fields.project, labels: fields.labels }]];
+      },
+    ),
   );
 
 /** The project entry `name` with the machine's part beside it, read for a run's `project` step. */

@@ -656,6 +656,43 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
       );
       assert.deepStrictEqual(left, ["Again"]);
       assert.notInclude(gone.problem ?? "", "other.ts");
+
+      // Two files that swap their settings in one change both load: each looks past what the
+      // other declared before.
+      const swapping = (file: string, declares: string) =>
+        `T3.settings(${JSON.stringify(declares)}, { title: ${JSON.stringify(file)} });\nT3.workflow(${JSON.stringify(`${file}flow`)}, { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n`;
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "first"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "second"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Create", path: at("one.ts") },
+        { _tag: "Create", path: at("two.ts") },
+      ]);
+      yield* settle((_, now) => now.includes("one") && now.includes("two"));
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "second"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "first"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Update", path: at("one.ts") },
+        { _tag: "Update", path: at("two.ts") },
+      ]);
+      const declaredBy = Effect.map(settings.list, ({ groups }) =>
+        Object.fromEntries(
+          groups.map((group) => [group.declaration.name, group.declaration.title]),
+        ),
+      );
+      const swapped = yield* declaredBy.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: (by) => by["first"] === "two" && by["second"] === "one",
+        }),
+      );
+      assert.strictEqual(swapped["first"], "two");
+      const afterSwap = yield* definitions.read;
+      assert.deepStrictEqual(
+        afterSwap.files
+          .filter((file) => file.name === "one.ts" || file.name === "two.ts")
+          .map((file) => file.problems),
+        [[], []],
+      );
     }).pipe(
       Effect.provide(runtime),
       Effect.scoped,

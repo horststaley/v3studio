@@ -1141,15 +1141,13 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
     selection?.instanceId ?? null,
     selection?.model ?? null,
   );
-  if (selection === null && !field.optional) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        <T>No model is set.</T>
-      </p>
-    );
-  }
   return (
     <div className="flex flex-wrap items-center gap-1.5">
+      {selection === null && !field.optional ? (
+        <span className="text-xs text-warning-foreground">
+          <T>No model is set.</T>
+        </span>
+      ) : null}
       {selection === null ? (
         <Button
           size="sm"
@@ -1163,7 +1161,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             }
           }}
         >
-          <T>Use the server's default · Pick a model</T>
+          {field.optional ? <T>Use the server's default · Pick a model</T> : <T>Pick a model</T>}
         </Button>
       ) : (
         <>

@@ -453,6 +453,63 @@ it.effect("undo takes out an entry a version added, and puts back one a version 
     yield* service.undo({ name: "loop", baseVersion: 7, version: 2 }, app);
     const [group] = (yield* service.list).groups;
     assert.deepStrictEqual(group?.values.entries["web"], readded);
+
+    // Taken out again (8): undoing the first removal (6) doesn't bring back the entry it took
+    // out, as a later version added one again since.
+    const now = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 7, values: { ...now, entries: { app: now.entries["app"]! } } },
+      app,
+    );
+    yield* service.undo({ name: "loop", baseVersion: 8, version: 6 }, app);
+    const [last] = (yield* service.list).groups;
+    assert.deepStrictEqual(Object.keys(last?.values.entries ?? {}), ["app"]);
+  }),
+);
+
+it("saved values read with the defaults of fields declared since", () => {
+  const input: SettingsInput = {
+    title: "Later",
+    shared: {
+      sweep: { kind: "span", title: "Sweep", default: "15 minutes" },
+      added: { kind: "number", title: "Added later", default: 4 },
+    },
+  };
+  const saved: WorkflowSettingsValues = { shared: { sweep: "1 hour", gone: true }, entries: {} };
+  const now = declare("later", input, { get: () => ({ version: 2, values: saved }) }).handle.now();
+  assert.deepStrictEqual(now.shared, { sweep: "1 hour", added: 4 });
+});
+
+it.effect("undo of a save made after the files brought in an entry undoes only the save", () =>
+  Effect.gen(function* () {
+    let withWeb = false;
+    const input: SettingsInput = {
+      ...loop(),
+      seed: () => {
+        const given = seeded()!()!;
+        const app = given.values.entries!["app"]!;
+        return withWeb
+          ? {
+              ...given,
+              values: { entries: { app, web: { values: { ...app.values, project: "p2" } } } },
+            }
+          : given;
+      },
+    };
+    const { service, load } = yield* loaded(input);
+    withWeb = true;
+    yield* load();
+    const first = valuesOf((yield* service.list).groups[0]!);
+    assert.deepStrictEqual(Object.keys(first.entries), ["app", "web"]);
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 6 }) },
+      app,
+    );
+    yield* service.undo({ name: "loop", baseVersion: 2, version: 2 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 3);
+    assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
+    assert.deepStrictEqual(Object.keys(group?.values.entries ?? {}), ["app", "web"]);
   }),
 );
 
@@ -607,6 +664,33 @@ it("where entries have confirm fields, the files say which entries there are, af
   assert.deepStrictEqual(Object.keys(later.handle.now().entries), ["app"]);
   assert.strictEqual(later.handle.now().entries["app"]?.values["rounds"], 7);
   assert.strictEqual(later.handle.now().entries["app"]?.on, false);
+
+  // An entry the files bring in after a save is checked whole, rules and all, as an import is.
+  const withWeb = (web: Readonly<Record<string, unknown>>): SettingsInput => ({
+    ...loop(),
+    seed: () => {
+      const given = seeded()!()!;
+      const app = given.values.entries!["app"]!;
+      return {
+        ...given,
+        values: {
+          entries: { app, web: { values: { ...app.values, project: "p2", ...web } } },
+        },
+      };
+    },
+  });
+  assert.throws(
+    () => declare("loop", withWeb({ project: undefined }), source),
+    "web: Project needs a value.",
+  );
+  assert.throws(
+    () => declare("loop", withWeb({ base: "forbidden" }), source),
+    "web: That base is not allowed.",
+  );
+  assert.deepStrictEqual(Object.keys(declare("loop", withWeb({}), source).handle.now().entries), [
+    "app",
+    "web",
+  ]);
 });
 
 it("once values are saved, the workflow's rules still hold for the confirm fields the files give", () => {

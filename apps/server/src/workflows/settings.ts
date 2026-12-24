@@ -523,9 +523,11 @@ export const undone = (
       if (later.every((version) => entryOf(version, name) !== undefined)) delete entries[name];
       continue;
     }
-    // The version removed it: undone, it comes back as it was, unless it was added again since.
+    // The version removed it: undone, it comes back as it was, unless a later version added it
+    // again (and maybe took that one out), which is that version's to undo.
     if (made === undefined) {
-      if (entryOf(current, change.entry) === undefined) entries[change.entry] = was;
+      const name = change.entry;
+      if (later.every((version) => entryOf(version, name) === undefined)) entries[name] = was;
       continue;
     }
     if (now === undefined) {
@@ -585,6 +587,22 @@ const withConfirmed = (
     ),
   };
 };
+
+/**
+ * Saved values as they count now: the declaration's defaults where a field (one added since,
+ * say) has no value, fields it no longer declares left out, and the files' confirm fields and,
+ * where the files decide them, entries over them.
+ */
+export const asNow = (
+  declared: Pick<Declared, "declaration" | "seed">,
+  values: WorkflowSettingsValues,
+): WorkflowSettingsValues =>
+  filled(
+    declared.declaration,
+    declared.seed === undefined
+      ? values
+      : withConfirmed(declared.declaration, values, declared.seed.values),
+  );
 
 /** The declaration with only its `confirm` fields. */
 const confirmOnly = (declaration: WorkflowSettingsDeclaration): WorkflowSettingsDeclaration => ({
@@ -681,19 +699,41 @@ export const declare = (
         .filter((field) => field.confirm)
         .map((field) => field.key),
     );
+    // An entry the files bring in that nothing saved has yet is taken whole from them, so it is
+    // checked whole, as a first import is. A rule's problem that names no field may come from
+    // what the files give (a check of the reviewers as a whole, say), so it counts too.
+    const merged = stored === undefined ? seed.values : asNow({ declaration, seed }, stored.values);
+    const brought =
+      stored === undefined
+        ? []
+        : Object.keys(merged.entries).filter(
+            (entry) => entryOf(stored.values, entry) === undefined,
+          );
     const wrong =
       stored === undefined
         ? problems({ declaration, check: input.check }, seed.values)
         : [
             ...problems({ declaration: confirmOnly(declaration), check: undefined }, seed.values),
+            ...problems({ declaration, check: input.check }, merged).filter(
+              (problem) =>
+                (problem.entry !== null && brought.includes(problem.entry)) ||
+                problem.field === null,
+            ),
             ...problems(
               { declaration: { ...declaration, shared: [], fields: [] }, check: input.check },
-              withConfirmed(declaration, stored.values, seed.values),
+              merged,
             ).filter((problem) => problem.field !== null && confirmKeys.has(problem.field)),
           ];
-    if (wrong.length > 0) {
+    const seen = new Set<string>();
+    const distinct = wrong.filter((problem) => {
+      const key = problemText(problem);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (distinct.length > 0) {
       throw new Error(
-        `${where}: what ${seed.from} holds is not right: ${wrong.map(problemText).join("; ")}`,
+        `${where}: what ${seed.from} holds is not right: ${distinct.map(problemText).join("; ")}`,
       );
     }
   }
@@ -701,12 +741,7 @@ export const declare = (
   const now = (): SettingsNow => {
     const stored = source.get(name);
     if (stored === undefined) return { version: 0, ...(seed?.values ?? empty) };
-    return {
-      version: stored.version,
-      ...(seed === undefined
-        ? stored.values
-        : withConfirmed(declaration, stored.values, seed.values)),
-    };
+    return { version: stored.version, ...asNow({ declaration, seed }, stored.values) };
   };
   const handle: SettingsHandle = {
     name,

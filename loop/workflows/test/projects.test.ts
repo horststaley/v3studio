@@ -143,4 +143,11 @@ describe("readProject", () => {
       expect(read.message).toBe("example is turned off in the loop's settings");
     }),
   );
+  it("starts nothing once the machine file is gone, whatever is saved", () => {
+    settingsWith({});
+    const saved = savedAs((values) => values);
+    expect(Object.keys(projectsOn(saved))).toEqual(["example"]);
+    process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
+    expect(projectsOn(saved)).toEqual({});
+  });
 });
