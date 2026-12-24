@@ -679,12 +679,13 @@ async function send(request) {
     return { ok: false, text: `the command is too long: at most ${MAX_REQUEST / 1024} KB` };
   }
   if (request.command === "close" || request.command === "status") {
-    // A browser another command is starting is running, as far as these go: wait for it.
+    // A browser another command is starting is running, as far as these go: wait for it. Its
+    // starter lets STARTING go only once it answers, so STARTING is asked first.
     const by = Date.now() + START_MS;
-    while (!(await answers())) {
-      if (!(await answers(STARTING)) || Date.now() > by) {
-        return { ok: true, text: "no browser is running" };
-      }
+    for (;;) {
+      const starting = await answers(STARTING);
+      if (await answers()) break;
+      if (!starting || Date.now() > by) return { ok: true, text: "no browser is running" };
       await new Promise((done) => setTimeout(done, 100));
     }
   } else if (!(await answers())) {
