@@ -82,7 +82,10 @@ export interface SheetRouteOptions {
    * full screen (Android formSheets can't host a keyboard-driven composer).
    */
   readonly android?: "sheet" | "card" | "fullScreen";
-  /** The sheet spans the Duo's rail, and its content insets itself. */
+  /**
+   * The sheet keeps the Duo's rail and spans it, and its content insets itself. Other sheets move
+   * the status bar above the sheet at the full detent.
+   */
   readonly spansRail?: boolean;
   readonly itemStyle?: "editor" | "standard";
   readonly duoMinimize?: "never" | "onScrollUp";
@@ -115,7 +118,8 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   return {
     ...shared,
     presentation: "formSheet",
-    sheetPrefersHorizontalBars: true,
+    // Moving the bar off the rail while a rail-spanning sheet is dragged hung the Duo (GEN-163).
+    sheetPrefersHorizontalBars: !options.spansRail,
     sheetGrabberVisible: true,
     sheetAllowedDetents:
       Platform.OS === "android" && options.androidFit ? "fitToContents" : sheetDetents(options),
