@@ -348,6 +348,57 @@ describe("sign-in fill", () => {
     ).toEqual({ outcome: "filled", filled: ["username", "password"] });
     expect(await value("[name=identifier]")).toBe(USERNAME);
 
+    // The same promise in an aria-label, while an aria-label that names a code still does.
+    await open(
+      `${SITE}/promising-aria`,
+      `<form><input name="identifier" aria-label="Email or username (we'll send you a one-time code)">
+        <input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    expect(await value("[name=identifier]")).toBe(USERNAME);
+    await open(
+      `${SITE}/aria-code`,
+      `<form><input name="c1" aria-label="Email verification code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+    });
+    expect(await value("[name=c1]")).toBe(CODE);
+
+    // A code field's caption may mention where the code went.
+    for (const name of ["verification", "token"]) {
+      await open(
+        `${SITE}/sent-to-email`,
+        `<form><label for="v">Enter the code we sent to your email</label>
+          <input id="v" name="${name}" inputmode="numeric"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE }), name).toEqual({
+        outcome: "filled",
+        filled: ["oneTimeCode"],
+      });
+      expect(await value("#v"), name).toBe(CODE);
+    }
+    // And an account field's caption may promise a code, whatever the account is called.
+    for (const [name, caption] of [
+      ["phone", "Phone number (we'll text you a one-time code)"],
+      ["userId", "User ID (we'll send you a one-time code)"],
+      ["login", "Login or phone (we'll send you a one-time code)"],
+    ]) {
+      await open(
+        `${SITE}/account-promise`,
+        `<form><label for="a">${caption}</label><input id="a" name="${name}" type="text">
+          <input name="password" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        name,
+      ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+      expect(await value("#a"), name).toBe(USERNAME);
+    }
+
     // Postal and country codes, in either word order, are no sign-in codes.
     await open(
       `${SITE}/addresses`,

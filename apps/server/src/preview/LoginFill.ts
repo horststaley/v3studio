@@ -100,22 +100,23 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
-  // What names the field: its own name, id and aria-label, then the captions it points to or
-  // sits in, which may also carry helper text ("we'll send you a code").
-  const own = (input) =>
-    [input.name, input.id, input.getAttribute("aria-label")].join(" ").toLowerCase();
-  const caption = (input) => {
+  // What names the field: its own name and id, then the leading phrase of each caption
+  // (aria-label, <label>s and aria-labelledby). Captions are prose, and an aside after the lead
+  // is helper text: "Phone number (we'll text you a one-time code)" names a phone field.
+  const own = (input) => [input.name, input.id].join(" ").toLowerCase();
+  const leads = (input) => {
     const ids = (input.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
     const root = input.getRootNode();
     return [
+      input.getAttribute("aria-label"),
       ...[...(input.labels || [])].map((each) => each.textContent),
       ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)?.textContent),
     ]
-      .join(" ")
-      .toLowerCase();
+      .filter(Boolean)
+      .map((text) => text.toLowerCase().split(/[(.,:;\\n]/)[0].trim());
   };
-  const label = (input) => own(input) + " " + caption(input);
-  const hint = (input) => (label(input) + " " + input.placeholder).toLowerCase();
+  const naming = (input) => [own(input), ...leads(input)].join(" ");
+  const hint = (input) => (naming(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
   // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count.
@@ -124,25 +125,24 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const otherCodes =
     /(zip|post(al)?|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
   const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
-  // The field's own name decides first. A caption says code only when nothing names the field
-  // for an email or username, whose captions often promise a code.
-  const saysCode = (input) =>
-    namesCode(own(input)) ||
-    (namesCode(caption(input)) && !/e-?mail|user.?name|identifier/.test(label(input)));
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
   const named = (input) => textual(input) && tokens(input).includes("one-time-code");
-  // A code field is marked for one, or its name or label says code. Failing that, a hint in its
-  // placeholder can say so, but not on a field named for an email or username: "enter your
-  // email to get a code" is still the email field.
+  // A code field is marked for one, or its own name says code. Failing that, a field whose own
+  // name is for an account (email, user, login, phone) is never one; otherwise a caption's lead
+  // that says code, a code word in its own name, or a hint with no account word makes one.
   const isCode = (input) =>
     named(input) ||
     (textual(input) &&
       input.type !== "email" &&
       !tokens(input).includes("username") &&
       !tokens(input).includes("email") &&
-      (saysCode(input) || (!/e-?mail|user.?name/.test(hint(input)) && codeHint.test(hint(input)))));
+      (namesCode(own(input)) ||
+        (!userHint.test(own(input)) &&
+          (leads(input).some(namesCode) ||
+            codeHint.test(own(input)) ||
+            (!userHint.test(hint(input)) && codeHint.test(hint(input)))))));
   // A password field for a new password or a one-time code isn't the account's.
   const passwords = candidates.filter(
     (input) =>
