@@ -96,7 +96,8 @@ function sheetDetents(options: SheetRouteOptions): number[] {
 
 /**
  * A sheet over the workspace: a formSheet with a grabber that closes, never goes back. It keeps the
- * Duo's rail: moving the status bar above a sheet dragged across its full detent hung the app.
+ * Duo's rail: moving the status bar above a sheet dragged across its full detent is the likely
+ * cause of the GEN-163 hang.
  */
 export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   const header = headerOptions(options.header ?? "glass", options.itemStyle ?? "standard");
