@@ -18,6 +18,8 @@ import {
   type WorkflowSettingsVersion,
 } from "@t3tools/contracts";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { definition as gitHub } from "@t3tools/source-control-github/shared/definition";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -442,19 +444,21 @@ export const memoryStore = (): SettingsStore => {
   };
 };
 
-const GITHUB_HOSTS = new Set(["github.com", "ssh.github.com", "www.github.com"]);
-
 /**
  * The GitHub repositories `remotes` name, as `owner/name` in lower case, the primary remote's
- * first. A remote on another host, or through an SSH alias, names none.
+ * first. A remote is GitHub's when the GitHub source control definition recognises its host; one
+ * through an SSH alias it can't place names none.
  */
 export const githubRepos = (remotes: ReadonlyArray<VcsRemote>): ReadonlyArray<string> => [
   ...new Set(
     remotes
       .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
       .flatMap((remote) => {
+        const host = parseGitRemoteHost(remote.url);
         const repository = parseGitRemoteRepository(remote.url);
-        if (repository === null || !GITHUB_HOSTS.has(repository.host)) return [];
+        if (host === null || repository === null || gitHub.recognizeRemote(host) === null) {
+          return [];
+        }
         return repository.path.split("/").length === 2 ? [repository.path] : [];
       }),
   ),
