@@ -13573,5 +13573,24 @@
   "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora.",
   "b7422276b454996f": "Mostrar todos los pasos",
   "c037a1ccf18eab47": [["step"], " · falló"],
-  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]],
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · tomada por ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · tomada por ",
+    { "i": 2, "v": "v" },
+    " en",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

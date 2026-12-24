@@ -14665,5 +14665,24 @@
   "42473bd332ae2a3b": "Sam spróbuje ponownie albo Wznów spróbuje teraz.",
   "b7422276b454996f": "Pokaż wszystkie kroki",
   "c037a1ccf18eab47": [["step"], " · niepowodzenie"],
-  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]],
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · zrobione przez ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · zrobione przez ",
+    { "i": 2, "v": "v" },
+    " przy",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

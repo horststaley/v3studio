@@ -57,6 +57,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
+import { PICTURE_MAX_BYTES } from "./workflows/picturePng.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import {
   ASSET_ROUTE_PREFIX,
   readMcpAppHtml,
@@ -174,7 +176,10 @@ export function assetResponseHeaders(
     // XML types render as documents, so they get the same policy as SVG.
     ...(XML_DOCUMENT_MIME_TYPE_PATTERN.test(mimeType)
       ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
-      : {}),
+      : // An image opened on its own is a document too: one that runs nothing.
+        mimeType.startsWith("image/")
+        ? { "Content-Security-Policy": "default-src 'none'; sandbox" }
+        : {}),
   };
 }
 
@@ -861,6 +866,45 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
+  }),
+  SIGNED_URL_ROUTE_OPTIONS,
+);
+
+/**
+ * Where a loop box posts a picture, under the MCP endpoint's path so the box's proxy passes it
+ * with no change. The one-time token in the path is the only credential.
+ */
+export const layerWorkflowPictureUploadRoute = HttpRouter.add(
+  "POST",
+  `${WorkflowPictures.PICTURE_UPLOAD_PATH}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const pictures = yield* WorkflowPictures.WorkflowPictures;
+    const token = (request.url.split("?", 1)[0] ?? "").slice(
+      `${WorkflowPictures.PICTURE_UPLOAD_PATH}/`.length,
+    );
+    if (!/^[0-9a-f]{64}$/.test(token)) {
+      return HttpServerResponse.text("No such upload address.\n", { status: 404 });
+    }
+    const length = request.headers["content-length"];
+    const declared = length !== undefined && /^\d+$/.test(length) ? Number(length) : undefined;
+    // Read only until the limit is passed, which is enough to refuse it.
+    const read = Effect.suspend(() => {
+      const chunks: Array<Uint8Array> = [];
+      let size = 0;
+      return request.stream.pipe(
+        Stream.takeWhile(() => size <= PICTURE_MAX_BYTES),
+        Stream.runForEach((chunk) =>
+          Effect.sync(() => {
+            chunks.push(chunk);
+            size += chunk.byteLength;
+          }),
+        ),
+        Effect.map(() => new Uint8Array(Buffer.concat(chunks))),
+      );
+    });
+    const result = yield* pictures.upload(token, declared, read);
+    return HttpServerResponse.text(result.text, { status: result.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );

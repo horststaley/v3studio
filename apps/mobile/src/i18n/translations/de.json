@@ -13607,5 +13607,24 @@
   "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
   "b7422276b454996f": "Alle Schritte anzeigen",
   "c037a1ccf18eab47": [["step"], " · fehlgeschlagen"],
-  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]],
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · aufgenommen von ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · aufgenommen von ",
+    { "i": 2, "v": "v" },
+    " bei",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

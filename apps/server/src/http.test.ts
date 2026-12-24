@@ -54,6 +54,8 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import { PICTURE_MAX_BYTES } from "./workflows/picturePng.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 
 const STRICT_HTML_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'self'";
@@ -389,6 +391,73 @@ describe("browser trace export", () => {
       ),
     ),
   );
+});
+
+describe("workflow picture uploads", () => {
+  it("hands the store the token, the declared size and at most a byte past the limit", async () => {
+    const seen: Array<{ token: string; declared: number | undefined; read: number | null }> = [];
+    const layer = ServerHttp.layerWorkflowPictureUploadRoute.pipe(
+      Layer.provideMerge(
+        Layer.mock(WorkflowPictures.WorkflowPictures, {
+          upload: (token, declared, read) =>
+            read.pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((bytes) => {
+                seen.push({ token, declared, read: bytes?.length ?? null });
+                return { status: 201, text: "Kept.\n" };
+              }),
+            ),
+        }),
+      ),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const token = "ab".repeat(32);
+    const post = (path: string, body: Uint8Array<ArrayBuffer>) =>
+      handler(
+        new Request(`http://127.0.0.1:3773${path}`, {
+          method: "POST",
+          headers: { "content-length": String(body.length) },
+          body,
+        }),
+      );
+    const big = new Uint8Array(PICTURE_MAX_BYTES * 2);
+    try {
+      const kept = await post(`/mcp/pictures/${token}`, new Uint8Array([1, 2, 3]));
+      expect(kept.status).toBe(201);
+      expect(await kept.text()).toBe("Kept.\n");
+      // In pieces, as a socket gives it, so the route can stop reading part way.
+      const pieces = Array.from({ length: big.length / 65536 }, (_, i) =>
+        big.subarray(i * 65536, (i + 1) * 65536),
+      );
+      const streamed = await handler(
+        new Request(`http://127.0.0.1:3773/mcp/pictures/${token}`, {
+          method: "POST",
+          headers: { "content-length": String(big.length) },
+          body: new ReadableStream({
+            pull: (controller) => {
+              const piece = pieces.shift();
+              if (piece === undefined) controller.close();
+              else controller.enqueue(piece);
+            },
+          }),
+          duplex: "half",
+        } as RequestInit),
+      );
+      expect(streamed.status).toBe(201);
+      for (const path of ["/mcp/pictures/short", `/mcp/pictures/${token}/more`]) {
+        expect((await post(path, new Uint8Array([1]))).status).toBe(404);
+      }
+      expect(seen.map(({ token, declared }) => ({ token, declared }))).toEqual([
+        { token, declared: 3 },
+        { token, declared: PICTURE_MAX_BYTES * 2 },
+      ]);
+      expect(seen[0]!.read).toBe(3);
+      expect(seen[1]!.read).toBeGreaterThan(PICTURE_MAX_BYTES);
+      expect(seen[1]!.read).toBe(PICTURE_MAX_BYTES + 65536);
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 describe("desktop readiness proof", () => {
@@ -1487,8 +1556,10 @@ describe("assetResponseHeaders", () => {
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       );
     }
-    expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
+    // An image opened on its own gets a policy too, one that runs nothing.
+    expect(assetResponseHeaders("/workspace/photo.png")).toHaveProperty(
       "Content-Security-Policy",
+      "default-src 'none'; sandbox",
     );
   });
 

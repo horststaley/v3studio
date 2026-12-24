@@ -23421,5 +23421,7 @@
   "1e93ad8292ff962d": "Retomar reinicia a execução de onde parou; o que terminou é mantido.",
   "42473bd332ae2a3b": "Ela tenta novamente sozinha, ou Retomar tenta agora.",
   "c037a1ccf18eab47": [["step"], " · falhou"],
-  "73d9fb05b4ca49bd": [["step"], " · falhou: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · falhou: ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]]
 }

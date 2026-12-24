@@ -23486,5 +23486,15 @@
   "1e93ad8292ff962d": "Fortsetzen startet den Lauf dort neu, wo er angehalten hat; was fertig wurde, bleibt erhalten.",
   "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
   "c037a1ccf18eab47": [["step"], " · fehlgeschlagen"],
-  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · aufgenommen von ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [
+    ["view"],
+    " · aufgenommen von ",
+    ["role"],
+    " bei ",
+    ["commit"],
+    ", ",
+    ["when"]
+  ]
 }

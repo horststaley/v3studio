@@ -14,6 +14,7 @@ import {
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
+  type WorkflowStepPicture,
   type WorkflowSummary,
   readableWorkflowStepName,
   workflowPausedBy,
@@ -969,6 +970,10 @@ export interface WorkflowBeat {
   readonly childRun: WorkflowRun | null;
   /** Another beat was under way at the same time. */
   readonly parallel: boolean;
+  /** The pictures its agent took, oldest first. */
+  readonly pictures: ReadonlyArray<WorkflowStepPicture>;
+  /** One line on the pictures refused, or that never arrived whole. */
+  readonly picturesRefused: string | null;
 }
 
 export interface WorkflowQuickSteps {
@@ -1090,6 +1095,8 @@ export function buildWorkflowTimeline(input: {
           : { threadId: step.threadId, environmentId: step.environmentId },
       childRun,
       parallel: false,
+      pictures: step.pictures ?? [],
+      picturesRefused: step.picturesRefused ?? null,
     };
     beats.push(beat);
     rows.push(beat);

@@ -23520,5 +23520,7 @@
   "1e93ad8292ff962d": "Reprendre relance l’exécution là où elle s’est arrêtée ; ce qui s’est terminé est conservé.",
   "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant.",
   "c037a1ccf18eab47": [["step"], " · échec"],
-  "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]]
 }

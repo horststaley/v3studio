@@ -23415,5 +23415,7 @@
   "1e93ad8292ff962d": "Reanudar vuelve a iniciar la ejecución donde se detuvo; lo que terminó se conserva.",
   "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora.",
   "c037a1ccf18eab47": [["step"], " · falló"],
-  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · tomada por ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]]
 }

@@ -13434,5 +13434,24 @@
   "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
   "b7422276b454996f": "Visa alla steg",
   "c037a1ccf18eab47": [["step"], " · misslyckades"],
-  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]],
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · tagen av ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · tagen av ",
+    { "i": 2, "v": "v" },
+    " vid",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

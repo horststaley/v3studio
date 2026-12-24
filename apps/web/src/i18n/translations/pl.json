@@ -25047,5 +25047,15 @@
   "1e93ad8292ff962d": "Wznowienie uruchamia przebieg od miejsca, w którym się zatrzymał; to, co się zakończyło, zostaje zachowane.",
   "42473bd332ae2a3b": "Sam spróbuje ponownie albo Wznów spróbuje teraz.",
   "c037a1ccf18eab47": [["step"], " · niepowodzenie"],
-  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · zrobione przez ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [
+    ["view"],
+    " · zrobione przez ",
+    ["role"],
+    " przy ",
+    ["commit"],
+    ", ",
+    ["when"]
+  ]
 }
