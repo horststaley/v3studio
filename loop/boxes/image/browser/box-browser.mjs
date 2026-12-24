@@ -264,6 +264,11 @@ async function serve() {
       } catch {}
       if (typeof request !== "object" || request === null) request = {};
       const run = async () => {
+        if (request.command === "close") {
+          // At once, even while Chrome starts.
+          conn.end(`${JSON.stringify({ ok: true, text: "closed" })}\n`);
+          return stop();
+        }
         let reply;
         try {
           const { commands } = await ready;
@@ -291,7 +296,10 @@ async function serve() {
     stopping = true;
     // Once every command waiting has its answer, or after a while if one won't take it.
     const closed = new Promise((done) => server.close(done));
-    await (await ready?.catch(() => null))?.browser.close().catch(() => {});
+    // A browser still starting isn't waited for long: it goes with this process.
+    await within(ready ?? Promise.reject(new Error("not started")), 5000)
+      .then(({ browser }) => browser.close())
+      .catch(() => {});
     await within(closed, 2000).catch(() => {});
     process.exit(code);
   }
@@ -313,11 +321,9 @@ async function serve() {
   process.on("SIGTERM", () => stop());
   touch();
   // Chrome's start has its own limit; this one bounds the setting up after it too.
-  ready = within(launch(stop), 2 * START_MS, `no browser in ${(2 * START_MS) / 1000} s`).catch(
-    (e) => {
-      throw new Error(`the browser didn't start: ${e instanceof Error ? e.message : String(e)}`);
-    },
-  );
+  ready = within(launch(), 2 * START_MS, `no browser in ${(2 * START_MS) / 1000} s`).catch((e) => {
+    throw new Error(`the browser didn't start: ${e instanceof Error ? e.message : String(e)}`);
+  });
   try {
     (await ready).browser.on("disconnected", () => stop());
   } catch (e) {
@@ -328,10 +334,10 @@ async function serve() {
 }
 
 /** Starts Chrome behind the gate, and answers it with the commands that drive it. */
-async function launch(stop) {
+async function launch() {
   const { chromium } = await import("playwright-core");
   // The outside hosts refused since the last open, as many as `errors` lists, and a count of
-  // the rest.
+  // the requests refused past them.
   const refused = new Set();
   let unlisted = 0;
   const refuse = (host) => {
@@ -412,8 +418,8 @@ async function launch(stop) {
   const summary = () => {
     const parts = [];
     if (events.length > 0) parts.push(`${events.length} problem${events.length === 1 ? "" : "s"}`);
-    const hosts = refused.size + unlisted;
-    if (hosts > 0) parts.push(`${hosts} outside host${hosts === 1 ? "" : "s"} refused`);
+    const hosts = `${refused.size}${unlisted > 0 ? " or more" : ""}`;
+    if (refused.size > 0) parts.push(`${hosts} outside host${hosts === "1" ? "" : "s"} refused`);
     return parts.length === 0 ? "" : `\n${parts.join(", ")}: box-browser errors lists them`;
   };
   const settle = () => page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
@@ -467,7 +473,7 @@ async function launch(stop) {
     async errors() {
       const lines = [];
       if (refused.size > 0) {
-        const more = unlisted > 0 ? `, and ${unlisted} more` : "";
+        const more = unlisted > 0 ? `, and ${unlisted} more requests to hosts not listed` : "";
         lines.push(`refused, outside the box: ${[...refused].join(", ")}${more}`);
       }
       lines.push(...events);
@@ -560,10 +566,6 @@ async function launch(stop) {
     },
     async status() {
       return `${versions()}\nopen: ${page.url()}${summary()}`;
-    },
-    async close() {
-      setImmediate(stop);
-      return "closed";
     },
   };
 
@@ -865,7 +867,7 @@ async function main(argv) {
       passed = await within(selftest(), SELFTEST_MS, `didn't finish in ${SELFTEST_MS / 1000} s`);
     } catch (e) {
       process.stdout.write(`not ok - the self-test ${e.message}\nselftest failed\n`);
-      await send({ command: "close" }).catch(() => {});
+      await within(send({ command: "close" }), 10_000).catch(() => {});
     }
     // Its page server may still be waiting on a stuck browser.
     process.exit(passed ? 0 : 1);
