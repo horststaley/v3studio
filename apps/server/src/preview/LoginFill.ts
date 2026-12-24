@@ -183,49 +183,24 @@ const LOGIN_PRELUDE = `
   const TEXT_TYPES = ["text", "email", "tel", "number", "url", "search"];
   const inputs = [];
   const foreign = [];
+  // Seen by the browser's own checks, with a box of real size. checkVisibility doesn't look past
+  // a field's own document, so each frame holding it is checked too. Other ways a page can hide
+  // a field are left to it: a trap on the chosen site gets a refused sign-in, not the value.
   const visible = (element) => {
     const rect = element.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
-    // Below the fold is fine, but off to either side or above the page is where honeypots go.
-    // A field in a frame is measured in that frame's viewport, then in each one out to the page's.
-    let { left, top, right, bottom } = rect;
-    for (let at = element; ; ) {
-      const view = at.ownerDocument.defaultView;
-      // A fixed field doesn't scroll into view: it must be on the screen as it is. The climb
-      // goes through shadow hosts, which a fixed one can be.
-      let pinned = false;
+    for (let at = element; at; at = at.ownerDocument.defaultView.frameElement) {
+      if (at.checkVisibility && !at.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+        return false;
+      }
+      // A filter can fade a frame laid over the field shown, which a tap would then land in.
       for (let up = at; up; up = up.parentElement || up.getRootNode().host || null) {
-        const style = view.getComputedStyle(up);
-        pinned ||= style.position === "fixed";
-        // A filter can fade it out where checkVisibility doesn't look.
-        if (/opacity\\(\\s*0*(\\.0*)?%?\\s*\\)/.test(style.filter)) return false;
+        if (/opacity\\(\\s*0*(\\.0*)?%?\\s*\\)/.test(at.ownerDocument.defaultView.getComputedStyle(up).filter)) {
+          return false;
+        }
       }
-      if (
-        right <= 0 ||
-        left >= view.innerWidth ||
-        (pinned ? bottom <= 0 || top >= view.innerHeight : bottom + view.scrollY <= 0)
-      ) {
-        return false;
-      }
-      const frame = view.frameElement;
-      if (!frame) break;
-      // A frame hidden or see-through hides the field in it, however the field itself is styled.
-      if (frame.checkVisibility && !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
-        return false;
-      }
-      const box = frame.getBoundingClientRect();
-      const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
-      const dx = box.left + frame.clientLeft + parseFloat(style.paddingLeft);
-      const dy = box.top + frame.clientTop + parseFloat(style.paddingTop);
-      left += dx;
-      right += dx;
-      top += dy;
-      bottom += dy;
-      at = frame;
     }
-    return element.checkVisibility
-      ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-      : true;
+    return true;
   };
   // A same-site frame is read as part of the page; another site's counts only if it is big
   // enough to hold a login, since small ones are trackers, ads and captchas.
@@ -265,34 +240,18 @@ const LOGIN_PRELUDE = `
     collect(document);
     return inputs.filter(usable);
   };
-  // closest() stops at a shadow root and at a frame's document, so this climbs through each
-  // shadow host and same-site frame element as well.
-  const hiddenAbove = (node) => {
+  // A field under inert can't be edited. closest() stops at a shadow root and at a frame's
+  // document, so this climbs through each shadow host and same-site frame element as well.
+  const inert = (node) => {
     for (let at = node; at; ) {
-      // ARIA values are matched without regard to case.
-      if (at.closest('[aria-hidden="true" i], [inert]')) return true;
+      if (at.closest("[inert]")) return true;
       const root = at.getRootNode();
       at = root.host || (root.defaultView && root.defaultView.frameElement) || null;
     }
     return false;
   };
-  // An indent in pixels is judged against the field's width; one in percent or computed some
-  // other way (calc) depends on a containing block the page can move, so it counts as pushed out.
-  const indentOf = (input) => {
-    const indent = input.ownerDocument.defaultView.getComputedStyle(input).textIndent;
-    if (/^-?[\\d.]+px$/.test(indent)) return parseFloat(indent);
-    return /^-?0+(\\.0+)?%$/.test(indent) ? 0 : Infinity;
-  };
   function usable(input) {
-    return (
-      !input.matches(":disabled") &&
-      !input.readOnly &&
-      input.tabIndex >= 0 &&
-      !hiddenAbove(input) &&
-      // Text pushed past the field's own width, either way, is a honeypot's.
-      Math.abs(indentOf(input)) < input.getBoundingClientRect().width &&
-      visible(input)
-    );
+    return !input.matches(":disabled") && !input.readOnly && !inert(input) && visible(input);
   }
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
   // A field marked for one purpose and also another ("cc-csc one-time-code") isn't clearly marked
@@ -377,30 +336,7 @@ const LOGIN_PRELUDE = `
 /** Types the values the page clearly marks a field for, and leaves the rest untyped. */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
   ${LOGIN_PRELUDE}
-  // A field clipped by CSS, or held in something clipped, may show nothing of itself, which is
-  // how a honeypot hides. A tap needs no such check: it lands only on what shows.
-  const clipped = (input) => {
-    const rect = input.getBoundingClientRect();
-    for (let at = input; at; ) {
-      const style = at.ownerDocument.defaultView.getComputedStyle(at);
-      if (style.clipPath !== "none" || (style.clip !== "auto" && style.clip !== "")) return true;
-      // A box that hides what overflows it, with the field wholly outside it. One that scrolls
-      // can bring the field into view, so it doesn't count.
-      const hides = (value) => value === "hidden" || value === "clip";
-      if (at !== input && at.ownerDocument === input.ownerDocument && (hides(style.overflowX) || hides(style.overflowY))) {
-        const box = at.getBoundingClientRect();
-        const outside =
-          (hides(style.overflowX) && (rect.right <= box.left || rect.left >= box.right)) ||
-          (hides(style.overflowY) && (rect.bottom <= box.top || rect.top >= box.bottom));
-        if (outside) return true;
-      }
-      const root = at.getRootNode();
-      at = at.parentElement || root.host || (root.defaultView && root.defaultView.frameElement) || null;
-    }
-    return false;
-  };
-  const shown = () => recollect().filter((input) => !clipped(input));
-  let candidates = shown();
+  let candidates = recollect();
   // The marked fields: one each, or none. Two marked for one value leave it to a tap.
   const choose = () => {
     // A password field marked for something else, like a card's security code, is none of these.
@@ -450,7 +386,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // down to the same run of boxes.
   const fits = (input, kind, run) => {
     if (!input.isConnected || leaving !== null) return false;
-    candidates = shown();
+    candidates = recollect();
     const now = choose();
     if (!now[kind]) return false;
     return run ? sameRun(now.codeRun, run) && run.includes(input) : now[kind] === input;
@@ -533,7 +469,12 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY,
       if (!element) return { field: null };
       if (element.tagName === "INPUT") return { field: element };
       if (element.tagName !== "IFRAME" && element.tagName !== "FRAME") {
-        const control = element.closest("label")?.control;
+        // As with a click, a button or link inside a label doesn't stand for the label's field.
+        const label = element.closest("label");
+        const control =
+          label && !label.contains(element.closest("a[href], button, select, textarea, summary"))
+            ? label.control
+            : null;
         return { field: control && control.tagName === "INPUT" ? control : null };
       }
       const inner = sameSite(element);

@@ -302,191 +302,43 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
   });
 
-  it("skips a field CSS clips out of sight for the one shown", async () => {
-    for (const hide of [
-      "clip-path:inset(100%)",
-      "position:absolute;clip:rect(0 0 0 0)",
-      "filter:opacity(0)",
-    ]) {
-      await open(
-        `${SITE}/clipped`,
-        `<form><input name="trap" type="password" autocomplete="current-password" style="${hide}">
-          <input name="real" type="password"></form>`,
-      );
-      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), hide).toEqual({
-        outcome: "filled",
-        filled: ["password"],
-      });
-      expect(await value("[name=real]")).toBe(PASSWORD);
-      expect(await value("[name=trap]")).toBe("");
-    }
-    // A field held in a box that hides its overflow, or in one an aria-hidden of any case hides.
-    for (const hold of [
-      `<div style="height:0;overflow:hidden">`,
-      `<div style="width:0;overflow-x:clip">`,
-      `<div aria-hidden="TRUE">`,
-    ]) {
-      await open(
-        `${SITE}/held`,
-        `<form>${hold}<input name="trap" type="password" autocomplete="current-password"></div>
-          <input name="real" type="password"></form>`,
-      );
-      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), hold).toEqual({
-        outcome: "filled",
-        filled: ["password"],
-      });
-      expect(await value("[name=real]")).toBe(PASSWORD);
-      expect(await value("[name=trap]")).toBe("");
-    }
-  });
-
-  it("skips honeypot and hidden fields for the real ones", async () => {
+  it("skips fields the browser sees as hidden, disabled, read-only or inert", async () => {
+    pages.set(`${SITE}/hidden-frame`, page(`<input name="framePass" type="password">`));
     await open(
       `${SITE}/traps`,
       `<form>
-        <input name="loginTrap" style="text-indent:-9999px">
-        <input name="indentPass" type="password" autocomplete="current-password" style="text-indent:9999px">
-        <input name="percentPass" type="password" autocomplete="current-password" style="text-indent:100%">
-        <input name="minusPass" type="password" autocomplete="current-password" style="text-indent:-100%">
-        <label>Password <input name="inlinePass" type="password" autocomplete="current-password"
-          style="text-indent:50%;width:100px"></label>
-        <input name="calcPass" type="password" autocomplete="current-password"
-          style="text-indent:calc(100% + 10px)">
-        <div style="width:100px"><input name="absolutePass" type="password" autocomplete="current-password"
-          style="position:absolute;width:100px;text-indent:20%"></div>
-        <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
+        <input name="clearUser" autocomplete="username" style="opacity:0">
+        <input name="goneUser" autocomplete="username" style="visibility:hidden">
+        <input name="noneUser" autocomplete="username" style="display:none">
+        <input name="dotUser" autocomplete="username" style="width:1px;height:1px;padding:0;border:0">
         <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
-        <input name="trapPass" type="password"
-          style="position:absolute;left:3000px;top:10px;width:200px;height:30px">
+        <input name="fixedUser" autocomplete="username" readonly>
+        <div inert><span id="host"></span></div>
+        <div style="opacity:0"><iframe src="${SITE}/hidden-frame" style="width:400px;height:200px"></iframe></div>
         <input name="user" autocomplete="username">
         <input name="pass" type="password">
-      </form>`,
+      </form>
+      <script>
+        host.attachShadow({ mode: "open" }).innerHTML = '<input name="shadowUser" autocomplete="username">';
+      </script>`,
     );
+    await tab.frame({ url: `${SITE}/hidden-frame` })!.waitForLoadState();
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username", "password"],
     });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=pass]")).toBe(PASSWORD);
-    for (const trap of [
-      "loginTrap",
-      "indentPass",
-      "percentPass",
-      "minusPass",
-      "inlinePass",
-      "calcPass",
-      "absolutePass",
-      "hiddenUser",
-      "offUser",
-      "trapPass",
-    ]) {
+    for (const trap of ["clearUser", "goneUser", "noneUser", "dotUser", "offUser", "fixedUser"]) {
       expect(await value(`[name=${trap}]`), trap).toBe("");
     }
-
-    // Hidden from above a shadow root counts too.
-    await open(
-      `${SITE}/shadow-trap`,
-      `<div inert><span id="host"></span></div><input name="user" autocomplete="username">
-        <script>
-          document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
-            '<input name="shadowUser" autocomplete="username">';
-        </script>`,
-    );
-    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
-      outcome: "filled",
-      filled: ["username"],
-    });
-    expect(await value("[name=user]")).toBe(USERNAME);
-    expect(await value("[name=shadowUser]")).toBe("");
-
-    // A field outside its own frame's viewport is hidden, wherever it sits on the page.
-    pages.set(
-      `${SITE}/clipped-frame`,
-      page(
-        `<input name="clipped" type="password" style="position:absolute;left:600px;top:0;width:200px;height:30px">`,
-      ),
-    );
-    await open(
-      `${SITE}/clipping`,
-      `<iframe src="${SITE}/clipped-frame" style="width:400px;height:200px"></iframe>
-        <input name="pass" type="password">`,
-    );
-    await tab.frame({ url: `${SITE}/clipped-frame` })!.waitForLoadState();
-    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
-      outcome: "filled",
-      filled: ["password"],
-    });
-    expect(await value("[name=pass]")).toBe(PASSWORD);
-    expect(
-      await tab
-        .frame({ url: `${SITE}/clipped-frame` })!
-        .locator("input")
-        .inputValue(),
-    ).toBe("");
-
-    // And from above a same-site frame.
-    pages.set(`${SITE}/hidden-frame`, page(`<input name="framePass" type="password">`));
-    await open(
-      `${SITE}/frame-trap`,
-      `<div aria-hidden="true"><iframe src="${SITE}/hidden-frame" style="width:400px;height:200px"></iframe></div>
-        <input name="pass" type="password">`,
-    );
-    await tab.frame({ url: `${SITE}/hidden-frame` })!.waitForLoadState();
-    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
-      outcome: "filled",
-      filled: ["password"],
-    });
-    expect(await value("[name=pass]")).toBe(PASSWORD);
+    expect(await tab.evaluate("host.shadowRoot.querySelector('input').value")).toBe("");
     expect(
       await tab
         .frame({ url: `${SITE}/hidden-frame` })!
         .locator("input")
         .inputValue(),
     ).toBe("");
-  });
-
-  it("skips a fixed field off the screen however far the page is scrolled", async () => {
-    await open(
-      `${SITE}/fixed-trap`,
-      `<form><input name="real" type="password">
-        <input name="trap" type="password" autocomplete="current-password" style="position:fixed;top:-100px"></form>
-        <div style="height:3000px"></div>`,
-    );
-    await tab.evaluate("window.scrollTo(0, 1000)");
-    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
-      outcome: "filled",
-      filled: ["password"],
-    });
-    expect(await value("[name=real]")).toBe(PASSWORD);
-    expect(await value("[name=trap]")).toBe("");
-
-    // A fixed shadow host above or below the screen, and a fixed frame partly off it, hide their
-    // fields as well.
-    const shadowed = (where: string) =>
-      `<div style="position:fixed;${where}"><span id="host"></span></div>
-        <div style="height:6000px"></div><script>
-          host.attachShadow({ mode: "open" }).innerHTML = '<input name="trap" autocomplete="username">';
-        </script>`;
-    for (const where of ["top:-100px", "top:4000px"]) {
-      await open(`${SITE}/fixed-host`, shadowed(where));
-      await tab.evaluate("window.scrollTo(0, 1000)");
-      expect(await fillLogin(cdp, SITE, { username: USERNAME }), where).toEqual({
-        outcome: "noField",
-      });
-      expect(await tab.locator("input").inputValue()).toBe("");
-    }
-    pages.set(
-      `${SITE}/trap-frame`,
-      page(`<input name="trap" autocomplete="username" style="margin:0">`),
-    );
-    await open(
-      `${SITE}/fixed-frame`,
-      `<iframe src="${SITE}/trap-frame" style="position:fixed;top:-100px;height:200px;border:0"></iframe>`,
-    );
-    const trapFrame = tab.frame({ url: `${SITE}/trap-frame` })!;
-    await trapFrame.waitForLoadState();
-    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({ outcome: "noField" });
-    expect(await trapFrame.locator("input").inputValue()).toBe("");
   });
 
   it("says a field took no value it refused, rather than that there was none", async () => {
@@ -962,6 +814,7 @@ describe("sign-in fill", () => {
       `${SITE}/tap`,
       `<form><input name="login"><input name="pass" type="password">
         <label>Phone <input name="phone" type="tel"></label>
+        <label>Pass <input name="shown" type="password"> <button type="button">Show</button></label>
         <input name="otp" type="number"><button>Sign in</button></form>`,
     );
     expect(await place("username", USERNAME, await centre("[name=login]"))).toEqual({
@@ -978,10 +831,15 @@ describe("sign-in fill", () => {
     expect(await value("[name=pass]")).toBe(PASSWORD);
     expect(await events()).toEqual(["input:login", "change:login", "input:pass", "change:pass"]);
     // A tap on a field's label is a tap on its field, as a click on it would be.
-    const label = await tab.locator("label").boundingBox();
+    const label = await tab.locator("label").first().boundingBox();
     expect(
       await place("username", USERNAME, { x: label!.x + 5, y: label!.y + label!.height / 2 }),
     ).toEqual({ outcome: "placed", kind: "username", field: "tel" });
+    // A button inside a label is not its field.
+    expect(await place("password", PASSWORD, await centre("label button"))).toEqual({
+      outcome: "notField",
+    });
+    expect(await value("[name=shown]")).toBe("");
     expect(await place("oneTimeCode", CODE, await centre("[name=otp]"))).toEqual({
       outcome: "placed",
       kind: "oneTimeCode",
