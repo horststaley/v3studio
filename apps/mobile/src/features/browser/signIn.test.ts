@@ -2,12 +2,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { scriptLiteral } from "./preview-stream-document";
 import {
+  afterPlace,
   afterSignIn,
   keptSignInValues,
   NO_SIGN_IN_VALUES,
   pinnableSignInOrigin,
   signInFieldProps,
   signInKinds,
+  signInPlaceRequest,
   signInRequest,
   signInSite,
 } from "./signIn";
@@ -47,55 +49,78 @@ describe("sign-in sheet", () => {
     });
   });
 
-  it("drops filled values and keeps the rest for the login's next page", () => {
-    const filled = { outcome: "filled", filled: ["username"], unsure: [] } as const;
+  it("drops filled values and keeps the rest for a tap or the login's next page", () => {
+    const filled = { outcome: "filled", filled: ["username"] } as const;
     expect(signInKinds(values)).toEqual(["username", "password", "oneTimeCode"]);
     expect(keptSignInValues(values, filled)).toEqual({
       username: "",
       password: "made-up",
       oneTimeCode: "424242",
     });
-    // The sheet names what had no field here, for the page to ask for next or the owner to enter.
+    // The sheet names what the page marked no field for, which waits for a tap on its field.
     expect(afterSignIn(signInKinds(values), filled)).toEqual({
-      notice: { outcome: "partly", unsure: [], missing: ["password", "oneTimeCode"] },
+      notice: { outcome: "partly", left: ["password", "oneTimeCode"] },
       next: "nextPage",
     });
-    const all = {
-      outcome: "filled",
-      filled: ["username", "password", "oneTimeCode"],
-      unsure: [],
-    } as const;
+    const all = { outcome: "filled", filled: ["username", "password", "oneTimeCode"] } as const;
     expect(keptSignInValues(values, all)).toEqual(NO_SIGN_IN_VALUES);
     expect(afterSignIn(signInKinds(values), all)).toEqual({ notice: null, next: "done" });
     // Only the kinds sent decide whether the sheet is done.
     expect(afterSignIn(["username"], filled)).toEqual({ notice: null, next: "done" });
+    // A value its field refused is named as refused, not as left.
+    const refused = { outcome: "filled", filled: ["username"], refused: ["oneTimeCode"] } as const;
+    expect(afterSignIn(["username", "password", "oneTimeCode"], refused)).toEqual({
+      notice: { outcome: "partly", left: ["password"], refused: ["oneTimeCode"] },
+      next: "nextPage",
+    });
   });
 
-  it("keeps a value no field could be chosen for, and says which", () => {
-    const partly = { outcome: "filled", filled: ["password"], unsure: ["username"] } as const;
-    expect(keptSignInValues(values, partly)).toEqual({ ...values, password: "" });
-    expect(afterSignIn(signInKinds(values), partly)).toEqual({
-      notice: { outcome: "partly", unsure: ["username"], missing: ["oneTimeCode"] },
-      next: "nextPage",
+  it("sends one value for the field under a tap, and goes by what the tap did", () => {
+    expect(
+      signInPlaceRequest("r2", "https://login.example.test", "password", "made-up", {
+        x: 10,
+        y: 20,
+        frame: 7,
+      }),
+    ).toEqual({
+      type: "loginPlace",
+      requestId: "r2",
+      origin: "https://login.example.test",
+      kind: "password",
+      x: 10,
+      y: 20,
+      frame: 7,
+      value: "made-up",
     });
-    const none = { outcome: "unsure", unsure: ["password", "oneTimeCode"] } as const;
-    expect(keptSignInValues(values, none)).toBe(values);
-    // The username, sent but with no field at all, is named as well.
-    expect(afterSignIn(signInKinds(values), none)).toEqual({
-      notice: { outcome: "partly", unsure: ["password", "oneTimeCode"], missing: ["username"] },
-      next: "nextPage",
-    });
-    expect(afterSignIn(["password", "oneTimeCode"], none)).toEqual({ notice: none, next: "stay" });
-    // A value its field refused is named as refused, not as missing.
-    const refused = {
-      outcome: "filled",
-      filled: ["username"],
-      unsure: [],
-      refused: ["oneTimeCode"],
-    } as const;
-    expect(afterSignIn(["username", "password", "oneTimeCode"], refused)).toEqual({
-      notice: { outcome: "partly", unsure: [], missing: ["password"], refused: ["oneTimeCode"] },
-      next: "nextPage",
+    // Typed: that value goes, and the sheet says which kind of field took it.
+    const placed = { outcome: "placed", kind: "password", field: "password" } as const;
+    expect(keptSignInValues(values, placed)).toEqual({ ...values, password: "" });
+    expect(afterPlace(placed)).toEqual({ next: "placed", notice: placed });
+    // Nothing usable under the tap: the bar stays for another, and the value with it.
+    for (const result of [
+      { outcome: "notField" },
+      { outcome: "wrongField", field: "notPassword" },
+      { outcome: "moved" },
+      { outcome: "refused" },
+      { outcome: "crossSiteFrame", origin: "https://idp.test" },
+    ] as const) {
+      expect(keptSignInValues(values, result)).toBe(values);
+      expect(afterPlace(result)).toEqual({ next: "again", notice: result });
+    }
+    const left = { outcome: "siteChanged", origin: "https://other.test", typed: true } as const;
+    expect(keptSignInValues(values, left)).toEqual(NO_SIGN_IN_VALUES);
+    expect(afterPlace(left)).toEqual({ next: "siteLost", notice: left });
+    for (const result of [
+      { outcome: "notInControl" },
+      { outcome: "notSent" },
+      { outcome: "connectionLost" },
+      { outcome: "failed" },
+    ] as const) {
+      expect(afterPlace(result)).toEqual({ next: "back", notice: result });
+    }
+    expect(afterPlace({ outcome: "noField" })).toEqual({
+      next: "back",
+      notice: { outcome: "failed" },
     });
   });
 

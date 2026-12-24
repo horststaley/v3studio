@@ -315,6 +315,101 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
   }),
 );
 
+it.effect(
+  "names a sign-in tap's frame by the images it sent, and only it says what that showed",
+  () =>
+    Effect.gen(function* () {
+      const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+      const view = (document: string) => ({ document, scrollX: 0, scrollY: 40 });
+      const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+        _tag: "frame",
+        data: new Uint8Array([id]),
+        ack: Effect.void,
+        view: view(`document-${id}`),
+      });
+      const inputs: unknown[] = [];
+      let input = Promise.withResolvers<void>();
+      const browser = ServerBrowser.ServerBrowser.of({
+        clearProfile: () => Effect.void,
+        profileReporter: Effect.succeed(() => Effect.void),
+        openDownload: () => Effect.succeedNone,
+        answerFileChooser: () => Effect.succeed(false),
+        attachViewer: () =>
+          Effect.succeed({
+            output,
+            setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
+            input: (message) =>
+              Effect.sync(() => {
+                inputs.push(message);
+                input.resolve();
+              }),
+          }),
+      });
+      const services = yield* Layer.build(
+        HttpRouter.serve(
+          routeLayer.pipe(
+            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(platformLayer),
+          ),
+          { disableListenLog: true },
+        ).pipe(
+          Layer.provideMerge(NodeHttpServer.layerTest),
+          Layer.provide(makeAuth([AuthOrchestrationReadScope, AuthPreviewOperateScope]).layer),
+        ),
+      );
+      const server = Context.get(services, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const received: number[] = [];
+      let next = Promise.withResolvers<void>();
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
+            ),
+        ),
+        (socket) => Effect.sync(() => socket.close()),
+      );
+      socket.binaryType = "arraybuffer";
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string" || (event.data as ArrayBuffer).byteLength === 0) return;
+        received.push(new Uint8Array(event.data as ArrayBuffer)[0]!);
+        next.resolve();
+      });
+      // Frame 1 goes; 2 and 3 wait behind it and only 3 follows the ack, so the viewer's second
+      // image is frame 3.
+      yield* Queue.offer(output, frame(1));
+      yield* Effect.promise(() => next.promise);
+      next = Promise.withResolvers();
+      yield* Queue.offerAll(output, [frame(2), frame(3)]);
+      socket.send(JSON.stringify({ type: "ack" }));
+      socket.send(JSON.stringify({ type: "ack" }));
+      yield* Effect.promise(() => next.promise);
+      expect(received).toEqual([1, 3]);
+
+      const tap = (counted: unknown) =>
+        Effect.promise(async () => {
+          input = Promise.withResolvers();
+          socket.send(
+            JSON.stringify({
+              type: "loginPlace",
+              requestId: "r",
+              frame: counted,
+              seen: view("claimed by the viewer"),
+            }),
+          );
+          await input.promise;
+          return (inputs.at(-1) as { readonly seen: unknown }).seen;
+        });
+      expect(yield* tap(1)).toEqual(view("document-1"));
+      expect(yield* tap(2)).toEqual(view("document-3"));
+      expect(yield* tap(3), "a frame not sent yet").toBeNull();
+      expect(yield* tap("1"), "a count that isn't one").toBeNull();
+      expect(yield* tap(undefined)).toBeNull();
+    }),
+);
+
 it.effect.each([
   { scopes: [], error: undefined, status: 403 },
   { scopes: [], error: new EnvironmentAuth.ServerAuthMissingCredentialError({}), status: 401 },

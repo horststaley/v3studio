@@ -26,7 +26,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
 import { pinnableSignInOrigin, signInRequestId } from "./signIn";
-import { SignInSheet } from "./SignInSheet";
+import { SignInSheet, type SignInPlaceMode } from "./SignInSheet";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs";
 import {
   PreviewStreamWebView,
@@ -107,6 +107,12 @@ function BrowserPreviewScreen({
     readonly requestId: string;
     readonly origin: string | null;
   } | null>(null);
+  // While the sheet places a value, the page's taps go to it instead of clicking the page. The
+  // sheet ends it, and its unmounting does too: a tab change, leaving the screen, the background.
+  const [placeTap, setPlaceTap] = useState<Parameters<SignInPlaceMode>[0]>(null);
+  const [placeMode] = useState<SignInPlaceMode>(
+    () => (onTap: Parameters<SignInPlaceMode>[0]) => setPlaceTap(() => onTap),
+  );
   const streamRef = useRef<PreviewStreamRef>(null);
   const heldControl = useRef<PreviewStreamHeldControl | null>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
@@ -279,6 +285,7 @@ function BrowserPreviewScreen({
                   onPictureInPicture={onPictureInPicture}
                   onStreamingChange={setStreaming}
                   onScrollDirection={onScrollDirection}
+                  onPlaceTap={signIn?.tabId === tab.tabId && signInShown ? placeTap : null}
                   onControl={(control) => {
                     setCanControl(control?.controller === "you");
                     const next = retainPreviewStreamControl(
@@ -297,6 +304,7 @@ function BrowserPreviewScreen({
                     origin={signIn.origin}
                     login={login}
                     ready={ready}
+                    onPlaceMode={placeMode}
                     // A late answer to a closed sheet must not close the one opened since.
                     onClose={() => {
                       const closing = signIn;

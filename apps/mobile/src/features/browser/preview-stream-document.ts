@@ -14,6 +14,13 @@ export type PreviewStreamViewerLoginResult =
   | { readonly outcome: "notSent" }
   | { readonly outcome: "connectionLost" };
 
+/** A tap in sign-in place mode: page coordinates and the frame it was on, 0 for none known. */
+export interface PreviewStreamPlaceTap {
+  readonly x: number;
+  readonly y: number;
+  readonly frame: number;
+}
+
 export interface PreviewStreamConfiguration {
   readonly access: DeviceHubAccess;
   readonly threadId: string;
@@ -51,6 +58,7 @@ export type PreviewStreamMessage =
       readonly requestId: string;
       readonly result: PreviewStreamViewerLoginResult;
     }
+  | ({ readonly type: "placeTap" } & PreviewStreamPlaceTap)
   | {
       readonly type: "pictureInPicture";
       readonly supported: boolean;

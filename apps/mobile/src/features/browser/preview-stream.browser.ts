@@ -52,6 +52,7 @@ interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
   readonly login: (request: PreviewStreamLoginRequest) => void;
+  readonly placeMode: (on: boolean) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -79,6 +80,11 @@ export function login(request: PreviewStreamLoginRequest) {
   };
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
   window.ReactNativeWebView.postMessage(JSON.stringify(message));
+}
+
+// While on, a tap on the page is never sent as a click: it goes to the sign-in sheet as a place.
+export function placeMode(on: boolean) {
+  activeViewer?.placeMode(on);
 }
 
 export function pictureInPicture() {
@@ -144,7 +150,14 @@ export function start(configuration: PreviewStreamConfiguration) {
     start: PointerEvent;
     last: PointerEvent;
     panning: boolean;
+    placing: boolean;
   } | null = null;
+  // Sign-in place mode, and a mouse press it took. A tap names the frame on the canvas, counted
+  // within the connection it came on, so one from before a reconnect names none.
+  let placing = false;
+  let placePress = false;
+  let connection = 0;
+  let shown: { readonly connection: number; readonly frame: number } | null = null;
   let lastTap: {
     time: number;
     x: number;
@@ -157,7 +170,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
-  const painter = createPreviewFramePainter(canvas, () => {
+  const painter = createPreviewFramePainter<{
+    readonly connection: number;
+    readonly frame: number;
+  }>(canvas, (tag) => {
+    if (tag) shown = tag;
     if (canvas.width !== frame.width || canvas.height !== frame.height) layoutFrame();
     if (!streaming && !stopped) reportStatus("streaming");
     sendPictureInPictureFrame();
@@ -190,6 +207,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
+    connection += 1;
     loseLogins();
     control = null;
     clearInput();
@@ -204,7 +222,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         interactive,
       },
       {
-        onFrame: (jpeg) => painter.paint(jpeg),
+        onFrame: (jpeg, frame) => painter.paint(jpeg, { connection, frame }),
         onPointer: showAgentCursor,
         onClipboard: (text) => post({ type: "clipboard", text }),
         onDownload: (download) => post({ type: "download", ...download }),
@@ -252,6 +270,7 @@ export function start(configuration: PreviewStreamConfiguration) {
           }
         },
         onConnectedChange: (connected) => {
+          connection += 1;
           if (!connected) {
             loseLogins();
             control = null;
@@ -358,9 +377,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     }, AGENT_CURSOR_ACTIVE_MS);
   };
 
-  const pagePoint = (clientX: number, clientY: number, clamp: boolean) => {
-    if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller !== "you")
-      return null;
+  // A place tap maps without control: it never reaches the page, and the sheet hears why not.
+  const pagePoint = (clientX: number, clientY: number, clamp: boolean, placed = false) => {
+    if (!viewport || canvas.width === 0 || canvas.height === 0) return null;
+    if (control?.controller !== "you" && !placed) return null;
     const rect = canvas.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return null;
     const scale = viewport.width / rect.width;
@@ -437,9 +457,21 @@ export function start(configuration: PreviewStreamConfiguration) {
     clickCount,
     modifiers: previewStreamModifiers(event),
   });
+  // The page point and frame of a tap in place mode, for the sheet; it never reaches the page.
+  const place = (event: PointerEvent) => {
+    const point = pagePoint(event.clientX, event.clientY, false, true);
+    if (!point) return;
+    const frame = shown?.connection === connection ? shown.frame : 0;
+    post({ type: "placeTap", x: point.x, y: point.y, frame });
+  };
   const onPointerDown = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
     if (!event.isPrimary) return;
+    if (placing && event.pointerType !== "touch") {
+      event.preventDefault();
+      placePress = true;
+      return;
+    }
+    if (control?.controller !== "you" && !placing) return;
     event.preventDefault();
     if (event.pointerType !== "touch") {
       const point = pagePoint(event.clientX, event.clientY, false);
@@ -454,9 +486,9 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "down", button));
       return;
     }
-    touch = { start: event, last: event, panning: false };
+    touch = { start: event, last: event, panning: false, placing };
     const point = pagePoint(event.clientX, event.clientY, false);
-    if (!point) {
+    if (!point || placing) {
       probe = null;
       return;
     }
@@ -476,7 +508,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     send({ type: "probe", x: point.x, y: point.y });
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
+    // A drag in place mode is no tap, with control or without it.
+    if (control?.controller !== "you" && !touch?.placing) return;
     if (event.pointerType !== "touch") {
       const point = pagePoint(event.clientX, event.clientY, mouseButtons !== 0);
       if (!point) return;
@@ -543,6 +576,11 @@ export function start(configuration: PreviewStreamConfiguration) {
   const onPointerEnd = (event: PointerEvent) => {
     const cancelled = event.type === "pointercancel";
     if (event.pointerType !== "touch") {
+      if (placePress) {
+        placePress = false;
+        if (!cancelled) place(event);
+        return;
+      }
       releaseMouse(event, cancelled);
       return;
     }
@@ -552,6 +590,13 @@ export function start(configuration: PreviewStreamConfiguration) {
     const answered = probe;
     if (cancelled || ended.panning) {
       if (answered) answered.end = "panned";
+      return;
+    }
+    // A tap that began or ended in place mode is a place, never also a click.
+    if (ended.placing || placing) {
+      // A probe sent before place mode began opens no keyboard.
+      if (answered) answered.end = "panned";
+      place(event);
       return;
     }
     const point = pagePoint(event.clientX, event.clientY, false);
@@ -778,6 +823,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     command: (message) => {
       probe = null;
       send(message);
+    },
+    placeMode: (on) => {
+      placing = on;
+      placePress = false;
+      if (on) input.blur();
     },
     login: (request) => {
       if (send(request)) {

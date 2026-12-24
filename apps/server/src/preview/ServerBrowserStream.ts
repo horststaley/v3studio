@@ -75,6 +75,23 @@ const asFrameCap = (message: unknown) =>
       }
     : null;
 
+/** Sent frames whose page a sign-in tap can still be checked against: a few seconds' worth. */
+const SEEN_FRAMES = 120;
+
+/**
+ * A sign-in tap names the frame it was on by its count among the frames this socket sent; the
+ * page that frame showed goes with it, and only from here, so a viewer can't claim one.
+ */
+const withSeenFrame = (
+  message: unknown,
+  seen: ReadonlyArray<{ readonly frame: number; readonly view: Frame["view"] }>,
+) => {
+  if (typeof message !== "object" || message === null || !("type" in message)) return message;
+  if (message.type !== "loginPlace") return message;
+  const frame = "frame" in message ? message.frame : undefined;
+  return { ...message, seen: seen.find((each) => each.frame === frame)?.view ?? null };
+};
+
 const parseMessage = (chunk: Uint8Array | string): unknown => {
   try {
     return JSON.parse(typeof chunk === "string" ? chunk : textDecoder.decode(chunk));
@@ -182,6 +199,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       let pending: Frame | null = null;
       // Chromium's ack for each unacked frame, or null once it has been released.
       const held: Array<Effect.Effect<void> | null> = [];
+      let sentFrames = 0;
+      const seenFrames: Array<{ readonly frame: number; readonly view: Frame["view"] }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -210,6 +229,12 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // capture at the frames Chromium leaves unacked per round trip.
         const release = window.fast();
         held.push(release ? null : frame.ack);
+        // Viewers count the images they get, and an empty message is none.
+        if (frame.data.byteLength > 0) {
+          sentFrames += 1;
+          seenFrames.push({ frame: sentFrames, view: frame.view ?? null });
+          if (seenFrames.length > SEEN_FRAMES) seenFrames.shift();
+        }
         // One write, so no other frame can come between the empty message and its image.
         yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
         if (release) yield* Effect.forkScoped(frame.ack);
@@ -279,7 +304,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // replies and takeover can unblock an action already waiting on the page.
         if (!isAck(message))
           return yield* canOperate
-            ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
+            ? viewer
+                .input(withSeenFrame(message, seenFrames))
+                .pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
         const ack = window.acked(now) === "frame" ? held.shift() : null;

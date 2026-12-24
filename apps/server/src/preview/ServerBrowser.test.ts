@@ -3289,7 +3289,37 @@ const realLoginPage = Effect.gen(function* () {
       );
     });
   const value = (selector: string) => Effect.promise(() => page.locator(selector).inputValue());
-  return { browser, broker, tabId, page, viewer, open, request, value, sent };
+  const cdp = yield* Effect.promise(() => context.newCDPSession(page));
+  /** The view the stream recorded for a frame of the page as it is now, once one comes. */
+  const shownView = (target: ServerBrowser.ServerBrowserViewer) =>
+    Effect.gen(function* () {
+      const { frameTree } = yield* Effect.promise(() => cdp.send("Page.getFrameTree"));
+      for (;;) {
+        const item = yield* Queue.take(target.output);
+        sent.push(item);
+        if (item._tag === "frame" && item.view?.document === frameTree.frame.loaderId) {
+          return item.view;
+        }
+      }
+    });
+  const centre = (selector: string) =>
+    Effect.promise(async () => {
+      const box = await page.locator(selector).boundingBox();
+      return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+    });
+  return {
+    browser,
+    broker,
+    tabId,
+    page,
+    viewer,
+    open,
+    request,
+    value,
+    sent,
+    shownView,
+    centre,
+  };
 });
 
 it.live(
@@ -3304,7 +3334,8 @@ it.live(
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
         }
-        const { broker, tabId, viewer, open, request, value, sent } = yield* realLoginPage;
+        const { broker, tabId, viewer, open, request, value, sent, shownView, centre } =
+          yield* realLoginPage;
         yield* open(
           `${SIGN_IN_SITE}/login`,
           `<form><input name="user" autocomplete="username"><input name="pass" type="password">
@@ -3322,9 +3353,7 @@ it.live(
             password: SIGN_IN.password,
             oneTimeCode: SIGN_IN.code,
           }),
-        ).toEqual([
-          { outcome: "filled", filled: ["username", "password", "oneTimeCode"], unsure: [] },
-        ]);
+        ).toEqual([{ outcome: "filled", filled: ["username", "password", "oneTimeCode"] }]);
         expect(yield* value("[name=user]")).toBe(SIGN_IN.username);
         expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
         expect(yield* value("[name=otp]")).toBe(SIGN_IN.code);
@@ -3335,7 +3364,44 @@ it.live(
           operation: "snapshot",
           input: {},
         });
-        const seen = JSON.stringify({ sent, logged, snapshot });
+        // A value placed by a tap on a frame of the page, at that frame's document and scroll.
+        yield* open(
+          `${SIGN_IN_SITE}/tap`,
+          `<p>Sign in</p><input name="plain"><input name="secret" type="password">`,
+        );
+        const shown = yield* shownView(viewer);
+        expect(shown.scrollY).toBe(0);
+        const place = (requestId: string, view: unknown) =>
+          Effect.gen(function* () {
+            const at = yield* centre("[name=secret]");
+            return yield* request(viewer, {
+              type: "loginPlace",
+              requestId,
+              origin: SIGN_IN_SITE,
+              kind: "password",
+              value: SIGN_IN.password,
+              ...at,
+              seen: view,
+            });
+          });
+        expect(yield* place("place", shown)).toEqual([
+          { outcome: "placed", kind: "password", field: "password" },
+        ]);
+        expect(yield* value("[name=secret]")).toBe(SIGN_IN.password);
+        const tapped = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        // A frame of a page since replaced, laid out alike, takes no tap.
+        yield* open(
+          `${SIGN_IN_SITE}/tap-again`,
+          `<p>Sign in</p><input name="plain"><input name="secret" type="password">`,
+        );
+        expect(yield* place("stale", shown)).toEqual([{ outcome: "moved" }]);
+        expect(yield* value("[name=secret]")).toBe("");
+        const seen = JSON.stringify({ sent, logged, snapshot, tapped });
         // Searched for as written and as JSON writes it, since the password's quote and
         // backslash are escaped in `seen`.
         for (const filled of [SIGN_IN.username, SIGN_IN.password, SIGN_IN.code]) {

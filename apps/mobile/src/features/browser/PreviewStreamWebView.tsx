@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
 import {
+  useEffect,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
@@ -46,6 +47,7 @@ import {
   previewStreamMessage,
   scriptLiteral,
   type PreviewStreamConfiguration,
+  type PreviewStreamPlaceTap,
   type PreviewStreamViewerLoginResult,
 } from "./preview-stream-document";
 
@@ -75,6 +77,8 @@ type NativeStreamBridge = {
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
+  /** While set, a tap on the page comes here as a sign-in place and is never sent as a click. */
+  readonly onPlaceTap?: ((tap: PreviewStreamPlaceTap) => void) | null;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
@@ -316,6 +320,7 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onPlaceTap,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -367,6 +372,21 @@ function PreviewStreamDocumentView({
     webView.current?.injectJavaScript(
       `window.T3PreviewStream?.command(${scriptLiteral(input)}); true;`,
     );
+  // The document is told again whenever it may have started afresh, so a tap never clicks the
+  // page while the sheet waits for one.
+  const placing = useRef(false);
+  const tellPlacing = () =>
+    webView.current?.injectJavaScript(
+      `window.T3PreviewStream?.placeMode(${placing.current ? "true" : "false"}); true;`,
+    );
+  const placingNow = onPlaceTap != null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the WebView's document whether a tap places a sign-in value instead of clicking
+  useEffect(() => {
+    placing.current = placingNow;
+    webView.current?.injectJavaScript(
+      `window.T3PreviewStream?.placeMode(${placingNow ? "true" : "false"}); true;`,
+    );
+  }, [placingNow]);
   const pendingLogins = useRef(new Map<string, (result: PreviewStreamViewerLoginResult) => void>());
   const settleLogins = (result: PreviewStreamViewerLoginResult) => {
     const pending = [...pendingLogins.current.values()];
@@ -489,6 +509,7 @@ function PreviewStreamDocumentView({
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
+          onLoadEnd={tellPlacing}
           onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onContentProcessDidTerminate={processTerminated}
@@ -551,10 +572,14 @@ function PreviewStreamDocumentView({
                 resolve?.(message.result);
                 return;
               }
+              case "placeTap":
+                onPlaceTap?.({ x: message.x, y: message.y, frame: message.frame });
+                return;
               case "pictureInPicture":
                 onPictureInPicture?.(message, message.detail);
                 return;
               case "status":
+                if (placing.current) tellPlacing();
                 if (message.status !== "connecting") clearBootstrapTimer();
                 if (message.status === "error") {
                   fail(message.detail ?? m(msg("Browser stream failed.")));

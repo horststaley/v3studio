@@ -321,6 +321,8 @@ export type ServerBrowserViewerOutput =
       readonly _tag: "frame";
       readonly data: Uint8Array;
       readonly ack: Effect.Effect<void>;
+      /** The page it shows, which a sign-in tap on it is checked against. */
+      readonly view?: LoginFill.LoginFrameView | null;
     }
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
@@ -570,6 +572,10 @@ interface ServerTab {
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
   capturing: number;
+  /** The main document by loader id, and the one viewers' frames show: null from a
+   * navigation until its document first paints, since the old page's pixels can stay up. */
+  mainDocument: string | null;
+  paintedDocument: string | null;
 }
 
 interface ServerDownload {
@@ -1490,6 +1496,8 @@ const make = Effect.gen(function* () {
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
+      mainDocument: null,
+      paintedDocument: null,
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -1535,6 +1543,23 @@ const make = Effect.gen(function* () {
       });
       await cdp.send("Page.enable");
     }
+    // A sign-in tap is tied to the document its frame showed.
+    cdp.on("Page.lifecycleEvent", ({ loaderId, name }) => {
+      if (name === "firstContentfulPaint" && loaderId === tab.mainDocument) {
+        tab.paintedDocument = loaderId;
+      }
+    });
+    // Not awaited: a tab opens without waiting on them, and a tap before they answer is refused.
+    void cdp.send("Page.setLifecycleEventsEnabled", { enabled: true }).catch(constVoid);
+    void cdp
+      .send("Page.getFrameTree")
+      .then(({ frameTree }) => {
+        // A navigation heard meanwhile is newer.
+        if (tab.mainDocument !== null) return;
+        tab.mainDocument = frameTree.frame.loaderId;
+        tab.paintedDocument = frameTree.frame.loaderId;
+      })
+      .catch(constVoid);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1598,7 +1623,10 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (frame.parentId) return;
+      tab.mainDocument = frame.loaderId;
+      tab.paintedDocument = null;
+      for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
@@ -3759,6 +3787,11 @@ const make = Effect.gen(function* () {
       if (message.type === "loginSite") {
         return LoginFill.readLoginSite(tab.cdp);
       }
+      if (message.type === "loginPlace") {
+        const place = LoginFill.loginPlace(message);
+        if (place === null || tab.dialog) return { outcome: "failed" };
+        return LoginFill.placeLogin(tab.cdp, place);
+      }
       const origin = LoginFill.loginOrigin(message.origin);
       const values = LoginFill.loginValues(message);
       // A JavaScript dialog holds the page's scripts, so the fill would wait behind it.
@@ -3834,12 +3867,16 @@ const make = Effect.gen(function* () {
       });
       return screencastParams;
     };
-    const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
+    const pushFrame = (
+      data: Buffer,
+      ack: Effect.Effect<void>,
+      view: LoginFill.LoginFrameView | null,
+    ) => {
       if (isDuplicateFrame(data)) {
         runFork(ack);
         return "duplicate" as const;
       }
-      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
+      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, view })) {
         if (data.byteLength > 0) lastFrameData = data;
         return "queued" as const;
       }
@@ -3865,22 +3902,40 @@ const make = Effect.gen(function* () {
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
-      const data = await withCaptureLock(tab, () => {
-        if (
-          viewerClosed ||
-          streamPaused ||
-          streamGeneration !== requestedStreamGeneration ||
-          (!crispRecovery && liveFrameGeneration !== requestedGeneration)
-        ) {
-          return Promise.resolve(null);
-        }
+      let view: LoginFill.LoginFrameView | null = null;
+      const unwanted = () =>
+        viewerClosed ||
+        streamPaused ||
+        streamGeneration !== requestedStreamGeneration ||
+        (!crispRecovery && liveFrameGeneration !== requestedGeneration);
+      const data = await withCaptureLock(tab, async () => {
+        if (unwanted()) return null;
+        // Read before the capture, so a scroll between them refuses a sign-in tap rather than
+        // letting a stale picture pass.
+        const document = tab.paintedDocument;
+        let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+        const layout = await Promise.race([
+          session.send("Page.getLayoutMetrics").catch(() => null),
+          new Promise<null>((resolve) => {
+            layoutTimer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(layoutTimer));
+        if (unwanted()) return null;
         captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
+        const captured = await ServerBrowserPage.captureViewport(session, {
           format: "jpeg",
           quality,
           timeoutMs: VIEWER_STILL_TIMEOUT_MS,
           ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
         });
+        // A browser that leaves the layout viewport out gives no view, so no tap on this still.
+        const viewport: { readonly pageX: number; readonly pageY: number } | undefined =
+          layout?.cssLayoutViewport;
+        view =
+          document !== null && viewport !== undefined && tab.paintedDocument === document
+            ? { document, scrollX: viewport.pageX, scrollY: viewport.pageY }
+            : null;
+        return captured;
       }).catch(() => null);
       if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
         return;
@@ -3895,7 +3950,10 @@ const make = Effect.gen(function* () {
         }
         return;
       }
-      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
+      if (
+        pushFrame(Buffer.from(data, "base64"), Effect.void, view) === "dropped" &&
+        !crispRecovery
+      ) {
         mayHaveDropped = true;
         scheduleSettle();
       }
@@ -4043,7 +4101,16 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
+      const document = tab.paintedDocument;
+      const view =
+        document === null
+          ? null
+          : {
+              document,
+              scrollX: frame.metadata.scrollOffsetX,
+              scrollY: frame.metadata.scrollOffsetY,
+            };
+      if (pushFrame(data, ack, view) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
@@ -4143,7 +4210,11 @@ const make = Effect.gen(function* () {
               });
               broadcastControl(tab);
               await releasing;
-            } else if (message.type === "loginSite" || message.type === "login") {
+            } else if (
+              message.type === "loginSite" ||
+              message.type === "login" ||
+              message.type === "loginPlace"
+            ) {
               await answerLogin(tab, viewer, message);
             } else if (
               message.type === "dialog" &&
