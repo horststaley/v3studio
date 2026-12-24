@@ -44,13 +44,25 @@ head the warden gated.
    head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
-   then the run gates again. After a refused merge, the owner decides whether to gate again.
+   then the run gates again. After a refused merge, the owner decides whether to gate again,
+   unless GitHub is still waiting for checks on the head (step 7).
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
    record. It reads the holds and the PR once more, then merges with GitHub's `sha` set to
    that head. A conflict with the base goes back to the builder. Anything else gates again, or
    asks the owner.
+
+   A PR still a draft leaves draft only then, after every one of those checks, as the loop's
+   App, with GraphQL's `markPullRequestReadyForReview` (GitHub's REST API can't do it). The
+   step then reads the holds and the PR again before the merge: a new head, a changed base or
+   a hold still stops it, and the PR stays out of draft. A step run again after a crash finds the
+   PR ready already and goes on. If GitHub won't take it out of draft, the owner is asked whether
+   to gate again, with GitHub's reason and what to do about it. If GitHub refuses the merge while
+   checks on the head still run, as leaving draft can start, the run waits for CI on that head
+   once, as each round does, then gates again; CI that fails goes back to the builder. The
+   builder never marks its PR ready.
+
 8. The ticket moves to the project's done state. When the run ends, however it ends, its
    boxes are cleaned and the worktrees the server made for its agents are removed.
 
@@ -114,7 +126,8 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
-review, rounds running out, a refused gate, the merge question, the owner's hold, a gate
+review, rounds running out, a refused gate, the merge question, a draft taken out of draft
+(and the checks that starts, and GitHub refusing it), the owner's hold, a gate
 status for another PR on the same commit, the pickup and permit questions, the move to the
 started state (and when it moves nothing), a run in flight when that step lands, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,

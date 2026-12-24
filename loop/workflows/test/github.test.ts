@@ -161,6 +161,116 @@ describe("land", () => {
   );
 });
 
+describe("land, on a draft", () => {
+  /** The gated PR, opened as a draft. */
+  const drafted = Effect.fn("drafted")(function* () {
+    const github = yield* gated();
+    github.state.pulls.get(7)!.draft = true;
+    return github;
+  });
+
+  it.live("takes it out of draft as the App, then merges the gated head", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      expect(yield* landed(github)).toEqual({ outcome: "merged", sha: sha(`merged ${HEAD}`) });
+      expect(github.state.readies).toEqual([7]);
+      expect(github.state.merges).toEqual([{ number: 7, sha: HEAD, method: "squash" }]);
+      // Out of draft only just before the merge, after every other check.
+      const calls = github.state.calls;
+      expect(calls.indexOf("POST /graphql")).toBeGreaterThan(
+        calls.indexOf(`GET /repos/${REPO}/commits/${HEAD}/statuses`),
+      );
+      expect(calls.indexOf("POST /graphql")).toBeLessThan(
+        calls.indexOf(`PUT /repos/${REPO}/pulls/7/merge`),
+      );
+    }),
+  );
+
+  it.live("leaves a PR that is ready already as it is, and merges it as before", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      expect((yield* landed(github)).outcome).toBe("merged");
+      expect(github.state.calls).not.toContain("POST /graphql");
+    }),
+  );
+
+  it.live("leaves a held draft a draft", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      expect((yield* landed(github, () => Effect.succeed(1))).outcome).toBe("refused");
+      expect(github.state.readies).toEqual([]);
+      expect(github.state.pulls.get(7)!.draft).toBe(true);
+    }),
+  );
+
+  it.live("doesn't merge a head pushed once it left draft", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.afterReady = (number) => github.state.push(number, sha("later"));
+      expect(yield* landed(github)).toEqual({ outcome: "moved", head: sha("later") });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("reads the holds again once it left draft, and doesn't merge one set meanwhile", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      let held = 0;
+      github.state.afterReady = () => void (held = 1);
+      const result = yield* landed(github, () => Effect.sync(() => held));
+      expect(result).toEqual({
+        outcome: "refused",
+        why: `${REPO}#7 has 1 of the owner's holds on it`,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("says, when GitHub won't take it out of draft, why and what the owner can do", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.refuseReady = "Resource not accessible by integration";
+      const result = yield* landed(github);
+      expect(result).toEqual({
+        outcome: "refused",
+        why: `GitHub wouldn't take ${REPO}#7 out of draft, so it can't be merged: Resource not accessible by integration. Mark it ready for review on GitHub, or give the loop's GitHub App write access to pull requests, then gate again.`,
+      });
+      expect(github.state.pulls.get(7)!.draft).toBe(true);
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("run again after a crash once it left draft, finds it ready and merges", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      let reads = 0;
+      // The first try dies between leaving draft and the merge.
+      const crashing = () =>
+        ++reads === 2 ? Effect.fail(new Error("the warden went away")) : Effect.succeed(0);
+      yield* Effect.flip(landed(github, crashing));
+      expect(github.state.pulls.get(7)!.draft).toBe(false);
+      expect(github.state.merges).toEqual([]);
+      expect(yield* landed(github, crashing)).toEqual({
+        outcome: "merged",
+        sha: sha(`merged ${HEAD}`),
+      });
+      expect(github.state.readies).toEqual([7]);
+    }),
+  );
+
+  it.live("hands back checks that leaving draft started, rather than a refusal", () =>
+    Effect.gen(function* () {
+      const github = yield* drafted();
+      github.state.afterReady = () => void github.state.running.set(HEAD, 1);
+      expect(yield* landed(github)).toEqual({
+        outcome: "checks",
+        why: `GitHub answered PUT /pulls/7/merge with HTTP 405: Required status check "Test" is in progress.`,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+});
+
 describe("comment", () => {
   it.live("posts once, however often its step runs", () =>
     Effect.gen(function* () {

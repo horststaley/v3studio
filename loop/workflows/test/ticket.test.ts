@@ -46,6 +46,15 @@ const scenario = (
 /** The default agents, keeping one count of pushes for a test that wraps them. */
 const agents = () => scenario({}).agent;
 
+/** Agents whose builder opens its PR as a draft. */
+const drafts =
+  (base: Scenario["agent"]): Scenario["agent"] =>
+  (turn, world) => {
+    const output = base(turn, world);
+    if (turn.step === "build") world.github.pulls.get(7)!.draft = true;
+    return output;
+  };
+
 const merges = (world: World) => world.github.merges;
 const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
@@ -237,6 +246,76 @@ describe("the ticket run", () => {
       "head",
       "pr",
     ]);
+  });
+
+  it("takes a draft PR out of draft after the owner's one Merge, and merges it", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      scenario({
+        agent: drafts(agents()),
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+        answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual([`merge/${H1}`]);
+    expect(ended.world.github.readies).toEqual([7]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    // The builder still never marks it ready.
+    expect(ended.world.turns.find((turn) => turn.step === "build")?.prompt).toContain(
+      "Never merge it, mark it ready",
+    );
+  });
+
+  it("waits for the checks leaving draft started, then merges without asking the owner", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: drafts(agents()),
+        warden: {
+          afterGate: (request, world) => {
+            world.github.afterReady = () => void world.github.running.set(request.head, 2);
+          },
+        },
+        project: { ci: { poll: "1 second", polls: 5 } },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    expect(steps(ended).filter((name) => /^(land|checks)\//.test(name))).toEqual([
+      "land/1/1",
+      "checks/1/1/wait",
+      "checks/1/1/1",
+      "checks/1/1/1/wait",
+      "checks/1/1/2",
+      "land/1/2",
+    ]);
+  });
+
+  it("asks the owner, in plain words, when GitHub won't take the PR out of draft", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          world.github.refuseReady = "Resource not accessible by integration";
+          return drafts(agents())(turn, world);
+        },
+        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.github.pulls.get(7)!.draft).toBe(true);
+    expect(ended.world.answered[0]?.request).toMatchObject({
+      kind: "refused",
+      data: {
+        body: `GitHub wouldn't take ${REPO}#7 out of draft, so it can't be merged: Resource not accessible by integration. Mark it ready for review on GitHub, or give the loop's GitHub App write access to pull requests, then gate again.`,
+      },
+    });
   });
 
   it("reviews a head pushed while the merge question waited, and never gates the older one again", async () => {

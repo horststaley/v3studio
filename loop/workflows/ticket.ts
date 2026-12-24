@@ -359,23 +359,27 @@ export const ticket = workflow(
       yield* step(`${name}/kept`, { returns: Schema.Void }, remember(run.id, fixed.thread));
     });
 
-    const ciOf = Effect.fn(function* (round: number) {
+    /** Polls CI on the PR's head, in steps `<name>/<poll>`, until it's no longer pending. */
+    const ciOf = Effect.fn(function* (name: string) {
       for (let poll = 1; ; poll++) {
         const ci = yield* step(
-          `ci/${round}/${poll}`,
+          `${name}/${poll}`,
           { returns: Ci },
           github.ciOn(p.github, p.repo, number),
         );
         if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
-        yield* sleep(`ci/${round}/${poll}/wait`, span(p.ci.poll));
+        yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll));
       }
     });
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
+    // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
+    const waitedHeads = new Set<string>();
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head) or `conflict` (the builder updates the branch), or stops.
+     * head), `failing` (CI failed on it after all), or `conflict` (the builder updates the
+     * branch), or stops.
      */
     const gateAndLand = Effect.fn(function* (round: number, head: string) {
       for (let attempt = 1; ; attempt++) {
@@ -408,6 +412,19 @@ export const ticket = workflow(
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;
           if (landed.outcome === "closed") return yield* stop(`${pr} was closed`);
+          if (landed.outcome === "checks" && !waitedHeads.has(head)) {
+            // Checks still run on the head, as leaving draft can start: wait for them, not the owner.
+            waitedHeads.add(head);
+            yield* sleep(`checks/${round}/${attempt}/wait`, span(p.ci.poll));
+            const ci = yield* ciOf(`checks/${round}/${attempt}`);
+            if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+            if (ci.head !== head) return "moved" as const;
+            if (ci.state === "failing") return "failing" as const;
+            if (ci.state === "pending") {
+              return yield* stopWith("CI didn't finish in time", `checks/${round}/${attempt}`);
+            }
+            continue;
+          }
           why = landed.why;
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
@@ -468,7 +485,7 @@ export const ticket = workflow(
         if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
         budget += p.rounds;
       }
-      const ci = yield* ciOf(round);
+      const ci = yield* ciOf(`ci/${round}`);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
       if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
       if (ci.state === "failing") {
@@ -522,7 +539,8 @@ export const ticket = workflow(
         continue;
       }
       const landed = yield* gateAndLand(round, head);
-      if (landed === "moved") continue;
+      // CI that failed on the head is the next round's to send back.
+      if (landed === "moved" || landed === "failing") continue;
       if (landed === "conflict") {
         last = `${pr} conflicts with ${p.base}`;
         yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base });
