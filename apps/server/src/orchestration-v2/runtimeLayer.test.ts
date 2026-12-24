@@ -4343,6 +4343,99 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     }),
   );
 
+  it.effect("a step's turn that failed before its agent started says why", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("workflow-launch-failure");
+      const threadId = ThreadId.make("workflow-launch-failure");
+      yield* projects.create({
+        commandId: CommandId.make(`${threadId}:project`),
+        projectId,
+        title: "Workflow launch failure",
+        workspaceRoot: "/tmp/workflow-launch-failure",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "system",
+        creationSource: "server",
+        commandId: CommandId.make(`${threadId}:thread`),
+        threadId,
+        projectId,
+        title: "Workflow launch failure",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      const step = RunId.make(`${threadId}:run:1`);
+      const nodeId = NodeId.make(`${step}:node`);
+      const message =
+        'Workspace preparation failed during provision worktree: Branch "loop/gen-1" already exists, and no earlier try of step "build" made it.';
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${step}:run`),
+            type: "run.updated",
+            threadId,
+            runId: step,
+            occurredAt: now,
+            payload: {
+              id: step,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`${step}:prompt`),
+              rootNodeId: nodeId,
+              activeAttemptId: null,
+              status: "failed",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`${step}:failure`),
+            type: "turn-item.updated",
+            threadId,
+            runId: step,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${step}:failure`),
+              threadId,
+              runId: step,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: "Workspace preparation failed",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: { class: "validation_error", message, code: null, retryable: false },
+            },
+          },
+        ],
+      });
+      const result = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.result({ threadId, turnId: step });
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+      assert.deepEqual(result, { ending: "failed", detail: `failed: ${message}`, reply: "" });
+    }),
+  );
+
   it.effect("starts a step's turn without waiting on its issue tracker, and gives up on it", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

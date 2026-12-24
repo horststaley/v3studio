@@ -639,6 +639,19 @@ export interface ProjectionTimelinePage {
   readonly hasEarlier: boolean;
 }
 
+export interface ProjectionThreadCheckout {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  /** The workflow step the thread serves, if it is one's. */
+  readonly workflowRun: {
+    readonly environmentId: string;
+    readonly runId: string;
+    readonly step: string;
+  } | null;
+}
+
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
@@ -877,6 +890,14 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
     ProjectionStoreV2Error
   >;
+  /**
+   * Threads on `branch` in the project, and every thread bound to a checkout, which may name it
+   * by another path; archived ones included.
+   */
+  readonly getThreadCheckouts: (input: {
+    readonly projectId: ProjectId;
+    readonly branch: string;
+  }) => Effect.Effect<ReadonlyArray<ProjectionThreadCheckout>, ProjectionStoreV2Error>;
   /**
    * Delegated tasks in a linked environment with work left for this one: no
    * result yet, or cancelled or stopped here without that stop reaching there,
@@ -11479,6 +11500,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    const getThreadCheckouts: ProjectionStoreV2Shape["getThreadCheckouts"] = (input) =>
+      sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly branch: string | null;
+        readonly worktree_path: string | null;
+        readonly environment_id: string | null;
+        readonly run_id: string | null;
+        readonly step: string | null;
+      }>`
+        SELECT
+          thread_id,
+          project_id,
+          json_extract(payload_json, '$.branch') AS branch,
+          json_extract(payload_json, '$.worktreePath') AS worktree_path,
+          json_extract(payload_json, '$.workflowRun.environmentId') AS environment_id,
+          json_extract(payload_json, '$.workflowRun.runId') AS run_id,
+          json_extract(payload_json, '$.workflowRun.step') AS step
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (
+            (project_id = ${input.projectId} AND json_extract(payload_json, '$.branch') = ${input.branch})
+            OR json_extract(payload_json, '$.worktreePath') IS NOT NULL
+          )
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row): ProjectionThreadCheckout => ({
+            threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
+            branch: row.branch,
+            worktreePath: row.worktree_path,
+            workflowRun:
+              row.environment_id === null || row.run_id === null || row.step === null
+                ? null
+                : { environmentId: row.environment_id, runId: row.run_id, step: row.step },
+          })),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const shellThreadStateFromRow =
       /* Runs once per shell row; the enclosing snapshot or thread read owns the span. */
       Effect.fnUntraced(function* (input: {
@@ -12349,6 +12410,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
+      getThreadCheckouts: readOnReader(getThreadCheckouts),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),

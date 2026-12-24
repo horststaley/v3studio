@@ -74,6 +74,7 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkflowStepBranch from "./workflowStepBranch.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -152,6 +153,8 @@ type PreparationInput = Pick<
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
+  /** The thread's workflow step, whose earlier tries' branch it may take over. */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 };
 
 export interface ThreadLaunchPreparationInput {
@@ -358,6 +361,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const stepBranches = yield* WorkflowStepBranch.make;
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -415,9 +419,12 @@ const make = Effect.gen(function* () {
       ? { askedByAgent: { threadId: message?.senderThreadId } }
       : {};
 
-  const recordBranchRenameFailure = Effect.fn("ThreadLaunchService.recordBranchRenameFailure")(
-    function* (threadId: ThreadId, runId: RunId, branch: string, cause: Cause.Cause<unknown>) {
-      const error = Cause.squash(cause);
+  const recordNotice = Effect.fn("ThreadLaunchService.recordNotice")(
+    function* (
+      threadId: ThreadId,
+      runId: RunId,
+      notice: { readonly signal: string; readonly title: string; readonly message: string },
+    ) {
       const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
@@ -428,7 +435,7 @@ const make = Effect.gen(function* () {
             runId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({ runId, signal: "branch-rename" }),
+              id: ids.derive.runSignalTurnItem({ runId, signal: notice.signal }),
               threadId,
               runId,
               nodeId: null,
@@ -439,21 +446,33 @@ const make = Effect.gen(function* () {
               // EventSink allocates the real position, after the run's existing items.
               ordinal: 0,
               status: "completed",
-              title: "Branch not renamed",
+              title: notice.title,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+              message: notice.message,
             },
           },
         ],
       });
     },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not record the branch rename failure", { cause }),
-    ),
+    Effect.tapCause((cause) => Effect.logWarning("Could not record a workspace notice", { cause })),
   );
+
+  const recordBranchRenameFailure = (
+    threadId: ThreadId,
+    runId: RunId,
+    branch: string,
+    cause: Cause.Cause<unknown>,
+  ) => {
+    const error = Cause.squash(cause);
+    return recordNotice(threadId, runId, {
+      signal: "branch-rename",
+      title: "Branch not renamed",
+      message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+    }).pipe(Effect.ignoreCause);
+  };
 
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
     receipts
@@ -880,6 +899,36 @@ const make = Effect.gen(function* () {
               baseRef: fallback.baseRefName,
             }));
           }
+        }
+        const workflowRun = input.workflowRun;
+        if (workflowRun !== undefined && requestedBranch !== undefined && taskPlan === null) {
+          const reclaimed = yield* stepBranches
+            .reclaim({
+              commandId: input.commandId,
+              cwd: project.workspaceRoot,
+              projectId: project.id,
+              threadId,
+              origin: workflowRun,
+              branch: requestedBranch,
+              start: startRef,
+              // Where the step's branch is pushed, which need not be where its base comes from.
+              remoteName:
+                (yield* git
+                  .resolvePrimaryRemoteName(project.workspaceRoot)
+                  .pipe(Effect.orElseSucceed(() => null))) ??
+                remote?.remoteName ??
+                null,
+              say: (message) =>
+                runId === null
+                  ? Effect.void
+                  : recordNotice(threadId, runId, {
+                      signal: "step-branch",
+                      title: "Earlier try's branch",
+                      message,
+                    }),
+            })
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+          if (reclaimed !== null) startRef = reclaimed.start;
         }
         if (
           branch !== null &&
@@ -1811,7 +1860,11 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
+          const {
+            linkOrigin: _requestLinkOrigin,
+            workflowRun: _requestWorkflowRun,
+            ...preparation
+          } = input;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -1846,6 +1899,9 @@ const make = Effect.gen(function* () {
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
+              ...(committedThread.workflowRun === undefined
+                ? {}
+                : { workflowRun: committedThread.workflowRun }),
             },
             threadId,
             runId,
@@ -1958,6 +2014,7 @@ const make = Effect.gen(function* () {
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+        ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined
