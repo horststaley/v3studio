@@ -1323,6 +1323,53 @@ it.effect("ties a viewer's frames to a document from its first paint, alike pixe
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("sends a fresh still after a sign-in tap it refused, even one alike the last frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const tabSession = contexts[0]!.sessions.find((each) =>
+        each.on.mock.calls.some(([name]) => name === "Page.lifecycleEvent"),
+      )!;
+      // The page reads as still on the pinned site, so a tap on a stale picture is moved.
+      const send = tabSession.send.getMockImplementation()!;
+      tabSession.send.mockImplementation(async (method, input) =>
+        method === "Runtime.callFunctionOn"
+          ? { result: { value: "https://login.example.test" } }
+          : send(method, input),
+      );
+      const frames = Queue.take(viewer.output).pipe(
+        Effect.repeat({ until: (item) => item._tag === "frame" }),
+        Effect.flatMap((item) => (item._tag === "frame" ? Effect.as(item.ack, item) : Effect.void)),
+      );
+      // The first still, which the fresh one looks the same as.
+      yield* frames;
+      yield* Queue.clear(viewer.output);
+      yield* viewer.input({
+        type: "loginPlace",
+        requestId: "stale",
+        origin: "https://login.example.test",
+        kind: "username",
+        value: "fixture-user@example.test",
+        x: 10,
+        y: 10,
+        seen: { document: "an-older-document", scrollX: 0, scrollY: 0, at: 1 },
+      });
+      const answers: Array<unknown> = [];
+      for (;;) {
+        const item = yield* Queue.take(viewer.output);
+        if (item._tag === "login") answers.push(item.result);
+        if (item._tag === "frame") {
+          yield* item.ack;
+          break;
+        }
+      }
+      expect(answers).toEqual([{ outcome: "moved" }]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("sends a settle still when a duplicate frame overlaps an in-flight frame", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3471,6 +3518,11 @@ it.live(
           `<p>Sign in</p><input name="plain"><input name="secret" type="password">`,
         );
         expect(yield* place("stale", shown)).toEqual([{ outcome: "moved" }]);
+        expect(yield* value("[name=secret]")).toBe("");
+        const fresh = yield* shownView(viewer);
+        // A picture drawn before the viewers' size changed maps a tap by the wrong size.
+        yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+        expect(yield* place("resized", fresh)).toEqual([{ outcome: "moved" }]);
         expect(yield* value("[name=secret]")).toBe("");
         // A reload paints the same pixels, which still come with a view of the new document.
         yield* Effect.promise(() => page.reload());

@@ -446,6 +446,8 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  /** Sends a fresh still even if it looks as the last frame did, so a sign-in tap has one. */
+  readonly refresh: () => void;
   paused: boolean;
   scrolledAt: number;
 
@@ -578,6 +580,10 @@ interface ServerTab {
   paintedDocument: string | null;
   /** Each viewer's call for a picture once a document paints: its paint's frame can come first. */
   readonly onPainted: Set<() => void>;
+  /** The size viewers were last told, and when it last changed: a frame drawn before that maps
+   * a tap by the wrong size. */
+  reportedViewport: { readonly width: number; readonly height: number } | null;
+  viewportChangedAt: number;
 }
 
 interface ServerDownload {
@@ -1190,6 +1196,10 @@ const make = Effect.gen(function* () {
   const broadcastViewport = async (tab: ServerTab) => {
     const size = await layoutSize(tab);
     if (!size || tab.closing) return;
+    if (tab.reportedViewport?.width !== size.width || tab.reportedViewport.height !== size.height) {
+      tab.reportedViewport = { width: size.width, height: size.height };
+      tab.viewportChangedAt = Date.now();
+    }
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
@@ -1501,6 +1511,8 @@ const make = Effect.gen(function* () {
       mainDocument: null,
       paintedDocument: null,
       onPainted: new Set(),
+      reportedViewport: null,
+      viewportChangedAt: 0,
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -3801,7 +3813,16 @@ const make = Effect.gen(function* () {
       if (message.type === "loginPlace") {
         const place = LoginFill.loginPlace(message);
         if (place === null || tab.dialog) return { outcome: "failed" };
-        return LoginFill.placeLogin(tab.cdp, place);
+        // A picture drawn before the viewers' size last changed is one the tap was mapped wrongly
+        // onto, even if it reached the phone later.
+        const stale = place.seen !== null && place.seen.at <= tab.viewportChangedAt;
+        const result = await LoginFill.placeLogin(
+          tab.cdp,
+          stale ? { ...place, seen: null } : place,
+        );
+        // A page that changed without drawing anew would refuse every tap on what is shown.
+        if (result.outcome === "moved") viewer.refresh();
+        return result;
       }
       const origin = LoginFill.loginOrigin(message.origin);
       const values = LoginFill.loginValues(message);
@@ -3891,8 +3912,9 @@ const make = Effect.gen(function* () {
       data: Buffer,
       ack: Effect.Effect<void>,
       view: LoginFill.LoginFrameView | null,
+      fresh = false,
     ) => {
-      if (isDuplicateFrame(data, view)) {
+      if (!fresh && isDuplicateFrame(data, view)) {
         runFork(ack);
         return "duplicate" as const;
       }
@@ -3921,7 +3943,7 @@ const make = Effect.gen(function* () {
         void pushStill(true);
       }, SCREENCAST_SETTLE_MS);
     };
-    const pushStill = async (crispRecovery: boolean) => {
+    const pushStill = async (crispRecovery: boolean, fresh = false) => {
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
@@ -3975,7 +3997,7 @@ const make = Effect.gen(function* () {
         return;
       }
       if (
-        pushFrame(Buffer.from(data, "base64"), Effect.void, view) === "dropped" &&
+        pushFrame(Buffer.from(data, "base64"), Effect.void, view, fresh) === "dropped" &&
         !crispRecovery
       ) {
         mayHaveDropped = true;
@@ -3989,6 +4011,9 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
+      refresh: () => {
+        if (!viewerClosed && !streamPaused) void pushStill(true, true);
+      },
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;

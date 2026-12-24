@@ -194,8 +194,11 @@ const LOGIN_PRELUDE = `
       // A fixed field doesn't scroll into view: it must be on the screen as it is. The climb
       // goes through shadow hosts, which a fixed one can be.
       let pinned = false;
-      for (let up = at; up && !pinned; up = up.parentElement || up.getRootNode().host || null) {
-        pinned = view.getComputedStyle(up).position === "fixed";
+      for (let up = at; up; up = up.parentElement || up.getRootNode().host || null) {
+        const style = view.getComputedStyle(up);
+        pinned ||= style.position === "fixed";
+        // A filter can fade it out where checkVisibility doesn't look.
+        if (/opacity\\(\\s*0*(\\.0*)?%?\\s*\\)/.test(style.filter)) return false;
       }
       if (
         right <= 0 ||

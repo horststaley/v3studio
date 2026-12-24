@@ -303,7 +303,11 @@ describe("sign-in fill", () => {
   });
 
   it("skips a field CSS clips out of sight for the one shown", async () => {
-    for (const hide of ["clip-path:inset(100%)", "position:absolute;clip:rect(0 0 0 0)"]) {
+    for (const hide of [
+      "clip-path:inset(100%)",
+      "position:absolute;clip:rect(0 0 0 0)",
+      "filter:opacity(0)",
+    ]) {
       await open(
         `${SITE}/clipped`,
         `<form><input name="trap" type="password" autocomplete="current-password" style="${hide}">
@@ -1021,6 +1025,22 @@ describe("sign-in fill", () => {
     });
     expect(await cover.locator("input").inputValue()).toBe("");
     expect(await value("[name=shown]")).toBe("");
+
+    // Nor one faded out by a filter, which checkVisibility doesn't see.
+    await open(
+      `${SITE}/filter-overlay`,
+      `<div style="position:relative">
+        <input name="shown" style="width:200px;height:30px;margin:0">
+        <div style="position:absolute;left:0;top:0;filter:opacity(0)">
+          <iframe src="${SITE}/cover-frame" style="width:220px;height:50px;border:0"></iframe></div>
+      </div>`,
+    );
+    const faded = tab.frame({ url: `${SITE}/cover-frame` })!;
+    await faded.waitForLoadState();
+    expect(await place("username", USERNAME, await centre("[name=shown]"))).toEqual({
+      outcome: "notField",
+    });
+    expect(await faded.locator("input").inputValue()).toBe("");
   });
 
   it("steps into a same-site frame for a tap, and types nothing into another site's", async () => {
