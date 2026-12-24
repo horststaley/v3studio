@@ -23484,5 +23484,7 @@
   "3faea085a1548839": [["service"], " hatte ein Problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " hat nicht geantwortet"],
   "482d5f28f1a09e5f": [["count"], " Schritte gleichzeitig"],
-  "7ba94d3765078e6a": "Auftrag"
+  "7ba94d3765078e6a": "Auftrag",
+  "1e93ad8292ff962d": "Fortsetzen startet den Lauf dort neu, wo er angehalten hat; was fertig wurde, bleibt erhalten.",
+  "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt."
 }

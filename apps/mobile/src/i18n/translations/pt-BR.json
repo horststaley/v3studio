@@ -13547,7 +13547,6 @@
   "67fb3b48416b6878": "Retomar executa a etapa que falhou novamente; o que terminou antes é mantido.",
   "b3f775c8a0905f75": "Ela tenta a etapa que falhou novamente sozinha, ou Retomar tenta agora.",
   "3230883c1c63199c": "Mostrar menos etapas",
-  "af78e136647f87c2": ["Mostrar as ", ["count"], " etapas"],
   "ea66047f6a300fe3": "Mais recente do agente",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["começou", " ", { "i": 1, "v": "v" }],
@@ -13559,5 +13558,8 @@
   "3faea085a1548839": ["O ", ["service"], " teve um problema (", ["status"], ")"],
   "19f6af555bfcfec8": ["O ", ["service"], " não respondeu"],
   "482d5f28f1a09e5f": [["count"], " etapas ao mesmo tempo"],
-  "7ba94d3765078e6a": "Pedido"
+  "7ba94d3765078e6a": "Pedido",
+  "1e93ad8292ff962d": "Retomar reinicia a execução de onde parou; o que terminou é mantido.",
+  "42473bd332ae2a3b": "Ela tenta novamente sozinha, ou Retomar tenta agora.",
+  "b7422276b454996f": "Mostrar todas as etapas"
 }

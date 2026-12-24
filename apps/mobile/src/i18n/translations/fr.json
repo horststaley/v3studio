@@ -13604,7 +13604,6 @@
   "67fb3b48416b6878": "Reprendre relance l’étape en échec ; ce qui s’est terminé avant est conservé.",
   "b3f775c8a0905f75": "Elle réessaie l’étape en échec d’elle-même, ou Reprendre la réessaie maintenant.",
   "3230883c1c63199c": "Afficher moins d’étapes",
-  "af78e136647f87c2": ["Afficher les ", ["count"], " étapes"],
   "ea66047f6a300fe3": "Dernier message de l’agent",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["démarré", " ", { "i": 1, "v": "v" }],
@@ -13616,5 +13615,8 @@
   "3faea085a1548839": [["service"], " a eu un problème (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " n’a pas répondu"],
   "482d5f28f1a09e5f": [["count"], " étapes à la fois"],
-  "7ba94d3765078e6a": "Demande"
+  "7ba94d3765078e6a": "Demande",
+  "1e93ad8292ff962d": "Reprendre relance l’exécution là où elle s’est arrêtée ; ce qui s’est terminé est conservé.",
+  "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant.",
+  "b7422276b454996f": "Afficher toutes les étapes"
 }

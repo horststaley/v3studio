@@ -81,6 +81,7 @@ import {
   workflowRunOutcome,
   workflowRunState,
   workflowShownResult,
+  workflowResultWords,
   workflowWithdrawal,
   workflowAnswerInput,
   workflowBeatText,
@@ -466,7 +467,10 @@ export function WorkflowRunFeed({
       !(
         resultLines.length === 1 &&
         answered !== null &&
-        resultLines[0]?.value === answered.choice
+        // Its line is cleaned, so the answer is too before they are compared.
+        [answered.choice, workflowResultWords(answered.choice)].includes(
+          resultLines[0]?.value ?? "",
+        )
       ));
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
@@ -1894,7 +1898,17 @@ function WorkflowStepCard({
       );
     }
     case "wait":
-      if (!under) return <Note label={title}>{`${gt`waited`} · ${length}`}</Note>;
+      if (!under) {
+        // What it was sent: words, or its fields among all steps, as any step's result.
+        return (
+          <Note
+            label={title}
+            detail={<ResultLines lines={workflowShownResult(beat.result, all)} />}
+          >
+            {`${gt`waited`} · ${length}`}
+          </Note>
+        );
+      }
       return (
         <FeedCard tone="quiet" label={title}>
           <CardHead
@@ -2183,7 +2197,9 @@ function WorkflowPauseCard({
         <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p>
       ) : null}
       {kept && !run.retired ? (
-        <p className="mt-2 text-xs text-muted-foreground">{workflowPauseAction(run, m)}</p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {workflowPauseAction(run, m, label !== null)}
+        </p>
       ) : null}
     </FeedCard>
   );

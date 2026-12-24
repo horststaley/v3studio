@@ -773,9 +773,16 @@ export function workflowPauseLine(
 export function workflowPauseAction(
   run: Pick<WorkflowRun, "retired" | "resumesAt">,
   resolve: M = mFallback,
+  /** A step failed; else the run stopped outside any step, and resuming goes on from there. */
+  stepFailed = true,
 ): string {
   if (run.retired) {
     return resolve(msg("It can go on once its workflow's version is registered again."));
+  }
+  if (!stepFailed) {
+    return run.resumesAt === null
+      ? resolve(msg("Resume starts the run again from where it stopped; what finished is kept."))
+      : resolve(msg("It tries again by itself, or Resume tries it now."));
   }
   return run.resumesAt === null
     ? resolve(msg("Resume runs the failed step again; what finished before it is kept."))
@@ -1231,6 +1238,8 @@ export function workflowPausedBeat(
   const failed =
     detail === undefined ? failures.at(-1) : failures.find((beat) => namedBy(detail, beat.name));
   if (failed === undefined) return null;
+  // The reason names it: that is where the run paused, whatever started beside it.
+  if (detail !== undefined) return failed;
   const wentOn = rows.some((row) =>
     row.kind === "together"
       ? row.beats.some((beat) => beat !== failed && beat.startMs >= failed.endMs)
@@ -1302,10 +1311,9 @@ export function workflowStepCommits(result: WorkflowStep["result"]): ReadonlyArr
 const PULL_PATH = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/\d+\/?$/;
 
 /**
- * Where a commit opens: in the repository of the pull requests the run touched, when each one's
- * address has the shape `https://<host>/<owner>/<repo>/pull/<n>` and they are all in the same
- * repository. Null otherwise, so no link is made from text alone, nor to a repository the commit
- * may not be in.
+ * Where a commit opens: in the one repository every pull request the run touched is in, by their
+ * recorded addresses, at a web address `https://<host>/<owner>/<repo>/pull/<n>` one of them has
+ * there. Null otherwise, so no link goes where the commit may not be.
  */
 export function workflowCommitUrl(
   commit: string,
@@ -1313,15 +1321,20 @@ export function workflowCommitUrl(
 ): string | null {
   if (!COMMIT.test(commit)) return null;
   const repositories = new Set<string>();
+  let web: string | null = null;
   for (const reference of references) {
-    if (workflowReferencePullRequest(reference) === null || reference.url === null) continue;
-    const url = parseUrl(reference.url);
+    if (reference.kind !== WorkflowReferenceKind.pullRequest) continue;
+    const pullRequest = workflowReferencePullRequest(reference);
+    if (pullRequest === null) return null;
+    const repository = pullRequest.repository.toLowerCase();
+    repositories.add(repository);
+    const url = reference.url === null ? null : parseUrl(reference.url);
     const path = url?.protocol === "https:" ? PULL_PATH.exec(url.pathname) : null;
-    if (url === null || path === null) continue;
-    repositories.add(`https://${url.host}/${path[1]}/${path[2]}`);
+    if (url != null && path != null && `${path[1]}/${path[2]}`.toLowerCase() === repository) {
+      web = `https://${url.host}/${path[1]}/${path[2]}`;
+    }
   }
-  const [repository, ...others] = repositories;
-  return repository === undefined || others.length > 0 ? null : `${repository}/commit/${commit}`;
+  return repositories.size === 1 && web !== null ? `${web}/commit/${commit}` : null;
 }
 
 function factValue(value: unknown): string | null {

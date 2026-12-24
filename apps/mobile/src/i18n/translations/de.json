@@ -13593,7 +13593,6 @@
   "67fb3b48416b6878": "Fortsetzen führt den fehlgeschlagenen Schritt erneut aus; was davor fertig wurde, bleibt erhalten.",
   "b3f775c8a0905f75": "Sie versucht den fehlgeschlagenen Schritt von selbst erneut, oder Fortsetzen versucht es jetzt.",
   "3230883c1c63199c": "Weniger Schritte anzeigen",
-  "af78e136647f87c2": ["Alle ", ["count"], " Schritte anzeigen"],
   "ea66047f6a300fe3": "Zuletzt vom Agenten",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["gestartet", " ", { "i": 1, "v": "v" }],
@@ -13605,5 +13604,8 @@
   "3faea085a1548839": [["service"], " hatte ein Problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " hat nicht geantwortet"],
   "482d5f28f1a09e5f": [["count"], " Schritte gleichzeitig"],
-  "7ba94d3765078e6a": "Auftrag"
+  "7ba94d3765078e6a": "Auftrag",
+  "1e93ad8292ff962d": "Fortsetzen startet den Lauf dort neu, wo er angehalten hat; was fertig wurde, bleibt erhalten.",
+  "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
+  "b7422276b454996f": "Alle Schritte anzeigen"
 }

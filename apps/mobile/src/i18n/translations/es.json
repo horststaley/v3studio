@@ -13559,7 +13559,6 @@
   "67fb3b48416b6878": "Reanudar vuelve a ejecutar el paso fallido; lo que terminó antes se conserva.",
   "b3f775c8a0905f75": "Vuelve a intentar el paso fallido por sí misma, o Reanudar lo intenta ahora.",
   "3230883c1c63199c": "Mostrar menos pasos",
-  "af78e136647f87c2": ["Mostrar los ", ["count"], " pasos"],
   "ea66047f6a300fe3": "Lo último del agente",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["empezó", " ", { "i": 1, "v": "v" }],
@@ -13571,5 +13570,8 @@
   "3faea085a1548839": [["service"], " tuvo un problema (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " no respondió"],
   "482d5f28f1a09e5f": [["count"], " pasos a la vez"],
-  "7ba94d3765078e6a": "Se le pidió"
+  "7ba94d3765078e6a": "Se le pidió",
+  "1e93ad8292ff962d": "Reanudar vuelve a iniciar la ejecución donde se detuvo; lo que terminó se conserva.",
+  "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora.",
+  "b7422276b454996f": "Mostrar todos los pasos"
 }

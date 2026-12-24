@@ -23413,5 +23413,7 @@
   "3faea085a1548839": [["service"], " tuvo un problema (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " no respondió"],
   "482d5f28f1a09e5f": [["count"], " pasos a la vez"],
-  "7ba94d3765078e6a": "Se le pidió"
+  "7ba94d3765078e6a": "Se le pidió",
+  "1e93ad8292ff962d": "Reanudar vuelve a iniciar la ejecución donde se detuvo; lo que terminó se conserva.",
+  "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora."
 }

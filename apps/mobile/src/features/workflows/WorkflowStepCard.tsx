@@ -16,8 +16,11 @@ import {
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import { plainLine } from "@t3tools/shared/String";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
+  ThreadId,
   type WorkflowRunDetail,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
@@ -38,7 +41,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails } from "../../state/threads";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -85,27 +88,33 @@ export function Facts(props: {
 // What an agent said last, as its sheet shows it while it works: a few lines of plain text.
 const LATEST_SHOWN = 400;
 
-// Its text alone, so the sheet draws again only when the agent says something new.
-const latestSaidAtom = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [string, string];
-  return Atom.make((get) => {
-    const latest = get(
-      threadEnvironment.snapshotAtom(EnvironmentId.make(environmentId)),
-    )?.threads.find((thread) => thread.id === threadId)?.latestVisibleMessage;
-    return latest?.role === "assistant" ? latest.text : null;
-  });
-});
-const NO_THREAD = Atom.make<string | null>(null);
+const NO_ITEMS = Atom.make<ReadonlyArray<ThreadStructureVisibleTurnItem>>([]);
+const NO_TEXT = Atom.make<string | null>(null);
 
-/** What the agent of a step under way said last, from its thread as this device has it. */
+/**
+ * What the agent of a step under way said last, from its thread's own items, as the web reads
+ * them: the thread list carries no message text. The items hold still while text streams; only
+ * the latest message's text is read as it grows.
+ */
 function useLatestSaid(
   environmentId: EnvironmentId,
   thread: WorkflowBeat["thread"],
 ): string | null {
-  const said = useAtomValue(
+  const ref =
     thread === null
-      ? NO_THREAD
-      : latestSaidAtom(JSON.stringify([thread.environmentId ?? environmentId, thread.threadId])),
+      ? null
+      : scopeThreadRef(
+          EnvironmentId.make(thread.environmentId ?? environmentId),
+          ThreadId.make(thread.threadId),
+        );
+  const items = useAtomValue(
+    ref === null ? NO_ITEMS : environmentThreadDetails.quietVisibleTurnItemsAtom(ref),
+  );
+  const latest = items.findLast((entry) => entry.item.type === "assistant_message");
+  const said = useAtomValue(
+    ref === null || latest === undefined
+      ? NO_TEXT
+      : environmentThreadDetails.assistantMessageTextAtom(ref, latest.item.id),
   );
   const line = said === null ? "" : plainLine(plain(said), LATEST_SHOWN);
   return line === "" ? null : line;

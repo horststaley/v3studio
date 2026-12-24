@@ -23518,5 +23518,7 @@
   "3faea085a1548839": [["service"], " a eu un problème (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " n’a pas répondu"],
   "482d5f28f1a09e5f": [["count"], " étapes à la fois"],
-  "7ba94d3765078e6a": "Demande"
+  "7ba94d3765078e6a": "Demande",
+  "1e93ad8292ff962d": "Reprendre relance l’exécution là où elle s’est arrêtée ; ce qui s’est terminé est conservé.",
+  "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant."
 }

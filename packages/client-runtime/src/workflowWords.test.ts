@@ -34,8 +34,12 @@ import {
   type WorkflowFeedRow,
 } from "./workflows.ts";
 
-const two = (value: number) => String(value).padStart(2, "0");
-const at = (minute: number, second = 0) => `2026-11-01T00:${two(minute)}:${two(second)}.000Z`;
+const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+// Seconds can be a fraction, for a step quicker than a second.
+const at = (minute: number, second = 0) => {
+  const ms = Math.round(second * 1000);
+  return `2026-11-01T00:${pad(minute)}:${pad(Math.floor(ms / 1000))}.${pad(ms % 1000, 3)}Z`;
+};
 const atMs = (minute: number, second = 0) => Date.parse(at(minute, second));
 
 const run = (fields: Partial<WorkflowRun> = {}): WorkflowRun => ({
@@ -440,6 +444,27 @@ describe("what a run is at, in its workflow's words", () => {
     };
     expect(workflowPauseLine(run(broke))).toBe("the body broke");
     expect(workflowPausedBeat(failedAtOnce, "paused", broke.detail)).toBeNull();
+    // No step failed, so Resume says what it does for the run.
+    expect(workflowPauseAction(run(broke), undefined, false)).toBe(
+      "Resume starts the run again from where it stopped; what finished is kept.",
+    );
+    expect(workflowPauseAction({ ...run(broke), resumesAt: at(9) }, undefined, false)).toBe(
+      "It tries again by itself, or Resume tries it now.",
+    );
+    // The step the reason names is where it paused, even with a step beside it started after.
+    const besideIt = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(),
+        steps: [
+          step("a", "agent", at(1), at(2), { status: "failed", detail: "boom" }),
+          step("b", "agent", at(2), null),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }),
+    );
+    expect(workflowPausedBeat(besideIt, "paused", "a: boom")?.name).toBe("a");
+    expect(workflowPausedBeat(besideIt, "paused")).toBeNull();
   });
 
   it("names a known kind of failure in words, and leaves any other as it is", () => {
@@ -647,11 +672,11 @@ describe("tasks and steps at once", () => {
 });
 
 describe("commits", () => {
-  const pull = (url: string | null): WorkflowRunReference =>
+  const pull = (url: string | null, repository = "acme/app"): WorkflowRunReference =>
     ({
       kind: "pullRequest",
-      key: "acme/app#5",
-      address: { projectId: "p1", repository: "acme/app", number: 5 },
+      key: `${repository}#5`,
+      address: { projectId: "p1", repository, number: 5 },
       title: "Readable runs",
       url,
       state: "open",
@@ -688,8 +713,19 @@ describe("commits", () => {
     expect(
       workflowCommitUrl(COMMIT, [
         pull("https://github.com/acme/app/pull/5"),
-        pull("https://github.com/acme/lib/pull/2"),
+        pull("https://github.com/acme/lib/pull/2", "acme/lib"),
       ]),
+    ).toBeNull();
+    // A pull request the run touched with no web address still has a repository, which counts.
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5"),
+        pull(null, "acme/lib"),
+      ]),
+    ).toBeNull();
+    // A web address that names another repository than the one recorded links nowhere.
+    expect(
+      workflowCommitUrl(COMMIT, [pull("https://github.com/acme/lib/pull/5", "acme/app")]),
     ).toBeNull();
   });
 });

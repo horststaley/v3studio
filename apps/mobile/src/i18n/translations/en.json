@@ -13347,7 +13347,6 @@
   "67fb3b48416b6878": "Resume runs the failed step again; what finished before it is kept.",
   "b3f775c8a0905f75": "It tries the failed step again by itself, or Resume tries it now.",
   "3230883c1c63199c": "Show fewer steps",
-  "af78e136647f87c2": ["Show all ", ["count"], " steps"],
   "ea66047f6a300fe3": "Latest from the agent",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["started", " ", { "i": 1, "v": "v" }],
@@ -13359,5 +13358,8 @@
   "3faea085a1548839": [["service"], " had a problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " didn't answer"],
   "482d5f28f1a09e5f": [["count"], " steps at once"],
-  "7ba94d3765078e6a": "Asked to"
+  "7ba94d3765078e6a": "Asked to",
+  "1e93ad8292ff962d": "Resume starts the run again from where it stopped; what finished is kept.",
+  "42473bd332ae2a3b": "It tries again by itself, or Resume tries it now.",
+  "b7422276b454996f": "Show all steps"
 }

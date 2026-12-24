@@ -14651,7 +14651,6 @@
   "67fb3b48416b6878": "Wznowienie uruchamia ponownie nieudany krok; to, co zakończyło się wcześniej, zostaje zachowane.",
   "b3f775c8a0905f75": "Sam ponowi nieudany krok albo Wznów ponowi go teraz.",
   "3230883c1c63199c": "Pokaż mniej kroków",
-  "af78e136647f87c2": ["Pokaż wszystkie kroki (", ["count"], ")"],
   "ea66047f6a300fe3": "Najnowsze od agenta",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["rozpoczęto", " ", { "i": 1, "v": "v" }],
@@ -14663,5 +14662,8 @@
   "3faea085a1548839": [["service"], " miał problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " nie odpowiedział"],
   "482d5f28f1a09e5f": ["Kroki naraz: ", ["count"]],
-  "7ba94d3765078e6a": "Zadanie"
+  "7ba94d3765078e6a": "Zadanie",
+  "1e93ad8292ff962d": "Wznowienie uruchamia przebieg od miejsca, w którym się zatrzymał; to, co się zakończyło, zostaje zachowane.",
+  "42473bd332ae2a3b": "Sam spróbuje ponownie albo Wznów spróbuje teraz.",
+  "b7422276b454996f": "Pokaż wszystkie kroki"
 }

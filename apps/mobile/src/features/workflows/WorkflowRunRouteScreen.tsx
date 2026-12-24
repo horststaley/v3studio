@@ -10,6 +10,8 @@ import {
   workflowFailureCause,
   workflowPauseAction,
   workflowShownResult,
+  workflowResultWords,
+  workflowPausedStepLabel,
   workflowRunOutcome,
   workflowPauseDetail,
   workflowPauseLine,
@@ -312,7 +314,9 @@ function RunBody(props: {
         !pauseDetail.trim().includes("\n")) ? null : (
         <Text className="text-xs text-foreground-muted">{pauseDetail}</Text>
       )}
-      <Text className="text-xs text-foreground-muted">{workflowPauseAction(run, m)}</Text>
+      <Text className="text-xs text-foreground-muted">
+        {workflowPauseAction(run, m, pausedAt !== null || workflowPausedStepLabel(run) !== null)}
+      </Text>
       <Button
         label={gt`Resume now`}
         tone="primary"
@@ -338,7 +342,12 @@ function RunBody(props: {
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
   const resultSaysMore =
     resultLines.length > 0 &&
-    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
+    !(
+      resultLines.length === 1 &&
+      answered !== null &&
+      // Its line is cleaned, so the answer is too before they are compared.
+      [answered.choice, workflowResultWords(answered.choice)].includes(resultLines[0]?.value ?? "")
+    );
 
   return (
     <ScreenScrollView
@@ -400,11 +409,7 @@ function RunBody(props: {
         <View className="gap-4">
           {pause}
           {(detail.data?.steps.length ?? 0) > 0 ? (
-            <Button
-              tone="text"
-              label={gt`Show all ${{ count: detail.data?.steps.length ?? 0 }} steps`}
-              onPress={() => setAll(true)}
-            />
+            <Button tone="text" label={gt`Show all steps`} onPress={() => setAll(true)} />
           ) : null}
         </View>
       ) : (
@@ -426,11 +431,7 @@ function RunBody(props: {
           {(detail.data?.steps.length ?? 0) > 0 ? (
             <Button
               tone="text"
-              label={
-                all
-                  ? gt`Show fewer steps`
-                  : gt`Show all ${{ count: detail.data?.steps.length ?? 0 }} steps`
-              }
+              label={all ? gt`Show fewer steps` : gt`Show all steps`}
               onPress={() => setAll((shown) => !shown)}
             />
           ) : null}

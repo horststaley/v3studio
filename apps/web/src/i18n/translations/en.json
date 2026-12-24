@@ -23110,5 +23110,7 @@
   "3faea085a1548839": [["service"], " had a problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " didn't answer"],
   "482d5f28f1a09e5f": [["count"], " steps at once"],
-  "7ba94d3765078e6a": "Asked to"
+  "7ba94d3765078e6a": "Asked to",
+  "1e93ad8292ff962d": "Resume starts the run again from where it stopped; what finished is kept.",
+  "42473bd332ae2a3b": "It tries again by itself, or Resume tries it now."
 }

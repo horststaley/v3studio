@@ -13420,7 +13420,6 @@
   "67fb3b48416b6878": "Återuppta kör det misslyckade steget igen; det som blev klart före det behålls.",
   "b3f775c8a0905f75": "Den försöker det misslyckade steget igen av sig själv, eller så försöker Återuppta nu.",
   "3230883c1c63199c": "Visa färre steg",
-  "af78e136647f87c2": ["Visa alla ", ["count"], " steg"],
   "ea66047f6a300fe3": "Senaste från agenten",
   "0628d7688f4e3ef4": ["Commit ", ["commit"]],
   "6cab24f51bed3e5d": ["startade", " ", { "i": 1, "v": "v" }],
@@ -13432,5 +13431,8 @@
   "3faea085a1548839": [["service"], " hade ett problem (", ["status"], ")"],
   "19f6af555bfcfec8": [["service"], " svarade inte"],
   "482d5f28f1a09e5f": [["count"], " steg samtidigt"],
-  "7ba94d3765078e6a": "Ombedd att"
+  "7ba94d3765078e6a": "Ombedd att",
+  "1e93ad8292ff962d": "Återuppta startar körningen igen där den stannade; det som blev klart behålls.",
+  "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
+  "b7422276b454996f": "Visa alla steg"
 }
