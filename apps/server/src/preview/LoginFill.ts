@@ -256,6 +256,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       words.every((word) => accountTerm.test(word) || accountFiller.test(word));
   };
   let candidates = inputs.filter(usable);
+  const region = (input) =>
+    input.closest(
+      'header, footer, nav, aside, [role="banner"], [role="contentinfo"], [role="navigation"], [role="complementary"]',
+    );
+  const together = (a, b) => a.form === b.form && (a.form !== null || region(a) === region(b));
   // What each thing the page says of a field claims it for: its mark (autocomplete or type), its
   // own name, and its captions. A name or caption that speaks of both an account and a code
   // claims neither. A placeholder claims nothing, since it's often an example or a hint.
@@ -264,8 +269,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const caption = captioned(input, false);
     // A caption or placeholder that speaks of a code in other words is for another kind of code
     // ("Offer code"), whatever the name says.
-    const shown = captioned(input);
-    const otherCode = proseCode.test(shown) && !saysCode(shown);
+    const speaksOther = (text) => proseCode.test(text) && !saysCode(text);
+    const otherCode = speaksOther(caption) || speaksOther((input.placeholder || "").toLowerCase());
     return {
       code:
         tokens(input).includes("one-time-code") ||
@@ -276,6 +281,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         input.type === "email" ||
         saysAccount(name) ||
         (accountCodes.test(name) && !codeHint.test(name)) ||
+        (accountCodes.test(caption) && !codeHint.test(caption)) ||
         saysAccount(caption),
     };
   };
@@ -373,33 +379,32 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       purposes(input).length === 0 &&
       !otherField.test(everything(input)) &&
       !personName.test(everything(input)) &&
-      // Only a field with nothing said about it, or one named for an account code: a caption the
-      // rules can't read, in any language, could be for anything.
+      // Only a field with nothing said about it: a caption or placeholder the rules can't read,
+      // in any language, could be for anything, and so could a name they can't ("fname").
       !claims(input).code &&
-      (accountCodes.test(everything(input)) ||
-        (!captioned(input).trim() &&
-          // A name it can't read ("fname") could be for anything too.
-          wordsOf(own(input)).every(
-            (word) => accountTerm.test(word) || accountFiller.test(word) || /^[a-z]{0,2}\\d*$/.test(word),
-          )));
+      !captioned(input).trim() &&
+      wordsOf(own(input)).every(
+        (word) => accountTerm.test(word) || accountFiller.test(word) || /^[a-z]{0,2}\\d*$/.test(word),
+      );
     const form = password && password !== UNSURE ? password.form : null;
-    // A page with password fields but none chosen (unsure, or all for a new password) keeps the
-    // username to their forms: a newsletter box elsewhere is no part of that sign-in.
-    const passwordForms = candidates.filter((input) => input.type === "password").map((input) => input.form);
-    const scope = form
-      ? candidates.filter((input) => input.form === form)
-      : password === null || password === UNSURE
-        ? passwordForms.length
-          ? candidates.filter((input) => passwordForms.includes(input.form))
-          : candidates
-        : candidates;
+    // The username goes with the password: in its form, or with none, in the same part of the
+    // page (not a header, footer, nav or aside the password isn't in). With password fields but
+    // none chosen (unsure, or all for a new password), with any of them.
+    const passwordFields = candidates.filter((input) => input.type === "password");
+    const scope = passwordFields.length
+      ? candidates.filter((input) =>
+          (password && password !== UNSURE ? [password] : passwordFields).some((other) =>
+            together(input, other),
+          ),
+        )
+      : candidates;
     const said = scope.filter(saysUser);
     const marked = said.filter((input) => tokens(input).includes("username"));
-    // With no password to anchor it, a field that only says email or account is the username when
-    // no other text field on the page could be: a newsletter box beside an unread "Customer ID".
-    const rivals = form || marked.length || passwordForms.length
+    // With no password form to anchor it, a field that only says email or account is the username
+    // when no other text field there could be: a newsletter box beside an unread "Customer ID".
+    const rivals = form || marked.length
       ? []
-      : candidates.filter(
+      : scope.filter(
           (input) =>
             textual(input) &&
             input.type !== "number" &&
@@ -454,12 +459,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     if (!fits(input, kind, run)) return false;
     const previous = input.value;
     setter.call(input, value);
-    typedAny = true;
-    // A number field drops what isn't a number; that value wasn't typed.
+    // A number field drops what isn't a number, and any field drops a line break; that value
+    // wasn't typed.
     if (input.value !== value) {
       setter.call(input, previous);
       return false;
     }
+    typedAny = true;
     // The agent's snapshot reads this world's marks and hides what was filled.
     marks.add(new WeakRef(input));
     input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));

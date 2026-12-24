@@ -83,7 +83,7 @@ describe("sign-in sheet", () => {
     // The username, sent but with no field at all, is named as well.
     expect(afterSignIn(signInKinds(values), none)).toEqual({
       notice: { outcome: "partly", unsure: ["password", "oneTimeCode"], missing: ["username"] },
-      next: "stay",
+      next: "nextPage",
     });
     expect(afterSignIn(["password", "oneTimeCode"], none)).toEqual({ notice: none, next: "stay" });
   });

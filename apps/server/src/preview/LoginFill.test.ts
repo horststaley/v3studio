@@ -554,9 +554,23 @@ describe("sign-in fill", () => {
   });
 
   it("types a username into neither of two fields that fit, and says it's unsure", async () => {
+    // With no form, a field in the password's part of the page is its username, and a header's
+    // newsletter box is no rival; two such fields beside the password are unsure.
     await open(
       `${SITE}/formless`,
       `<header><input name="newsletter" type="email" placeholder="Email"></header>
+        <div><input name="loginId" placeholder="Your id"><input name="password" type="password"></div>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+      unsure: [],
+    });
+    expect(await value("[name=loginId]")).toBe(USERNAME);
+    expect(await value("[name=newsletter]")).toBe("");
+    await open(
+      `${SITE}/formless-two`,
+      `<div><input name="newsletter" type="email" placeholder="Email"></div>
         <div><input name="loginId" placeholder="Your id"><input name="password" type="password"></div>`,
     );
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
@@ -566,6 +580,23 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=loginId]")).toBe("");
     expect(await value("[name=newsletter]")).toBe("");
+    // Nor does a newsletter box take it beside a formless login field the rules can't read.
+    for (const passwords of [
+      `<input type="password" placeholder="Password">`,
+      `<input type="password" name="pw1"><input type="password" name="pw2">`,
+    ]) {
+      await open(
+        `${SITE}/formless-unread`,
+        `<div><input type="email" name="newsletter"></div>
+          <div><input type="text" name="login-box" placeholder="Email">${passwords}</div>`,
+      );
+      const result = await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD });
+      expect(
+        result.outcome === "filled" || result.outcome === "unsure" ? result.unsure : [],
+        passwords,
+      ).toContain("username");
+      expect(await value("[name=newsletter]"), passwords).toBe("");
+    }
 
     // In the password's form, the one text field is the username even when nothing names it.
     await open(
@@ -733,6 +764,19 @@ describe("sign-in fill", () => {
     expect(await value("[name=newsletter]")).toBe("");
   });
 
+  it("lets a placeholder that names no code leave a code caption alone", async () => {
+    await open(
+      `${SITE}/example-placeholder`,
+      `<form><label for="otp">Verification code</label><input id="otp" name="otp" placeholder="e.g. 123456"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+      unsure: [],
+    });
+    expect(await value("[name=otp]")).toBe(CODE);
+  });
+
   it("claims a code field only in words that all say a sign-in code", async () => {
     for (const field of [
       `<label for="c">Code de r&eacute;duction</label><input id="c" name="code">`,
@@ -842,6 +886,19 @@ describe("sign-in fill", () => {
       expect(result.outcome === "filled" ? result.filled : [], form).toEqual([]);
       expect(await value("[name=newsletter]"), form).toBe("");
     }
+    // With no forms at all, a header is another part of the page than the password's.
+    for (const passwords of [
+      `<input type="password" name="pw">`,
+      `<input type="password" name="pw1"><input type="password" name="pw2">`,
+    ]) {
+      await open(
+        `${SITE}/formless`,
+        `<header><input type="email" name="newsletter" placeholder="Email"></header><main>${passwords}</main>`,
+      );
+      const result = await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD });
+      expect(result.outcome === "filled" ? result.filled : [], passwords).not.toContain("username");
+      expect(await value("[name=newsletter]"), passwords).toBe("");
+    }
   });
 
   it("takes a field a page marks for the username even when it's named for a person's name", async () => {
@@ -872,8 +929,24 @@ describe("sign-in fill", () => {
     expect(await value("[name=newsletter]")).toBe("");
   });
 
+  it("counts a field captioned for an account code as a username field, and a placeholder as none", async () => {
+    await open(
+      `${SITE}/two-accounts`,
+      `<form><input type="email" name="email"><label for="ec">Employee code</label><input id="ec" name="ec">
+        <input name="password" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+      unsure: ["username"],
+    });
+    expect(await value("[name=email]")).toBe("");
+    expect(await value("[name=ec]")).toBe("");
+  });
+
   it("takes as the username fallback no field named for a person's name or claimed for a code", async () => {
     for (const field of [
+      `<input name="x" placeholder="Employee code">`,
       `<label for="site">Website</label><input id="site" name="user_website">`,
       `<input name="user_website">`,
       `<input name="fname">`,
@@ -1483,6 +1556,17 @@ describe("sign-in fill", () => {
     });
     await tab.waitForURL(`${OTHER}/login`);
     expect(await value("[name=password]")).toBe("");
+    // A value the browser refused (a line break in a username) wasn't typed, so it isn't said to be.
+    await open(
+      `${SITE}/refused-then-left`,
+      `<form><input name="user" autocomplete="username">
+        <input name="password" type="password" onfocus="location.href='${OTHER}/login'"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: "fixture\nuser", password: PASSWORD })).toEqual({
+      outcome: "siteChanged",
+      origin: OTHER,
+    });
+    await tab.waitForURL(`${OTHER}/login`);
     // A move within the site stops the fill too, and the answer says the values weren't taken.
     await open(`${SITE}/next`, `<input name="password" type="password">`);
     await open(

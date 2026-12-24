@@ -121,12 +121,12 @@ export function afterSignIn(
       };
     }
     case "unsure": {
-      // Nothing was typed; a value no field was even unsure about is named too.
+      // Nothing was typed; a value no field was even unsure about is named too, and may be for
+      // the next page, as after a fill that left some out.
       const missing = sent.filter((kind) => !result.unsure.includes(kind));
-      return {
-        notice: missing.length > 0 ? { outcome: "partly", unsure: result.unsure, missing } : result,
-        next: "stay",
-      };
+      return missing.length > 0
+        ? { notice: { outcome: "partly", unsure: result.unsure, missing }, next: "nextPage" }
+        : { notice: result, next: "stay" };
     }
     case "siteChanged":
       return { notice: result, next: "siteLost" };
