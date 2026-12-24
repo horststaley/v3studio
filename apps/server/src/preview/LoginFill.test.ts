@@ -147,6 +147,8 @@ describe("sign-in fill", () => {
         { username: USERNAME },
       ],
       [`<input name="token" placeholder="Verification code">`, { oneTimeCode: CODE }],
+      [`<input name="challenge" autocomplete="cc-csc one-time-code">`, { oneTimeCode: CODE }],
+      [`<input name="challenge" autocomplete="postal-code one-time-code">`, { oneTimeCode: CODE }],
     ] as const) {
       await open(`${SITE}/contrary`, `<form>${field}</form>`);
       expect(await fillLogin(cdp, SITE, values), field).toEqual({ outcome: "noField" });
@@ -766,6 +768,51 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=customer_id]")).toBe("");
     expect(await value("[name=newsletter]")).toBe("");
+    // Nor beside a field only its placeholder speaks for, or one named for an account code.
+    for (const field of [
+      `<input name="uid" placeholder="Username">`,
+      `<input name="cid" placeholder="Customer ID">`,
+      `<label for="ec">Employee code</label><input id="ec" name="ec">`,
+    ]) {
+      await open(
+        `${SITE}/newsletter-rival`,
+        `<header><form><input type="email" name="newsletter" placeholder="Email"></form></header><form method="post">${field}</form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { username: USERNAME }), field).toEqual({
+        outcome: "unsure",
+        unsure: ["username"],
+      });
+      expect(await value("[name=newsletter]"), field).toBe("");
+    }
+    // Nor beside a field nothing is said about at all.
+    await open(
+      `${SITE}/newsletter-bare`,
+      `<form><input name="customer_id"></form><footer><input type="email" name="newsletter"></footer>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
+      outcome: "unsure",
+      unsure: ["username"],
+    });
+    expect(await value("[name=newsletter]")).toBe("");
+  });
+
+  it("takes as the username fallback no field named for a person's name or claimed for a code", async () => {
+    for (const field of [
+      `<input name="fullName">`,
+      `<input name="displayName">`,
+      `<input name="name">`,
+      `<input name="employee_code" aria-label="Verification code">`,
+    ]) {
+      await open(
+        `${SITE}/not-fallback`,
+        `<form>${field}<input name="password" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        field,
+      ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
+      expect(await value("input:not([type=password])"), field).toBe("");
+    }
   });
 
   it("leaves a sign-up form's new password alone", async () => {
@@ -798,6 +845,15 @@ describe("sign-in fill", () => {
       `<label for="p">Reset password</label><input id="p" name="pw" type="password">`,
       `<label for="p"><span class="material-icons">lock</span> New password</label><input id="p" name="pw" type="password">`,
       `<label for="p">Select a password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Select password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Passwort festlegen</label><input id="p" name="pw" type="password">`,
+      `<label for="p">D&eacute;finissez votre mot de passe</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Erstellen Sie Ihr Passwort</label><input id="p" name="pw" type="password">`,
+      `<label for="p">W&auml;hlen Sie Ihr Passwort</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Crea tu contrase&ntilde;a</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Elige tu contrase&ntilde;a</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Scegli la tua password</label><input id="p" name="pw" type="password">`,
+      `<label for="p">Crie sua senha</label><input id="p" name="pw" type="password">`,
       `<label for="p">Cree una contrase&ntilde;a</label><input id="p" name="pw" type="password">`,
       `<label for="p">W&auml;hlen Sie ein Passwort</label><input id="p" name="pw" type="password">`,
       `<label for="p">Scegli una password</label><input id="p" name="pw" type="password">`,
@@ -1054,15 +1110,20 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=r0]")).toBe("");
 
-    // A box beside the code's that's for something else isn't one of them.
-    await open(
-      `${SITE}/initial`,
-      `<form>${[0, 1, 2, 3, 4]
-        .map((index) => `<input name="i${index}" maxlength="1" autocomplete="one-time-code">`)
-        .join("")}<input name="initial" maxlength="1" aria-label="Middle initial"></form>`,
-    );
-    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
-    expect(await value("[name=initial]")).toBe("");
+    // A box beside the code's that's for something else isn't one of them, whether its caption
+    // or its placeholder says so.
+    for (const said of [`aria-label="Middle initial"`, `placeholder="Middle initial"`]) {
+      await open(
+        `${SITE}/initial`,
+        `<form>${[0, 1, 2, 3, 4]
+          .map((index) => `<input name="i${index}" maxlength="1" autocomplete="one-time-code">`)
+          .join("")}<input name="initial" maxlength="1" ${said}></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE }), said).toEqual({
+        outcome: "noField",
+      });
+      expect(await value("[name=initial]"), said).toBe("");
+    }
     // Two runs apart on one row are two codes, so the code goes in neither.
     const group = (from: number) =>
       [0, 1, 2, 3, 4, 5]
@@ -1080,21 +1141,23 @@ describe("sign-in fill", () => {
       unsure: ["oneTimeCode"],
     });
     expect(await value("[name=g0]")).toBe("");
-    // Boxes captioned only by their place still make one code.
-    await open(
-      `${SITE}/digits`,
-      `<form>${[...CODE]
-        .map(
-          (_, index) =>
-            `<input name="d${index}" maxlength="1"${index === 0 ? ' autocomplete="one-time-code"' : ""} aria-label="Digit ${index + 1} of 6">`,
-        )
-        .join("")}</form>`,
-    );
-    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
-      outcome: "filled",
-      filled: ["oneTimeCode"],
-      unsure: [],
-    });
+    // Boxes captioned only by their place, or showing a digit or dot, still make one code.
+    for (const said of [`aria-label="Digit @ of 6"`, `placeholder="0"`, `placeholder="&bull;"`]) {
+      await open(
+        `${SITE}/digits`,
+        `<form>${[...CODE]
+          .map(
+            (_, index) =>
+              `<input name="d${index}" maxlength="1"${index === 0 ? ' autocomplete="one-time-code"' : ""} ${said.replace("@", String(index + 1))}>`,
+          )
+          .join("")}</form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE }), said).toEqual({
+        outcome: "filled",
+        filled: ["oneTimeCode"],
+        unsure: [],
+      });
+    }
 
     // A box the page takes away midway leaves none of the code behind.
     await open(

@@ -224,7 +224,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   };
   // Fields for something else again, which no value here is for.
   const otherField =
-    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname/;
+    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|^name\\b/;
   // A caption's account words, leaving out those that only say where a code goes:
   // "Email verification code", "the code we sent to your phone".
   const accountWords = (text) =>
@@ -266,20 +266,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // A code field: claimed for a code and not for an account, nor for anything else.
   const isCode = (input) => {
     if (!textual(input) || forOther(input)) return false;
-    if (purposes(input).length > 0 && !tokens(input).includes("one-time-code")) return false;
+    if (!markedOnlyFor(input, ["one-time-code"])) return false;
     const claim = claims(input);
     return claim.code && !claim.user;
   };
   // A code box needn't say so itself, as long as nothing says it's for anything else: its
-  // caption, if any, only counts it ("Digit 2 of 6").
+  // caption and placeholder, if any, only count it ("Digit 2 of 6", "0", "\\u2022").
   const codeBox = (input) =>
     textual(input) &&
     (isCode(input) ||
-      (!forOther(input) &&
+      (input.maxLength === 1 &&
+        !forOther(input) &&
         purposes(input).length === 0 &&
         !claims(input).user &&
-        /^[\\s\\d]*((digit|character|box|number|chiffre|ziffer|d[ií]gito)[\\s\\d]*(of|de|sur|von)?[\\s\\d]*)?$/.test(
-          captioned(input, false),
+        /^[^\\p{L}]*((digit|character|box|number|chiffre|ziffer|d[ií]gito)[^\\p{L}]*(of|de|sur|von)?[^\\p{L}]*)?$/u.test(
+          captioned(input),
         )));
   // A username field: claimed for an account and not for a code, nor for anything else.
   const saysUser = (input) => {
@@ -295,7 +296,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // "A password" is one being chosen, in any of these languages: "Select a password", "Cree una
   // contrase\\u00f1a"; the account's own is "your password" or just "password".
   const newPassword =
-    /(^|[^a-z])(a|an|un|une|una|ein|eine|einen)\\s+(new\\s+)?(password|passwort|mot de passe|contrase\\u00f1a)|(^|[^a-z])(new|set|neu)|reset|(pass(word)?|pwd?)(new|set)|confirm|create|repeat|re-?type|re-?enter|choose|again|nouve(au|l)|nuev[oa]|nuov[oa]|nov[oa]\\b|r[eé]initialis|restablec|zur[uü]cksetz|setzen|wiederhol|repet|cr[eé]e[rz]|crear|elegir|choisi/;
+    /(^|[^a-z])(a|an|un|une|una|ein|eine|einen)\\s+(new\\s+)?(password|passwort|mot de passe|contrase\\u00f1a)|(^|[^a-z])(new|set|neu)|reset|(pass(word)?|pwd?)(new|set)|confirm|create|repeat|re-?type|re-?enter|choose|again|nouve(au|l)|nuev[oa]|nuov[oa]|nov[oa]\\b|r[eé]initialis|restablec|zur[uü]cksetz|setzen|wiederhol|repet|cr[eé]e[rz]|crear|elegir|choisi|select|pick|festleg|erstell|w[a\\u00e4]hl|scegli|eli[gj]|d[e\\u00e9]fini|(^|[^a-z])(crea|cree|crie)([^a-z]|$)/;
   const accountPassword = (input) =>
     input.type === "password" &&
       markedOnlyFor(input, ["current-password", "password"]) &&
@@ -329,6 +330,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     !otherField.test(everything(input)) &&
     // Only a field with nothing said about it, or one named for an account code: a caption the
     // rules can't read, in any language, could be for anything.
+    !claims(input).code &&
     (accountCodes.test(everything(input)) ||
       (!captioned(input).trim() && !codeWords.test(own(input)) && !codeHint.test(own(input))));
   const form = password && password !== UNSURE ? password.form : null;
@@ -345,7 +347,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
           input.type !== "number" &&
           !said.includes(input) &&
           !codeBox(input) &&
-          !forOther(input),
+          (!forOther(input) || accountCodes.test(everything(input))),
       );
   const username = said.length
     ? rivals.length
