@@ -320,6 +320,24 @@ describe("sign-in fill", () => {
       expect(await value("[name=real]")).toBe(PASSWORD);
       expect(await value("[name=trap]")).toBe("");
     }
+    // A field held in a box that hides its overflow, or in one an aria-hidden of any case hides.
+    for (const hold of [
+      `<div style="height:0;overflow:hidden">`,
+      `<div style="width:0;overflow-x:clip">`,
+      `<div aria-hidden="TRUE">`,
+    ]) {
+      await open(
+        `${SITE}/held`,
+        `<form>${hold}<input name="trap" type="password" autocomplete="current-password"></div>
+          <input name="real" type="password"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), hold).toEqual({
+        outcome: "filled",
+        filled: ["password"],
+      });
+      expect(await value("[name=real]")).toBe(PASSWORD);
+      expect(await value("[name=trap]")).toBe("");
+    }
   });
 
   it("skips honeypot and hidden fields for the real ones", async () => {
@@ -482,6 +500,21 @@ describe("sign-in fill", () => {
       refused: ["oneTimeCode"],
     });
     expect(await value("[name=otp]")).toBe("");
+  });
+
+  it("keeps a box the page marks for something else out of a code's run", async () => {
+    const box = (index: number, mark = "") =>
+      `<input name="b${index}" maxlength="1"${mark ? ` autocomplete="${mark}"` : ""}>`;
+    await open(
+      `${SITE}/marked-boxes`,
+      `<form>${box(0, "one-time-code")}${box(1, "cc-csc")}${[2, 3, 4, 5].map((index) => box(index)).join("")}</form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: [],
+      refused: ["oneTimeCode"],
+    });
+    for (const index of [0, 1, 2, 3, 4, 5]) expect(await value(`[name=b${index}]`)).toBe("");
   });
 
   it("fills a one-time code, one character per box where the page splits it", async () => {

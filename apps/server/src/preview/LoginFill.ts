@@ -269,7 +269,8 @@ const LOGIN_PRELUDE = `
   // shadow host and same-site frame element as well.
   const hiddenAbove = (node) => {
     for (let at = node; at; ) {
-      if (at.closest('[aria-hidden="true"], [inert]')) return true;
+      // ARIA values are matched without regard to case.
+      if (at.closest('[aria-hidden="true" i], [inert]')) return true;
       const root = at.getRootNode();
       at = root.host || (root.defaultView && root.defaultView.frameElement) || null;
     }
@@ -314,6 +315,8 @@ const LOGIN_PRELUDE = `
       const rect = other.getBoundingClientRect();
       return (
         other.maxLength === 1 &&
+        // A box the page marks for something else, like a card's code, isn't one of the run.
+        purposesOf(other).every((token) => token === "one-time-code") &&
         TEXT_TYPES.includes(other.type) &&
         other.form === input.form &&
         other.ownerDocument === input.ownerDocument &&
@@ -377,9 +380,20 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // A field clipped by CSS, or held in something clipped, may show nothing of itself, which is
   // how a honeypot hides. A tap needs no such check: it lands only on what shows.
   const clipped = (input) => {
+    const rect = input.getBoundingClientRect();
     for (let at = input; at; ) {
       const style = at.ownerDocument.defaultView.getComputedStyle(at);
       if (style.clipPath !== "none" || (style.clip !== "auto" && style.clip !== "")) return true;
+      // A box that hides what overflows it, with the field wholly outside it. One that scrolls
+      // can bring the field into view, so it doesn't count.
+      const hides = (value) => value === "hidden" || value === "clip";
+      if (at !== input && at.ownerDocument === input.ownerDocument && (hides(style.overflowX) || hides(style.overflowY))) {
+        const box = at.getBoundingClientRect();
+        const outside =
+          (hides(style.overflowX) && (rect.right <= box.left || rect.left >= box.right)) ||
+          (hides(style.overflowY) && (rect.bottom <= box.top || rect.top >= box.bottom));
+        if (outside) return true;
+      }
       const root = at.getRootNode();
       at = at.parentElement || root.host || (root.defaultView && root.defaultView.frameElement) || null;
     }
