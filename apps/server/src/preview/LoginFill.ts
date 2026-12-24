@@ -43,7 +43,8 @@ const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCo
 
 /**
  * Runs in the snapshot's isolated world of the main frame, in one synchronous turn: the origin it
- * checks is the document's it types into, since focus handlers can't move it to another site.
+ * checks is the document's it types into, since a navigation a handler starts can't land before
+ * the turn ends. Once one starts, nothing more is typed.
  */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
@@ -53,6 +54,18 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   if (!http || self.origin === "null" || self.origin !== expected) {
     return { outcome: "siteChanged", origin: http && self.origin !== "null" ? self.origin : "" };
   }
+  // A page handler can start a navigation as a field is focused or typed into: from then on
+  // nothing more is typed, and the answer says whether the page is leaving the site.
+  let leaving = null;
+  const watch = new AbortController();
+  globalThis.navigation?.addEventListener(
+    "navigate",
+    (event) => {
+      if (!event.destination.sameDocument) leaving = event.destination.url;
+    },
+    { signal: watch.signal },
+  );
+  addEventListener("beforeunload", () => (leaving ??= ""), { signal: watch.signal });
   const inputs = [];
   const foreign = [];
   const visible = (element) => {
@@ -224,7 +237,10 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   };
   // Fields for something else again, which no value here is for.
   const otherField =
-    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|^name\\b/;
+    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname|full.?name|display.?name|nick.?name|given.?name|family.?name/;
+  // A person's name is no login, though a page may still mark such a field for the username.
+  const personName =
+    /full.?name|display.?name|nick.?name|given.?name|family.?name|your.?name|middle|initial|^\\s*name\\b/;
   // A caption's account words, leaving out those that only say where a code goes:
   // "Email verification code", "the code we sent to your phone".
   const accountWords = (text) =>
@@ -234,7 +250,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         " ",
       ),
     );
-  const candidates = inputs.filter(usable);
+  let candidates = inputs.filter(usable);
   // What each thing the page says of a field claims it for: its mark (autocomplete or type), its
   // own name, and its captions. A name or caption that speaks of both an account and a code
   // claims neither. A placeholder claims nothing, since it's often an example or a hint.
@@ -270,12 +286,24 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const claim = claims(input);
     return claim.code && !claim.user;
   };
+  // A box's own name says nothing but code words, a short letter and a number: "d0", "otp-1".
+  const boxName = (input) =>
+    own(input)
+      .split(/[^\\p{L}\\p{N}]+/u)
+      .filter(Boolean)
+      .every(
+        (word) =>
+          codeTerm.test(word) ||
+          codeFiller.test(word) ||
+          /^([a-z]{0,2}|codes?|otp|pin|digit|box|char|cell|input|field)\\d*$/.test(word),
+      );
   // A code box needn't say so itself, as long as nothing says it's for anything else: its
   // caption and placeholder, if any, only count it ("Digit 2 of 6", "0", "\\u2022").
   const codeBox = (input) =>
     textual(input) &&
     (isCode(input) ||
       (input.maxLength === 1 &&
+        boxName(input) &&
         !forOther(input) &&
         purposes(input).length === 0 &&
         !claims(input).user &&
@@ -297,9 +325,20 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // contrase\\u00f1a"; the account's own is "your password" or just "password".
   const newPassword =
     /(^|[^a-z])(a|an|un|une|una|ein|eine|einen)\\s+(new\\s+)?(password|passwort|mot de passe|contrase\\u00f1a)|(^|[^a-z])(new|set|neu)|reset|(pass(word)?|pwd?)(new|set)|confirm|create|repeat|re-?type|re-?enter|choose|again|nouve(au|l)|nuev[oa]|nuov[oa]|nov[oa]\\b|r[eé]initialis|restablec|zur[uü]cksetz|setzen|wiederhol|repet|cr[eé]e[rz]|crear|elegir|choisi|select|pick|festleg|erstell|w[a\\u00e4]hl|scegli|eli[gj]|d[e\\u00e9]fini|(^|[^a-z])(crea|cree|crie)([^a-z]|$)/;
+  // The account's password field is captioned, if at all, only in words that say so ("Enter your
+  // password", "Mot de passe", "\\u30d1\\u30b9\\u30ef\\u30fc\\u30c9"): any other word, in any language, could be
+  // choosing a new one ("Escolha uma senha", "Nowe has\\u0142o"), so that field gets nothing.
+  const passwordWord =
+    /^(password|passwort|kennwort|mot|de|passe|contrase\\u00f1a|contrasena|clave|senha|palavra|has\\u0142o|haslo|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u30d1\\u30b9\\u30ef\\u30fc\\u30c9|\\u5bc6\\u7801|\\u5bc6\\u78bc|\\ube44\\ubc00\\ubc88\\ud638|l\\u00f6senord|wachtwoord|parola|salasana|adgangskode|passord|heslo|jelsz\\u00f3|\\u015fifre|current|actual|actuelle|aktuelles|attuale|atual|your|enter|the|account|login|sign|in|votre|entrez|saisissez|saisir|ihr|geben|sie|eingeben|tu|su|introduce|introduzca|ingresa|ingrese|digite|insira|sua|seu|la|il|tua|inserisci|wpisz|podaj|\\u0432\\u0432\\u0435\\u0434\\u0438\\u0442\\u0435|\\u0432\\u0430\\u0448|show|hide|forgot|required)$/;
+  const passwordCaption = (input) =>
+    captioned(input)
+      .split(/[^\\p{L}\\p{N}]+/u)
+      .filter(Boolean)
+      .every((word) => passwordWord.test(word));
   const accountPassword = (input) =>
     input.type === "password" &&
       markedOnlyFor(input, ["current-password", "password"]) &&
+      passwordCaption(input) &&
       !newPassword.test(everything(input)) &&
       !otherCodes.test(everything(input)) &&
       !otherField.test(everything(input)) &&
@@ -314,69 +353,77 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     (!shared(input) ||
       tokens(input).includes("current-password") ||
       /current|(^|[^a-z])old/.test(everything(input)));
-  const passwords = candidates.filter(theAccounts);
-  const current = passwords.filter((input) => tokens(input).includes("current-password"));
-  const password =
-    only(current.length > 0 ? current : passwords) ??
-    (candidates.some((input) => accountPassword(input) && shared(input)) ? UNSURE : null);
-  // The username: a field that says so, in the password's form when there is one, and one marked
-  // username before one that only takes an email; or else the one text field in that form that
-  // nothing is said about.
-  const plain = (input) =>
-    textual(input) &&
-    input.type !== "number" &&
-    !isCode(input) &&
-    purposes(input).length === 0 &&
-    !otherField.test(everything(input)) &&
-    // Only a field with nothing said about it, or one named for an account code: a caption the
-    // rules can't read, in any language, could be for anything.
-    !claims(input).code &&
-    (accountCodes.test(everything(input)) ||
-      (!captioned(input).trim() && !codeWords.test(own(input)) && !codeHint.test(own(input))));
-  const form = password && password !== UNSURE ? password.form : null;
-  const scope = form ? candidates.filter((input) => input.form === form) : candidates;
-  const said = scope.filter(saysUser);
-  const marked = said.filter((input) => tokens(input).includes("username"));
-  // With no password to anchor it, a field that only says email or account is the username when
-  // no other text field on the page could be: a newsletter box beside an unread "Customer ID".
-  const rivals = form || marked.length
-    ? []
-    : candidates.filter(
-        (input) =>
-          textual(input) &&
-          input.type !== "number" &&
-          !said.includes(input) &&
-          !codeBox(input) &&
-          (!forOther(input) || accountCodes.test(everything(input))),
-      );
-  const username = said.length
-    ? rivals.length
-      ? UNSURE
-      : only(marked.length ? marked : said)
-    : form
-      ? only(scope.filter(plain))
-      : null;
-  // The code: one field, or one run of single-character boxes; one marked one-time-code first.
-  const codes = candidates.filter(isCode);
-  const markedCodes = codes.filter((input) => tokens(input).includes("one-time-code"));
-  const codePool = markedCodes.length ? markedCodes : codes;
-  const run = codePool.length ? boxRun(codePool[0]) : [];
-  const code = !codePool.length
-    ? null
-    : codePool.every((input) => input === codePool[0] || run.includes(input))
-      ? codePool[0]
-      : UNSURE;
-  const fields = { username, password, oneTimeCode: code };
-  // Focus runs the page's handlers, which can change, move or repurpose a field: what was chosen
-  // is judged again by the same rules just before its value goes in.
-  const fits = (input, kind) =>
-    input.isConnected &&
-    usable(input) &&
-    (kind === "password"
-      ? theAccounts(input)
-      : kind === "username"
-        ? saysUser(input) || plain(input)
-        : codeBox(input));
+  const choose = () => {
+    const passwords = candidates.filter(theAccounts);
+    const current = passwords.filter((input) => tokens(input).includes("current-password"));
+    const password =
+      only(current.length > 0 ? current : passwords) ??
+      (candidates.some((input) => accountPassword(input) && shared(input)) ? UNSURE : null);
+    // The username: a field that says so, in the password's form when there is one, and one marked
+    // username before one that only takes an email; or else the one text field in that form that
+    // nothing is said about.
+    const plain = (input) =>
+      textual(input) &&
+      input.type !== "number" &&
+      !isCode(input) &&
+      purposes(input).length === 0 &&
+      !otherField.test(everything(input)) &&
+      !personName.test(everything(input)) &&
+      // Only a field with nothing said about it, or one named for an account code: a caption the
+      // rules can't read, in any language, could be for anything.
+      !claims(input).code &&
+      (accountCodes.test(everything(input)) ||
+        (!captioned(input).trim() && !codeWords.test(own(input)) && !codeHint.test(own(input))));
+    const form = password && password !== UNSURE ? password.form : null;
+    const scope = form ? candidates.filter((input) => input.form === form) : candidates;
+    const said = scope.filter(saysUser);
+    const marked = said.filter((input) => tokens(input).includes("username"));
+    // With no password to anchor it, a field that only says email or account is the username when
+    // no other text field on the page could be: a newsletter box beside an unread "Customer ID".
+    const rivals = form || marked.length
+      ? []
+      : candidates.filter(
+          (input) =>
+            textual(input) &&
+            input.type !== "number" &&
+            !said.includes(input) &&
+            !codeBox(input) &&
+            (!forOther(input) || accountCodes.test(everything(input))),
+        );
+    const username = said.length
+      ? rivals.length
+        ? UNSURE
+        : only(marked.length ? marked : said)
+      : form
+        ? only(scope.filter(plain))
+        : null;
+    // The code: one field, or one run of single-character boxes; one marked one-time-code first.
+    const codes = candidates.filter(isCode);
+    const markedCodes = codes.filter((input) => tokens(input).includes("one-time-code"));
+    const codePool = markedCodes.length ? markedCodes : codes;
+    const run = codePool.length ? boxRun(codePool[0]) : [];
+    const code = !codePool.length
+      ? null
+      : codePool.every((input) => input === codePool[0] || run.includes(input))
+        ? codePool[0]
+        : UNSURE;
+    return { username, password, oneTimeCode: code };
+  };
+  const fields = choose();
+  // Focus runs the page's handlers, which can change, move, repurpose or add fields: the page is
+  // read again and the whole choice made again just before a value goes in, and must be the same.
+  const fits = (input, kind) => {
+    if (!input.isConnected || leaving !== null) return false;
+    inputs.length = 0;
+    foreign.length = 0;
+    collect(document);
+    candidates = inputs.filter(usable);
+    const now = choose()[kind];
+    return (
+      now === input ||
+      (kind === "oneTimeCode" && now !== null && now !== UNSURE && boxRun(now).includes(input))
+    );
+  };
   // Weakly held, so a field the page drops takes its value with it.
   const marks = (globalThis[MARKS] ??= new Set());
   const setterOf = (input) =>
@@ -434,6 +481,17 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     }
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
+    if (leaving !== null) break;
+  }
+  watch.abort();
+  if (leaving !== null) {
+    let to = "";
+    try {
+      to = new URL(leaving).origin;
+    } catch {}
+    // Where it's going unknown, or still on the site: the values weren't all taken.
+    if (to === "" || to === expected) return { outcome: "failed" };
+    return { outcome: "siteChanged", origin: /^https?:/.test(to) ? to : "" };
   }
   if (filled.length > 0) return { outcome: "filled", filled, unsure };
   if (unsure.length > 0) return { outcome: "unsure", unsure };
