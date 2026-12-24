@@ -38,7 +38,11 @@ head the warden gated.
 5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
    reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
    different model. A verdict on any other head counts as asking for changes. Changes go back
-   to the builder. A push during review starts a new round. When the rounds run out, the
+   to the builder, which answers each finding, fixed or not a real problem, with why, and pushes
+   nothing if it fixed nothing. Every later round's reviewers get the earlier rounds' findings
+   and those answers, quoted, up to a size limit that keeps the newest rounds whole and says what
+   it left out. An answer approves nothing: a reviewer who still disagrees asks for changes
+   again, in a round that counts. A push during review starts a new round. When the rounds run out, the
    owner is asked whether to give it more rounds or stop.
 6. When every reviewer approves the head, the run asks the warden to gate that PR at that
    head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
@@ -123,14 +127,15 @@ Triggers come from the settings when the file loads. After editing `projects.jso
 
 ## Tests
 
-`vp run test` from this folder runs the unit tests (briefs, decisions, question bodies, the
+`vp run test` from this folder runs the unit tests (briefs, decisions, a fix step's outcome, question bodies, the
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
-the tracker. They cover a clean merge, a CI failure fixed, review changes, a push during
-review, rounds running out, a refused gate, the merge question, a draft taken out of draft
+the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
+answers reaching the next round (and with nothing pushed), a push during review, rounds running out, a refused gate, the merge question, a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate
 status for another PR on the same commit, the pickup and permit questions, the move to the
-started state (and when it moves nothing), a run in flight when that step lands, a linked machine,
+started state (and when it moves nothing), a run in flight when that step lands or when builders
+began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
 and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.

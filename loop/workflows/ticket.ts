@@ -9,6 +9,7 @@ import * as NodeUtil from "node:util";
 import {
   builderBrief,
   dispatchBrief,
+  type Earlier,
   fixBrief,
   reviewerBrief,
   type SendBack,
@@ -25,7 +26,17 @@ import {
   type Settings,
   span,
 } from "./lib/projects.ts";
-import { Built, Ci, Dispatch, Gate, Landed, Pull, TicketFacts, Verdict } from "./lib/schemas.ts";
+import {
+  Built,
+  Ci,
+  Dispatch,
+  Fixed,
+  Gate,
+  Landed,
+  Pull,
+  TicketFacts,
+  Verdict,
+} from "./lib/schemas.ts";
 import * as warden from "./lib/warden.ts";
 import * as words from "./lib/words.ts";
 
@@ -439,18 +450,24 @@ export const ticket = workflow(
         stop(reason),
       );
 
-    /** Sends work back to the builder, in a new builder thread on the PR's branch. */
-    const sendBack = Effect.fn("sendBack")(function* (name: string, why: SendBack, group: string) {
+    /** Sends work back from `head` to the builder, in a new builder thread on the PR's branch. */
+    const sendBack = Effect.fn("sendBack")(function* (
+      name: string,
+      why: SendBack,
+      group: string,
+      head: string,
+    ) {
+      const who = (reviewer: string) => reviewerWord.get(reviewer) ?? reviewer;
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
         brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
-        returns: Built,
+        returns: Fixed,
         label: {
           title: words.fixTitle(builder, why),
-          task: words.fixTask(why, (reviewer) => reviewerWord.get(reviewer) ?? reviewer),
+          task: words.fixTask(why, who),
           group,
-          outcome: () => `${builder} pushed a fix`,
+          outcome: words.fixOutcome(builder, why, head, who),
         },
       });
       yield* step(
@@ -458,6 +475,7 @@ export const ticket = workflow(
         { returns: Schema.Void, label: kept },
         remember(run.id, fixed.thread),
       );
+      return fixed.value;
     });
 
     /** Polls CI on the PR's head, in steps `<name>/<poll>`, until it's no longer pending. */
@@ -614,6 +632,8 @@ export const ticket = workflow(
 
     let budget = p.rounds;
     let last = "";
+    // Each round's findings the builder was sent and its answers, which later reviewers read.
+    const earlier: Array<Earlier> = [];
     // What the round before left for this one to review, which the rounds' question says.
     let pending: "fix" | "moved" | undefined;
     for (let round = 1; ; round++) {
@@ -636,7 +656,12 @@ export const ticket = workflow(
       if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
       if (ci.state === "failing") {
         last = `CI failed: ${ci.failing.join("; ")}`;
-        yield* sendBack(`fix/${round}`, { kind: "ci", failing: ci.failing }, words.round(round));
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: ci.failing },
+          words.round(round),
+          ci.head,
+        );
         pending = "fix";
         continue;
       }
@@ -652,13 +677,12 @@ export const ticket = workflow(
               ...(p.environment === undefined ? {} : { environment: p.environment }),
               model: reviewer.model,
               workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-              brief: reviewerBrief(p.templates, ticketText, {
-                ...at,
-                branch,
-                pr: number,
-                head,
-                round,
-              }),
+              brief: reviewerBrief(
+                p.templates,
+                ticketText,
+                { ...at, branch, pr: number, head, round },
+                earlier,
+              ),
               returns: Verdict,
               timeout: span(p.timeouts.review),
               label: {
@@ -706,12 +730,15 @@ export const ticket = workflow(
               `${reviewerWord.get(finding.reviewer) ?? finding.reviewer}: ${finding.summary}`,
           )
           .join("\n");
-        yield* sendBack(
+        const fixed = yield* sendBack(
           `fix/${round}`,
           { kind: "review", findings: next.findings },
           words.round(round),
+          head,
         );
-        pending = "fix";
+        earlier.push({ round, findings: next.findings, answers: fixed.answers });
+        // A builder that pushed nothing leaves the head the round just reviewed.
+        pending = fixed.head === head ? undefined : "fix";
         continue;
       }
       const landed = yield* gateAndLand(round, head);
@@ -725,13 +752,19 @@ export const ticket = workflow(
           `fix/${round}`,
           { kind: "ci", failing: landed.failing },
           words.round(round),
+          head,
         );
         pending = "fix";
         continue;
       }
       if (landed === "conflict") {
         last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, words.round(round));
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "conflict", base: p.base },
+          words.round(round),
+          head,
+        );
         pending = "fix";
         continue;
       }
