@@ -29,6 +29,7 @@ import type { IssueService } from "../issue/IssueService.ts";
 import {
   changes,
   type Declared,
+  entryOf,
   filled,
   problems,
   problemText,
@@ -307,7 +308,8 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       // files' values over the saved ones). An entry added or removed counts too: it sets or drops
       // what its confirm fields hold.
       const current = { shared: now.shared, entries: now.entries };
-      const fromFiles = (entry: string) => seed?.values.entries[entry] ?? current.entries[entry];
+      const fromFiles = (entry: string) =>
+        (seed === undefined ? undefined : entryOf(seed.values, entry)) ?? entryOf(current, entry);
       const unconfirmed = [
         ...declaration.shared
           .filter(
@@ -322,7 +324,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
                 (field) =>
                   field.confirm &&
                   !same(
-                    values.entries[entry]?.values[field.key],
+                    entryOf(values, entry)?.values[field.key],
                     fromFiles(entry)?.values[field.key],
                   ),
               )

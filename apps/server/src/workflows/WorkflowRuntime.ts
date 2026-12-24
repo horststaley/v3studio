@@ -519,7 +519,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
     }
     const clash = registry.clash(name, settings.declared);
-    if (clash !== undefined) return { problem: { message: clash, file: name }, helpers } as const;
+    if (clash !== undefined) {
+      return { problem: { message: clash, file: name }, helpers, clashed: true } as const;
+    }
     // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
     const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
     return twice === undefined
@@ -562,7 +564,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         );
       }
     }
-    for (const name of present) {
+    // Settings a removed file declared are free for the files that load now, as after a rename.
+    for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
+      registry.forget(name);
+    }
+    // A file whose settings another file still declares goes again once the rest have loaded,
+    // as one that moves the declaration from another file may sort before it.
+    const queue = [...present];
+    const retried = new Set<string>();
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const name = next;
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
@@ -571,6 +582,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const loaded = yield* load(file, name);
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      if ("clashed" in loaded && !retried.has(name)) {
+        retried.add(name);
+        seen.delete(name);
+        queue.push(name);
+        continue;
+      }
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);

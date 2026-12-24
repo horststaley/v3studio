@@ -244,7 +244,7 @@ const problems = (values: WorkflowSettingsValues) => {
           message: `write repo in lowercase, ${fields.repo.toLowerCase()}`,
         });
       }
-      if (machine !== undefined && machine.projects[entry] === undefined) {
+      if (machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
         found.push({
           message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder and reviewers: add one there`,
         });
@@ -456,14 +456,15 @@ export const projectsOn = (loop: Loop) =>
 export const readProject = (loop: Loop, name: string) =>
   Effect.try({
     try: (): Project => {
-      const found = loop.now().entries[name];
+      const { entries } = loop.now();
+      const found = Object.hasOwn(entries, name) ? entries[name] : undefined;
       if (found === undefined) throw new Error(`The loop's settings have no project ${name}`);
       if (!found.on) throw new Error(`${name} is turned off in the loop's settings`);
       const fields = found.values as unknown as Fields;
       const machine = loadMachine();
       const from = settingsPath();
       if (machine === undefined) throw new Error(`${from} is not there`);
-      const entry = machine.projects[name];
+      const entry = Object.hasOwn(machine.projects, name) ? machine.projects[name] : undefined;
       if (entry === undefined) throw new Error(`${from} has no project ${name}`);
       return {
         project: fields.project,

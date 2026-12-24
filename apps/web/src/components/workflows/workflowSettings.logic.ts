@@ -46,6 +46,12 @@ const canonical = (value: unknown): string =>
   );
 export const sameValue = (left: unknown, right: unknown) => canonical(left) === canonical(right);
 
+/** One text for a group's declaration and values, which changes whenever either does. */
+export const formKey = (group: {
+  readonly declaration: WorkflowSettingsDeclaration;
+  readonly values: WorkflowSettingsValues;
+}) => canonical([group.declaration, group.values]);
+
 /** How many fields, and entry switches, the draft changes from what is saved. */
 export const changedCount = (
   declaration: WorkflowSettingsDeclaration,

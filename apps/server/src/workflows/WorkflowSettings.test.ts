@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import { WorkflowSettingsError, type WorkflowSettingsValues } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 
 import { declare, type SettingsInput, type SettingsSource } from "./settings.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
+
+const isSettingsError = Schema.is(WorkflowSettingsError);
 
 const model = (name: string) => ({ instanceId: "codex", model: name });
 
@@ -546,6 +548,28 @@ it("once values are saved, the workflow's rules still hold for the confirm field
     declare("loop", { ...twice, check: (values) => twice.check!(values).slice(1) }, source),
   );
 });
+
+it.effect("an entry named like an object's own property is refused, not a crash", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded(loop(seeded()));
+    const values = valuesOf((yield* service.list).groups[0]!);
+    const odd = yield* service
+      .save(
+        {
+          name: "loop",
+          baseVersion: 1,
+          values: {
+            ...values,
+            entries: { ...values.entries, toString: { on: true, values: { project: "p3" } } },
+          },
+        },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.isTrue(isSettingsError(odd));
+    assert.include(odd.message, "toString is not a name an entry can have");
+  }),
+);
 
 class NotARepository extends Schema.TaggedError<NotARepository>()("NotARepository", {
   message: Schema.String,

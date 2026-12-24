@@ -144,6 +144,13 @@ const DEFAULT_SPANS = [
   "7 days",
 ];
 
+/** `values`' entry `name`, only if it has one of its own: never one an object inherits. */
+export const entryOf = (
+  values: WorkflowSettingsValues,
+  name: string,
+): WorkflowSettingsEntry | undefined =>
+  Object.hasOwn(values.entries, name) ? values.entries[name] : undefined;
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -374,7 +381,7 @@ export const problems = (
       return wrong === undefined ? [] : [{ entry: null, field: field.key, message: wrong }];
     }),
     ...Object.entries(values.entries).flatMap(([name, entry]) => [
-      ...(NAME.test(name)
+      ...(NAME.test(name) && !Object.hasOwn(Object.prototype, name)
         ? []
         : [{ entry: name, field: null, message: `${name} is not a name an entry can have.` }]),
       ...declaration.fields.flatMap((field) => {
@@ -429,8 +436,8 @@ export const changes = (
   ...[...new Set([...Object.keys(before.entries), ...Object.keys(after.entries)])]
     .toSorted()
     .flatMap((name) => {
-      const was = before.entries[name];
-      const now = after.entries[name];
+      const was = entryOf(before, name);
+      const now = entryOf(after, name);
       return [
         ...(was?.on === now?.on
           ? []
@@ -475,8 +482,8 @@ export const undone = (
       if (change.field !== null) setBack(shared, change.field, before.shared[change.field]);
       continue;
     }
-    const was = before.entries[change.entry];
-    const now = entries[change.entry];
+    const was = entryOf(before, change.entry);
+    const now = entryOf({ shared, entries }, change.entry);
     if (was === undefined || now === undefined) {
       missing.add(change.entry);
       continue;
@@ -489,7 +496,7 @@ export const undone = (
 };
 
 /** `values` with each `confirm` field as `from` has it, for the entries both have. */
-export const withConfirmed = (
+const withConfirmed = (
   declaration: WorkflowSettingsDeclaration,
   values: WorkflowSettingsValues,
   from: WorkflowSettingsValues,
@@ -512,7 +519,7 @@ export const withConfirmed = (
     shared: take(declaration.shared, values.shared, from.shared),
     entries: Object.fromEntries(
       Object.entries(values.entries).map(([name, entry]) => {
-        const source = from.entries[name];
+        const source = entryOf(from, name);
         return [
           name,
           source === undefined
@@ -647,7 +654,7 @@ export const declare = (
     name,
     now,
     entry: (entry) => {
-      const found = now().entries[entry];
+      const found = entryOf(now(), entry);
       return found === undefined || !found.on ? undefined : found.values;
     },
   };

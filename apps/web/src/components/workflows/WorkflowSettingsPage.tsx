@@ -58,6 +58,7 @@ import { toastManager } from "../ui/toast";
 import {
   changedCount,
   fieldGroups,
+  formKey,
   problemsAt,
   sameValue,
   SPAN_UNITS,
@@ -108,9 +109,9 @@ export function WorkflowSettingsPage({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {query.data.groups.map((group) => (
-        // A new version on the server starts the form again from what is saved now.
+        // New values on the server, a version or what the files give, start the form again.
         <GroupEditor
-          key={`${group.declaration.name}@${group.version}`}
+          key={`${group.declaration.name}@${group.version}:${formKey(group)}`}
           environmentId={environmentId}
           group={group}
           entry={entry}
@@ -137,6 +138,8 @@ function GroupEditor({
   const [draft, setDraft] = useState<WorkflowSettingsValues>(group.values);
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
   const [saving, setSaving] = useState(false);
+  // Counted up by Discard, so each control starts again from the saved value.
+  const [discards, setDiscards] = useState(0);
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowSettings.permissionAtom(environmentId),
   );
@@ -311,6 +314,7 @@ function GroupEditor({
                 onClick={() => {
                   setDraft(group.values);
                   setProblems([]);
+                  setDiscards((count) => count + 1);
                 }}
               >
                 <T>Discard</T>
@@ -374,7 +378,8 @@ function GroupEditor({
             <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
               {grouped.map((field) => (
                 <FieldRow
-                  key={field.key}
+                  // Per entry, so a control's own state never carries over to another entry.
+                  key={`${discards}/${shownShared ? "" : picked}/${field.key}`}
                   field={field}
                   value={values[field.key]}
                   saved={savedValues[field.key]}

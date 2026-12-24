@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   changedCount,
   fieldGroups,
+  formKey,
   problemsAt,
   spanParts,
   spanText,
@@ -114,5 +115,25 @@ describe("problemsAt", () => {
     expect(problemsAt(problems, "app", "rounds").map((one) => one.message)).toEqual(["too many"]);
     expect(problemsAt(problems, "app", null).map((one) => one.message)).toEqual(["no name"]);
     expect(problemsAt(problems, null, "sweep").map((one) => one.message)).toEqual(["too short"]);
+  });
+});
+
+describe("formKey", () => {
+  it("changes when the values or the declaration do, not with their keys' order", () => {
+    const declaration: WorkflowSettingsDeclaration = {
+      name: "loop",
+      title: "Loop",
+      shared: [field("a", "number"), field("b", "number")],
+      fields: [],
+    };
+    const key = formKey({ declaration, values: { shared: { a: 1, b: 2 }, entries: {} } });
+    expect(formKey({ declaration, values: { shared: { b: 2, a: 1 }, entries: {} } })).toBe(key);
+    expect(formKey({ declaration, values: { shared: { a: 1, b: 3 }, entries: {} } })).not.toBe(key);
+    expect(
+      formKey({
+        declaration: { ...declaration, title: "Loop!" },
+        values: { shared: { a: 1, b: 2 }, entries: {} },
+      }),
+    ).not.toBe(key);
   });
 });

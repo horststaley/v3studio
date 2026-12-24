@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -556,6 +557,26 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
         Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > revision),
         Stream.runHead,
       );
+
+      // Renamed, the file keeps its settings: the old name's declaration is let go first.
+      yield* fileSystem.rename(at("tuned.ts"), at("renamed.ts"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Remove", path: at("tuned.ts") },
+        { _tag: "Create", path: at("renamed.ts") },
+      ]);
+      const renamed = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            files.some((file) => file.name === "renamed.ts" && file.workflows.length > 0) &&
+            !files.some((file) => file.name === "tuned.ts"),
+        }),
+      );
+      assert.deepStrictEqual(
+        renamed.files.find((file) => file.name === "renamed.ts")?.problems,
+        [],
+      );
+      assert.strictEqual((yield* settings.list).groups[0]?.version, 1);
 
       // Settings are declared as the file loads, never later from a run.
       const late = yield* workflows.start("late", {}, { idempotencyKey: "l" });
