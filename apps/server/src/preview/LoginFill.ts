@@ -109,7 +109,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     !input.readOnly &&
     input.tabIndex >= 0 &&
     !hiddenAbove(input) &&
-    parseFloat(getComputedStyle(input).textIndent) > -500 &&
+    // Text pushed past the field's own width, either way, is a honeypot's.
+    Math.abs(parseFloat(getComputedStyle(input).textIndent) || 0) < input.getBoundingClientRect().width &&
     visible(input);
   // The run of alike single-character boxes a box belongs to, reaching back as well as on: the
   // box marked for the code needn't be the first. A box on its own is a run of one.
@@ -139,10 +140,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // The field rule at the top of this file: named fields only, and "unsure" between two.
   const UNSURE = "unsure";
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
-  // What names the field: its own name and id, then the leading phrase of each caption
-  // (aria-label, <label>s and aria-labelledby). Captions are prose, and an aside after the lead
-  // is helper text: "Phone number (we'll text you a one-time code)" names a phone field. In a
-  // caption element, the lead is in its first run of text; a nested element starts an aside.
+  // What names the field: its own name and id first, then the whole of its captions (aria-label,
+  // <label>s and aria-labelledby) and placeholder, read as shown: icons and hidden text left out,
+  // and each element's text a word apart, so "Code<br>client" reads "code client".
   const own = (input) => [input.name, input.id].join(" ").toLowerCase();
   const captionNodes = (input) => {
     const ids = (input.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
@@ -152,27 +152,20 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)),
     ].filter(Boolean);
   };
-  // Marks, icons and hidden text before the words ("*", an SVG title) aren't the lead.
-  const firstRun = (node) => {
+  const shownText = (node) => {
+    const words = [];
     const walker = node.ownerDocument.createTreeWalker(node, 4);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-      const hidden = text.parentElement?.closest('[aria-hidden="true"], svg, script, style');
+      const hidden = text.parentElement?.closest(
+        '[aria-hidden="true"], svg, script, style, [class*="icon" i]',
+      );
       if (hidden && hidden !== node && node.contains(hidden)) continue;
-      if (/[\\p{L}\\p{N}]/u.test(text.data)) return text.data;
+      words.push(text.data);
     }
-    return "";
+    return words.join(" ");
   };
-  const leads = (input) =>
-    [input.getAttribute("aria-label") || "", ...captionNodes(input).map(firstRun)]
-      .map((text) => text.toLowerCase().trim().split(/[(.,:;\\n\\u2013\\u2014]|\\s-\\s/)[0].trim())
-      .filter(Boolean);
-  // Every word of every caption and the placeholder, asides included.
   const captioned = (input) =>
-    [
-      input.getAttribute("aria-label") || "",
-      ...captionNodes(input).map((node) => node.textContent),
-      input.placeholder,
-    ]
+    [input.getAttribute("aria-label") || "", ...captionNodes(input).map(shownText), input.placeholder]
       .join(" ")
       .toLowerCase();
   // All of that with the field's name and id, their joined words apart: "newPwd" reads "new pwd".
@@ -180,31 +173,49 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     [input.name, input.id].join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() +
     " " +
     captioned(input);
-  const naming = (input) => [own(input), ...leads(input)].join(" ");
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
-  // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count,
-  // and some logins name the account itself a code: an employee or customer code is no OTP.
+  // "phoneCode" and "account_pin" all say code. In prose, a code word is a whole word.
   const codeWords = /code|otp|pin(?![a-z])/;
-  const otherCodes =
-    /(zip|post(al)?|area|promo(tion(al)?)?|coupon|voucher|discount|gift|reward|loyalty|tracking|order|booking|reservation|bar|invit(e|ation)|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region|gift|redeem|redemption).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent|promo|cadeau|parrainage|invitation)/;
-  const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
-  const userHint = /user|login|e-?mail|account|identifier|phone/;
+  const proseCode = /\\b(codes?|otp|pin|passcode)\\b|one.?time|2fa|two.?factor|mfa|verification/;
+  const userHint = /user|login|e-?mail|account|identifier|phone|mobile|cell/;
+  // Codes that aren't for signing in, and some logins name the account itself a code: an
+  // employee or customer code is no OTP.
+  const otherCodes =
+    /(zip|post(al)?|area|promo(tion(al)?)?|coupon|voucher|discount|gift|reward|loyalty|tracking|order|booking|reservation|bar|invit(e|ation)|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate|gutschein|einladung|geschenk|rabatt|aktion|cadeau|parrainage).?code|(country|region|gift|redeem|redemption|card).{0,20}code|cvv|cvc|code.{0,4}(postal|client|agent|employ|adh[eé]rent|promo|cadeau|parrainage|invitation)|(gift|voucher|card|prepaid|sim|cadeau|gutschein).{0,20}pin/;
+  const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
+  // Fields for something else again, which no value here is for.
+  const otherField =
+    /zip|postal|promo|coupon|voucher|discount|gift|card|gutschein|einladung|geschenk|rabatt|cadeau|parrainage|cvv|cvc|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|(?<!mail\\W{0,2})address|street|city|country|birth|first.?name|last.?name|surname/;
+  // A caption's account words, leaving out those that only say where a code goes:
+  // "Email verification code", "the code we sent to your phone".
+  const accountWords = (text) =>
+    userHint.test(
+      text.replace(
+        /(e-?mail|sms|phone|text|app)\\W{0,3}((verification|one.?time|security|login|sign.?in)\\W{0,3})?(code|pin|otp|passcode)|to\\W+your\\W+(e-?mail|phone|mobile|device)/g,
+        " ",
+      ),
+    );
   const candidates = inputs.filter(usable);
-  // A code field says so: marked one-time-code, or its own name says code. A field whose own
-  // name is for an account (email, user, login, phone) is otherwise never one; for the rest, a
-  // code word in a caption's lead, or a code hint in its name or a lead, says code.
-  const isCode = (input) =>
-    textual(input) &&
-    (tokens(input).includes("one-time-code") ||
-      (input.type !== "email" &&
-        !tokens(input).includes("username") &&
-        !tokens(input).includes("email") &&
-        (namesCode(own(input)) ||
-          (!userHint.test(own(input)) &&
-            (codeHint.test(own(input)) ||
-              leads(input).some((lead) => namesCode(lead) || codeHint.test(lead)))))));
+  // A code field says so: marked one-time-code, or its own name says code, or, when its name
+  // says nothing of an account, a caption says code and nothing of an account. Anything about
+  // it that says another kind of code or field rules it out.
+  const isCode = (input) => {
+    if (!textual(input)) return false;
+    if (tokens(input).includes("one-time-code")) return true;
+    if (input.type === "email" || tokens(input).includes("username") || tokens(input).includes("email")) {
+      return false;
+    }
+    const all = everything(input);
+    if (otherCodes.test(all) || otherField.test(all)) return false;
+    const name = own(input);
+    if (namesCode(name) || (codeHint.test(name) && !userHint.test(name))) return true;
+    const caption = captioned(input);
+    return !userHint.test(name) && !accountWords(caption) && proseCode.test(caption);
+  };
+  // A username field says so: marked, typed email, its own name, or a caption that says nothing
+  // of a code or of anything else.
   const saysUser = (input) =>
     textual(input) &&
     input.type !== "number" &&
@@ -212,12 +223,16 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     (tokens(input).includes("username") ||
       tokens(input).includes("email") ||
       input.type === "email" ||
-      userHint.test(naming(input)));
+      userHint.test(own(input)) ||
+      (userHint.test(captioned(input)) &&
+        !proseCode.test(captioned(input)) &&
+        !otherField.test(everything(input))));
   // One field, or unsure between several, or none.
   const only = (fits) => (fits.length === 1 ? fits[0] : fits.length > 1 ? UNSURE : null);
   // A password field for a new password or a one-time code isn't the account's, by any word of
   // its name, captions or placeholder; of the rest, one marked current-password, or else the only one.
-  const newPassword = /(^|[^a-z])new|confirm|create|repeat|re-?type|re-?enter|choose|again/;
+  const newPassword =
+    /(^|[^a-z])(new|(re)?set([^a-z]|$))|confirm|create|repeat|re-?type|re-?enter|choose|again/;
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
@@ -232,16 +247,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // The username: a field that says so, in the password's form when there is one, and one marked
   // username before one that only takes an email; or else the one text field in that form that
   // says nothing of being for something else.
-  const otherField =
-    /zip|postal|promo|coupon|voucher|discount|gift|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|address|street|city|country|birth|first.?name|last.?name|surname/;
   const plain = (input) =>
     textual(input) &&
     input.type !== "number" &&
     !isCode(input) &&
     tokens(input).every((token) => token === "" || token === "on" || token === "off") &&
-    !otherField.test(naming(input) + " " + input.placeholder.toLowerCase()) &&
-    !namesCode(captioned(input)) &&
-    !codeHint.test(captioned(input));
+    !otherField.test(everything(input)) &&
+    !(proseCode.test(captioned(input)) && !otherCodes.test(captioned(input)));
   const form = password && password !== UNSURE ? password.form : null;
   const scope = form ? candidates.filter((input) => input.form === form) : candidates;
   const said = scope.filter(saysUser);

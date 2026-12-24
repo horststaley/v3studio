@@ -181,6 +181,7 @@ describe("sign-in fill", () => {
       `${SITE}/traps`,
       `<form>
         <input name="loginTrap" style="text-indent:-9999px">
+        <input name="indentPass" type="password" autocomplete="current-password" style="text-indent:9999px">
         <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
         <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
         <input name="trapPass" type="password"
@@ -196,7 +197,7 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=pass]")).toBe(PASSWORD);
-    for (const trap of ["loginTrap", "hiddenUser", "offUser", "trapPass"]) {
+    for (const trap of ["loginTrap", "indentPass", "hiddenUser", "offUser", "trapPass"]) {
       expect(await value(`[name=${trap}]`), trap).toBe("");
     }
 
@@ -389,7 +390,8 @@ describe("sign-in fill", () => {
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
     ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=identifier]")).toBe(USERNAME);
-    // An aside after a dash is helper text too.
+    // An aside after a dash is helper text too, so the code doesn't go there; with a caption that
+    // speaks of a code as well, only a field's own name says it's for the account.
     for (const dash of ["&#x2014;", "&#x2013;", "-"]) {
       await open(
         `${SITE}/dashed-aria`,
@@ -399,8 +401,8 @@ describe("sign-in fill", () => {
       expect(
         await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
         dash,
-      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
-      expect(await value("[name=field]"), dash).toBe(USERNAME);
+      ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
+      expect(await value("[name=field]"), dash).toBe("");
     }
     await open(
       `${SITE}/aria-code`,
@@ -528,6 +530,19 @@ describe("sign-in fill", () => {
       `<input name="reward_code">`,
       `<input name="tracking_code">`,
       `<input name="booking_code">`,
+      `<input name="card_security_code">`,
+      `<input name="cardCode">`,
+      `<input name="f" aria-label="Card security code">`,
+      `<input name="f" aria-label="Gift card PIN">`,
+      `<label for="f">Voucher PIN</label><input id="f" name="f">`,
+      `<label for="f">Gift card PIN</label><input id="f" name="gift_card_code">`,
+      `<label for="f">Code d'invitation</label><input id="f" name="f">`,
+      `<label for="f">Code de parrainage</label><input id="f" name="f">`,
+      `<label for="f">Gutscheincode</label><input id="f" name="f">`,
+      `<label for="f">Code <strong>postal</strong></label><input id="f" name="f">`,
+      `<label for="f">Enter <strong>promo code</strong></label><input id="f" name="f">`,
+      `<label for="f"><span class="material-icons">code</span> Promo code</label><input id="f" name="f">`,
+      `<label for="f"><span class="material-icons">pin_drop</span> Address</label><input id="f" name="f">`,
       `<input name="f" autocomplete="postal-code">`,
       `<input name="f" placeholder="Search">`,
     ]) {
@@ -622,6 +637,8 @@ describe("sign-in fill", () => {
       `<input name="newPwd" type="password">`,
       `<input name="password_new" type="password">`,
       `<input name="passwordNew" type="password">`,
+      `<input name="setPassword" type="password">`,
+      `<label for="p">Reset password</label><input id="p" name="pw" type="password">`,
       `<label for="p"><span class="material-icons">lock</span> New password</label><input id="p" name="pw" type="password">`,
     ]) {
       await open(`${SITE}/join-named`, `<form><input name="email" type="email">${field}</form>`);
@@ -648,8 +665,32 @@ describe("sign-in fill", () => {
     expect(await value("[name=new_password]")).toBe("");
   });
 
-  it("reads a caption by its first run of text, whatever its markup", async () => {
-    // Helper text in a nested element is an aside, as after a comma.
+  it("reads a caption as shown, whatever its markup", async () => {
+    // An account named by a code is the username however its caption is marked up.
+    for (const caption of ["Code <strong>client</strong>", "Code<br>client"]) {
+      await open(
+        `${SITE}/marked-up-account`,
+        `<form><label for="u">${caption}</label><input id="u" name="code_client">
+          <input name="password" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        caption,
+      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+      expect(await value("[name=code_client]"), caption).toBe(USERNAME);
+    }
+    // An icon's ligature isn't part of the caption.
+    await open(
+      `${SITE}/icon-user`,
+      `<form><label for="u"><span class="material-icons">person_pin</span> Username</label>
+        <input id="u" name="u"><input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+    expect(await value("[name=u]")).toBe(USERNAME);
+
+    // Helper text in a nested element is an aside, as after a comma, so the code doesn't go there.
     await open(
       `${SITE}/nested-aside`,
       `<form><label>Email or username <span>We'll send you a one-time code</span><input name="uname"></label>
@@ -657,8 +698,15 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
-    expect(await value("[name=uname]")).toBe(USERNAME);
+    ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
+    expect(await value("[name=uname]")).toBe("");
+    // Nor does the username, with a caption that names a code in its markup.
+    await open(
+      `${SITE}/strong-code`,
+      `<form><label for="c">Email <strong>verification code</strong></label><input id="c" name="token"></form>`,
+    );
+    await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE });
+    expect(await value("[name=token]")).not.toBe(USERNAME);
     await open(
       `${SITE}/nested-phone`,
       `<form><label>Mobile number <small>We'll text you a one-time code</small><input name="mobile" type="tel"></label>
