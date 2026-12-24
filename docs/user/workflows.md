@@ -66,7 +66,7 @@ yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookk
 - Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
 - `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway.
 - The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
-- They're shown as one plain line, cut short (titles 120 characters, tasks and outcomes 200), never as links. An `outcome` function that throws is ignored; the step goes on.
+- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title 120, tasks and outcomes 200, each point 300 and at most 12 of them, headings 60), never as links. An `outcome` function that throws is ignored; the step goes on.
 - A server older than these options refuses a workflow file that uses them, so update the server first.
 
 ## CLI commands

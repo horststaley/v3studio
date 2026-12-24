@@ -240,5 +240,24 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
     const json = (yield* TestConsole.logLines).slice(plain).join("\n");
     assert.include(json, '"name":"review/1/kimi"');
     assert.include(json, '"title":"Kimi is reviewing"');
+
+    // A finished run's result: its fields only with --all; words only when no outcome says it.
+    const finished = (detail: string | null, result: WorkflowRun["result"]) =>
+      (() =>
+        Effect.succeed({
+          structuredContent: { run: { ...makeRun("completed"), detail, result }, steps: [] },
+        })) satisfies McpBridge.McpToolSession["call"];
+    const lines = function* (args: ReadonlyArray<string>, call: McpBridge.McpToolSession["call"]) {
+      const from = (yield* TestConsole.logLines).length;
+      yield* runCli(args, call);
+      return (yield* TestConsole.logLines).slice(from).filter((line) => typeof line === "string");
+    };
+    const merged = finished("Merged owner/repo#7", { pr: "owner/repo#7", merged: true });
+    assert.notInclude((yield* lines(["show", "run-1"], merged)).join("\n"), '"merged"');
+    assert.include((yield* lines(["show", "run-1", "--all"], merged)).join("\n"), '"merged"');
+    assert.include(
+      yield* lines(["show", "run-1"], finished(null, "Sent the digest")),
+      "Sent the digest",
+    );
   }),
 );

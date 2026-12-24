@@ -316,6 +316,10 @@ describe("what a run is at, in its workflow's words", () => {
     expect(
       workflowRunNow(node({ status: "completed", detail: "Merged #5", result: { pr: "#5" } })),
     ).toBe("Merged #5");
+    expect(workflowRunNow(node({ status: "completed", result: "Sent\u202e it\nand more" }))).toBe(
+      "Sent it",
+    );
+    expect(workflowRunNow(node({ status: "completed", result: { pr: "#5" } }))).toBe("Finished");
   });
 
   it("says what failed and what the owner can do when a run pauses", () => {
@@ -359,6 +363,25 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPauseDetail({ ...named, detail: "other: kept as it is" })).toBe(
       "other: kept as it is",
     );
+    // With steps in parallel, a sibling can still be under way: the step that failed is named.
+    const sibling = {
+      status: "paused" as const,
+      detail: "review/1/gpt: the turn was cut short",
+      progress: {
+        done: 2,
+        failed: 1,
+        step: {
+          name: "review/1/kimi",
+          kind: "agent" as const,
+          status: "running" as const,
+          startedAt: at(1),
+          title: "Kimi is reviewing",
+        },
+        failedStep: { name: "review/1/gpt", title: "GPT is reviewing" },
+      },
+    };
+    expect(workflowPauseLine(run(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
+    expect(workflowRunNow(node(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
   });
 
   it("names a known kind of failure in words, and leaves any other as it is", () => {
@@ -417,6 +440,57 @@ describe("lines outside all steps", () => {
     expect(
       workflowRunOutcome(run({ status: "stopped", detail: "the owner said stop" })),
     ).toBeNull();
+  });
+
+  it("gives a quick step with a task or points its own row", () => {
+    const rows = buildWorkflowTimeline({
+      run: run(),
+      steps: [
+        step("plan", "step", at(0), at(0, 0.1), { task: "Plan the ticket" }),
+        step("vet", "step", at(0, 1), at(0, 1.1), {
+          outcome: "Vetted it",
+          points: ["a.ts:1: too long"],
+        }),
+        step("note", "step", at(0, 2), at(0, 2.1)),
+      ],
+      children: [],
+      nowMs: atMs(5),
+    }).rows;
+    expect(
+      rows.map((row) => (row.kind === "quick" ? row.steps.map((one) => one.name) : row.name)),
+    ).toEqual(["plan", "vet", ["note"]]);
+  });
+
+  it("keeps a workflow's words to their limits in the client too", () => {
+    const long = (count: number) => "word ".repeat(count);
+    const [beat] = buildWorkflowTimeline({
+      run: run(),
+      steps: [
+        step("fix/1", "agent", at(0), at(1), {
+          title: long(60),
+          outcome: long(100),
+          points: [long(100)],
+          task: long(100),
+          taskPoints: Array.from({ length: 20 }, () => long(100)),
+          group: long(30),
+          together: long(30),
+        }),
+      ],
+      children: [],
+      nowMs: atMs(5),
+    }).rows;
+    assert(beat !== undefined && beat.kind !== "quick");
+    const length = (text: string | null) => Array.from(text ?? "").length;
+    expect([
+      length(beat.label),
+      length(beat.outcome),
+      length(beat.task),
+      beat.taskPoints.length,
+      length(beat.taskPoints[0] ?? null),
+      length(beat.points[0] ?? null),
+      length(beat.group),
+      length(beat.together),
+    ]).toEqual([120, 200, 200, 12, 300, 300, 60, 60]);
   });
 });
 

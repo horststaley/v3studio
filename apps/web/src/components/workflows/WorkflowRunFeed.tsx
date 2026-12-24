@@ -73,8 +73,11 @@ import {
   workflowChip,
   workflowFlowFocus,
   workflowPauseAction,
+  workflowPauseDetail,
+  workflowPausedStepLabel,
   workflowPausedBeat,
   workflowResultLines,
+  workflowResultWords,
   workflowRunNow,
   workflowRunOutcome,
   workflowRunState,
@@ -399,7 +402,11 @@ export function WorkflowRunFeed({
   );
   const beatCard = (beat: WorkflowBeat) => {
     if (beat === pausedAt) {
-      const paused = pause(all ? beat.name : beat.label, beat.attempts, beat.detail ?? run.detail);
+      const paused = pause(
+        all ? beat.name : beat.label,
+        beat.attempts,
+        workflowPauseDetail(run, beat),
+      );
       // A step's own card stays when it has a transcript or a run to read before resuming;
       // otherwise it would only say again what the pause says.
       if (beat.thread === null && beat.childRun === null) return paused;
@@ -437,8 +444,14 @@ export function WorkflowRunFeed({
   // A completed run's detail is the workflow's words, so kept to a plain line; any other end's is
   // the reason it ended, as the server wrote it.
   const endDetail = run.status === "completed" ? workflowRunOutcome(run) : run.detail;
-  const resultLines =
-    all || (typeof result === "string" && outcome === "") ? workflowResultLines(result) : [];
+  // Outside all steps a result that is words shows as one plain line, as everywhere else.
+  const resultWords =
+    typeof result === "string" && outcome === "" ? workflowResultWords(result) : null;
+  const resultLines = all
+    ? workflowResultLines(result)
+    : resultWords === null
+      ? []
+      : [{ label: null, value: resultWords }];
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -657,7 +670,9 @@ export function WorkflowRunFeed({
             {/* A question the run already asks is answerable without its step history. */}
             {run.status === "paused" ? (
               <div className="mt-4 border-t border-border pt-4">
-                <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
+                <div className="max-w-2xl">
+                  {pause(workflowPausedStepLabel(run), run.pauses, workflowPauseDetail(run))}
+                </div>
               </div>
             ) : null}
           </>
@@ -695,6 +710,7 @@ export function WorkflowRunFeed({
               end={ended ? endWord : null}
               openedAtMs={openedAtMs}
               all={all}
+              steps={steps?.length ?? 0}
               onAll={() => {
                 setAll(!all);
                 setPicked(null);
@@ -725,7 +741,7 @@ export function WorkflowRunFeed({
               ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
                 <WorkflowQuickStepsCard row={shownQuick} all={all} />
               ) : asking ? null : focus === "pause" ? (
-                pause(null, run.pauses, run.detail)
+                pause(workflowPausedStepLabel(run), run.pauses, workflowPauseDetail(run))
               ) : focus === "end" ? (
                 <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
                   <CardHead
@@ -1064,6 +1080,7 @@ function WorkflowTimeline({
   openedAtMs,
   current,
   all,
+  steps,
   onAll,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1085,6 +1102,8 @@ function WorkflowTimeline({
   readonly current: string | null;
   /** Every step shows, by its name. */
   readonly all: boolean;
+  /** How many steps the run has, shown or not: all steps reach them however many are hidden. */
+  readonly steps: number;
   readonly onAll: () => void;
 }) {
   const gt = useGT();
@@ -1319,7 +1338,7 @@ function WorkflowTimeline({
         </div>
       ) : null}
       {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
-      {rows.length > 0 ? (
+      {steps > 0 ? (
         <button
           type="button"
           aria-pressed={all}
@@ -1675,6 +1694,10 @@ function WorkflowBeatCard(props: {
   return (
     <>
       <WorkflowStepCard {...props} />
+      {/* Among all steps the card goes by the step's name, so what it came to shows here. */}
+      {props.all && beat.outcome !== null ? (
+        <p className="mt-3 text-sm break-words">{beat.outcome}</p>
+      ) : null}
       {/* An agent's card says what it was asked to do inside it, above what it says. */}
       {beat.kind === "agent" ? null : <WorkflowTask beat={beat} />}
       {beat.points.length === 0 ? null : (

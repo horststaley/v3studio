@@ -9,6 +9,8 @@ import {
   workflowLabel,
   workflowFailureCause,
   workflowPauseAction,
+  workflowResultWords,
+  workflowRunOutcome,
   workflowPauseDetail,
   workflowPauseLine,
   workflowResultLines,
@@ -318,10 +320,19 @@ function RunBody(props: {
   const ended = run.endedAt !== null;
   // A list sends a large result cut short; the run itself has all of it.
   const result = detail.data?.run.result ?? run.result;
-  const resultLines = workflowResultLines(result);
-  // Its fields show among all steps; otherwise only a result that is words, when the run gave no
-  // outcome, as on the web.
-  const resultShown = all || (typeof result === "string" && (run.detail?.trim() ?? "") === "");
+  // What a completed run came to, in its workflow's words, as the web's end card says it.
+  const outcome = workflowRunOutcome(run);
+  // Its fields show among all steps; otherwise only a result that is words, as one plain line,
+  // when the run gave no outcome, as on the web.
+  const resultWords =
+    typeof result === "string" && (run.detail?.trim() ?? "") === ""
+      ? workflowResultWords(result)
+      : null;
+  const resultLines = all
+    ? workflowResultLines(result)
+    : resultWords === null
+      ? []
+      : [{ label: null, value: resultWords }];
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -413,8 +424,12 @@ function RunBody(props: {
               onPress={() => setAll((shown) => !shown)}
             />
           ) : null}
+          {/* What a completed run came to, in its workflow's words. */}
+          {ended && outcome !== null ? (
+            <Text className="text-sm text-foreground">{outcome}</Text>
+          ) : null}
           {/* A result's fields are the workflow's code: they show only among all steps. */}
-          {ended && run.status === "completed" && resultSaysMore && resultShown ? (
+          {ended && run.status === "completed" && resultSaysMore ? (
             <View className="gap-2 border-t border-border pt-3">
               <Facts
                 facts={resultLines.flatMap((line) =>

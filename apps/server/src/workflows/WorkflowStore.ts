@@ -1831,10 +1831,14 @@ export const make = Effect.gen(function* () {
         started_at: string;
         done: number;
         failed: number;
+        failed_name: string | null;
+        failed_title: string | null;
       }>`
-        SELECT run_id, name, kind, status, started_at, done, failed,
+        SELECT latest_step.run_id, latest_step.name, latest_step.kind, latest_step.status,
+          latest_step.started_at, latest_step.done, latest_step.failed,
           (SELECT l.title FROM workflow_step_labels l
-           WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title
+           WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title,
+          failed_step.name AS failed_name, failed_label.title AS failed_title
         FROM (
           SELECT run_id, name, kind, status, started_at,
             SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
@@ -1846,7 +1850,16 @@ export const make = Effect.gen(function* () {
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND kind != 'queue'
-        ) AS latest_step WHERE latest = 1
+        ) AS latest_step
+        -- The step that failed last, which a paused run's reason is about.
+        LEFT JOIN workflow_steps AS failed_step ON failed_step.rowid = (
+          SELECT f.rowid FROM workflow_steps AS f
+          WHERE f.run_id = latest_step.run_id AND f.status = 'failed'
+          ORDER BY f.started_at DESC, f.rowid DESC LIMIT 1
+        )
+        LEFT JOIN workflow_step_labels AS failed_label
+          ON failed_label.run_id = failed_step.run_id AND failed_label.name = failed_step.name
+        WHERE latest_step.latest = 1
       `.pipe(Effect.orDie);
       return new Map(
         rows.map((row) => [
@@ -1861,6 +1874,14 @@ export const make = Effect.gen(function* () {
               status: row.status,
               startedAt: row.started_at,
             },
+            ...(row.failed_name === null
+              ? {}
+              : {
+                  failedStep: {
+                    name: row.failed_name,
+                    ...(row.failed_title === null ? {} : { title: row.failed_title }),
+                  },
+                }),
           },
         ]),
       );

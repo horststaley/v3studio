@@ -48,6 +48,13 @@ export const WorkflowRunProgress = Schema.Struct({
       startedAt: Schema.String,
     }),
   ),
+  /**
+   * The step that failed last, when one has: with steps in parallel, `step` can be another still
+   * under way. Absent from a server older than it.
+   */
+  failedStep: Schema.optional(
+    Schema.Struct({ name: Schema.String, title: Schema.optional(Schema.String) }),
+  ),
 });
 export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
 

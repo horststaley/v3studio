@@ -711,6 +711,21 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
 }
 
 /**
+ * The step a paused run stopped at, by its progress: the one under way when that failed, else
+ * the one that failed last, since with steps in parallel another can still be under way.
+ */
+const pausedStepOf = (run: Pick<WorkflowRun, "progress">) => {
+  const step = run.progress?.step;
+  return step?.status === "failed" ? step : (run.progress?.failedStep ?? null);
+};
+
+/** The step a paused run stopped at, in its workflow's words; null when its progress names none. */
+export const workflowPausedStepLabel = (run: Pick<WorkflowRun, "progress">): string | null => {
+  const step = pausedStepOf(run);
+  return step === null ? null : workflowStepLabel(step);
+};
+
+/**
  * Why a paused run's step failed, as the step said it: the run's own detail names the step first,
  * which a person reads in its words instead. Null when nothing says.
  */
@@ -720,8 +735,7 @@ export function workflowPauseDetail(
 ): string | null {
   if (failed?.detail != null && failed.detail.trim() !== "") return failed.detail;
   const detail = run.detail;
-  const step = run.progress?.step;
-  const name = failed?.name ?? (step?.status === "failed" ? step.name : undefined);
+  const name = failed?.name ?? pausedStepOf(run)?.name;
   return detail !== null && name !== undefined && detail.startsWith(`${name}: `)
     ? detail.slice(name.length + 2)
     : detail;
@@ -738,8 +752,7 @@ export function workflowPauseLine(
 ): string {
   const detail = workflowPauseDetail(run, failed);
   const reason = workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
-  const step = run.progress?.step;
-  const label = failed?.label ?? (step?.status === "failed" ? workflowStepLabel(step) : undefined);
+  const label = failed?.label ?? workflowPausedStepLabel(run) ?? undefined;
   if (label === undefined) return reason === "" ? resolve(msg("A step failed")) : reason;
   return reason === ""
     ? resolve(msg`${{ step: label }} failed`)
@@ -821,11 +834,12 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
       );
     }
     case "completed": {
-      // A completed run's detail is what it came to, in its workflow's words.
-      if (detail !== "") return workflowRunOutcome(run) ?? firstLine(detail);
-      const result = run.result;
-      if (typeof result === "string" && result.trim() !== "") return firstLine(result);
-      if (typeof result === "number" || typeof result === "boolean") return String(result);
+      // A completed run's detail is what it came to, in its workflow's words; else a result that
+      // is words, its first line kept plain.
+      const said =
+        workflowRunOutcome(run) ??
+        workflowResultWords(typeof run.result === "string" ? firstLine(run.result) : run.result);
+      if (said !== null) return said;
       return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
     }
     case "stopped":
@@ -976,6 +990,9 @@ export function buildWorkflowTimeline(input: {
     const isBeat =
       all ||
       title !== null ||
+      // Words a quick row has no room for: what it was asked, and the points under its outcome.
+      typeof step.task === "string" ||
+      (step.status === "completed" && (step.points?.length ?? 0) > 0) ||
       (step.kind !== "step" && step.kind !== "queue") ||
       step.status !== "completed" ||
       step.attempts > 1 ||

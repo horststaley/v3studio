@@ -89,7 +89,14 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
       `  (${hidden} bookkeeping step${hidden === 1 ? "" : "s"} not shown: pass --all)`,
     );
   }
-  if (result.run.result !== null) yield* printJson(result.run.result);
+  // A result's fields and JSON show with --all, as the apps show them among all steps; otherwise
+  // only a result that is words, when the run's detail doesn't already say what it came to.
+  const value = result.run.result;
+  if (value === null) return;
+  if (all) return yield* printJson(value);
+  if (typeof value !== "object" && (result.run.detail ?? "") === "") {
+    yield* Console.log(String(value));
+  }
 });
 
 const runArgument = Argument.String("run").pipe(Argument.withDescription("Run id."));

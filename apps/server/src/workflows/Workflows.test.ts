@@ -1333,6 +1333,12 @@ it.effect("a signal to a paused run is kept for the resume and does not run the 
         yield* workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "sib");
         yield* Deferred.succeed(latch.bad, undefined);
         yield* workflows.waitFor(runId, status("paused"));
+        // The step under way is the sibling, so the progress names the one that failed apart.
+        const listed = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const progress = listed.runs.find((one) => one.runId === runId)?.progress;
+        assert.deepStrictEqual([progress?.step?.name, progress?.failedStep?.name], ["sib", "bad"]);
         assert.equal(
           yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "sib-x" }),
           "delivered",
@@ -4812,7 +4818,7 @@ const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
               group: "Round 1",
               outcome: (made: number) => ({
                 text: `Built ${made} ${words}`,
-                points: ["a.ts:1: the first", "", 7 as never],
+                points: ["a.ts:1: the first", "", 7 as never, `a.ts:2: ${"x".repeat(400)}`],
               }),
             },
           },
@@ -4882,7 +4888,8 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
         assert.deepStrictEqual(words("build"), {
           title: "Building it now",
           outcome: "Built 3 now",
-          points: ["a.ts:1: the first"],
+          // Cut to one plain line of at most 300 characters on the way in.
+          points: ["a.ts:1: the first", `a.ts:2: ${"x".repeat(291)}…`],
           group: "Round 1",
           bookkeeping: undefined,
         });
