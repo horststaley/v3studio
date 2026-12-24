@@ -902,7 +902,9 @@ function RepoChoice({ environmentId, field, value, project, disabled, onChange }
           disabled={disabled}
           aria-label={field.title}
           placeholder="owner/name"
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) =>
+            onChange(event.target.value === "" && field.optional ? undefined : event.target.value)
+          }
         />
         {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
       </div>
@@ -1079,7 +1081,11 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
   const names = branchNames(branches.refs);
   const shownSaved =
     saved !== null && !names.includes(saved) && saved.toLowerCase().includes(query.toLowerCase());
-  const items = shownSaved ? [saved, ...names] : names;
+  const items = [
+    ...(field.optional && query === "" ? [NONE] : []),
+    ...(shownSaved ? [saved] : []),
+    ...names,
+  ];
   const missing =
     saved !== null &&
     lookup.data !== null &&
@@ -1091,7 +1097,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
     if (!next) setQuery("");
   };
   const pick = (name: string) => {
-    onChange(name);
+    onChange(name === NONE ? undefined : name);
     close(false);
   };
   return (
@@ -1099,7 +1105,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
       <BranchPicker
         items={items}
         filteredItems={items}
-        value={saved}
+        value={saved ?? (field.optional ? NONE : null)}
         query={query}
         onQueryChange={setQuery}
         open={open}
@@ -1120,7 +1126,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
         popupProps={{ align: "start", side: "bottom", className: "flex w-72 flex-col" }}
         renderItem={(name, index) => (
           <ComboboxItem key={name} index={index} value={name} onClick={() => pick(name)}>
-            {name}
+            {name === NONE ? <T>None</T> : name}
           </ComboboxItem>
         )}
       >

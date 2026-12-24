@@ -530,7 +530,9 @@ export const undone = (
       if (later.every((version) => entryOf(version, name) === undefined)) entries[name] = was;
       continue;
     }
-    if (now === undefined) {
+    // One a later version took out is gone, though one added again since has its name.
+    const name = change.entry;
+    if (now === undefined || later.some((version) => entryOf(version, name) === undefined)) {
       missing.add(change.entry);
       continue;
     }
@@ -751,9 +753,9 @@ export const declare = (
         .filter((field) => field.confirm)
         .map((field) => field.key),
     );
-    // An entry the files bring in that nothing saved has yet is taken whole from them, so it is
-    // checked whole, as a first import is. A rule's problem that names no field may come from
-    // what the files give (a check of the reviewers as a whole, say), so it counts too.
+    // An entry the files bring in is checked whole, as a first import is. A rule's problem that
+    // names no field may come from the files (the reviewers as a whole, say), so it counts too,
+    // unless the values as saved have it without them: the app fixes that once the file loads.
     const merged = stored === undefined ? seed.values : asNow({ declaration, seed }, stored.values);
     const brought =
       stored === undefined
@@ -761,6 +763,22 @@ export const declare = (
         : Object.keys(merged.entries).filter(
             (entry) => entryOf(stored.values, entry) === undefined,
           );
+    const rulesOnly = { ...declaration, shared: [], fields: [] };
+    const already = new Set(
+      stored === undefined
+        ? []
+        : problems(
+            { declaration: rulesOnly, check: input.check },
+            filled(declaration, {
+              shared: stored.values.shared,
+              entries: Object.fromEntries(
+                Object.entries(stored.values.entries).filter(
+                  ([entry]) => entryOf(merged, entry) !== undefined,
+                ),
+              ),
+            }),
+          ).map(problemText),
+    );
     const wrong =
       stored === undefined
         ? problems({ declaration, check: input.check }, seed.values)
@@ -772,14 +790,11 @@ export const declare = (
             ),
             // The workflow's rules, run whatever an older saved value's own field says, so one
             // out of date there can't let a new entry or a file's confirm value past them.
-            ...problems(
-              { declaration: { ...declaration, shared: [], fields: [] }, check: input.check },
-              merged,
-            ).filter(
+            ...problems({ declaration: rulesOnly, check: input.check }, merged).filter(
               (problem) =>
                 (problem.field !== null && confirmKeys.has(problem.field)) ||
                 (problem.entry !== null && brought.includes(problem.entry)) ||
-                problem.field === null,
+                (problem.field === null && !already.has(problemText(problem))),
             ),
           ];
     const seen = new Set<string>();

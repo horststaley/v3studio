@@ -467,6 +467,33 @@ it.effect("undo takes out an entry a version added, and puts back one a version 
   }),
 );
 
+it.effect("undo of a change to an entry taken out and added again since is refused", () =>
+  Effect.gen(function* () {
+    const input = loop(seeded());
+    const { service } = yield* loaded({
+      ...input,
+      fields: { ...input.fields, reviewers: { ...input.fields!["reviewers"]!, confirm: false } },
+    });
+    const first = valuesOf((yield* service.list).groups[0]!);
+    const web = { on: true, values: { ...first.entries["app"]!.values, project: "p2", rounds: 6 } };
+    const save = (baseVersion: number, values: WorkflowSettingsValues) =>
+      service.save({ name: "loop", baseVersion, values }, app);
+    yield* save(1, { ...first, entries: { ...first.entries, web } });
+    yield* save(2, withEntry(valuesOf((yield* service.list).groups[0]!), "web", { rounds: 7 }));
+    yield* save(3, { ...first, entries: { app: first.entries["app"]! } });
+    const readded = { on: true, values: { ...web.values, rounds: 9 } };
+    yield* save(4, { ...first, entries: { ...first.entries, web: readded } });
+    // Version 3 changed the web taken out in version 4, not the one there now.
+    const refused = yield* service
+      .undo({ name: "loop", baseVersion: 5, version: 3 }, app)
+      .pipe(Effect.flip);
+    assert.include(refused.message, "Version 3 changed web, which is no longer there.");
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 5);
+    assert.deepStrictEqual(group?.values.entries["web"], readded);
+  }),
+);
+
 it("saved values read with the defaults of fields declared since", () => {
   const input: SettingsInput = {
     title: "Later",
@@ -942,6 +969,57 @@ it("once values are saved, the workflow's rules still hold for the confirm field
   assert.throws(() => declare("loop", twice, source), "each reviewer needs a model of its own");
   assert.doesNotThrow(() =>
     declare("loop", { ...twice, check: (values) => twice.check!(values).slice(1) }, source),
+  );
+});
+
+it("once values are saved, a rule they broke already is the app's to fix, and the file loads", () => {
+  const saved = declare("loop", loop(seeded(15))).handle.now();
+  const source: SettingsSource = {
+    get: () => ({ version: 2, values: { shared: saved.shared, entries: saved.entries } }),
+  };
+  const ruled = (
+    seed: SettingsInput["seed"],
+    rule: (fields: Readonly<Record<string, unknown>>) => boolean,
+  ): SettingsInput => ({
+    ...loop(seed),
+    check: (values) =>
+      Object.entries(values.entries).flatMap(([entry, { values: fields }]) =>
+        rule(fields) ? [{ entry, message: "a rule as a whole" }] : [],
+      ),
+  });
+  // A rule added since that the saved rounds break: the file loads, so the app can fix them.
+  assert.doesNotThrow(() =>
+    declare(
+      "loop",
+      ruled(seeded(), (fields) => (fields["rounds"] as number) > 10),
+      source,
+    ),
+  );
+  // One the files' reviewers break still stops it.
+  const renamed: SettingsInput["seed"] = () => {
+    const given = seeded()!()!;
+    const app = given.values.entries!["app"]!;
+    return {
+      ...given,
+      values: {
+        entries: {
+          app: { values: { ...app.values, reviewers: [{ name: "b", model: model("gpt") }] } },
+        },
+      },
+    };
+  };
+  assert.throws(
+    () =>
+      declare(
+        "loop",
+        ruled(renamed, (fields) =>
+          (fields["reviewers"] as ReadonlyArray<{ readonly name: string }>).some(
+            (reviewer) => reviewer.name === "b",
+          ),
+        ),
+        source,
+      ),
+    "app: a rule as a whole",
   );
 });
 
