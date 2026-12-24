@@ -2094,7 +2094,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
       </h4>
       <ul className="mt-1.5 space-y-1 text-xs">
         {steps.map((step) => {
-          const outcome = step.status === "completed" ? workflowStepOutcome(step) : null;
+          const outcome = step.status === "running" ? null : workflowStepOutcome(step);
           return (
             <li key={step.name} className="flex min-w-0 gap-2">
               <span

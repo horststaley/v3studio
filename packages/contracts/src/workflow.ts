@@ -191,13 +191,14 @@ export const workflowStepShown = (
   step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
 
 /**
- * What a step reads as in a line, in its workflow's words: what it came to once completed, else
- * its title, else its name made readable.
+ * What a step reads as in a line, in its workflow's words: what it came to once it ended, else its
+ * title, else its name made readable. A failed step has an outcome only when its workflow took the
+ * failure as an answer (`agent.try`) and its label said what that came to.
  */
 export const workflowStepWords = (
   step: Pick<WorkflowStep, "name" | "status" | "title" | "outcome">,
 ): string =>
-  (step.status === "completed" ? step.outcome : undefined) ??
+  (step.status === "running" ? undefined : step.outcome) ??
   step.title ??
   readableWorkflowStepName(step.name);
 

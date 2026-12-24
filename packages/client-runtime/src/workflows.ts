@@ -433,10 +433,10 @@ export const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
 export const workflowStepLabel = (step: Pick<WorkflowStep, "name" | "title">) =>
   workflowStepTitle(step) ?? readableWorkflowStepName(step.name);
 
-/** What a step reads as in a line: what it came to once it completed, else its row's words. */
+/** What a step reads as in a line: what it came to once it ended, else its row's words. */
 export const workflowStepText = (
   step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome">,
-) => (step.status === "completed" ? workflowStepOutcome(step) : null) ?? workflowStepLabel(step);
+) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
 
@@ -710,17 +710,27 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
   return null;
 }
 
+/** A step's failure pauses its run with "<name>: <reason>", so the run's detail names the step. */
+const namedBy = (detail: string | null, name: string) => detail?.startsWith(`${name}: `) === true;
+
 /**
  * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
- * which with steps in parallel need not be the latest one; else the latest, when it failed.
+ * which with steps in parallel need not be the latest one; else the latest, when it failed and the
+ * reason names it, from a server that sends no failed step. A failure the workflow took as an
+ * answer before pausing elsewhere is not it.
  */
-const pausedStepOf = (run: Pick<WorkflowRun, "progress">) => {
+const pausedStepOf = (run: Pick<WorkflowRun, "progress" | "detail">) => {
   const step = run.progress?.step;
-  return run.progress?.failedStep ?? (step?.status === "failed" ? step : null);
+  return (
+    run.progress?.failedStep ??
+    (step?.status === "failed" && namedBy(run.detail, step.name) ? step : null)
+  );
 };
 
 /** The step a paused run stopped at, in its workflow's words; null when its progress names none. */
-export const workflowPausedStepLabel = (run: Pick<WorkflowRun, "progress">): string | null => {
+export const workflowPausedStepLabel = (
+  run: Pick<WorkflowRun, "progress" | "detail">,
+): string | null => {
   const step = pausedStepOf(run);
   return step === null ? null : workflowStepLabel(step);
 };
@@ -1003,9 +1013,12 @@ export function buildWorkflowTimeline(input: {
     const isBeat =
       all ||
       title !== null ||
-      // Words a quick row has no room for: what it was asked, and the points under its outcome.
+      // Words a quick row has no room for: what it was asked, the points under its outcome, and
+      // the heading or the name it shares with steps beside it.
       typeof step.task === "string" ||
-      (step.status === "completed" && (step.points?.length ?? 0) > 0) ||
+      workflowText(step.group, GROUP_SHOWN) !== null ||
+      workflowText(step.together, GROUP_SHOWN) !== null ||
+      (step.status !== "running" && (step.points?.length ?? 0) > 0) ||
       (step.kind !== "step" && step.kind !== "queue") ||
       step.status !== "completed" ||
       step.attempts > 1 ||
@@ -1015,7 +1028,8 @@ export function buildWorkflowTimeline(input: {
       continue;
     }
     flush();
-    const outcome = step.status === "completed" ? workflowStepOutcome(step) : null;
+    // What it came to once ended: a failure the workflow took as an answer can say so too.
+    const outcome = step.status === "running" ? null : workflowStepOutcome(step);
     const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
@@ -1206,13 +1220,16 @@ const beatsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
 export function workflowPausedBeat(
   rows: ReadonlyArray<WorkflowFeedRow>,
   status: WorkflowRun["status"],
-  /** The run's reason, which names the step it is about first when steps failed at once. */
-  detail: string | null = null,
+  /**
+   * The run's reason, which names the step it is about first, when steps failed at once too. Given,
+   * only a failed step it names is where the run paused; a body that broke names none.
+   */
+  detail?: string | null,
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
   const failures = beatsOf(rows).filter((beat) => beat.status === "failed");
   const failed =
-    failures.find((beat) => detail?.startsWith(`${beat.name}: `) === true) ?? failures.at(-1);
+    detail === undefined ? failures.at(-1) : failures.find((beat) => namedBy(detail, beat.name));
   if (failed === undefined) return null;
   const wentOn = rows.some((row) =>
     row.kind === "together"
@@ -1245,7 +1262,7 @@ export function workflowFlowFocus(input: {
     return at === undefined ? `question:${asked}` : `step:${at.name}`;
   }
   if (input.status === "paused") {
-    const failed = workflowPausedBeat(input.rows, input.status, input.detail ?? null);
+    const failed = workflowPausedBeat(input.rows, input.status, input.detail);
     return failed === null ? "pause" : `step:${failed.name}`;
   }
   if (input.ended) return "end";
@@ -1285,23 +1302,26 @@ export function workflowStepCommits(result: WorkflowStep["result"]): ReadonlyArr
 const PULL_PATH = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/\d+\/?$/;
 
 /**
- * Where a commit opens: on the forge of a pull request the run touched, when that pull request's
- * address has the shape `https://<host>/<owner>/<repo>/pull/<n>`. Null when none does, so no link
- * is made from text alone.
+ * Where a commit opens: in the repository of the pull requests the run touched, when each one's
+ * address has the shape `https://<host>/<owner>/<repo>/pull/<n>` and they are all in the same
+ * repository. Null otherwise, so no link is made from text alone, nor to a repository the commit
+ * may not be in.
  */
 export function workflowCommitUrl(
   commit: string,
   references: ReadonlyArray<WorkflowRunSubject>,
 ): string | null {
   if (!COMMIT.test(commit)) return null;
+  const repositories = new Set<string>();
   for (const reference of references) {
     if (workflowReferencePullRequest(reference) === null || reference.url === null) continue;
     const url = parseUrl(reference.url);
     const path = url?.protocol === "https:" ? PULL_PATH.exec(url.pathname) : null;
     if (url === null || path === null) continue;
-    return `https://${url.host}/${path[1]}/${path[2]}/commit/${commit}`;
+    repositories.add(`https://${url.host}/${path[1]}/${path[2]}`);
   }
-  return null;
+  const [repository, ...others] = repositories;
+  return repository === undefined || others.length > 0 ? null : `${repository}/commit/${commit}`;
 }
 
 function factValue(value: unknown): string | null {

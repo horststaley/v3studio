@@ -9,6 +9,7 @@ import {
   movesToStarted,
   notOurs,
 } from "../lib/decide.ts";
+import { verdictOutcome } from "../lib/words.ts";
 import type { Pull, Verdict } from "../lib/schemas.ts";
 
 const A = "a".repeat(40);
@@ -244,5 +245,28 @@ describe("movesToStarted", () => {
   });
   it("leaves a started state the list lacks to the tracker to refuse", () => {
     expect(movesToStarted(at("Todo"), "Doing", "Done")).toBe(true);
+  });
+});
+
+describe("a review's outcome", () => {
+  it("says what the round takes from a verdict, as afterReviews does", () => {
+    const outcome = verdictOutcome("GPT", A);
+    expect(outcome(verdict())).toBe("GPT approved");
+    // A verdict on another commit counts as changes, whatever it says, and its points are not this
+    // commit's.
+    expect(outcome(verdict({ head: B }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", head: B, findings: [{ summary: "x" }] }))).toBe(
+      "GPT reviewed another commit, which counts as changes",
+    );
+    expect(outcome(verdict({ verdict: "changes", findings: [] }))).toBe(
+      "GPT asked for changes without naming any",
+    );
+    expect(
+      outcome(
+        verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
+      ),
+    ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
   });
 });

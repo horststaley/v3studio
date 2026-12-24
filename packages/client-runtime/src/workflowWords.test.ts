@@ -327,7 +327,7 @@ describe("what a run is at, in its workflow's words", () => {
   it("says what failed and what the owner can do when a run pauses", () => {
     const paused = run({
       status: "paused",
-      detail: "gh exited 1\nmore of the log",
+      detail: "pr: gh exited 1\nmore of the log",
       progress: {
         done: 4,
         failed: 1,
@@ -342,7 +342,11 @@ describe("what a run is at, in its workflow's words", () => {
     });
     expect(workflowPauseLine(paused)).toBe("Reading the pull request failed: gh exited 1");
     expect(
-      workflowPauseLine(paused, undefined, { label: "Checking CI", name: "ci/1/1", detail: null }),
+      workflowPauseLine({ ...paused, detail: "ci/1/1: gh exited 1" }, undefined, {
+        label: "Checking CI",
+        name: "ci/1/1",
+        detail: null,
+      }),
     ).toBe("Checking CI failed: gh exited 1");
     expect(workflowPauseLine(run({ status: "paused", detail: null }))).toBe("A step failed");
     expect(workflowPauseAction(paused)).toBe(
@@ -353,7 +357,10 @@ describe("what a run is at, in its workflow's words", () => {
     );
     // A known kind of failure leads in words.
     expect(
-      workflowPauseLine({ ...paused, detail: "gh pr view 7: HTTP 502 Bad Gateway (https://x)" }),
+      workflowPauseLine({
+        ...paused,
+        detail: "pr: gh pr view 7: HTTP 502 Bad Gateway (https://x)",
+      }),
     ).toBe("Reading the pull request failed: GitHub had a problem (502)");
     // The server's detail names the step first; a person reads the step in its words instead.
     const named = { ...paused, detail: "pr: the warden said no" };
@@ -415,6 +422,24 @@ describe("what a run is at, in its workflow's words", () => {
     );
     expect(workflowPausedBeat(failedAtOnce, "paused", both.detail)?.name).toBe("review/1/a");
     expect(workflowPausedBeat(failedAtOnce, "paused")?.name).toBe("review/1/b");
+    // A failure the workflow took as an answer, then a body that broke: no step is to blame.
+    const broke = {
+      status: "paused" as const,
+      detail: "the body broke",
+      progress: {
+        done: 1,
+        failed: 1,
+        step: {
+          name: "review/1/b",
+          kind: "agent" as const,
+          status: "failed" as const,
+          startedAt: at(2),
+          title: "B is reviewing",
+        },
+      },
+    };
+    expect(workflowPauseLine(run(broke))).toBe("the body broke");
+    expect(workflowPausedBeat(failedAtOnce, "paused", broke.detail)).toBeNull();
   });
 
   it("names a known kind of failure in words, and leaves any other as it is", () => {
@@ -496,6 +521,40 @@ describe("lines outside all steps", () => {
     expect(
       rows.map((row) => (row.kind === "quick" ? row.steps.map((one) => one.name) : row.name)),
     ).toEqual(["plan", "vet", ["note"]]);
+  });
+
+  it("reads a failure the workflow took as an answer by what its label says it came to", () => {
+    const gaveUp = step("first", "agent", at(0), at(2), {
+      status: "failed",
+      detail: "the turn was cut short",
+      outcome: "Gave up",
+      points: ["the model was down"],
+    });
+    expect(workflowStepText(gaveUp)).toBe("Gave up");
+    const [row] = buildWorkflowTimeline({
+      run: run(),
+      steps: [gaveUp],
+      children: [],
+      nowMs: atMs(5),
+    }).rows;
+    assert(row !== undefined && row.kind !== "quick");
+    expect([row.outcome, row.points]).toEqual(["Gave up", ["the model was down"]]);
+  });
+
+  it("gives a quick step its own row when it sits under a heading or shares a name", () => {
+    const rows = buildWorkflowTimeline({
+      run: run(),
+      steps: [
+        step("a", "step", at(0), at(0, 0.1), { group: "Round 1" }),
+        step("b", "step", at(0, 1), at(0, 1.1), { together: "2 checks" }),
+        step("c", "step", at(0, 2), at(0, 2.1)),
+      ],
+      children: [],
+      nowMs: atMs(5),
+    }).rows;
+    expect(
+      rows.map((row) => (row.kind === "quick" ? row.steps.map((one) => one.name) : row.name)),
+    ).toEqual(["a", "b", ["c"]]);
   });
 
   it("keeps a workflow's words to their limits in the client too", () => {
@@ -619,6 +678,19 @@ describe("commits", () => {
     expect(workflowCommitUrl(COMMIT, [pull("https://github.com/acme/app/issues/5")])).toBeNull();
     expect(workflowCommitUrl(COMMIT, [pull(null)])).toBeNull();
     expect(workflowCommitUrl("0123456", [pull("https://github.com/acme/app/pull/5")])).toBeNull();
+    // Pull requests in one repository link there; in two, the commit could be in either.
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5"),
+        pull("https://github.com/acme/app/pull/6"),
+      ]),
+    ).toBe(`https://github.com/acme/app/commit/${COMMIT}`);
+    expect(
+      workflowCommitUrl(COMMIT, [
+        pull("https://github.com/acme/app/pull/5"),
+        pull("https://github.com/acme/lib/pull/2"),
+      ]),
+    ).toBeNull();
   });
 });
 

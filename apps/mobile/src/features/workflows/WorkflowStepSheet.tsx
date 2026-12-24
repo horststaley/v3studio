@@ -51,18 +51,23 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const all = route.params.all === true;
   // Ticks while the run goes on, as its run screen does, so both leave out the same steps.
   const nowMs = useNowMinuteMs(node !== undefined && node.run.endedAt === null);
-  const feed =
+  const feedOf = (every: boolean) =>
     node === undefined || detail.data === null
       ? []
-      : workflowRunFeedOf(node, detail.data, all, nowMs).rows;
-  const beat = feed
-    .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
-    .find((candidate) => candidate.name === route.params.step);
+      : workflowRunFeedOf(node, detail.data, every, nowMs).rows;
+  const beatIn = (rows: ReturnType<typeof feedOf>) =>
+    rows
+      .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
+      .find((candidate) => candidate.name === route.params.step);
+  const feed = feedOf(all);
   // A pill of quick steps is opened by its first one, and a step can join a pill once it ends.
   const quick = feed.find(
     (row) => row.kind === "quick" && row.steps.some((step) => step.name === route.params.step),
   );
   const quickSteps = quick?.kind === "quick" ? quick.steps : [];
+  // A step can drop out of the shown ones while its sheet is open, as a stuck bookkeeping step
+  // does once it ends: it is still the step, read among all of them.
+  const beat = beatIn(feed) ?? (all || quickSteps.length > 0 ? undefined : beatIn(feedOf(true)));
   // A thread or a run replaces the leaf sheet so workspace back navigation still works.
   const threadOpener = useWorkflowThreadOpener(
     environmentId,

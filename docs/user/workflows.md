@@ -42,7 +42,7 @@ export default workflow(
 
 ### Words a run reads in
 
-A run shows each step by its name made readable (`review/1/kimi` reads "Review 1 · kimi") unless the workflow gives it words. Give a workflow a plain name with `title: "Work on a ticket"` and say what a finished run came to with `outcome: (result) => "Merged #12"`. Give a step words with `label`, on `step`, `step.try`, `sleep`, `wait`, `agent` and `ask`:
+A run shows each step by its name made readable (`review/1/kimi` reads "Review 1 · kimi") unless the workflow gives it words. Give a workflow a plain name with `title: "Work on a ticket"` and say what a finished run came to with `outcome: (result) => "Merged #12"`. Give a step words with `label`, on `step`, `step.try`, `sleep`, `wait`, `agent`, `agent.try` and `ask`:
 
 ```ts
 const verdict =
@@ -64,9 +64,10 @@ yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookk
 
 - `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
 - Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
+- On `step.try` and `agent.try`, `outcome` and a `bookkeeping` function are given the attempt, `{ outcome: "done", value }` or `{ outcome: "failed", reason }`: a failure the workflow takes as an answer reads by what its label says it came to.
 - `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway.
 - The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
-- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title 120, tasks and outcomes 200, each point 300 and at most 12 of them, headings 60), never as links. An `outcome` function that throws is ignored; the step goes on.
+- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title 120, tasks and outcomes 200, each point 300 and at most 12 of them, headings and `together` names 60), never as links. An `outcome` function that throws is ignored; the step goes on.
 - A server older than these options refuses a workflow file that uses them, so update the server first.
 
 ## CLI commands

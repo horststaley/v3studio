@@ -379,7 +379,7 @@ If an edited file fails to load, its last good version keeps running and the ser
 ```sh
 v3studio workflow start <name> --input '<json>' --key <key>
 v3studio workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-v3studio workflow show <run> [--json]
+v3studio workflow show <run> [--all] [--json]
 v3studio workflow resume <run>
 v3studio workflow cancel <run> [--reason '<why>']
 v3studio workflow questions [--kind <kind>]

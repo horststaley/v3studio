@@ -56,16 +56,21 @@ const point = (finding: Finding) =>
     ? finding.summary
     : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: ${finding.summary}`;
 
-/** A reviewer's verdict on `head`, as the line under its step. */
+/**
+ * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
+ * `afterReviews` does, so a verdict on another commit is never read as this one's.
+ */
 export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) =>
-  verdict.verdict === "approve"
-    ? verdict.head === head
+  verdict.head !== head
+    ? `${who} reviewed another commit, which counts as changes`
+    : verdict.verdict === "approve"
       ? `${who} approved`
-      : `${who} approved another commit, which counts as changes`
-    : {
-        text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
-        points: verdict.findings.map(point),
-      };
+      : verdict.findings.length === 0
+        ? `${who} asked for changes without naming any`
+        : {
+            text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
+            points: verdict.findings.map(point),
+          };
 
 type Ticket = { readonly displayKey: string; readonly title: string };
 

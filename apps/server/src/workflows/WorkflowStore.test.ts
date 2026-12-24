@@ -338,14 +338,13 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r2", "tags/a", "failed", "the token expired");
       yield* store.runPaused("r2", "tags/a: the token expired");
       assert.strictEqual((yield* store.progress(["r2"])).get("r2")?.failedStep?.name, "tags/a");
-      // A reason that names no step: the one that failed last.
+      // A reason that names no step, such as the body breaking after a failure the workflow
+      // took as an answer: no failed step is what the pause is about.
       yield* start("r4");
-      yield* store.stepStarted("r4", "tags/a", "step");
-      yield* store.stepStarted("r4", "tags/b", "step");
+      yield* store.stepStarted("r4", "tags/a", "agent");
       yield* store.stepEnded("r4", "tags/a", "failed", "the token expired");
-      yield* store.stepEnded("r4", "tags/b", "failed", "the disk is full");
       yield* store.runPaused("r4", "the body broke");
-      assert.strictEqual((yield* store.progress(["r4"])).get("r4")?.failedStep?.name, "tags/b");
+      assert.isUndefined((yield* store.progress(["r4"])).get("r4")?.failedStep);
     }),
   ),
 );

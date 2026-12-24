@@ -408,21 +408,22 @@ export function WorkflowRunFeed({
         workflowPauseDetail(run, beat),
       );
       // A step's own card stays when it has a transcript or a run to read before resuming;
-      // otherwise it would only say again what the pause says.
-      if (beat.thread === null && beat.childRun === null) return paused;
+      // otherwise it would only say again what the pause says, and only what it adds shows.
+      const alone = beat.thread === null && beat.childRun === null;
       return (
-        <div className="flex flex-col gap-3">
+        <div className={cn("flex flex-col", !alone && "gap-3")}>
           {paused}
-          {stepCard(beat)}
+          {stepCard(beat, alone)}
         </div>
       );
     }
     return stepCard(beat);
   };
-  const stepCard = (beat: WorkflowBeat) => (
+  const stepCard = (beat: WorkflowBeat, beyondPause = false) => (
     <WorkflowBeatCard
       environmentId={environmentId}
       beat={beat}
+      beyondPause={beyondPause}
       all={all}
       references={references}
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
@@ -1684,6 +1685,8 @@ function WorkflowQuickStepsCard({
 function WorkflowBeatCard(props: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  /** Under its pause, which says what its card would: only what the step adds to that. */
+  readonly beyondPause?: boolean;
   readonly all: boolean;
   readonly references: ReadonlyArray<WorkflowRunReference>;
   readonly child: WorkflowRunNode | null;
@@ -1703,13 +1706,13 @@ function WorkflowBeatCard(props: {
         });
   return (
     <>
-      <WorkflowStepCard {...props} />
+      {props.beyondPause === true ? null : <WorkflowStepCard {...props} />}
       {/* Among all steps the card goes by the step's name, so what it came to shows here. */}
       {props.all && beat.outcome !== null ? (
         <p className="mt-3 text-sm break-words">{beat.outcome}</p>
       ) : null}
       {/* An agent's card says what it was asked to do inside it, above what it says. */}
-      {beat.kind === "agent" ? null : <WorkflowTask beat={beat} />}
+      {beat.kind === "agent" && props.beyondPause !== true ? null : <WorkflowTask beat={beat} />}
       {beat.points.length === 0 ? null : (
         <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
           {beat.points.map((point, index) => (

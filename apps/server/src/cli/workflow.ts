@@ -83,7 +83,7 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
       yield* Console.log(`             asked to: ${step.task}`);
       for (const point of step.taskPoints ?? []) yield* Console.log(`             - ${point}`);
     }
-    for (const point of step.status === "completed" ? (step.points ?? []) : []) {
+    for (const point of step.status === "running" ? [] : (step.points ?? [])) {
       yield* Console.log(`             - ${point}`);
     }
   }
