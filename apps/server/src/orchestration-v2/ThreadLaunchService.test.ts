@@ -25,6 +25,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A dispatch hook writes outside the Effect runtime.
+import * as NodeFS from "node:fs";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -1162,6 +1164,39 @@ it.live("a step stops on its last try's checkout when another thread names it by
   ),
 );
 
+it.live("a step stops on its last try's checkout when another thread works in a folder of it", () =>
+  stepRetried(
+    "launch-step-nested-",
+    {
+      stops: `thread thread:nested uses it, which is not an earlier try of step "build". The step did not start.`,
+      leave: ({ worktree }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(`${worktree}/packages/app`, { recursive: true });
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:nested"),
+            threadId: ThreadId.make("thread:nested"),
+            projectId,
+            title: "Nested",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "elsewhere",
+            worktreePath: `${worktree}/packages/app`,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
+
 it.live("a step stops on a pushed branch when its base no longer leads to the leftover", () =>
   stepRetried(
     "launch-step-rebased-",
@@ -1535,6 +1570,73 @@ it.live("a checkout its last try won't let go of stays where it is, on the kept 
         assert.deepEqual(noticeOf(secondSettled), [
           `The last try of this step left the checkout ${firstWorktree}, which its try still holds on branch ${stepBranch}. They are kept on branch ${kept}. This try starts from the base.`,
         ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a file written to the last try's checkout as the step clears it stops the step", () =>
+  withGitRepo("launch-step-late-write-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-test", cwd: repo, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          input.threadId === "thread:try-1"
+            ? Effect.fail(
+                new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+                  threadId: input.threadId,
+                  worktreePath: input.worktreePath,
+                  operation: "openTerminal",
+                  cause: "the first try fails",
+                }),
+              )
+            : Effect.succeed({ status: "no-script" as const }),
+        // Something writes to the checkout just as its try lets go of it.
+        refuse: (command) => {
+          if (
+            command.type === "thread.metadata.update" &&
+            command.threadId === "thread:try-1" &&
+            command.worktreePath === null &&
+            typeof command.expectedWorktreePath === "string"
+          ) {
+            NodeFS.writeFileSync(`${command.expectedWorktreePath}/late.txt`, "late\n");
+          }
+          return false;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const origin = stepOf("run-1");
+        const first = yield* launches.launch(stepTry("thread:try-1", origin));
+        const firstWorktree = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+        assert.isNotNull(firstWorktree);
+        const second = yield* launches.launch(stepTry("thread:try-2", origin));
+        const secondSettled = yield* preparationSettled(second.threadId);
+        assert.equal(secondSettled.runs[0]?.status, "failed");
+        assert.deepEqual(failureOf(secondSettled), [
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and changes or untracked files were written to ${firstWorktree} while the step cleared it. The step did not start.`,
+        ]);
+        // The checkout, what was written and the branch are as they were, and the try has it back.
+        assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
+        assert.equal(yield* run(["-C", firstWorktree!, "status", "--porcelain"]), "?? late.txt");
+        const firstThread = (yield* threads.getThreadProjection(first.threadId)).thread;
+        assert.equal(firstThread.worktreePath, firstWorktree);
+        assert.equal(firstThread.branch, stepBranch);
+
+        // The next try finds what was written and keeps it.
+        const third = yield* launches.launch(stepTry("thread:try-3", origin));
+        const thirdSettled = yield* preparationSettled(third.threadId);
+        assert.deepEqual(failureOf(thirdSettled), []);
+        assert.equal(thirdSettled.thread.branch, stepBranch);
+        assert.equal(
+          yield* run(["-C", firstWorktree!, "branch", "--show-current"]),
+          `${stepBranch}-kept`,
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),

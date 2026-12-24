@@ -9,6 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -64,6 +65,7 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const fileSystem = yield* FileSystem.FileSystem;
+  const { sep } = yield* Path.Path;
 
   const read = (cwd: string, operation: string, args: ReadonlyArray<string>) =>
     driver.execute({ operation: `workflowStepBranch.${operation}`, cwd, args });
@@ -142,17 +144,37 @@ export const make = Effect.gen(function* () {
       (worktree) => Effect.map(realPathOf(worktree.path), (real) => ({ ...worktree, real })),
     );
     // This try is among them: preparing again, it can hold a checkout of its own on the branch.
-    // A thread can name a checkout by another path, so every bound one is matched by real path.
-    const reals = new Set(checkouts.map((worktree) => worktree.real));
-    const others = (yield* Effect.forEach(
-      yield* projections.getThreadCheckouts({ projectId: input.projectId, branch }),
-      (thread) => Effect.map(realPathOrNull(thread.worktreePath), (real) => ({ ...thread, real })),
-      { concurrency: 16 },
-    )).filter(
-      (thread) =>
-        (thread.real !== null && reals.has(thread.real)) ||
-        (thread.projectId === input.projectId && thread.branch === branch),
+    // A thread can name a checkout by another path, so every bound one is matched by real path,
+    // and one bound to a folder inside a checkout uses that checkout too.
+    const homeOf = (real: string | null) =>
+      real === null
+        ? null
+        : (checkouts.find(
+            (worktree) => real === worktree.real || real.startsWith(`${worktree.real}${sep}`),
+          )?.real ?? null);
+    const lookUp = Effect.map(
+      Effect.flatMap(
+        projections.getThreadCheckouts({ projectId: input.projectId, branch }),
+        (rows) =>
+          Effect.forEach(
+            rows,
+            (thread) =>
+              Effect.map(realPathOrNull(thread.worktreePath), (real) => ({
+                ...thread,
+                real,
+                home: homeOf(real),
+              })),
+            { concurrency: 16 },
+          ),
+      ),
+      (rows) =>
+        rows.filter(
+          (thread) =>
+            thread.home !== null ||
+            (thread.projectId === input.projectId && thread.branch === branch),
+        ),
     );
+    const others = yield* lookUp;
     const ours = (thread: ProjectionStore.ProjectionThreadCheckout) =>
       thread.workflowRun?.environmentId === input.origin.environmentId &&
       thread.workflowRun.runId === input.origin.runId &&
@@ -293,7 +315,7 @@ export const make = Effect.gen(function* () {
       for (const worktree of checkouts) {
         if (changed.has(worktree.real)) continue;
         const holders = others.filter(
-          (thread) => thread.worktreePath !== null && thread.real === worktree.real,
+          (thread) => thread.worktreePath !== null && thread.home === worktree.real,
         );
         const released: Array<ProjectionStore.ProjectionThreadCheckout> = [];
         for (const thread of holders) {
@@ -324,22 +346,36 @@ export const make = Effect.gen(function* () {
         }
       }
       // A try started again before it let go has its turn by now; after, it no longer reuses the
-      // checkout. Every earlier try is checked, those whose checkout stays among them.
+      // checkout. Every earlier try is checked, those whose checkout stays among them, and so is
+      // any thread that took up one of the checkouts since they were first looked at.
       const letGo = leaving.flatMap((entry) => entry.holders);
-      yield* Effect.forEach(others, (thread) =>
-        Effect.flatMap(busy(thread), (runs) =>
-          runs ? Effect.fail(stillRuns(thread)) : Effect.void,
-        ),
-      ).pipe(Effect.tapError(() => giveBack(letGo)));
-      // A removal that fails leaves the branch as it was.
-      for (const [index, { worktree }] of leaving.entries()) {
-        yield* git
-          .removeWorktree({ cwd, path: worktree.path, force: true })
-          .pipe(
-            Effect.tapError(() => giveBack(leaving.slice(index).flatMap((entry) => entry.holders))),
+      const known = new Set(others.map((thread) => thread.threadId));
+      yield* Effect.gen(function* () {
+        for (const thread of others) {
+          if (yield* busy(thread)) return yield* stillRuns(thread);
+        }
+        const late = (yield* lookUp).find((thread) => !known.has(thread.threadId));
+        if (late !== undefined) {
+          return yield* taken(
+            `thread ${late.threadId} took up a checkout on it while the step cleared it. The step did not start.`,
           );
+        }
+      }).pipe(Effect.tapError(() => giveBack(letGo)));
+      // A checkout is looked at once more just before it goes. A removal that fails, or one held
+      // back by what was written there since, leaves the branch as it was.
+      for (const [index, { worktree }] of leaving.entries()) {
+        yield* Effect.gen(function* () {
+          if (yield* holdsChanges(worktree.path)) {
+            return yield* taken(
+              `changes or untracked files were written to ${worktree.path} while the step cleared it. The step did not start.`,
+            );
+          }
+          yield* git.removeWorktree({ cwd, path: worktree.path, force: true });
+        }).pipe(
+          Effect.tapError(() => giveBack(leaving.slice(index).flatMap((entry) => entry.holders))),
+        );
       }
-      const stays = (real: string | null) => real !== null && (changed.has(real) || held.has(real));
+      const stays = (home: string | null) => home !== null && (changed.has(home) || held.has(home));
       const kept =
         ahead > 0 || changed.size > 0 || held.size > 0
           ? (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
@@ -350,7 +386,7 @@ export const make = Effect.gen(function* () {
       // The earlier tries whose checkout stayed follow it to the kept branch.
       if (kept !== null) {
         for (const thread of others) {
-          if (thread.worktreePath === null || !stays(thread.real)) continue;
+          if (thread.worktreePath === null || !stays(thread.home)) continue;
           yield* bind(thread, "kept", { branch: kept }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not update an earlier try's thread", {
