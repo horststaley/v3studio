@@ -102,6 +102,7 @@ describe("what goes to Aristotle", () => {
           "AKIAABCDEFGHIJKLMNOP",
           `arstl_${"k".repeat(20)}`,
           "glpat-AbCdEfGhIjKlMnOpQrSt",
+          "xoxe-1-AbCdEfGhIjKl",
           `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
         ].join("\n"),
       ),
@@ -110,6 +111,7 @@ describe("what goes to Aristotle", () => {
       "a GitLab token",
       "an Anthropic key",
       "an AWS key",
+      "a Slack token",
       "an Aristotle key",
       "a JSON web token",
     ]);

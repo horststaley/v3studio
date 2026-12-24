@@ -25,8 +25,8 @@ const H2 = sha("second push");
 const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
 const FIXED =
   "int ring_push(struct ring *r, int v) { if (r->head >= 8) return -1; r->data[r->head++] = v; return 0; }\n";
-// U+FFFD itself in a comment is still text.
-const HEADER = "struct ring { int head; int data[8]; }; /* \uFFFD */\n";
+// A BOM and U+FFFD itself in a comment: still text, and sent as it is.
+const HEADER = "\uFEFFstruct ring { int head; int data[8]; }; /* \uFFFD */\n";
 
 const OFFER = {
   worth: true,
@@ -211,6 +211,8 @@ describe("proving a PR with Aristotle", () => {
     // Just the offered files, as they are at the reviewed head, and nothing sent before the yes.
     const task = fake.projects[0]!.tasks[0]!;
     expect(task.files).toEqual({ "src/ring.c": RING, "src/ring.h": HEADER });
+    // Every file was read at the reviewed head.
+    expect(new Set(ended.world.github.refs)).toEqual(new Set([H1]));
     expect(task.prompt).toContain(`at commit ${H1}`);
     expect(task.prompt).toContain("1. ring_push never writes past the end of data.");
     expect(steps(ended).indexOf("proof/1/ask")).toBeLessThan(steps(ended).indexOf("proof/1/start"));
@@ -576,7 +578,7 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.run.status).toBe("completed");
     expect(commands(ended.world)).toEqual([]);
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "No proof: Aristotle's CLI refused the files: no code to verify in the folder.",
+      "No proof: Aristotle's CLI refused the files: Error: no code to verify in the folder.",
     );
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });

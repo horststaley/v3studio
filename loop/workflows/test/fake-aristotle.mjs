@@ -125,7 +125,8 @@ const end = (s, task) => {
 const [command] = args;
 if (command === "submit" && args.includes("--dry-run")) {
   if (state.dryRunRefused === true) {
-    print({ error: "no code to verify in the folder" });
+    // Errors go to stderr; nothing goes to stdout.
+    process.stderr.write("Error: no code to verify in the folder\n");
     process.exit(2);
   }
   print({ paths: Object.keys(filesOf(option("--project-dir"))) });

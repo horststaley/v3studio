@@ -254,10 +254,10 @@ export const changedFiles = (config: GitHubConfig, repo: string, number: number,
     return pull.head === head ? { moved: false, changed, cut } : { moved: true, changed: [], cut };
   });
 
-/** `bytes` as UTF-8 text, or undefined when they aren't: a file may hold U+FFFD itself. */
+/** `bytes` as UTF-8 text, a BOM kept, or undefined when they aren't: a file may hold U+FFFD itself. */
 const utf8 = (bytes: Uint8Array) => {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }

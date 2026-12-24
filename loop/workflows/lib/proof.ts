@@ -26,7 +26,7 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["an OpenAI key", /\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g],
   ["an AWS key", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
-  ["a Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}/g],
+  ["a Slack token", /\bxox[abceposr]-[A-Za-z0-9-]{10,}/g],
   ["a Google key", /\bAIza[0-9A-Za-z_-]{35}/g],
   ["an Aristotle key", /\barstl_[A-Za-z0-9_-]{8,}/g],
   ["a Stripe key", /\b[rs]k_live_[0-9A-Za-z]{16,}/g],
@@ -292,7 +292,7 @@ export const resultComment = (
         ? []
         : [
             "",
-            "This proof continued the Aristotle project of an earlier one, whose properties stay in it. The lists below hold only those that are new or read otherwise since this proof was sent.",
+            "This proof continued the Aristotle project of an earlier one, whose properties stay in it. The proved, refuted and unresolved lists below hold only those that are new or read otherwise since this proof was sent.",
           ]),
       "",
       "**Proved**, under the assumptions in Aristotle's summary below:",
@@ -333,12 +333,13 @@ export const resultComment = (
 export const olderComment = (
   at: { readonly head: string; readonly files: ReadonlyArray<string>; readonly ticket: string },
   why: string,
+  fresh = false,
 ) =>
   capped(
     [
       `${at.ticket}'s proof didn't reach ${at.files.join(", ")} at ${at.head}: ${why}.`,
       "",
-      "Aristotle may have run on its project's older files instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.",
+      `Aristotle may have run on ${fresh ? "what reached its new project" : "its project's older files"} instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.`,
     ].join("\n"),
   );
 

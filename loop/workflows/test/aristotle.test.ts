@@ -29,7 +29,7 @@ const started = Effect.fn("started")(function* (script: ReadonlyArray<FakeTask>)
     name: "loop test",
   });
   if (sent.state !== "started") return yield* Effect.die(`The fake didn't start: ${sent.state}`);
-  return { config: fake.config, project: sent.project, task: sent.task };
+  return { config: fake.config, project: sent.project, task: sent.task, read: fake.read };
 });
 
 describe("Aristotle's CLI, as the client reads it", () => {
@@ -62,6 +62,17 @@ describe("Aristotle's CLI, as the client reads it", () => {
       // `properties` gives q's failure message too, which `show` leaves out.
       const before = yield* aristotle.propertiesOf(run.config, run.project);
       expect(before).toEqual(watched.result.properties.map(({ id, mark }) => ({ id, mark })));
+    }),
+  );
+
+  it.live("sends an answer of any length or with a NUL, cut to what one argument holds", () =>
+    Effect.gen(function* () {
+      const run = yield* started([{ ...proved, questions: [{ id: "q-1", content: "Why?" }] }]);
+      const long = `a\u0000${"b".repeat(200_000)}`;
+      expect(yield* aristotle.answer(run.config, run.project, "q-1", long)).toBe("answered");
+      const sent = run.read()!.projects[0]!.tasks[0]!.answers["q-1"]!;
+      expect(sent.length).toBe(20_000);
+      expect(sent.startsWith("ab")).toBe(true);
     }),
   );
 

@@ -168,10 +168,16 @@ const field = (from: unknown, key: string): unknown =>
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** What went wrong, in the CLI's last words on stderr, with anything shaped like a secret gone. */
+/** The most of an answer sent: 4 bytes a character at most keeps it well within one argument. */
+const ANSWER_MAX = 20_000;
+
+/** The last line the CLI wrote to stderr, where it says what went wrong, scrubbed and cut. */
+const said = (exit: Exit) => cut(scrub(exit.stderr.trim().split("\n").at(-1) ?? ""), 300);
+
 const failure = (what: string, exit: Exit) => {
-  const last = exit.stderr.trim().split("\n").at(-1) ?? "";
+  const last = said(exit);
   return new Error(
-    `Aristotle's CLI ${what} exited ${exit.code ?? "on a signal"}${last === "" ? "" : `: ${cut(scrub(last), 300)}`}`,
+    `Aristotle's CLI ${what} exited ${exit.code ?? "on a signal"}${last === "" ? "" : `: ${last}`}`,
   );
 };
 
@@ -249,11 +255,8 @@ export const wouldUpload = (config: AristotleConfig, folder: string) =>
       CALL_MS,
       signal,
     );
-    const reply = json(exit);
-    if (exit.code === 2) {
-      return { refused: cut(scrub(text(field(reply, "error"))), 300) || "it would send nothing" };
-    }
-    const listed = field(reply, "paths");
+    if (exit.code === 2) return { refused: said(exit) || "it would send nothing" };
+    const listed = field(json(exit), "paths");
     if (exit.code !== 0 || !Array.isArray(listed)) throw failure("dry run", exit);
     return listed.filter((path): path is string => typeof path === "string");
   });
@@ -543,9 +546,11 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
  */
 export const answer = (config: AristotleConfig, project: string, question: string, reply: string) =>
   attempt(async (signal) => {
+    // One argument holds at most 128 KiB on Linux, and none holds a NUL.
+    const sent = cut(reply.replaceAll("\u0000", ""), ANSWER_MAX);
     const exit = await exec(
       config,
-      ["questions", project, "--answer", `${question}=${reply}`, "--json"],
+      ["questions", project, "--answer", `${question}=${sent}`, "--json"],
       CALL_MS,
       signal,
     );

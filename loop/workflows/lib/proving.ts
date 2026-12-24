@@ -155,7 +155,8 @@ type Proven =
   | { readonly kind: "refused"; readonly problems: ReadonlyArray<string> }
   | { readonly kind: "failed"; readonly why: string }
   | { readonly kind: "lost"; readonly why: string }
-  | { readonly kind: "older"; readonly why: string }
+  /** `fresh` for a new project, which has no older files: its files didn't read back. */
+  | { readonly kind: "older"; readonly why: string; readonly fresh: boolean }
   | { readonly kind: "left"; readonly sent: Sent }
   | {
       readonly kind: "ended";
@@ -179,7 +180,9 @@ const provenLine = (proven: Proven) => {
     case "lost":
       return `No proof: ${proven.why}.`;
     case "older":
-      return "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
+      return proven.fresh
+        ? "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits."
+        : "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
     case "left":
       return "Aristotle's proof was still running when the run went on.";
     case "ended":
@@ -604,7 +607,9 @@ const prove = Effect.fn("prove")(function* (
       confirm(ctx, head, offer, files.changed, started.project),
     );
   }
-  if (missing !== null) return yield* older(ctx, name("older"), head, offer, missing, group);
+  if (missing !== null) {
+    return yield* older(ctx, name("older"), head, offer, missing, to.kind === "fresh", group);
+  }
   const sent: Sent = { project: started.project, task: started.task, paths, updated: null };
   // A conversation project's one task keeps its id from run to run.
   const reused =
@@ -767,6 +772,7 @@ const older = Effect.fn("older")(function* (
   head: string,
   offer: proof.Offered,
   why: string,
+  fresh: boolean,
   group: string,
 ) {
   yield* step(
@@ -777,7 +783,9 @@ const older = Effect.fn("older")(function* (
         title: "Telling the pull request it's no proof of this head",
         group,
         outcome: () => ({
-          text: "Aristotle ran on its project's older files, which may have used credits",
+          text: fresh
+            ? "Aristotle's new project doesn't show this head's files, and it may have used credits"
+            : "Aristotle ran on its project's older files, which may have used credits",
           points: [why],
         }),
       },
@@ -786,11 +794,11 @@ const older = Effect.fn("older")(function* (
       ctx.p.github,
       ctx.p.repo,
       ctx.number,
-      proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why),
+      proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, fresh),
       keys.commentMarker(ctx.runId, stepName),
     ),
   );
-  return { kind: "older", why } satisfies Proven;
+  return { kind: "older", why, fresh } satisfies Proven;
 });
 
 /** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
@@ -881,7 +889,9 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   // A head the run proved already, as one the builder answered without pushing, keeps that proof.
   if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
   const proven = yield* prove(proofs.ctx, round, head, group, proofs.last);
-  if (proven.kind !== "moved") proofs.proved.add(head);
+  const moved = proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven);
+  // A refutation the PR moved past wasn't sent back: if the PR comes back to `head`, prove it again.
+  if (!moved) proofs.proved.add(head);
   if (proven.kind === "skipped") proofs.skipped = true;
   // A later proof continues this one's project only if the run knows what it holds.
   if (proven.kind === "ended") {
@@ -891,11 +901,13 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
         : proven.sent;
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
-  if (proven.kind === "older") proofs.last = "the last proof ran on its project's older files";
-  if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
-  if (proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven)) {
-    return { kind: "moved" } as const;
+  if (proven.kind === "older") {
+    proofs.last = proven.fresh
+      ? "the last proof's files didn't read back from Aristotle"
+      : "the last proof ran on its project's older files";
   }
+  if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
+  if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
   if (line !== undefined) proofs.said = { head, line };
   const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result) : [];

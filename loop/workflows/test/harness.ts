@@ -109,6 +109,8 @@ export class GitHubState {
   changed: Array<string> = ["a.ts"];
   /** Each file's text, the same at every commit. */
   readonly files = new Map<string, string>();
+  /** The commit each read of a file's text asked for, so a test can check it read the right one. */
+  readonly refs: Array<string> = [];
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -467,6 +469,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     match = /^\/contents\/(.+)$/.exec(path);
     if (match !== null) {
       const file = state.files.get(decodeURIComponent(match[1]!));
+      state.refs.push(url.searchParams.get("ref") ?? "");
       if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
         return send(404, { message: "Not Found" });
       }
