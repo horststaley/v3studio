@@ -141,19 +141,37 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
   // What names the field: its own name and id, then the leading phrase of each caption
   // (aria-label, <label>s and aria-labelledby). Captions are prose, and an aside after the lead
-  // is helper text: "Phone number (we'll text you a one-time code)" names a phone field.
+  // is helper text: "Phone number (we'll text you a one-time code)" names a phone field. In a
+  // caption element, the lead is in its first run of text; a nested element starts an aside.
   const own = (input) => [input.name, input.id].join(" ").toLowerCase();
-  const leads = (input) => {
+  const captionNodes = (input) => {
     const ids = (input.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
     const root = input.getRootNode();
     return [
-      input.getAttribute("aria-label"),
-      ...[...(input.labels || [])].map((each) => each.textContent),
-      ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)?.textContent),
-    ]
-      .filter(Boolean)
-      .map((text) => text.toLowerCase().split(/[(.,:;\\n]/)[0].trim());
+      ...(input.labels || []),
+      ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)),
+    ].filter(Boolean);
   };
+  const firstRun = (node) => {
+    const walker = node.ownerDocument.createTreeWalker(node, 4);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (text.data.trim()) return text.data;
+    }
+    return "";
+  };
+  const leads = (input) =>
+    [input.getAttribute("aria-label") || "", ...captionNodes(input).map(firstRun)]
+      .map((text) => text.toLowerCase().trim().split(/[(.,:;\\n\\u2013\\u2014]|\\s-\\s/)[0].trim())
+      .filter(Boolean);
+  // Every word of every caption and the placeholder, asides included.
+  const captioned = (input) =>
+    [
+      input.getAttribute("aria-label") || "",
+      ...captionNodes(input).map((node) => node.textContent),
+      input.placeholder,
+    ]
+      .join(" ")
+      .toLowerCase();
   const naming = (input) => [own(input), ...leads(input)].join(" ");
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
@@ -161,7 +179,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // and some logins name the account itself a code: an employee or customer code is no OTP.
   const codeWords = /code|otp|pin(?![a-z])/;
   const otherCodes =
-    /(zip|post(al)?|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
+    /(zip|post(al)?|area|promo(tion(al)?)?|coupon|voucher|discount|gift|reward|loyalty|tracking|order|booking|reservation|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
   const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
@@ -191,19 +209,32 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const only = (fits) => (fits.length === 1 ? fits[0] : fits.length > 1 ? UNSURE : null);
   // A password field for a new password or a one-time code isn't the account's; of the rest, one
   // marked current-password, or else the only one.
+  const newPassword = /\\bnew\\b|new.?pass|confirm|create|repeat|re-?type|re-?enter|choose|again/;
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
       !tokens(input).includes("new-password") &&
       !tokens(input).includes("one-time-code") &&
-      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(
-        naming(input) + " " + input.placeholder.toLowerCase(),
-      ),
+      !newPassword.test(naming(input) + " " + input.placeholder.toLowerCase()) &&
+      !namesCode(own(input)) &&
+      !leads(input).some(namesCode) &&
+      !codeHint.test(naming(input) + " " + input.placeholder.toLowerCase()),
   );
   const current = passwords.filter((input) => tokens(input).includes("current-password"));
   const password = only(current.length > 0 ? current : passwords);
   // The username: a field that says so, in the password's form when there is one, and one marked
-  // username before one that only takes an email; or else the one text field in that form.
+  // username before one that only takes an email; or else the one text field in that form that
+  // says nothing of being for something else.
+  const otherField =
+    /zip|postal|promo|coupon|voucher|discount|gift|referral|invite|search|query|captcha|address|street|city|country|birth|first.?name|last.?name|surname/;
+  const plain = (input) =>
+    textual(input) &&
+    input.type !== "number" &&
+    !isCode(input) &&
+    tokens(input).every((token) => token === "" || token === "on" || token === "off") &&
+    !otherField.test(naming(input) + " " + input.placeholder.toLowerCase()) &&
+    !namesCode(captioned(input)) &&
+    !codeHint.test(captioned(input));
   const form = password && password !== UNSURE ? password.form : null;
   const scope = form ? candidates.filter((input) => input.form === form) : candidates;
   const said = scope.filter(saysUser);
@@ -211,7 +242,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const username = said.length
     ? only(marked.length ? marked : said)
     : form
-      ? only(scope.filter((input) => textual(input) && input.type !== "number" && !isCode(input)))
+      ? only(scope.filter(plain))
       : null;
   // The code: one field, or one run of single-character boxes; one marked one-time-code first.
   const codes = candidates.filter(isCode);

@@ -131,6 +131,20 @@ describe("sign-in fill", () => {
     await open(`${SITE}/only-password`, `<form><input name="pin" type="password"></form>`);
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
     expect(await value("[name=pin]")).toBe("");
+    // A masked field named or captioned for a code isn't the account's password field either.
+    for (const field of [
+      `<input name="code" type="password">`,
+      `<input name="pin" type="password">`,
+      `<input name="f" type="password" aria-label="Security code">`,
+      `<input name="smsCode" type="password">`,
+      `<label for="p">Enter the passcode we emailed you</label><input id="p" name="passcode" type="password">`,
+    ]) {
+      await open(`${SITE}/masked-code`, `<form>${field}</form>`);
+      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), field).toEqual({
+        outcome: "noField",
+      });
+      expect(await value("input"), field).toBe("");
+    }
   });
 
   it("checks a field again after the page's focus handlers run, and skips one they changed", async () => {
@@ -369,6 +383,19 @@ describe("sign-in fill", () => {
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
     ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=identifier]")).toBe(USERNAME);
+    // An aside after a dash is helper text too.
+    for (const dash of ["&#x2014;", "&#x2013;", "-"]) {
+      await open(
+        `${SITE}/dashed-aria`,
+        `<form><input name="field" aria-label="Email or username ${dash} we'll send you a one-time code">
+          <input name="password" type="password"></form>`,
+      );
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        dash,
+      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+      expect(await value("[name=field]"), dash).toBe(USERNAME);
+    }
     await open(
       `${SITE}/aria-code`,
       `<form><input name="c1" aria-label="Email verification code"></form>`,
@@ -485,6 +512,21 @@ describe("sign-in fill", () => {
     expect(await value("[name=x1]")).toBe(USERNAME);
     expect(await value("[name=search]")).toBe("");
 
+    // A field named for something else is no username, even as the only text field there.
+    for (const field of [
+      `<input name="zipcode">`,
+      `<input name="promotion_code">`,
+      `<input name="f" autocomplete="postal-code">`,
+      `<input name="f" placeholder="Search">`,
+    ]) {
+      await open(`${SITE}/named-other`, `<form>${field}<input name="x2" type="password"></form>`);
+      expect(
+        await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+        field,
+      ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
+      expect(await value("input:not([type=password])"), field).toBe("");
+    }
+
     // Two such fields in that form, and no name to choose by: neither gets it.
     await open(
       `${SITE}/two-unnamed`,
@@ -558,6 +600,93 @@ describe("sign-in fill", () => {
     );
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
     expect(await value("[name=new]")).toBe("");
+
+    // Named, captioned or placeholdered for a new password counts the same.
+    for (const field of [
+      `<input name="new_password" type="password" placeholder="Create a password">`,
+      `<input name="pw" type="password" placeholder="Confirm password">`,
+      `<label for="p">Choose a password</label><input id="p" name="pw" type="password">`,
+    ]) {
+      await open(`${SITE}/join-named`, `<form><input name="email" type="email">${field}</form>`);
+      expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD }), field).toEqual(
+        {
+          outcome: "filled",
+          filled: ["username"],
+          unsure: [],
+        },
+      );
+      expect(await value("input[type=password]"), field).toBe("");
+    }
+    // Beside a new one, the remaining password field is the account's.
+    await open(
+      `${SITE}/change`,
+      `<form><input name="old" type="password"><input name="new_password" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+      unsure: [],
+    });
+    expect(await value("[name=old]")).toBe(PASSWORD);
+    expect(await value("[name=new_password]")).toBe("");
+  });
+
+  it("reads a caption by its first run of text, whatever its markup", async () => {
+    // Helper text in a nested element is an aside, as after a comma.
+    await open(
+      `${SITE}/nested-aside`,
+      `<form><label>Email or username <span>We'll send you a one-time code</span><input name="uname"></label>
+        <input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
+    expect(await value("[name=uname]")).toBe(USERNAME);
+    await open(
+      `${SITE}/nested-phone`,
+      `<form><label>Mobile number <small>We'll text you a one-time code</small><input name="mobile" type="tel"></label>
+        <input name="password" type="password"></form>`,
+    );
+    await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE });
+    expect(await value("[name=mobile]")).not.toBe(CODE);
+
+    // A caption laid out over several lines keeps its words.
+    await open(
+      `${SITE}/spaced`,
+      `<form><label for="pass">Password</label><input id="pass" name="password" type="password">
+        <label for="tok">
+          Enter the code we sent to your email
+        </label><input id="tok" name="token"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["password", "oneTimeCode"], unsure: [] });
+    expect(await value("[name=token]")).toBe(CODE);
+    await open(
+      `${SITE}/spaced-user`,
+      `<form><label for="u">
+          Email or username
+        </label><input id="u" name="u"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+      unsure: [],
+    });
+    expect(await value("[name=u]")).toBe(USERNAME);
+
+    // With no code named in its lead, a field whose caption speaks of a code is no username.
+    await open(
+      `${SITE}/code-aside`,
+      `<form><input name="password" type="password">
+        <label>Enter the <b>code</b> we sent<input name="token"></label></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+      unsure: [],
+    });
+    expect(await value("[name=token]")).toBe("");
   });
 
   it("fills a one-time code, one character per box where the page splits it", async () => {
