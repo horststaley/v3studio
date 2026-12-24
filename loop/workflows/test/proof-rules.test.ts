@@ -1,0 +1,149 @@
+// What may go to Aristotle, and how a proof's result reads.
+import { describe, expect, it } from "vite-plus/test";
+
+import "./globals.ts";
+import {
+  contentProblems,
+  pathProblems,
+  provable,
+  proofPrompt,
+  refutedPoints,
+  resultComment,
+  resultLine,
+  scrub,
+  secretsIn,
+} from "../lib/proof.ts";
+
+const result = {
+  status: "COMPLETE",
+  summary: "Assumes n < 8.",
+  url: "https://aristotle.test/p-1",
+  properties: [
+    { name: "in_bounds", outcome: "proved" as const, why: "" },
+    { name: "no_overflow", outcome: "refuted" as const, why: "n = 2^31 - 1 overflows" },
+    { name: "terminates", outcome: "unresolved" as const, why: "OUT_OF_BUDGET" },
+  ],
+};
+
+describe("what goes to Aristotle", () => {
+  it("has something to prove only in C, C++, Rust or Verilog", () => {
+    expect(provable(["a.ts", "README.md", "x.py"])).toBe(false);
+    for (const path of ["src/a.c", "a.cpp", "lib.rs", "top.sv", "fifo.v", "include/a.h"]) {
+      expect(provable([path])).toBe(true);
+    }
+  });
+
+  it("takes sources, headers and the build files they need", () => {
+    expect(
+      pathProblems(
+        ["src/ring.c", "crates/q/src/lib.rs"],
+        ["src/ring.h", "Makefile", "crates/q/Cargo.toml", "CMakeLists.txt", "rtl/aristotle.f"],
+        ["src/ring.c"],
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses by name: outside the repo, credential-shaped, other kinds, named twice", () => {
+    expect(
+      pathProblems(
+        ["src/ring.c", "../etc/passwd.c", "/abs/a.c", "src/./a.c"],
+        ["src/.env", "id_rsa", "certs/server.pem", ".ssh/config.h", "docs/a.md", "src/ring.c"],
+        ["src/ring.c"],
+      ),
+    ).toEqual([
+      '"../etc/passwd.c": not a path inside the repo',
+      '"/abs/a.c": not a path inside the repo',
+      '"src/./a.c": not a path inside the repo',
+      "src/.env: named like a file that holds a credential",
+      "id_rsa: named like a file that holds a credential",
+      "certs/server.pem: named like a file that holds a credential",
+      ".ssh/config.h: named like a file that holds a credential",
+      "docs/a.md: not C, C++, Rust or Verilog, nor a build file they need",
+      "src/ring.c: named twice",
+    ]);
+  });
+
+  it("needs a file the PR changes and a source, and at most 50 files", () => {
+    expect(pathProblems(["src/old.c"], [], ["src/new.c"])).toEqual([
+      "none of the files to prove is one this pull request changes",
+    ]);
+    expect(pathProblems(["src/ring.h"], [], ["src/ring.h"])).toEqual([
+      "no C, C++, Rust or Verilog source among them",
+    ]);
+    const many = Array.from({ length: 51 }, (_, index) => `src/f${index}.c`);
+    expect(pathProblems(many, [], many)).toEqual(["51 files, more than 50"]);
+  });
+
+  it("names the kind of secret a file holds, never its text", () => {
+    const token = `ghp_${"x".repeat(36)}`;
+    const problems = contentProblems("src/a.c", `const char *t = "${token}";`);
+    expect(problems).toEqual(["src/a.c: holds text shaped like a GitHub token"]);
+    expect(problems.join()).not.toContain(token);
+    expect(
+      secretsIn(
+        [
+          "-----BEGIN RSA PRIVATE KEY-----",
+          `sk-ant-api03-${"a".repeat(30)}`,
+          "AKIAABCDEFGHIJKLMNOP",
+          `arstl_${"k".repeat(20)}`,
+          `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
+        ].join("\n"),
+      ),
+    ).toEqual([
+      "a private key",
+      "an Anthropic key",
+      "an AWS key",
+      "an Aristotle key",
+      "a JSON web token",
+    ]);
+    expect(secretsIn("int ring_push(struct ring *r, int v);")).toEqual([]);
+  });
+
+  it("scrubs secret-shaped text from what the CLI says", () => {
+    expect(scrub(`bad key arstl_${"k".repeat(20)} refused`)).toBe("bad key [removed] refused");
+  });
+
+  it("asks for the properties at the exact commit, and says why", () => {
+    const prompt = proofPrompt(
+      { repo: "o/r", pr: 7, head: "a".repeat(40), ticket: "GEN-1" },
+      {
+        files: ["src/ring.c"],
+        context: ["src/ring.h"],
+        properties: ["never writes past data", "head stays below 8"],
+        why: "It indexes an array.",
+      },
+    );
+    expect(prompt).toContain(`src/ring.c, as they are at commit ${"a".repeat(40)} of o/r`);
+    expect(prompt).toContain("1. never writes past data\n2. head stays below 8");
+    expect(prompt).toContain("Why: It indexes an array.");
+  });
+});
+
+describe("how a result reads", () => {
+  it("says in a line what was proved, refuted and left open", () => {
+    expect(resultLine(result)).toBe(
+      "Aristotle proved 1, refuted 1 and left 1 unresolved of 3 properties.",
+    );
+    expect(resultLine({ ...result, status: "OUT_OF_BUDGET" })).toBe(
+      "Aristotle proved 1, refuted 1 and left 1 unresolved of 3 properties. The run ended out of budget.",
+    );
+  });
+
+  it("puts each property under its outcome, with the summary's assumptions and the run's page", () => {
+    const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, result);
+    expect(comment).toContain(
+      "**Proved**, under the assumptions in Aristotle's summary below:\n- in_bounds",
+    );
+    expect(comment).toContain("**Refuted**:\n- no_overflow: n = 2^31 - 1 overflows");
+    expect(comment).toContain("**Unresolved**, so not verified:\n- terminates: OUT_OF_BUDGET");
+    expect(comment).toContain("Nothing beyond these properties was verified.");
+    expect(comment).toContain("The run on Aristotle: https://aristotle.test/p-1");
+    expect(comment).toContain("```text\nAssumes n < 8.\n```");
+  });
+
+  it("sends each refuted property back as a point", () => {
+    expect(refutedPoints(result)).toEqual([
+      { summary: "The property no_overflow doesn't hold: n = 2^31 - 1 overflows" },
+    ]);
+  });
+});

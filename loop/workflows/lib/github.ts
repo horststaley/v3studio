@@ -231,6 +231,69 @@ const ciAt = async (
 };
 
 /**
+ * The paths the PR changes, as GitHub has them at `head`; `moved` when the PR's head is no longer
+ * `head`, so nothing read here is another commit's.
+ */
+export const changedFiles = (config: GitHubConfig, repo: string, number: number, head: string) =>
+  withRepo(config, repo, async (call) => {
+    const changed: Array<string> = [];
+    // GitHub lists at most 3,000 files of a PR, 100 a page.
+    for (let page = 1; page <= 30; page++) {
+      const listed = (await ok(
+        call,
+        `/pulls/${number}/files?per_page=100&page=${page}`,
+      )) as ReadonlyArray<{ readonly filename: string; readonly status: string }>;
+      changed.push(
+        ...listed.filter((file) => file.status !== "removed").map((file) => file.filename),
+      );
+      if (listed.length < 100) break;
+    }
+    const pull = pullOf(await readPullWith(call, number));
+    return pull.head === head ? { moved: false, changed } : { moved: true, changed: [] };
+  });
+
+/**
+ * Each file at exactly commit `head`, as text, or why it can't be read: one GitHub has no file
+ * at, one larger than its contents API gives, one that isn't UTF-8.
+ */
+export const filesAt = (
+  config: GitHubConfig,
+  repo: string,
+  head: string,
+  paths: ReadonlyArray<string>,
+) =>
+  withRepo(config, repo, async (call) => {
+    const read: Array<{ readonly path: string; readonly content: string }> = [];
+    const problems: Array<string> = [];
+    for (const path of paths) {
+      const route = `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`;
+      const answer = await call("GET", route);
+      if (answer.status === 404) {
+        problems.push(`${path}: no such file at ${head.slice(0, 7)}`);
+        continue;
+      }
+      if (answer.status !== 200) throw failed("GET", route, answer);
+      const file = answer.json as {
+        readonly type?: string;
+        readonly encoding?: string;
+        readonly content?: string;
+      } | null;
+      if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
+        problems.push(`${path}: not a file GitHub gives whole`);
+        continue;
+      }
+      const bytes = Buffer.from(file.content, "base64");
+      const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      if (content.includes("\uFFFD") || bytes.includes(0)) {
+        problems.push(`${path}: not text`);
+        continue;
+      }
+      read.push({ path, content });
+    }
+    return { read, problems };
+  });
+
+/**
  * Posts `body` on the PR once: a comment carrying `marker` already there is the same step's,
  * run again, and nothing more is posted.
  */

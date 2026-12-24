@@ -17,6 +17,7 @@ import * as cards from "./lib/cards.ts";
 import { afterReviews, branchOf, movesToStarted, notOurs, prName } from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import * as proving from "./lib/proving.ts";
 import {
   loadSettings,
   type Project,
@@ -129,6 +130,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   end: { readonly id: string },
 ) {
   yield* commentedOf(end.id).delete;
+  yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
   const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
@@ -483,6 +485,16 @@ export const ticket = workflow(
       }
     });
 
+    const proofs = proving.proofsOf(p, {
+      runId: run.id,
+      number,
+      pr,
+      ticket: ticketText,
+      branch,
+      builder,
+      remember: (thread) => remember(run.id, thread),
+    });
+
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
     // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
@@ -588,7 +600,7 @@ export const ticket = workflow(
               base: p.base,
               head,
               ticket: facts.displayKey,
-              why: "The gate needs your answer.",
+              why: proving.mergeWhy(proofs, head, "The gate needs your answer."),
               timeout: span(p.timeouts.question),
             },
             { title: "Asks you whether to merge", group: words.round(round) },
@@ -713,6 +725,25 @@ export const ticket = workflow(
         );
         pending = "fix";
         continue;
+      }
+      if (proofs !== undefined) {
+        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
+        if (proven.kind === "moved") {
+          pending = "moved";
+          continue;
+        }
+        if (proven.kind === "refuted") {
+          last = proven.findings
+            .map((finding) => `${finding.reviewer}: ${finding.summary}`)
+            .join("\n");
+          yield* sendBack(
+            `fix/${round}`,
+            { kind: "review", findings: proven.findings },
+            words.round(round),
+          );
+          pending = "fix";
+          continue;
+        }
       }
       const landed = yield* gateAndLand(round, head);
       if (landed === "moved") {

@@ -105,6 +105,10 @@ export class GitHubState {
   refuseMerge: string | undefined;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
+  /** The paths the PR changes. */
+  changed: Array<string> = ["a.ts"];
+  /** Each file's text, the same at every commit. */
+  readonly files = new Map<string, string>();
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -142,8 +146,14 @@ export interface Scenario {
   readonly agent: (turn: Turn, world: World) => unknown;
   /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
   readonly worktree?: (turn: Turn) => string | undefined;
-  /** The owner's answer to each question, by name; undefined is a question the test didn't expect. */
-  readonly answer: (name: string, world: World) => string | undefined;
+  /**
+   * The owner's answer to each question, by name, with a reason where the choice needs one;
+   * undefined is a question the test didn't expect.
+   */
+  readonly answer: (
+    name: string,
+    world: World,
+  ) => string | { readonly choice: string; readonly reason: string } | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -164,7 +174,62 @@ export interface Scenario {
    * first waits at the question `at`, as an update that lands while a run is in flight.
    */
   readonly upgrade?: { readonly from: string; readonly at: string };
+  /** The server restarts onto the same file once `when` holds, whatever the run is doing. */
+  readonly restart?: { readonly when: (world: World) => boolean };
+  /** Sets GitHub up before the run starts. */
+  readonly github?: (state: GitHubState) => void;
+  /** What the fake Aristotle does with each task, in the order they're made. */
+  readonly aristotle?: {
+    readonly script: ReadonlyArray<FakeTask>;
+    /** The first submit makes its project, then its reply is lost (exit 7). */
+    readonly loseSubmit?: boolean;
+  };
 }
+
+/** One task the fake Aristotle runs. */
+export interface FakeTask {
+  readonly questions?: ReadonlyArray<{
+    readonly id: string;
+    readonly content: string;
+    readonly suggestions?: ReadonlyArray<string>;
+  }>;
+  /** Its questions take no answer any more. */
+  readonly closed?: boolean;
+  /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
+  readonly hold?: boolean;
+  readonly endOnWatch?: number;
+  readonly result?: {
+    readonly status: string;
+    readonly summary: string;
+    readonly properties: ReadonlyArray<{
+      readonly name: string;
+      readonly outcome: string;
+      readonly evidence_message?: string;
+    }>;
+  };
+}
+
+/** The fake Aristotle's state: what was sent to it, and every call. */
+export interface FakeAristotle {
+  readonly key: string;
+  readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+  readonly envs: ReadonlyArray<ReadonlyArray<string>>;
+  readonly authed: ReadonlyArray<boolean>;
+  readonly projects: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly tasks: ReadonlyArray<{
+      readonly id: string;
+      readonly files: Readonly<Record<string, string>>;
+      readonly prompt: string;
+      readonly answers: Readonly<Record<string, string>>;
+      readonly watches: number;
+    }>;
+  }>;
+}
+
+/** The key the fake Aristotle's login holds, which nothing the run keeps may show. */
+export const ARISTOTLE_KEY = "arstl_fake_key_never_shown_0123456789";
 
 export interface World {
   readonly github: GitHubState;
@@ -183,6 +248,8 @@ export interface World {
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** The fake Aristotle as it stands; undefined without one. */
+  readonly aristotle: () => FakeAristotle | undefined;
 }
 
 export const issue: Issue = {
@@ -348,6 +415,27 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
     if (match !== null) return send(200, state.statuses.get(match[1]!) ?? []);
+    match = /^\/pulls\/(\d+)\/files$/.exec(path);
+    if (match !== null) {
+      return send(
+        200,
+        url.searchParams.get("page") === "1"
+          ? state.changed.map((filename) => ({ filename, status: "modified" }))
+          : [],
+      );
+    }
+    match = /^\/contents\/(.+)$/.exec(path);
+    if (match !== null) {
+      const file = state.files.get(decodeURIComponent(match[1]!));
+      if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
+        return send(404, { message: "Not Found" });
+      }
+      return send(200, {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(file).toString("base64"),
+      });
+    }
     match = /^\/issues\/(\d+)\/comments$/.exec(path);
     if (match !== null) {
       const number = Number(match[1]);
@@ -487,7 +575,8 @@ const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "cancelled",
   "paused",
 ];
-const QUESTION = /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+)$/;
+const QUESTION =
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
 
 let lifetimes = 0;
 
@@ -532,6 +621,37 @@ export const runTicket = async (scenario: Scenario) => {
     recursive: true,
   });
 
+  // The fake Aristotle: a launcher for its script, and the login folder it keeps its state in.
+  const login = NodePath.join(folder, "aristotle-login");
+  const fakeState = NodePath.join(login, "fake.json");
+  const cli = NodePath.join(folder, "aristotle");
+  if (scenario.aristotle !== undefined) {
+    NodeFS.mkdirSync(NodePath.join(login, "aristotle"), { recursive: true, mode: 0o700 });
+    NodeFS.writeFileSync(
+      NodePath.join(login, "aristotle", "credentials.json"),
+      JSON.stringify({ api_key: ARISTOTLE_KEY }),
+      { mode: 0o600 },
+    );
+    NodeFS.writeFileSync(
+      fakeState,
+      JSON.stringify({
+        key: ARISTOTLE_KEY,
+        script: scenario.aristotle.script,
+        loseSubmit: scenario.aristotle.loseSubmit === true,
+        projects: [],
+        calls: [],
+        envs: [],
+        authed: [],
+      }),
+    );
+    NodeFS.writeFileSync(
+      cli,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
+      { mode: 0o700 },
+    );
+  }
+
+  let lastFake: FakeAristotle | undefined;
   const world: World = {
     github: new GitHubState(),
     warden: {
@@ -547,7 +667,15 @@ export const runTicket = async (scenario: Scenario) => {
     ticketStates: [],
     refusedMoves: [],
     answered: [],
+    aristotle: () => {
+      // Read while the run's folder is there, and kept for after.
+      if (scenario.aristotle !== undefined && NodeFS.existsSync(fakeState)) {
+        lastFake = JSON.parse(NodeFS.readFileSync(fakeState, "utf8")) as FakeAristotle;
+      }
+      return lastFake;
+    },
   };
+  scenario.github?.(world.github);
   const github = gitHubServer(world.github, publicKey);
   const warden = wardenServer(world);
   const [githubPort, wardenPort] = await Promise.all([listen(github), listen(warden)]);
@@ -557,6 +685,7 @@ export const runTicket = async (scenario: Scenario) => {
     projects: { example: Record<string, unknown> };
   };
   const settings = {
+    ...(scenario.aristotle === undefined ? {} : { aristotle: { cli, config: login } }),
     warden: { port: wardenPort },
     github: {
       api: `http://127.0.0.1:${githubPort}`,
@@ -701,17 +830,18 @@ export const runTicket = async (scenario: Scenario) => {
         if (name === until) return undefined;
         asked.add(name);
         const question = read.questions.find((open) => open.name === name);
-        const choice = scenario.answer(name, world);
-        if (question === undefined || choice === undefined) {
+        const given = scenario.answer(name, world);
+        if (question === undefined || given === undefined) {
           return yield* Effect.die(
             new Error(`The run asked ${name}, which the test didn't expect.`),
           );
         }
-        world.answered.push({ name, choice, request: question.request });
+        const answer = typeof given === "string" ? { choice: given } : given;
+        world.answered.push({ name, choice: answer.choice, request: question.request });
         yield* workflows.answer(
           runId,
           name,
-          { choice, asking: question.asking ?? "" },
+          { ...answer, asking: question.asking ?? "" },
           { label: "test", sessionId: OWNER_SESSION },
         );
       }
@@ -727,26 +857,53 @@ export const runTicket = async (scenario: Scenario) => {
           )).runId;
     });
     const upgrade = scenario.upgrade;
+    const restart = scenario.restart;
+    /** Runs until `when` holds, then stops this server, mid-step if a step is running. */
+    const until = (when: (world: World) => boolean) =>
+      Effect.gen(function* () {
+        while (!when(world)) yield* Effect.sleep("50 millis");
+      });
     const runId =
-      upgrade === undefined
-        ? undefined
-        : yield* Effect.scoped(
+      restart !== undefined
+        ? yield* Effect.scoped(
             Effect.provide(
               Effect.gen(function* () {
                 const started = yield* startRun;
-                const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
-                if (ended !== undefined) {
+                const first = yield* Effect.raceFirst(
+                  Effect.map(drive(yield* Workflows.Workflows, started), (ended) => ended ?? null),
+                  Effect.as(until(restart.when), undefined),
+                );
+                if (first !== undefined) {
                   return yield* Effect.die(
                     new Error(
-                      `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                      `The run ended ${first?.run.status} before the restart: ${first?.run.detail}`,
                     ),
                   );
                 }
                 return started;
               }),
-              yield* serve(upgrade.from),
+              yield* serve(TICKET),
             ),
-          );
+          )
+        : upgrade === undefined
+          ? undefined
+          : yield* Effect.scoped(
+              Effect.provide(
+                Effect.gen(function* () {
+                  const started = yield* startRun;
+                  const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
+                  if (ended !== undefined) {
+                    return yield* Effect.die(
+                      new Error(
+                        `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                      ),
+                    );
+                  }
+                  return started;
+                }),
+                yield* serve(upgrade.from),
+              ),
+            );
     return yield* Effect.scoped(
       Effect.provide(
         Effect.gen(function* () {
@@ -762,6 +919,7 @@ export const runTicket = async (scenario: Scenario) => {
     const ended = await Effect.runPromise(Effect.provide(program, NodeServices.layer));
     return { world, ...ended };
   } finally {
+    world.aristotle();
     github.close();
     warden.close();
     NodeFS.rmSync(folder, { recursive: true, force: true });
