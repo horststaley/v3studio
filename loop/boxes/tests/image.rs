@@ -17,9 +17,9 @@ use common::{TEST_LIMIT, git, run_within, skip, watch};
 /// The longest one image's build may take, and one look into it.
 const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
 const RUN_LIMIT: Duration = Duration::from_secs(120);
-/// The longest the whole image test may take: both roles' builds and their looks, inside the
-/// Loop Box job's 50 minutes.
-const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(35 * 60);
+/// The longest the whole image test may take: both roles' builds, the builder's browser image's,
+/// and their looks, inside the Loop Box job's 60 minutes.
+const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/image/git-credential-loop");
 
@@ -310,6 +310,16 @@ fn the_browser_image_pins_each_download_and_installs_from_the_snapshot_alone() {
         containerfile.contains("\"URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}\"")
     );
     assert_eq!(containerfile.matches("URIs:").count(), 1);
+    // The box image's proxy variables name its relay, which isn't there at build time: both steps
+    // that download unset them, and apt fails on an index it can't fetch.
+    assert_eq!(
+        containerfile
+            .matches("unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy;")
+            .count(),
+        2
+    );
+    assert_eq!(containerfile.matches("apt-get update").count(), 1);
+    assert!(containerfile.contains("apt-get update --error-on=any;"));
 
     let skill = image_dir().join("browser/skills/box-browser/SKILL.md");
     let text = std::fs::read_to_string(skill).unwrap();
@@ -788,8 +798,9 @@ fn the_browser_image_pictures_a_local_page_in_a_box(podman: &Path, box_image: &s
         "ok - opens a page on the box's loopback\n",
         "ok - takes four pictures\n",
         "ok - the narrow dark picture is a 390x844 PNG\n",
-        "ok - refuses the page's request to example.com\n",
-        "ok - refuses the page's request to 1.1.1.1\n",
+        "ok - refuses the page's and its workers' requests to example.com\n",
+        "ok - refuses the page's and its workers' requests to example.org\n",
+        "ok - refuses a redirect's, the workers' and WebSocketStream's connections to the relay's port\n",
         "ok - won't open https://example.com/\n",
         "selftest passed\n",
         "outside-unreachable\n",

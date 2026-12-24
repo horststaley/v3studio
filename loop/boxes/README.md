@@ -481,18 +481,20 @@ podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
   -t loop-box:builder-browser .
 ```
 
-- **No new reach:** the box is the same box, `--network=none` and all. Chrome starts with
-  `--no-proxy-server` and none of the proxy variables, and `box-browser` aborts every request
-  whose host isn't `127.0.0.1`, `localhost` or `[::1]`, or that names the relay's port, and lists
-  each host it refused; it opens nothing else. A page that needs the internet loads without
-  those parts, and the agent says which it couldn't see.
+- **No new reach:** the box is the same box, `--network=none` and all. Chrome starts with none
+  of the proxy variables and sends every connection, from a page or any worker, loopback's too,
+  through a SOCKS gate in `box-browser`, which carries one to `127.0.0.1`, `localhost` or `::1`
+  and refuses any other, the relay's port and its own among them; WebRTC sends no UDP outside
+  it. `box-browser` also aborts a page's requests to other hosts, and lists each host refused
+  either way; it opens nothing else. A page that needs the internet loads without those parts,
+  and the agent says which it couldn't see.
 - **Chrome's own sandbox is off.** It needs new user namespaces, which podman's seccomp profile
   refuses a box with no capabilities, or a setuid helper, which `no-new-privileges` stops. The
   box is the wall, as it is for everything else the agent runs: a page that took over the
   renderer would hold what the agent holds already, the box's user, its checkout, no key and no
   network. Nothing of the box is loosened for it.
 - **Pictures** stay in the box, where the agent reads them. A picture over 4 MB isn't written,
-  and a whole page is cut at 16,384 px tall, which is what a run will keep.
+  and a whole page is cut at 4,096 px wide and 16,384 px tall, which is what a run will keep.
 - `box-browser selftest` serves a page on the box's loopback, drives and pictures it, and checks
   that its outside requests are refused. `tests/browser-vm.sh` builds both images in a podman
   store of its own on the machine that runs the boxes, and runs it in a box with the launcher's
@@ -803,7 +805,7 @@ say so. Fork CI's Loop Box job runs them all with real rootless podman on GitHub
 as the runner's user, and sets `LOOP_BOX_CI=1`, which makes a skip fail. That shows the box works
 on a stock runner; the owner runs the tests on their own machine once after the setup. No test
 can hang a run. Every test ends the run if it is still going after five minutes (a real box's,
-its image's first pull included, after fifteen; the image test after 35), naming itself and
+its image's first pull included, after fifteen; the image test after 45), naming itself and
 what its stand-ins were given; and a command a test starts through the bed is killed after four
 minutes, with everything it started, and the test fails with what it printed. Building a role's
 image may take twelve minutes and each look into it two.

@@ -1,8 +1,8 @@
 #!/usr/local/bin/node
-// box-browser: a headless Chrome in a loop box, for the app an agent starts on the box's own
-// loopback. One browser stays up between commands, so an agent can click through its app, read
-// the page and its errors, and take pictures, wide and phone-narrow, light and dark. It reaches
-// the box's loopback alone: no proxy, and every request to another host is refused and listed.
+// box-browser: a headless Chrome in a loop box, kept up between commands, for the app an agent
+// starts on the box's loopback: click through it, read it and its errors, and picture it. Every
+// connection Chrome makes, from a page or a worker, goes through a SOCKS gate of its own that
+// carries loopback alone and refuses, and lists, anything else.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -17,6 +17,7 @@ const HOME = process.env.HOME || "/home/box";
 const STATE = NodePath.join(HOME, ".box-browser");
 const SOCKET = NodePath.join(STATE, "sock");
 const LOG = NodePath.join(STATE, "log");
+const LOCK = NodePath.join(STATE, "lock");
 const PICTURES = NodePath.join(HOME, "pictures");
 
 const VIEWS = { wide: { width: 1440, height: 900 }, narrow: { width: 390, height: 844 } };
@@ -24,11 +25,15 @@ const THEMES = ["light", "dark"];
 /** The most a picture may weigh, and how tall a whole-page one may be: what a run keeps. */
 const MAX_PICTURE = 4 * 1024 * 1024;
 const MAX_HEIGHT = 16384;
+const MAX_WIDTH = 4096;
 /** The relay's port on the box's loopback, the box's one way out: never the browser's. */
 const RELAY_PORT = "3128";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const IDLE_MS = 30 * 60_000;
 const TIMEOUT_MS = 30_000;
+/** How long a command may take before its answer says so; a stuck page can't hold the rest. */
+const COMMAND_MS = { eval: TIMEOUT_MS, wait: 75_000 };
+const DEFAULT_COMMAND_MS = 120_000;
 const START_MS = 60_000;
 const MAX_EVENTS = 500;
 const MAX_LINE = 1000;
@@ -81,6 +86,15 @@ function hostOf(raw) {
   }
 }
 
+/** `work`, or a failure saying `why` once `ms` have passed. */
+function within(work, ms, why = `no answer in ${ms} ms`) {
+  let timer;
+  const late = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error(why)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (cut)` : text);
 
 /** A PNG's width and height, from its header; null for anything else. */
@@ -108,14 +122,161 @@ function versions() {
   return `box-browser: Playwright ${pkg.version}, Chrome headless shell ${shell.browserVersion}`;
 }
 
+/** The host a SOCKS request names, as `reachable` reads a URL's: an IPv6 address in brackets. */
+function socksHost(type, bytes) {
+  if (type === 1) return [...bytes].join(".");
+  // Chrome names an IPv6 address as a name, unbracketed.
+  let host = bytes.toString("latin1").toLowerCase();
+  if (type === 4) {
+    const groups = [];
+    for (let i = 0; i < 16; i += 2) groups.push(bytes.readUInt16BE(i).toString(16));
+    host = groups.join(":");
+  }
+  return NodeNet.isIPv6(host) ? new URL(`http://[${host}]/`).hostname : host;
+}
+
+/**
+ * A SOCKS5 gate on the box's loopback that Chrome sends every connection through: one to the
+ * box's loopback, but for the relay's port and the gate's own, is carried; any other is refused
+ * and handed to `refuse`. Answers the gate's port.
+ */
+function socksGate(refuse) {
+  let own = 0;
+  const server = NodeNet.createServer((client) => {
+    client.on("error", () => {});
+    client.setTimeout(TIMEOUT_MS, () => client.destroy());
+    const answer = (code) => client.end(Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]));
+    let input = Buffer.alloc(0);
+    let greeted = false;
+    const onData = (chunk) => {
+      input = Buffer.concat([input, chunk]);
+      if (input.length > 600 || input[0] !== 5) return client.destroy();
+      if (!greeted) {
+        if (input.length < 2 || input.length < 2 + input[1]) return;
+        const methods = input.subarray(2, 2 + input[1]);
+        input = input.subarray(2 + input[1]);
+        if (!methods.includes(0)) return client.end(Buffer.from([5, 0xff]));
+        greeted = true;
+        client.write(Buffer.from([5, 0]));
+        if (input.length === 0) return;
+        if (input[0] !== 5) return client.destroy();
+      }
+      if (input.length < 5) return;
+      const type = input[3];
+      const start = type === 3 ? 5 : 4;
+      const length = type === 1 ? 4 : type === 4 ? 16 : type === 3 ? input[4] : -1;
+      if (length < 0) return answer(8);
+      if (input.length < start + length + 2) return;
+      client.removeListener("data", onData);
+      client.pause();
+      client.setTimeout(0);
+      if (input[1] !== 1) return answer(7);
+      const host = socksHost(type, input.subarray(start, start + length));
+      const port = input.readUInt16BE(start + length);
+      const early = input.subarray(start + length + 2);
+      if (!LOOPBACK.has(host) || String(port) === RELAY_PORT || port === own) {
+        refuse(`${host}:${port}`);
+        return answer(2);
+      }
+      // As Chrome does, `localhost` is either loopback address, whichever the app listens on.
+      const addresses =
+        host === "localhost" ? ["127.0.0.1", "::1"] : [host.replace(/^\[|\]$/g, "")];
+      let upstream;
+      client.on("close", () => upstream?.destroy());
+      const dial = (i) => {
+        upstream = NodeNet.connect({ host: addresses[i], port });
+        let connected = false;
+        upstream.on("connect", () => {
+          connected = true;
+          client.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
+          if (early.length > 0) upstream.write(early);
+          client.pipe(upstream);
+          upstream.pipe(client);
+          client.resume();
+          upstream.on("close", () => client.destroy());
+        });
+        upstream.on("error", () => {
+          if (connected) client.destroy();
+          else if (i + 1 < addresses.length) dial(i + 1);
+          else answer(5);
+        });
+      };
+      dial(0);
+    };
+    client.on("data", onData);
+  });
+  return new Promise((done, fail) => {
+    server.on("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      own = server.address().port;
+      done(own);
+    });
+  });
+}
+
+/** A process's identity: its pid and start time, so a pid used again isn't taken for it. */
+function identity(pid) {
+  try {
+    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
+    // The start time is the 20th field after the command's name, which ends at the last ")".
+    return `${pid} ${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a live process holds the lock: one serving the browser, or starting to. */
+function lockHeld() {
+  let held;
+  let age;
+  try {
+    held = NodeFS.readFileSync(LOCK, "utf8").trim();
+    age = Date.now() - NodeFS.statSync(LOCK).mtimeMs;
+  } catch {
+    return false;
+  }
+  const pid = Number(held.split(" ")[0]);
+  return Number.isInteger(pid) && pid > 0 ? identity(pid) === held : age <= 10_000;
+}
+
+/**
+ * Takes the lock that makes this the one process serving the browser, or answers false when
+ * another holds it. A lock whose process is gone, or left empty for a while, is taken over.
+ */
+function takeLock() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = NodeFS.openSync(LOCK, "wx", 0o600);
+      NodeFS.writeSync(fd, identity(process.pid) ?? String(process.pid));
+      NodeFS.closeSync(fd);
+      return true;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+    if (lockHeld()) return false;
+    NodeFS.rmSync(LOCK, { force: true });
+  }
+  return false;
+}
+
+/** Gives the lock up, if it is this process's. */
+function releaseLock() {
+  try {
+    if (NodeFS.readFileSync(LOCK, "utf8").trim() === identity(process.pid)) NodeFS.rmSync(LOCK);
+  } catch {}
+}
+
 // The browser's side: one process that holds the browser and answers commands on a socket.
 
 async function serve() {
   NodeFS.mkdirSync(STATE, { recursive: true, mode: 0o700 });
-  if (await answers(SOCKET)) return; // Another is serving already.
+  if (!takeLock()) return; // Another serves, or is starting to.
+  // With the lock, any socket there is a stopped one's.
   NodeFS.rmSync(SOCKET, { force: true });
 
   const { chromium } = await import("playwright-core");
+  const refused = new Set();
+  const gate = await socksGate((target) => refused.add(target));
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
     if (/^(https?|all|no)_proxy$/i.test(name)) delete env[name];
@@ -128,10 +289,13 @@ async function serve() {
     chromiumSandbox: false,
     env,
     args: [
-      "--no-proxy-server",
+      // Every connection, loopback's too, from pages and workers alike, through the gate.
+      `--proxy-server=socks5://127.0.0.1:${gate}`,
+      "--proxy-bypass-list=<-loopback>",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1",
       "--disable-dev-shm-usage",
       "--disable-gpu",
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]",
     ],
   });
   const context = await browser.newContext({
@@ -140,7 +304,6 @@ async function serve() {
     serviceWorkers: "block",
   });
   const events = [];
-  const refused = new Set();
   const note = (line) => {
     if (events.length < MAX_EVENTS) events.push(cut(line, MAX_LINE));
   };
@@ -253,33 +416,49 @@ async function serve() {
           await page.setViewportSize(VIEWS[view]);
           for (const theme of themes) {
             await page.emulateMedia({ colorScheme: theme });
-            // Two frames, so the page has drawn itself in the new size and scheme.
-            await page
-              .evaluate(
+            // Two frames, so the page has drawn itself in the new size and scheme; a page that
+            // never draws a frame gets two seconds.
+            await within(
+              page.evaluate(
                 () =>
                   new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-              )
-              .catch(() => {});
+              ),
+              2000,
+            ).catch(() => {});
             const options = { animations: "disabled", caret: "hide", timeout: TIMEOUT_MS };
-            let tall = false;
+            let clipped = false;
             if (full) {
-              const height = await page.evaluate(() =>
-                Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
-              );
+              // The whole page, but never past what a run keeps, however wide or tall it says
+              // it is: Chrome draws only the clip.
+              const extent = await within(
+                page.evaluate(() => [
+                  Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
+                  Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
+                ]),
+                5000,
+              ).catch(() => null);
+              if (extent === null) throw new Error("the page didn't say how big it is");
+              const [width, height] = extent.map((n) => (Number.isFinite(n) ? n : Infinity));
+              clipped = width > MAX_WIDTH || height > MAX_HEIGHT;
               options.fullPage = true;
-              if (height > MAX_HEIGHT) {
-                tall = true;
-                options.clip = { x: 0, y: 0, width: VIEWS[view].width, height: MAX_HEIGHT };
-              }
+              options.clip = {
+                x: 0,
+                y: 0,
+                width: Math.max(1, Math.min(width, MAX_WIDTH)),
+                height: Math.max(1, Math.min(height, MAX_HEIGHT)),
+              };
             }
             const png = await page.screenshot(options);
             const file = NodePath.join(PICTURES, `${name}-${view}-${theme}.png`);
             const size = pngSize(png);
-            if (size === null) {
+            if (size === null || png.length > MAX_PICTURE) {
+              // An older picture by this name would read as this one's.
+              NodeFS.rmSync(file, { force: true });
               failed = true;
+            }
+            if (size === null) {
               lines.push(`${view} ${theme}: Chrome's picture wasn't a PNG`);
             } else if (png.length > MAX_PICTURE) {
-              failed = true;
               lines.push(
                 `${view} ${theme}: ${(png.length / 1048576).toFixed(1)} MB, over the 4 MB a run keeps: take it without --full`,
               );
@@ -287,7 +466,7 @@ async function serve() {
               NodeFS.writeFileSync(file, png, { mode: 0o644 });
               const kb = Math.ceil(png.length / 1024);
               lines.push(
-                `${file} (${size.width}x${size.height}, ${kb} KB)${tall ? `, cut at ${MAX_HEIGHT} px tall` : ""}`,
+                `${file} (${size.width}x${size.height}, ${kb} KB)${clipped ? `, cut at ${MAX_WIDTH}x${MAX_HEIGHT} px` : ""}`,
               );
             }
           }
@@ -314,6 +493,11 @@ async function serve() {
     idle = setTimeout(stop, IDLE_MS);
   };
   let queue = Promise.resolve();
+  const limited = (name, work) => {
+    const ms = COMMAND_MS[name] ?? DEFAULT_COMMAND_MS;
+    const why = `${name} didn't finish in ${ms / 1000} s: the page may be stuck. box-browser close, then open it again`;
+    return within(work, ms, why);
+  };
   const server = NodeNet.createServer((conn) => {
     let input = "";
     conn.setEncoding("utf8");
@@ -324,20 +508,29 @@ async function serve() {
       if (end === -1) return;
       conn.removeAllListeners("data");
       touch();
-      queue = queue.then(async () => {
+      let request;
+      try {
+        request = JSON.parse(input.slice(0, end));
+      } catch {
+        request = {};
+      }
+      const run = async () => {
         let reply;
         try {
-          const request = JSON.parse(input.slice(0, end));
           const command = Object.hasOwn(commands, request.command)
             ? commands[request.command]
             : undefined;
           if (command === undefined) throw new Error(`no command ${request.command}`);
-          reply = { ok: true, text: await command(request) };
+          reply = { ok: true, text: await limited(request.command, command(request)) };
         } catch (e) {
           reply = { ok: false, text: e instanceof Error ? e.message : String(e) };
         }
+        touch();
         conn.end(`${JSON.stringify(reply)}\n`);
-      });
+      };
+      // Status and close answer at once, even while a command is stuck.
+      if (request.command === "status" || request.command === "close") run();
+      else queue = queue.then(run);
     });
     conn.on("error", () => {});
   });
@@ -347,15 +540,16 @@ async function serve() {
     stopping = true;
     server.close();
     NodeFS.rmSync(SOCKET, { force: true });
+    releaseLock();
     await browser.close().catch(() => {});
     process.exit(0);
   }
   browser.on("disconnected", stop);
   process.on("SIGTERM", stop);
   server.on("error", (e) => {
-    // Another started serving first: it serves, and this one goes.
     process.stderr.write(`box-browser: ${e.message}\n`);
-    browser.close().finally(() => process.exit(e.code === "EADDRINUSE" ? 0 : 1));
+    releaseLock();
+    browser.close().finally(() => process.exit(1));
   });
   server.listen(SOCKET, touch);
 }
@@ -413,7 +607,8 @@ async function start() {
   const by = Date.now() + START_MS;
   while (Date.now() < by) {
     if (await answers(SOCKET)) return;
-    if (exited && !(await answers(SOCKET))) break;
+    // Ours may have gone because another took the lock first: wait for that one.
+    if (exited && !lockHeld() && !(await answers(SOCKET))) break;
     await new Promise((done) => setTimeout(done, 100));
   }
   const tail = NodeFS.existsSync(LOG) ? NodeFS.readFileSync(LOG, "utf8").slice(-4000) : "";
@@ -496,25 +691,64 @@ const SELFTEST_PAGE = `<!doctype html>
 <h1>Waiting</h1>
 <button onclick="document.querySelector('h1').textContent='Changed'; console.error('selftest: clicked')">Change</button>
 <img src="https://example.com/selftest.png" alt="">
+<img src="/to-relay" alt="">
 <script>
   fetch("http://1.1.1.1/selftest").catch(() => {});
   try { new WebSocket("ws://example.net/selftest"); } catch {}
+  // Ways past a page's request filters, each at the relay's port: a redirect (the image above),
+  // a shared worker, a worker's WebSocket, and a WebSocketStream.
+  try { new SharedWorker("/worker.js"); } catch {}
+  try { new Worker("/worker.js"); } catch {}
+  try { if (globalThis.WebSocketStream) new WebSocketStream("ws://127.0.0.1:${RELAY_PORT}/stream"); } catch {}
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) =>
     console.error(e.matches ? "selftest: dark" : "selftest: light"));
 </script>
 </body></html>`;
+
+const SELFTEST_WORKER = `
+fetch("http://127.0.0.1:${RELAY_PORT}/worker").catch(() => {});
+fetch("https://example.org/worker").catch(() => {});
+try { new WebSocket("ws://127.0.0.1:${RELAY_PORT}/worker"); } catch {}
+`;
+
+/**
+ * Listens on the relay's port when it's free (outside a box), counting what reaches it; in a box
+ * the relay holds it, and the image test's stand-in proxy counts instead.
+ */
+function relayTrap() {
+  const reached = { count: 0, listening: false };
+  const trap = NodeNet.createServer((conn) => {
+    reached.count++;
+    conn.destroy();
+  });
+  trap.on("error", () => {});
+  return new Promise((done) => {
+    trap.listen(Number(RELAY_PORT), "127.0.0.1", () => {
+      reached.listening = true;
+      done({ reached, trap });
+    });
+    trap.on("error", () => done({ reached, trap: null }));
+  });
+}
 
 async function selftest() {
   const server = NodeHttp.createServer((req, res) => {
     if (req.url === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(SELFTEST_PAGE);
+    } else if (req.url === "/to-relay") {
+      res.writeHead(302, { location: `http://127.0.0.1:${RELAY_PORT}/redirected` });
+      res.end();
+    } else if (req.url === "/worker.js") {
+      res.writeHead(200, { "content-type": "text/javascript" });
+      res.end(SELFTEST_WORKER);
     } else {
       res.writeHead(404);
       res.end();
     }
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { reached, trap } = await relayTrap();
   const url = `http://127.0.0.1:${server.address().port}/`;
   let failures = 0;
   const check = (ok, what, said) => {
@@ -550,15 +784,28 @@ async function selftest() {
         JSON.stringify(size),
       );
     }
+    await send({ command: "wait", target: "1000" });
     r = await send({ command: "errors" });
     check(r.ok && r.text.includes("selftest: clicked"), "lists the page's console errors", r.text);
     check(r.ok && r.text.includes("selftest: dark"), "shows the page in the dark scheme", r.text);
-    for (const host of ["example.com", "1.1.1.1", "example.net"]) {
+    for (const host of ["example.com", "1.1.1.1", "example.net", "example.org"]) {
       check(
         r.ok &&
           new RegExp(`refused, outside the box: .*${host.replaceAll(".", "\\.")}`).test(r.text),
-        `refuses the page's request to ${host}`,
+        `refuses the page's and its workers' requests to ${host}`,
         r.text,
+      );
+    }
+    check(
+      r.ok && r.text.includes(`127.0.0.1:${RELAY_PORT}`),
+      `refuses a redirect's, the workers' and WebSocketStream's connections to the relay's port`,
+      r.text,
+    );
+    if (reached.listening) {
+      check(
+        reached.count === 0,
+        "nothing reached the relay's port",
+        `${reached.count} connections`,
       );
     }
     for (const outside of [
@@ -576,6 +823,7 @@ async function selftest() {
   } finally {
     await send({ command: "close" }).catch(() => {});
     server.close();
+    trap?.close();
   }
   process.stdout.write(failures === 0 ? "selftest passed\n" : `selftest failed: ${failures}\n`);
   return failures === 0;

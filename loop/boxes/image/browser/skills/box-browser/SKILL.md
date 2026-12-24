@@ -22,7 +22,7 @@ proxy's.
   why. A dialog is dismissed, and listed there.
 - **Pictures:** `box-browser shot <name>` takes four, wide (1440x900) and narrow (390x844), in
   the light and the dark scheme, into `~/pictures/<name>-<view>-<scheme>.png`; `--view`,
-  `--theme` and `--full` (the whole page, up to 16,384 px tall) narrow or widen it. Look at each
+  `--theme` and `--full` (the whole page, up to 4,096 by 16,384 px) narrow or widen it. Look at each
   with your Read tool before you say what it shows. A picture over 4 MB isn't kept: take a
   smaller one. If the scheme doesn't change, the app reads it only at load: open the page again.
 - **What a picture is:** your word, not proof. Take one of each screen your change touches, in

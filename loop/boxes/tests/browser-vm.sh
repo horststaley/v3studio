@@ -12,9 +12,14 @@
 
 set -uo pipefail
 
-boxes="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+boxes="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+# Made absolute before the script moves to the checkout.
 pictures_out="${1:-}"
-work="$(mktemp -d "${TMPDIR:-/var/tmp}/loop-box-browser-check.XXXXXX")"
+if [ -n "$pictures_out" ]; then
+  mkdir -p "$pictures_out" && pictures_out="$(cd "$pictures_out" && pwd)" || exit 1
+fi
+work="$(mktemp -d "${TMPDIR:-/var/tmp}/loop-box-browser-check.XXXXXX")" || exit 1
+work="$(cd "$work" && pwd)" || exit 1
 name="loop-box-browser-check-$$"
 store=(--root "$work/storage" --runroot "$work/run" --storage-driver overlay)
 plain="localhost/$name:builder"
@@ -72,18 +77,17 @@ check $? "the builder image has no browser"
 boxed selftest "$browser" 'box-browser selftest >&2 && tar -C "$HOME/pictures" -cf - .' \
   > "$work/pictures.tar"
 check $? "box-browser selftest passes in a box"
+# The box must start and curl run, so a box that never started doesn't pass for a wall.
 for url in http://1.1.1.1/ https://example.com/; do
-  if boxed outside "$browser" "curl -sS --noproxy '*' --max-time 10 -o /dev/null $url" 2> /dev/null; then
-    check 1 "the box's shell can't reach $url"
-  else
-    check 0 "the box's shell can't reach $url"
-  fi
+  said="$(boxed outside "$browser" \
+    "curl -sS --noproxy '*' --max-time 10 -o /dev/null $url 2> /dev/null; echo \"curl \$?\"")"
+  [ -n "$said" ] && [ "$said" != "curl 0" ] && [ "${said#curl }" != "$said" ]
+  check $? "the box's shell can't reach $url ($said)"
 done
 
-if [ -n "$pictures_out" ] && [ -s "$work/pictures.tar" ]; then
-  mkdir -p "$pictures_out"
+if [ -n "$pictures_out" ]; then
   tar -C "$pictures_out" -xf "$work/pictures.tar"
-  echo "# the self-test's pictures are in $pictures_out"
+  check $? "copies the self-test's pictures to $pictures_out"
 fi
 
 if [ "$failures" = 0 ]; then
