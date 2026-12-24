@@ -464,6 +464,40 @@ podman build --build-arg ROLE=reviewer \
   argument of that name, `http://anthropic.loop.internal` unless named, and must be a route's
   own URL, `http://<route>.loop.internal`, with no path: the route adds its own.
 
+### The browser image
+
+A project whose changes have screens names a browser image for its roles instead: the role's
+image with a headless Chrome, the Playwright that drives it, and `box-browser`, the command an
+agent uses to open the app it starts on the box's loopback, click through it, read the page and
+its errors, and take pictures, wide (1440x900) and narrow (390x844), light and dark, into
+`~/pictures`. Other projects keep the plain image, which has none of it.
+`image/browser/Containerfile` builds it on the role's image, and `image/browser/pins` names
+Playwright's version, the Chrome headless shell it drives, and their digests, checked before
+anything of them is unpacked, and the Ubuntu snapshot Chrome's libraries and fonts come from:
+
+```sh
+podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder .
+podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
+  -t loop-box:builder-browser .
+```
+
+- **No new reach:** the box is the same box, `--network=none` and all. Chrome starts with
+  `--no-proxy-server` and none of the proxy variables, and `box-browser` aborts every request
+  whose host isn't `127.0.0.1`, `localhost` or `[::1]`, or that names the relay's port, and lists
+  each host it refused; it opens nothing else. A page that needs the internet loads without
+  those parts, and the agent says which it couldn't see.
+- **Chrome's own sandbox is off.** It needs new user namespaces, which podman's seccomp profile
+  refuses a box with no capabilities, or a setuid helper, which `no-new-privileges` stops. The
+  box is the wall, as it is for everything else the agent runs: a page that took over the
+  renderer would hold what the agent holds already, the box's user, its checkout, no key and no
+  network. Nothing of the box is loosened for it.
+- **Pictures** stay in the box, where the agent reads them. A picture over 4 MB isn't written,
+  and a whole page is cut at 16,384 px tall, which is what a run will keep.
+- `box-browser selftest` serves a page on the box's loopback, drives and pictures it, and checks
+  that its outside requests are refused. `tests/browser-vm.sh` builds both images in a podman
+  store of its own on the machine that runs the boxes, and runs it in a box with the launcher's
+  options, as the boxes' user, then removes everything it made.
+
 ## The box's checkout
 
 V3 Studio's worktrees are linked `git worktree`s, whose `.git` names a folder in the project's
@@ -704,7 +738,12 @@ config in a test folder:
   registry, the relay as the entrypoint, and, with the launcher's own options, a box that commits
   in its own checkout and changes none of the project's objects or refs; and, through a stand-in
   proxy on its socket, that git, gh, npm and cargo ask for their routes alone, git and gh with
-  the box's `GH_TOKEN`, and an https request comes as a `CONNECT`.
+  the box's `GH_TOKEN`, and an https request comes as a `CONNECT`. It builds the builder's
+  browser image on it and checks its pinned versions and files, that the plain image has no
+  browser, and, in a box with the launcher's own options, that `box-browser selftest` passes,
+  the box's shell reaches nothing outside, and nothing reaches the proxy's socket. Without
+  podman, it checks that each of the browser image's downloads is pinned and checked and that
+  apt reads the snapshot alone.
 
 `proxy/`'s `cargo test` runs the proxy's unit tests, and these:
 

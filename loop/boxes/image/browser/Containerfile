@@ -1,0 +1,68 @@
+# The loop boxes' browser image: a role's box image (image/Containerfile) with a pinned Chrome
+# headless shell, the Playwright that drives it, and `box-browser`, for projects whose changes
+# have screens. Projects without screens keep the plain image. Build the role's image first, then
+# this on it, from `loop/boxes`:
+#
+#   podman build --build-arg ROLE=builder -f image/Containerfile -t loop-box:builder .
+#   podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
+#     -t loop-box:builder-browser .
+#
+# and name it in the launcher's config by the digest podman prints, as the plain image is.
+
+# The role's box image, by the tag or digest it was built as.
+ARG BOX
+
+FROM ${BOX} AS snapshot
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+COPY image/browser/pins /usr/local/share/loop-box/browser-pins
+# apt reads Ubuntu's archive as the pinned snapshot has it, which it checks against the
+# snapshot's signed index, so a rebuild gets the same packages.
+RUN set -eu; . /usr/local/share/loop-box/browser-pins; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
+    printf '%s\n' 'Types: deb' \
+      "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
+      'Suites: noble noble-updates noble-security' 'Components: main universe' \
+      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+      > /etc/apt/sources.list.d/ubuntu-snapshot.sources
+
+FROM snapshot AS fetch
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends unzip
+# Each download is checked against its pinned digest before anything of it is unpacked.
+RUN set -eu; . /usr/local/share/loop-box/browser-pins; \
+    fetch() { curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$2"; }; \
+    cd /tmp; \
+    fetch playwright.tgz "https://registry.npmjs.org/playwright-core/-/playwright-core-${PLAYWRIGHT_VERSION}.tgz"; \
+    echo "${PLAYWRIGHT_SHA512}  playwright.tgz" | sha512sum -c -; \
+    mkdir -p /out/node_modules/playwright-core; \
+    tar -xzf playwright.tgz -C /out/node_modules/playwright-core --strip-components=1 --no-same-owner; \
+    fetch chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip"; \
+    echo "${CHROME_SHA256}  chrome.zip" | sha256sum -c -; \
+    unzip -q chrome.zip -d /out; \
+    chmod 0755 /out/chrome-headless-shell-linux64/chrome-headless-shell; \
+    rm -f playwright.tgz chrome.zip; \
+    grep -q "\"browserVersion\": \"${CHROME_VERSION}\"" /out/node_modules/playwright-core/browsers.json
+
+FROM snapshot
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+# Chrome's libraries (Playwright's list for Ubuntu 24.04), and fonts for faithful pictures.
+RUN set -eu; apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 \
+      libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
+      libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
+      libxkbcommon0 libxrandr2 libvulkan1 libfontconfig1 libfreetype6 \
+      fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-wqy-zenhei; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=fetch --chown=root:root /out /usr/local/lib/box-browser
+COPY --chown=root:root --chmod=0644 image/browser/box-browser.mjs /usr/local/lib/box-browser/box-browser.mjs
+COPY --chown=root:root image/browser/skills /etc/claude-code/.claude/skills
+RUN chmod -R a+rX,go-w /usr/local/lib/box-browser /etc/claude-code \
+    && ln -s /usr/local/lib/box-browser/box-browser.mjs /usr/local/bin/box-browser \
+    && chmod 0755 /usr/local/lib/box-browser/box-browser.mjs \
+    && missing="$(ldd /usr/local/lib/box-browser/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found' || true)" \
+    && if [ -n "${missing}" ]; then echo "${missing}" >&2; exit 1; fi \
+    && box-browser --version
+
+LABEL org.opencontainers.image.description="The loop boxes' agent image, with a browser"

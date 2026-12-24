@@ -748,7 +748,7 @@ jobs:
           cargo build --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --no-fail-fast
-          shellcheck setup.sh image/git-credential-loop
+          shellcheck -x setup.sh image/git-credential-loop tests/browser-vm.sh
           bash setup.sh --dry-run "$USER" > /dev/null
 
   # Swift and Kotlin lint. On Linux, from the runner's Homebrew: GitHub's macOS arm64 runners
