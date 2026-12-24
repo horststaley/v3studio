@@ -383,12 +383,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
             (word) => accountTerm.test(word) || accountFiller.test(word) || /^[a-z]{0,2}\\d*$/.test(word),
           )));
     const form = password && password !== UNSURE ? password.form : null;
-    const scope = form ? candidates.filter((input) => input.form === form) : candidates;
+    // A page with password fields but none chosen (unsure, or all for a new password) keeps the
+    // username to their forms: a newsletter box elsewhere is no part of that sign-in.
+    const passwordForms = candidates.filter((input) => input.type === "password").map((input) => input.form);
+    const scope = form
+      ? candidates.filter((input) => input.form === form)
+      : password === null || password === UNSURE
+        ? passwordForms.length
+          ? candidates.filter((input) => passwordForms.includes(input.form))
+          : candidates
+        : candidates;
     const said = scope.filter(saysUser);
     const marked = said.filter((input) => tokens(input).includes("username"));
     // With no password to anchor it, a field that only says email or account is the username when
     // no other text field on the page could be: a newsletter box beside an unread "Customer ID".
-    const rivals = form || marked.length
+    const rivals = form || marked.length || passwordForms.length
       ? []
       : candidates.filter(
           (input) =>

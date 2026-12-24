@@ -826,6 +826,24 @@ describe("sign-in fill", () => {
     }
   });
 
+  it("types no username outside the password fields' forms when no password is chosen", async () => {
+    for (const form of [
+      `<form><input type="password" name="pw1"><input type="password" name="pw2"></form>`,
+      `<form><label for="pa">Password</label><input id="pa" type="password" name="pw">
+        <label for="pb">Confirm password</label><input id="pb" type="password" name="pw2"></form>`,
+      `<form><label for="pa">New password</label><input id="pa" type="password" name="pw">
+        <label for="pb">Confirm password</label><input id="pb" type="password" name="pw2"></form>`,
+    ]) {
+      await open(
+        `${SITE}/password-elsewhere`,
+        `<header><form><input type="email" name="newsletter" placeholder="Email"></form></header>${form}`,
+      );
+      const result = await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD });
+      expect(result.outcome === "filled" ? result.filled : [], form).toEqual([]);
+      expect(await value("[name=newsletter]"), form).toBe("");
+    }
+  });
+
   it("takes a field a page marks for the username even when it's named for a person's name", async () => {
     for (const name of ["name", "displayName", "fullName", "firstName", "lastName", "surname"]) {
       await open(

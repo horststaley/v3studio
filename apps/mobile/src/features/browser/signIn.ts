@@ -120,6 +120,14 @@ export function afterSignIn(
         next: sent.every((kind) => result.filled.includes(kind)) ? "done" : "nextPage",
       };
     }
+    case "unsure": {
+      // Nothing was typed; a value no field was even unsure about is named too.
+      const missing = sent.filter((kind) => !result.unsure.includes(kind));
+      return {
+        notice: missing.length > 0 ? { outcome: "partly", unsure: result.unsure, missing } : result,
+        next: "stay",
+      };
+    }
     case "siteChanged":
       return { notice: result, next: "siteLost" };
     case "site":

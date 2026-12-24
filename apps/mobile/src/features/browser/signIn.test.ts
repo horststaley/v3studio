@@ -80,7 +80,12 @@ describe("sign-in sheet", () => {
     });
     const none = { outcome: "unsure", unsure: ["password", "oneTimeCode"] } as const;
     expect(keptSignInValues(values, none)).toBe(values);
-    expect(afterSignIn(signInKinds(values), none)).toEqual({ notice: none, next: "stay" });
+    // The username, sent but with no field at all, is named as well.
+    expect(afterSignIn(signInKinds(values), none)).toEqual({
+      notice: { outcome: "partly", unsure: ["password", "oneTimeCode"], missing: ["username"] },
+      next: "stay",
+    });
+    expect(afterSignIn(["password", "oneTimeCode"], none)).toEqual({ notice: none, next: "stay" });
   });
 
   it("clears every value once the page has left the site", () => {
