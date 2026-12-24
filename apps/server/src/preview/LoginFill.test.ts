@@ -138,6 +138,12 @@ describe("sign-in fill", () => {
       `<input name="f" type="password" aria-label="Security code">`,
       `<input name="smsCode" type="password">`,
       `<label for="p">Enter the passcode we emailed you</label><input id="p" name="passcode" type="password">`,
+      `<input name="f" type="password" placeholder="Security code">`,
+      `<label for="p">Enter the <strong>code</strong> we sent</label><input id="p" name="f" type="password">`,
+      `<input name="employee_code" type="password">`,
+      `<input name="f" type="password" aria-label="Gift card PIN">`,
+      `<label for="p"><span class="required">*</span> Verification code</label><input id="p" name="f" type="password">`,
+      `<label for="p"><svg><title>Shield</title></svg>Verification code</label><input id="p" name="f" type="password">`,
     ]) {
       await open(`${SITE}/masked-code`, `<form>${field}</form>`);
       expect(await fillLogin(cdp, SITE, { password: PASSWORD }), field).toEqual({
@@ -516,6 +522,12 @@ describe("sign-in fill", () => {
     for (const field of [
       `<input name="zipcode">`,
       `<input name="promotion_code">`,
+      `<input name="invitation_code">`,
+      `<input name="gift_card_code">`,
+      `<input name="f" aria-label="Code promo">`,
+      `<input name="reward_code">`,
+      `<input name="tracking_code">`,
+      `<input name="booking_code">`,
       `<input name="f" autocomplete="postal-code">`,
       `<input name="f" placeholder="Search">`,
     ]) {
@@ -606,6 +618,11 @@ describe("sign-in fill", () => {
       `<input name="new_password" type="password" placeholder="Create a password">`,
       `<input name="pw" type="password" placeholder="Confirm password">`,
       `<label for="p">Choose a password</label><input id="p" name="pw" type="password">`,
+      `<input name="new_pwd" type="password">`,
+      `<input name="newPwd" type="password">`,
+      `<input name="password_new" type="password">`,
+      `<input name="passwordNew" type="password">`,
+      `<label for="p"><span class="material-icons">lock</span> New password</label><input id="p" name="pw" type="password">`,
     ]) {
       await open(`${SITE}/join-named`, `<form><input name="email" type="email">${field}</form>`);
       expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD }), field).toEqual(
@@ -649,6 +666,18 @@ describe("sign-in fill", () => {
     );
     await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE });
     expect(await value("[name=mobile]")).not.toBe(CODE);
+
+    // A mark or icon before the words isn't the lead.
+    await open(
+      `${SITE}/marked-caption`,
+      `<form><label for="t"><span aria-hidden="true">*</span> Verification code</label><input id="t" name="t"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+      unsure: [],
+    });
+    expect(await value("[name=t]")).toBe(CODE);
 
     // A caption laid out over several lines keeps its words.
     await open(

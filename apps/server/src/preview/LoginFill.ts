@@ -152,10 +152,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)),
     ].filter(Boolean);
   };
+  // Marks, icons and hidden text before the words ("*", an SVG title) aren't the lead.
   const firstRun = (node) => {
     const walker = node.ownerDocument.createTreeWalker(node, 4);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-      if (text.data.trim()) return text.data;
+      const hidden = text.parentElement?.closest('[aria-hidden="true"], svg, script, style');
+      if (hidden && hidden !== node && node.contains(hidden)) continue;
+      if (/[\\p{L}\\p{N}]/u.test(text.data)) return text.data;
     }
     return "";
   };
@@ -172,6 +175,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     ]
       .join(" ")
       .toLowerCase();
+  // All of that with the field's name and id, their joined words apart: "newPwd" reads "new pwd".
+  const everything = (input) =>
+    [input.name, input.id].join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() +
+    " " +
+    captioned(input);
   const naming = (input) => [own(input), ...leads(input)].join(" ");
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
@@ -179,7 +187,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // and some logins name the account itself a code: an employee or customer code is no OTP.
   const codeWords = /code|otp|pin(?![a-z])/;
   const otherCodes =
-    /(zip|post(al)?|area|promo(tion(al)?)?|coupon|voucher|discount|gift|reward|loyalty|tracking|order|booking|reservation|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
+    /(zip|post(al)?|area|promo(tion(al)?)?|coupon|voucher|discount|gift|reward|loyalty|tracking|order|booking|reservation|bar|invit(e|ation)|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region|gift|redeem|redemption).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent|promo|cadeau|parrainage|invitation)/;
   const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
@@ -207,18 +215,17 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       userHint.test(naming(input)));
   // One field, or unsure between several, or none.
   const only = (fits) => (fits.length === 1 ? fits[0] : fits.length > 1 ? UNSURE : null);
-  // A password field for a new password or a one-time code isn't the account's; of the rest, one
-  // marked current-password, or else the only one.
-  const newPassword = /\\bnew\\b|new.?pass|confirm|create|repeat|re-?type|re-?enter|choose|again/;
+  // A password field for a new password or a one-time code isn't the account's, by any word of
+  // its name, captions or placeholder; of the rest, one marked current-password, or else the only one.
+  const newPassword = /(^|[^a-z])new|confirm|create|repeat|re-?type|re-?enter|choose|again/;
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
       !tokens(input).includes("new-password") &&
       !tokens(input).includes("one-time-code") &&
-      !newPassword.test(naming(input) + " " + input.placeholder.toLowerCase()) &&
-      !namesCode(own(input)) &&
-      !leads(input).some(namesCode) &&
-      !codeHint.test(naming(input) + " " + input.placeholder.toLowerCase()),
+      !newPassword.test(everything(input)) &&
+      !codeWords.test(everything(input)) &&
+      !codeHint.test(everything(input)),
   );
   const current = passwords.filter((input) => tokens(input).includes("current-password"));
   const password = only(current.length > 0 ? current : passwords);
@@ -226,7 +233,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // username before one that only takes an email; or else the one text field in that form that
   // says nothing of being for something else.
   const otherField =
-    /zip|postal|promo|coupon|voucher|discount|gift|referral|invite|search|query|captcha|address|street|city|country|birth|first.?name|last.?name|surname/;
+    /zip|postal|promo|coupon|voucher|discount|gift|referral|invit|reward|loyalty|tracking|order|booking|reservation|search|query|captcha|address|street|city|country|birth|first.?name|last.?name|surname/;
   const plain = (input) =>
     textual(input) &&
     input.type !== "number" &&
