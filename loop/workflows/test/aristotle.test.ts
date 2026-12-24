@@ -14,12 +14,15 @@ const proved: FakeTask = {
 };
 
 /** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
-const started = Effect.fn("started")(function* (script: ReadonlyArray<FakeTask>) {
+const started = Effect.fn("started")(function* (
+  script: ReadonlyArray<FakeTask>,
+  options: { readonly lookupLimited?: boolean } = {},
+) {
   const folder = yield* Effect.acquireRelease(
     Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-aristotle-"))),
     (made) => Effect.sync(() => NodeFS.rmSync(made, { recursive: true, force: true })),
   );
-  const fake = installAristotle(folder, { script });
+  const fake = installAristotle(folder, { script, ...options });
   const upload = NodePath.join(folder, "upload");
   NodeFS.mkdirSync(NodePath.join(upload, "src"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(upload, "src", "a.c"), "int a;\n");
@@ -76,6 +79,22 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("reads which properties a run added, within the CLI's event limit", () =>
+    Effect.gen(function* () {
+      const run = yield* started([proved]);
+      expect((yield* aristotle.watch(run.config, run.project, run.task, 5000)).state).toBe("ended");
+      // The fake, like the CLI, refuses a limit over 100.
+      expect(yield* aristotle.changedBy(run.config, run.project, run.task!)).toEqual(["d-1"]);
+    }),
+  );
+
+  it.live("can't tell from a rate-limited lookup by name, so the run looks again", () =>
+    Effect.gen(function* () {
+      const run = yield* started([proved], { lookupLimited: true });
+      expect(yield* aristotle.findByName(run.config, "loop test")).toEqual({ state: "unknown" });
+    }),
+  );
+
   it.live("reads a run Aristotle doesn't list yet as still going", () =>
     Effect.gen(function* () {
       const run = yield* started([{ ...proved, unlistedFor: 1 }]);
@@ -92,6 +111,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
         const question = { id: "q-1", content: "Overwrite?" };
         for (const [answers, said] of [
           ["lost", "unsure"],
+          ["interrupted", "unsure"],
           ["unsent", "unsent"],
           ["blocked", "unsent"],
         ] as const) {

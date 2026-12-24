@@ -205,6 +205,8 @@ if (command === "tasks") {
   process.exit(0);
 }
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
+  // Rate limited, with nothing on stdout.
+  if (state.lookupLimited === true) process.exit(6);
   const project = state.projects.find((each) => each.name === args[3]);
   if (project === undefined) process.exit(4);
   print({
@@ -305,6 +307,7 @@ if (command === "questions") {
   );
   if (task === undefined || task.script.closed === true) process.exit(4);
   if (task.script.answers === "lost") process.exit(7);
+  if (task.script.answers === "interrupted") process.exit(130);
   if (task.script.answers === "unsent" || task.script.answers === "blocked") {
     // Its lookup failed before it sent anything: rate limited (6), or a proxy's refusal (4).
     print({ outcome: "not_processed", error: "the lookup failed" });

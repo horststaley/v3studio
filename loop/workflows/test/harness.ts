@@ -197,6 +197,8 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
+    /** A lookup by name is rate limited (exit 6). */
+    readonly lookupLimited?: boolean;
     /** The last proof's project is gone by the time of a continue (exit 4). */
     readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
@@ -220,10 +222,10 @@ export interface FakeTask {
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
   /**
-   * Answers to its questions are lost after they may have gone in, or surely aren't sent: rate
-   * limited, or blocked by a proxy.
+   * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
+   * sent: rate limited, or blocked by a proxy.
    */
-  readonly answers?: "lost" | "unsent" | "blocked";
+  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
   /** How many watches show no task at first, as before Aristotle lists it. */

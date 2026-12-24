@@ -21,6 +21,7 @@ import {
 
 const H1 = sha("first push");
 const H2 = sha("second push");
+const H3 = sha("third push");
 
 const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
 const FIXED =
@@ -862,6 +863,65 @@ describe("proving a PR with Aristotle", () => {
       "Aristotle: 1 proved, 1 refuted, 0 unresolved.",
     );
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("carries only what is still refuted when the PR moves twice", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        script: [
+          refuted,
+          // At H2, round 1's refutation is proved, and another property refuted.
+          {
+            result: {
+              status: "COMPLETE",
+              summary: "",
+              properties: [
+                { name: "ring_push_in_bounds", outcome: "proved" },
+                { name: "ring_pop_in_bounds", outcome: "refuted", evidence_message: "empty ring" },
+              ],
+            },
+          },
+          proved("ring_init_zeroes"),
+        ],
+        agent: (turn) =>
+          turn.step.startsWith("fix/")
+            ? {
+                pr: 7,
+                head: H3,
+                answers: [{ finding: 1, answer: "rejected", reason: "Not a real problem." }],
+              }
+            : undefined,
+        answer: (name, world) => {
+          if (name === "proof/1/ask") world.github.push(7, H2);
+          if (name === "proof/2/ask") world.github.push(7, H3);
+          // Four rounds: H1, H2, H3 refuted, and H3 again after the builder's answer.
+          if (name.startsWith("stuck/")) return "More rounds";
+          return /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === `merge/${H3}`
+              ? "Merge"
+              : undefined;
+        },
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.aristotle()!.projects).toHaveLength(1);
+    // H2's proof of round 1's refutation, untouched at H3, reads as maybe earlier; H2's own
+    // refutation, never sent back, counts at H3 and reaches the builder.
+    expect(asked(ended.world, `merge/${H3}`).title).toContain(
+      "Aristotle: 1 proved, 1 refuted, 0 unresolved; 1 more maybe on an earlier version.",
+    );
+    const fix = ended.world.turns.find((turn) => turn.step.startsWith("fix/"))!;
+    expect(fix.prompt).toContain("The property ring_pop_in_bounds doesn't hold");
+    expect(fix.prompt).not.toContain("The property ring_push_in_bounds doesn't hold");
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H3, method: "squash" }]);
   });
 
   it("sends a lost continue again to a new project only on the owner's word, and reads it as a new project", async () => {

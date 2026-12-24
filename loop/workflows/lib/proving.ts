@@ -666,7 +666,14 @@ const prove = Effect.fn("prove")(function* (
                 returns: Schema.NullOr(Schema.Array(Schema.String)),
                 label: { title: "Reading what Aristotle's run changed", group, ...kept },
               },
-              aristotle.changedBy(ctx.config, sent.project, sent.task),
+              // Read again before going on without them: then only the stored marks tell.
+              aristotle.changedBy(ctx.config, sent.project, sent.task).pipe(
+                Effect.repeat({
+                  schedule: Schedule.spaced(RESEND),
+                  times: 2,
+                  until: (read) => read !== null,
+                }),
+              ),
             )
           : null;
       const view =
@@ -724,7 +731,7 @@ const prove = Effect.fn("prove")(function* (
         );
         const text =
           // An empty answer is none: the owner is asked instead.
-          replied.value.decision === "answer" && replied.value.answer.trim() !== ""
+          replied.value.decision === "answer" && proof.sendable(replied.value.answer).trim() !== ""
             ? replied.value.answer
             : yield* cards.proofQuestion(
                 name(`owner/${n}`),
@@ -915,12 +922,14 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
       proven.result.status === "PAUSED"
         ? "the last proof's run is paused on Aristotle"
         : proven.sent;
-    // Refutations the PR moved past wait for the next proof; a standing head's proof reported them.
+    // Refutations the PR moved past wait for the next proof: this result's, which hold the carried
+    // ones still refuted. A standing head's proof reported them.
+    proofs.unsent.clear();
     if (moved) {
       for (const property of proven.result.properties) {
         if (property.outcome === "refuted" && property.id !== "") proofs.unsent.add(property.id);
       }
-    } else proofs.unsent.clear();
+    }
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") {

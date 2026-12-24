@@ -372,7 +372,8 @@ const notStarted = (exit: Exit, reply: Record<string, unknown> | undefined, what
 export const findByName = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Started> => {
     const exit = await exec(config, ["show", "--json", "--", name], CALL_MS, signal);
-    if (exit.code === 4) return { state: "unknown" };
+    // Not found yet (4), or a server error, a rate limit or a cut-off wait: look again later.
+    if ([3, 4, 6, 130, null].includes(exit.code)) return { state: "unknown" };
     const reply = json(exit);
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
@@ -562,6 +563,7 @@ export const answer = (config: AristotleConfig, project: string, question: strin
     // Its lookup failed before it sent anything: exit 3, 6, or 4 where a proxy refused it.
     if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
     if (exit.code === 4) return "closed" as const;
-    if (exit.code === 7) return "unsure" as const;
+    // Lost after it may have gone in (7), or cut off by the timer or a signal before it said.
+    if (exit.code === 7 || exit.code === 130 || exit.code === null) return "unsure" as const;
     throw failure("questions --answer", exit);
   });
