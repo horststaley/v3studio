@@ -449,6 +449,22 @@ struct Live {
 
 impl Sessions {
     fn open(&mut self, of: SessionOf, token: &Secret, now: u64) -> Result<Secret, NotAdded> {
+        self.open_keyed(of, token, now, || {
+            let mut text = String::with_capacity(4 + 64);
+            text.push_str("wps_");
+            push_random_hex::<32>(&mut text)?;
+            Ok(Secret::from_string(text))
+        })
+    }
+
+    /// `open`, with the new session's key from `new_key`: the seam that lets a test repeat one.
+    fn open_keyed(
+        &mut self,
+        of: SessionOf,
+        token: &Secret,
+        now: u64,
+        new_key: impl FnOnce() -> Result<Secret, String>,
+    ) -> Result<Secret, NotAdded> {
         self.prune(now);
         let digest = sha256_hex(token.expose());
         if self.holds(&digest) {
@@ -459,12 +475,16 @@ impl Sessions {
                 "{MAX_SESSIONS} box sessions are live already"
             )));
         }
-        let mut text = String::with_capacity(4 + 64);
-        text.push_str("wps_");
-        push_random_hex::<32>(&mut text).map_err(NotAdded::Refused)?;
-        let key = Secret::from_string(text);
+        let key = new_key().map_err(NotAdded::Refused)?;
+        let of_key = sha256_hex(key.expose());
+        // Inserted over a live session, the new one would drop that one's tokens unrevoked.
+        if self.live.contains_key(&of_key) {
+            return Err(NotAdded::Refused(
+                "the new box session's key is a live session's already".to_owned(),
+            ));
+        }
         self.live.insert(
-            sha256_hex(key.expose()),
+            of_key,
             Live {
                 of,
                 tokens: BTreeMap::from([(digest, token.clone())]),
@@ -635,9 +655,11 @@ pub(crate) fn push_random_hex<const N: usize>(text: &mut String) -> Result<(), S
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     let mut filled = 0;
     while filled < buf.len() {
+        let rest = &mut buf[filled..];
+        // The length is read before the pointer is taken, so no read of `buf` follows it.
+        let len = rest.len();
         // SAFETY: the pointer and length name the unfilled rest of `buf`.
-        let n =
-            unsafe { libc::getrandom(buf[filled..].as_mut_ptr().cast(), buf.len() - filled, 0) };
+        let n = unsafe { libc::getrandom(rest.as_mut_ptr().cast(), len, 0) };
         if n < 0 {
             let e = std::io::Error::last_os_error();
             if e.kind() == std::io::ErrorKind::Interrupted {
@@ -716,6 +738,33 @@ mod tests {
         assert_eq!(sessions.live.len(), 1);
         sessions.prune(100 + MAX_LIFETIME);
         assert!(sessions.live.is_empty());
+    }
+
+    #[test]
+    fn a_key_a_live_session_has_opens_no_other() {
+        let mut sessions = Sessions::default();
+        let same = || Ok(Secret::from_string("wps_same".into()));
+        let first = Secret::from_string("ghs_first".into());
+        let key = sessions.open_keyed(step(100), &first, 10, same).unwrap();
+        let second = Secret::from_string("ghs_second".into());
+        let Err(NotAdded::Refused(why)) = sessions.open_keyed(step(200), &second, 20, same) else {
+            panic!("a repeated key opened a session");
+        };
+        assert!(!why.contains("wps_same"));
+        // The first session and its token are as they were, and the refused token isn't held.
+        assert_eq!(sessions.live.len(), 1);
+        let live = &sessions.live[&sha256_hex(key.expose())];
+        assert_eq!(live.of, step(100));
+        assert_eq!(live.tokens.len(), 1);
+        assert_eq!(live.tokens[&sha256_hex(b"ghs_first")], first);
+        assert!(sessions.revoking.is_empty());
+        assert!(!sessions.holds(&sha256_hex(b"ghs_second")));
+        // Once pruning has forgotten that session, the key is free again.
+        assert!(
+            sessions
+                .open_keyed(step(5000), &second, 100 + MAX_LIFETIME, same)
+                .is_ok()
+        );
     }
 
     #[test]
