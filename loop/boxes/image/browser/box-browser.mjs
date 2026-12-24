@@ -15,9 +15,9 @@ const HERE = NodePath.dirname(NodeFS.realpathSync(NodeURL.fileURLToPath(import.m
 const CHROME = NodePath.join(HERE, "chrome-headless-shell-linux64", "chrome-headless-shell");
 const HOME = process.env.HOME || "/home/box";
 const STATE = NodePath.join(HOME, ".box-browser");
-const SOCKET = NodePath.join(STATE, "sock");
 const LOG = NodePath.join(STATE, "log");
-const LOCK = NodePath.join(STATE, "lock");
+// An abstract socket: no file, and the box's network namespace is its own, so it is this box's.
+const ADDRESS = { path: `\0box-browser-${process.getuid()}` };
 const PICTURES = NodePath.join(HOME, "pictures");
 
 const VIEWS = { wide: { width: 1440, height: 900 }, narrow: { width: 390, height: 844 } };
@@ -214,66 +214,106 @@ function socksGate(refuse) {
   });
 }
 
-/** A process's identity: its pid and start time, so a pid used again isn't taken for it. */
-function identity(pid) {
-  try {
-    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
-    // The start time is the 20th field after the command's name, which ends at the last ")".
-    return `${pid} ${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`;
-  } catch {
-    return null;
-  }
-}
-
-/** Whether a live process holds the lock: one serving the browser, or starting to. */
-function lockHeld() {
-  let held;
-  let age;
-  try {
-    held = NodeFS.readFileSync(LOCK, "utf8").trim();
-    age = Date.now() - NodeFS.statSync(LOCK).mtimeMs;
-  } catch {
-    return false;
-  }
-  const pid = Number(held.split(" ")[0]);
-  return Number.isInteger(pid) && pid > 0 ? identity(pid) === held : age <= 10_000;
-}
-
-/**
- * Takes the lock that makes this the one process serving the browser, or answers false when
- * another holds it. A lock whose process is gone, or left empty for a while, is taken over.
- */
-function takeLock() {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = NodeFS.openSync(LOCK, "wx", 0o600);
-      NodeFS.writeSync(fd, identity(process.pid) ?? String(process.pid));
-      NodeFS.closeSync(fd);
-      return true;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-    }
-    if (lockHeld()) return false;
-    NodeFS.rmSync(LOCK, { force: true });
-  }
-  return false;
-}
-
-/** Gives the lock up, if it is this process's. */
-function releaseLock() {
-  try {
-    if (NodeFS.readFileSync(LOCK, "utf8").trim() === identity(process.pid)) NodeFS.rmSync(LOCK);
-  } catch {}
-}
-
 // The browser's side: one process that holds the browser and answers commands on a socket.
 
 async function serve() {
   NodeFS.mkdirSync(STATE, { recursive: true, mode: 0o700 });
-  if (!takeLock()) return; // Another serves, or is starting to.
-  // With the lock, any socket there is a stopped one's.
-  NodeFS.rmSync(SOCKET, { force: true });
+  let idle;
+  const touch = () => {
+    clearTimeout(idle);
+    idle = setTimeout(stop, IDLE_MS);
+  };
+  // Chrome, once it has started: commands that come before wait for it.
+  let ready;
+  let queue = Promise.resolve();
+  // A command past its time is answered so, and marked: what it still does can't be taken for
+  // its answer, so a shot past its time keeps no picture.
+  const limited = (request, work) => {
+    const ms = COMMAND_MS[request.command] ?? DEFAULT_COMMAND_MS;
+    const why = `${request.command} didn't finish in ${ms / 1000} s: the page may be stuck. box-browser close, then open it again`;
+    return within(work, ms, why).catch((e) => {
+      request.over = true;
+      throw e;
+    });
+  };
+  const server = NodeNet.createServer((conn) => {
+    let input = "";
+    conn.setEncoding("utf8");
+    conn.on("data", (chunk) => {
+      input += chunk;
+      if (input.length > MAX_REQUEST) conn.destroy();
+      const end = input.indexOf("\n");
+      if (end === -1) return;
+      conn.removeAllListeners("data");
+      touch();
+      let request;
+      try {
+        request = JSON.parse(input.slice(0, end));
+      } catch {
+        request = {};
+      }
+      const run = async () => {
+        let reply;
+        try {
+          const { commands } = await ready;
+          const command = Object.hasOwn(commands, request.command)
+            ? commands[request.command]
+            : undefined;
+          if (command === undefined) throw new Error(`no command ${request.command}`);
+          reply = { ok: true, text: await limited(request, command(request)) };
+        } catch (e) {
+          reply = { ok: false, text: e instanceof Error ? e.message : String(e) };
+        }
+        touch();
+        conn.end(`${JSON.stringify(reply)}\n`);
+      };
+      // Status and close answer at once, even while a command is stuck.
+      if (request.command === "status" || request.command === "close") run();
+      else queue = queue.then(run);
+    });
+    conn.on("error", () => {});
+  });
+  let stopping = false;
+  async function stop(code = 0) {
+    if (stopping) return;
+    stopping = true;
+    // Once every command waiting has its answer, or after a while if one won't take it.
+    const closed = new Promise((done) => server.close(done));
+    await (await ready?.catch(() => null))?.browser.close().catch(() => {});
+    await within(closed, 2000).catch(() => {});
+    process.exit(code);
+  }
+  // Binding the socket is the claim to serve: the kernel lets one process have it at a time, and
+  // frees it when that process ends however it ends, so there is no lock to take or leave stale.
+  try {
+    await new Promise((done, fail) => {
+      server.once("error", fail);
+      server.listen(ADDRESS, done);
+    });
+  } catch (e) {
+    if (e.code === "EADDRINUSE") return; // Another serves, or is starting to.
+    throw e;
+  }
+  server.on("error", (e) => {
+    process.stderr.write(`box-browser: ${e.message}\n`);
+    stop(1);
+  });
+  process.on("SIGTERM", () => stop());
+  touch();
+  ready = launch(stop).catch((e) => {
+    throw new Error(`the browser didn't start: ${e instanceof Error ? e.message : String(e)}`);
+  });
+  try {
+    (await ready).browser.on("disconnected", () => stop());
+  } catch (e) {
+    // The commands waiting get this as their answer, and the process goes with them.
+    process.stderr.write(`box-browser: ${e.message}\n`);
+    await stop(1);
+  }
+}
 
+/** Starts Chrome behind the gate, and answers it with the commands that drive it. */
+async function launch(stop) {
   const { chromium } = await import("playwright-core");
   const refused = new Set();
   const gate = await socksGate((target) => refused.add(target));
@@ -288,6 +328,7 @@ async function serve() {
     // allows: the box is the wall, as it is for everything else the agent runs.
     chromiumSandbox: false,
     env,
+    timeout: START_MS,
     args: [
       // Every connection, loopback's too, from pages and workers alike, through the gate.
       `--proxy-server=socks5://127.0.0.1:${gate}`,
@@ -407,8 +448,14 @@ async function serve() {
       const value = await page.evaluate(expression);
       return cut(JSON.stringify(value) ?? "undefined", MAX_TEXT);
     },
-    async shot({ name, views, themes, full }) {
+    async shot(request) {
+      const { name, views, themes, full } = request;
       NodeFS.mkdirSync(PICTURES, { recursive: true });
+      const file = (view, theme) => NodePath.join(PICTURES, `${name}-${view}-${theme}.png`);
+      // An older picture by a name this shot takes would read as this one's, if it fails.
+      for (const view of views) {
+        for (const theme of themes) NodeFS.rmSync(file(view, theme), { force: true });
+      }
       const lines = [];
       let failed = false;
       try {
@@ -449,24 +496,19 @@ async function serve() {
               };
             }
             const png = await page.screenshot(options);
-            const file = NodePath.join(PICTURES, `${name}-${view}-${theme}.png`);
             const size = pngSize(png);
-            if (size === null || png.length > MAX_PICTURE) {
-              // An older picture by this name would read as this one's.
-              NodeFS.rmSync(file, { force: true });
-              failed = true;
-            }
+            if (size === null || png.length > MAX_PICTURE) failed = true;
             if (size === null) {
               lines.push(`${view} ${theme}: Chrome's picture wasn't a PNG`);
             } else if (png.length > MAX_PICTURE) {
               lines.push(
                 `${view} ${theme}: ${(png.length / 1048576).toFixed(1)} MB, over the 4 MB a run keeps: take it without --full`,
               );
-            } else {
-              NodeFS.writeFileSync(file, png, { mode: 0o644 });
+            } else if (!request.over) {
+              NodeFS.writeFileSync(file(view, theme), png, { mode: 0o644 });
               const kb = Math.ceil(png.length / 1024);
               lines.push(
-                `${file} (${size.width}x${size.height}, ${kb} KB)${clipped ? `, cut at ${MAX_WIDTH}x${MAX_HEIGHT} px` : ""}`,
+                `${file(view, theme)} (${size.width}x${size.height}, ${kb} KB)${clipped ? `, cut at ${MAX_WIDTH}x${MAX_HEIGHT} px` : ""}`,
               );
             }
           }
@@ -487,78 +529,14 @@ async function serve() {
     },
   };
 
-  let idle;
-  const touch = () => {
-    clearTimeout(idle);
-    idle = setTimeout(stop, IDLE_MS);
-  };
-  let queue = Promise.resolve();
-  const limited = (name, work) => {
-    const ms = COMMAND_MS[name] ?? DEFAULT_COMMAND_MS;
-    const why = `${name} didn't finish in ${ms / 1000} s: the page may be stuck. box-browser close, then open it again`;
-    return within(work, ms, why);
-  };
-  const server = NodeNet.createServer((conn) => {
-    let input = "";
-    conn.setEncoding("utf8");
-    conn.on("data", (chunk) => {
-      input += chunk;
-      if (input.length > MAX_REQUEST) conn.destroy();
-      const end = input.indexOf("\n");
-      if (end === -1) return;
-      conn.removeAllListeners("data");
-      touch();
-      let request;
-      try {
-        request = JSON.parse(input.slice(0, end));
-      } catch {
-        request = {};
-      }
-      const run = async () => {
-        let reply;
-        try {
-          const command = Object.hasOwn(commands, request.command)
-            ? commands[request.command]
-            : undefined;
-          if (command === undefined) throw new Error(`no command ${request.command}`);
-          reply = { ok: true, text: await limited(request.command, command(request)) };
-        } catch (e) {
-          reply = { ok: false, text: e instanceof Error ? e.message : String(e) };
-        }
-        touch();
-        conn.end(`${JSON.stringify(reply)}\n`);
-      };
-      // Status and close answer at once, even while a command is stuck.
-      if (request.command === "status" || request.command === "close") run();
-      else queue = queue.then(run);
-    });
-    conn.on("error", () => {});
-  });
-  let stopping = false;
-  async function stop() {
-    if (stopping) return;
-    stopping = true;
-    server.close();
-    NodeFS.rmSync(SOCKET, { force: true });
-    releaseLock();
-    await browser.close().catch(() => {});
-    process.exit(0);
-  }
-  browser.on("disconnected", stop);
-  process.on("SIGTERM", stop);
-  server.on("error", (e) => {
-    process.stderr.write(`box-browser: ${e.message}\n`);
-    releaseLock();
-    browser.close().finally(() => process.exit(1));
-  });
-  server.listen(SOCKET, touch);
+  return { browser, commands };
 }
 
 // The command's side: asks the browser's process, starting it first if it isn't up.
 
-function answers(socket) {
+function answers() {
   return new Promise((done) => {
-    const conn = NodeNet.connect(socket);
+    const conn = NodeNet.connect(ADDRESS);
     conn.on("connect", () => {
       conn.destroy();
       done(true);
@@ -569,7 +547,7 @@ function answers(socket) {
 
 function ask(request) {
   return new Promise((done, fail) => {
-    const conn = NodeNet.connect(SOCKET);
+    const conn = NodeNet.connect(ADDRESS);
     let output = "";
     conn.setEncoding("utf8");
     conn.on("connect", () => conn.write(`${JSON.stringify(request)}\n`));
@@ -606,9 +584,10 @@ async function start() {
   child.unref();
   const by = Date.now() + START_MS;
   while (Date.now() < by) {
-    if (await answers(SOCKET)) return;
-    // Ours may have gone because another took the lock first: wait for that one.
-    if (exited && !lockHeld() && !(await answers(SOCKET))) break;
+    // Ours goes when it fails, or when another bound the socket first, which then answers.
+    const gone = exited;
+    if (await answers()) return;
+    if (gone) break;
     await new Promise((done) => setTimeout(done, 100));
   }
   const tail = NodeFS.existsSync(LOG) ? NodeFS.readFileSync(LOG, "utf8").slice(-4000) : "";
@@ -617,8 +596,8 @@ async function start() {
 
 async function send(request) {
   if (request.command === "close" || request.command === "status") {
-    if (!(await answers(SOCKET))) return { ok: true, text: "no browser is running" };
-  } else if (!(await answers(SOCKET))) {
+    if (!(await answers())) return { ok: true, text: "no browser is running" };
+  } else if (!(await answers())) {
     await start();
   }
   return ask(request);
