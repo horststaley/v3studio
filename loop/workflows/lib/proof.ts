@@ -18,6 +18,7 @@ const CREDENTIAL_NAMES =
 const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
   ["a private key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/g],
   ["a GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g],
+  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/g],
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["an OpenAI key", /\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g],
   ["an AWS key", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
@@ -255,12 +256,12 @@ export const mergeLine = (result: View) => {
   const ended =
     result.status === "COMPLETE"
       ? ""
-      : `Aristotle's run ended ${result.status.toLowerCase().replaceAll("_", " ")}. `;
+      : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
   const before =
     earlier.length === 0
       ? ""
       : `; ${earlier.length} more maybe on an earlier version${earlierRefuted === 0 ? "" : `, ${earlierRefuted} of them refuted`}`;
-  return `${ended}Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved${before}.`;
+  return `Aristotle: ${ended}${proved} proved, ${refuted} refuted, ${open} unresolved${before}.`;
 };
 
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */

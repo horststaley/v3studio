@@ -197,6 +197,8 @@ export interface Scenario {
     readonly oldServer?: boolean;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
+    /** ...or shows its last run at every watch, its time never moving. */
+    readonly staleAlways?: boolean;
   };
 }
 
@@ -216,6 +218,8 @@ export interface FakeTask {
   readonly answers?: "lost" | "unsent" | "blocked";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
+  /** How many watches show no task at first, as before Aristotle lists it. */
+  readonly unlistedFor?: number;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
@@ -448,11 +452,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (match !== null) return send(200, state.statuses.get(match[1]!) ?? []);
     match = /^\/pulls\/(\d+)\/files$/.exec(path);
     if (match !== null) {
+      // 100 a page, as the client asks; GitHub lists no more than 3,000.
+      const page = Number(url.searchParams.get("page") ?? "1");
       return send(
         200,
-        url.searchParams.get("page") === "1"
-          ? state.changed.map((filename) => ({ filename, status: "modified" }))
-          : [],
+        state.changed
+          .slice(0, 3000)
+          .slice((page - 1) * 100, page * 100)
+          .map((filename) => ({ filename, status: "modified" })),
       );
     }
     match = /^\/contents\/(.+)$/.exec(path);

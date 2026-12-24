@@ -232,11 +232,12 @@ const ciAt = async (
 
 /**
  * The paths the PR changes, as GitHub has them at `head`; `moved` when the PR's head is no longer
- * `head`, so nothing read here is another commit's.
+ * `head`, so nothing read here is another commit's; `cut` when GitHub's list of 3,000 is full.
  */
 export const changedFiles = (config: GitHubConfig, repo: string, number: number, head: string) =>
   withRepo(config, repo, async (call) => {
     const changed: Array<string> = [];
+    let cut = false;
     // GitHub lists at most 3,000 files of a PR, 100 a page.
     for (let page = 1; page <= 30; page++) {
       const listed = (await ok(
@@ -247,9 +248,10 @@ export const changedFiles = (config: GitHubConfig, repo: string, number: number,
         ...listed.filter((file) => file.status !== "removed").map((file) => file.filename),
       );
       if (listed.length < 100) break;
+      cut = page === 30;
     }
     const pull = pullOf(await readPullWith(call, number));
-    return pull.head === head ? { moved: false, changed } : { moved: true, changed: [] };
+    return pull.head === head ? { moved: false, changed, cut } : { moved: true, changed: [], cut };
   });
 
 /** GitHub's refusal of a file over 1 MB, which its contents API gives only raw. */

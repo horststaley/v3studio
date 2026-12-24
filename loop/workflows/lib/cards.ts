@@ -238,8 +238,9 @@ export const prove = (
     T3.ask(name, {
       kind: "prove",
       ...(label === undefined ? {} : { label }),
+      // Credits first: the title is cut at 200 characters, and the body names every file.
       title: cut(
-        `Have Aristotle prove ${asked.files.join(", ")} for ${asked.ticket}? It uses Aristotle credits.`,
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? asked.files[0] : `${asked.files.length} files`} for ${asked.ticket}?`,
         200,
       ),
       choices: [

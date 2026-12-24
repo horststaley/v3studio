@@ -181,9 +181,7 @@ describe("proving a PR with Aristotle", () => {
       `merge/${H1}`,
     ]);
     const ask = ended.world.answered[0]!.request as { title: string; choices: Array<string> };
-    expect(ask.title).toBe(
-      "Have Aristotle prove src/ring.c for GEN-89? It uses Aristotle credits.",
-    );
+    expect(ask.title).toBe("Use Aristotle credits to prove src/ring.c for GEN-89?");
     expect(ask.choices).toEqual(["Prove it", "Skip"]);
     expect(asked(ended.world, "proof/1/ask").data.body).toContain(
       "It starts a new Aristotle project: it's the run's first proof.",
@@ -237,7 +235,7 @@ describe("proving a PR with Aristotle", () => {
     expect(comment).toContain("**Refuted**:\nNone.");
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H1}`)!
       .request as { title: string };
-    expect(merge.title).toContain("Aristotle proved 1, refuted 0 and left 0 unresolved.");
+    expect(merge.title).toContain("Aristotle: 1 proved, 0 refuted, 0 unresolved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     keyNowhere(ended);
   });
@@ -507,7 +505,7 @@ describe("proving a PR with Aristotle", () => {
     // refutation isn't sent back again.
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/2");
     expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle proved 1, refuted 0 and left 0 unresolved; 2 more maybe on an earlier version, 1 of them refuted.",
+      "Aristotle: 1 proved, 0 refuted, 0 unresolved; 2 more maybe on an earlier version, 1 of them refuted.",
     );
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
@@ -546,6 +544,52 @@ describe("proving a PR with Aristotle", () => {
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
     expect(comments).toHaveLength(2);
     expect(comments[1]).toContain(`at ${H2}. Aristotle proved 1, refuted 0`);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("asks the builder when GitHub's list of changed files is cut short", async () => {
+    const ended = await runTicket(
+      proving({
+        github: (state) => {
+          state.changed = [
+            ...Array.from({ length: 3000 }, (_, n) => `docs/page-${n}.md`),
+            "src/ring.c",
+          ];
+          state.files.set("src/ring.c", RING);
+          state.files.set("src/ring.h", HEADER);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.turns.map((turn) => turn.step)).toContain("proof/1/offer");
+    // src/ring.c isn't among the 3,000 GitHub listed, so it's refused by name, not sent.
+    expect(commands(ended.world)).toEqual([]);
+  });
+
+  it("asks the owner once the wait runs out while a conversation project still shows its last result", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [refuted, proved()], conversation: "new", staleAlways: true },
+        agent: fixing,
+        prove: { watch: "1 second", wait: "2 seconds" },
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name.startsWith("proof/2/late/")
+              ? "Go on without it"
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual([
+      "proof/1/ask",
+      "proof/2/ask",
+      expect.stringMatching(/^proof\/2\/late\/\d+$/),
+    ]);
+    // Round 1's refutation, shown again, never counted as round 2's result.
+    const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
+    expect(comments).toHaveLength(1);
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/2");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 
@@ -661,7 +705,7 @@ describe("proving a PR with Aristotle", () => {
       `merge/${H1}`,
     ]);
     expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "Aristotle proved 0, refuted 1 and left 0 unresolved.",
+      "Aristotle: 0 proved, 1 refuted, 0 unresolved.",
     );
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });

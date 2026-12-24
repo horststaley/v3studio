@@ -244,6 +244,10 @@ if (command === "show") {
       process.exit(130);
     });
     setInterval(() => {}, 1000);
+  } else if (task.watches <= (task.script.unlistedFor ?? 0)) {
+    // Not listed yet: `show` prints no task.
+    print({ project_id: task.project, task: null, properties: null });
+    process.exit(0);
   } else if (task.watches <= (task.script.unreadFor ?? 0)) {
     // Ended, but its properties couldn't be read: the CLI exits as for the error.
     print({
@@ -258,7 +262,9 @@ if (command === "show") {
       .find((each) => each.id === task.project)
       .tasks.filter((each) => each.id === task.id && each !== task)
       .at(-1);
-    const shown = state.staleFirstWatch === true && task.watches === 1 && earlier ? earlier : task;
+    const stale =
+      state.staleAlways === true || (state.staleFirstWatch === true && task.watches === 1);
+    const shown = stale && earlier ? earlier : task;
     if (shown === task) end(state, task);
     write(state);
     const project = state.projects.find((each) => each.id === task.project);

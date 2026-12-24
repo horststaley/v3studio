@@ -87,7 +87,8 @@ const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
 const EVENTS = 1000;
 /** PROPERTY_ADDED, PROPERTY_MODIFIED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them. */
-const PROPERTY_EVENTS = new Set([19, 20, 21]);
+// Added and status changed; a property only modified, which reads the same, may not be re-checked.
+const PROPERTY_EVENTS = new Set([19, 21]);
 
 interface Exit {
   readonly code: number | null;
@@ -195,7 +196,9 @@ const marked = (declaration: unknown) => ({
     field(declaration, "failure_reason"),
     field(declaration, "evidence"),
     NodeCrypto.createHash("sha256")
-      .update(text(field(declaration, "evidence_message")))
+      .update(
+        `${text(field(declaration, "evidence_message"))}\n${text(field(declaration, "failure_message"))}`,
+      )
       .digest("hex")
       .slice(0, 16),
   ]
@@ -407,7 +410,7 @@ export const propertiesOf = (config: AristotleConfig, project: string) =>
   });
 
 /**
- * The properties `task` changed, by the events it recorded (added, modified, status changed);
+ * The properties `task` added or moved, by the events it recorded;
  * null when the CLI doesn't give them. It reads the task's latest `EVENTS` events.
  */
 export const changedBy = (config: AristotleConfig, project: string, task: string) =>
@@ -520,8 +523,11 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     if (ENDED.has(status) && Array.isArray(listed)) {
       return { state: "ended", result: resultOf(reply, listed) };
     }
-    // Still going, or ended with its properties unread (null, after an error): look again later.
-    if (status !== "" && exit.code !== 2 && exit.code !== 5) return { state: "running" };
+    // Still going, or ended with its properties unread (null, after an error), or not listed yet
+    // (`task` null, as after a submit that couldn't list it): look again later.
+    const unlisted = exit.code === 0 && field(reply, "task") === null;
+    if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5)
+      return { state: "running" };
     throw failure("show", exit);
   });
 

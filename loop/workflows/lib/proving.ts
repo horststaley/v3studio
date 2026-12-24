@@ -187,7 +187,11 @@ const provenLine = (proven: Proven) => {
   }
 };
 
-const Changed = Schema.Struct({ moved: Schema.Boolean, changed: Schema.Array(Schema.String) });
+const Changed = Schema.Struct({
+  moved: Schema.Boolean,
+  changed: Schema.Array(Schema.String),
+  cut: Schema.Boolean,
+});
 
 /**
  * The files of `offer` at `head`, and why any can't go: by path and kind, or by text shaped like
@@ -437,7 +441,8 @@ const prove = Effect.fn("prove")(function* (
   );
   if (files.moved) return { kind: "moved" } satisfies Proven;
   // Aristotle takes only C, C++, Rust and Verilog: a change in anything else has nothing to prove.
-  if (!proof.provable(files.changed)) return { kind: "none" } satisfies Proven;
+  // A list GitHub cut short may leave such a change out, so the builder is asked all the same.
+  if (!files.cut && !proof.provable(files.changed)) return { kind: "none" } satisfies Proven;
 
   const offered = yield* agent(name("offer"), {
     // The builder's model, without the builder's rights: it reads, and changes nothing.
@@ -624,18 +629,17 @@ const prove = Effect.fn("prove")(function* (
       yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
       waited += quietMs;
     }
-    if (
+    // Still the last run's result: this one hasn't shown yet, so it counts as running.
+    const stale =
       watched.state === "ended" &&
       reused &&
       to.kind === "continue" &&
-      !newer(watched.result.updated, to.earlier.updated)
-    ) {
-      // Still the last run's result: this one hasn't shown yet.
+      !newer(watched.result.updated, to.earlier.updated);
+    if (stale) {
       yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
       waited += quietMs;
-      continue;
     }
-    if (watched.state === "ended") {
+    if (watched.state === "ended" && !stale) {
       const changed =
         to.kind === "continue" && !reused && sent.task !== null
           ? yield* step(
@@ -734,8 +738,8 @@ const prove = Effect.fn("prove")(function* (
               ),
         );
       }
-      continue;
     }
+    // Also after a stale result or a question still open, so a stuck run reaches the owner.
     if (waited >= waitMs) {
       const on = yield* cards.proofLate(
         name(`late/${watch}`),

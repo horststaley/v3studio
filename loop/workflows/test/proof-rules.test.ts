@@ -101,11 +101,13 @@ describe("what goes to Aristotle", () => {
           `sk-ant-api03-${"a".repeat(30)}`,
           "AKIAABCDEFGHIJKLMNOP",
           `arstl_${"k".repeat(20)}`,
+          "glpat-AbCdEfGhIjKlMnOpQrSt",
           `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
         ].join("\n"),
       ),
     ).toEqual([
       "a private key",
+      "a GitLab token",
       "an Anthropic key",
       "an AWS key",
       "an Aristotle key",
@@ -190,7 +192,22 @@ describe("how a result reads", () => {
     );
     // The merge question's title, which is cut at 200 characters, says how the run ended first.
     expect(mergeLine({ ...view, status: "OUT_OF_BUDGET" })).toBe(
-      "Aristotle's run ended out of budget. Aristotle proved 0, refuted 1 and left 1 unresolved; 1 more maybe on an earlier version.",
+      "Aristotle: run ended out of budget; 0 proved, 1 refuted, 1 unresolved; 1 more maybe on an earlier version.",
+    );
+    // Even with long counts and a long ending, the whole line fits the title after its words.
+    const of = (outcome: "proved" | "refuted" | "unresolved") =>
+      Array.from({ length: 999 }, (_, n) => ({ ...result.properties[0]!, id: `${n}`, outcome }));
+    const longest = mergeLine({
+      ...result,
+      status: "COMPLETE_WITH_ERRORS",
+      properties: [...of("proved"), ...of("refuted"), ...of("unresolved")],
+      earlier: of("refuted"),
+    });
+    expect(
+      `Merge GEN-12345's PR? The gate needs your answer. ${longest}`.length,
+    ).toBeLessThanOrEqual(200);
+    expect(longest).toMatch(
+      /^Aristotle: run ended complete with errors; .*, 999 of them refuted\.$/,
     );
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, view);
     expect(comment).toContain("This proof continued the Aristotle project of an earlier one");

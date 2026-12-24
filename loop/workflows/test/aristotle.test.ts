@@ -43,6 +43,15 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("reads a run Aristotle doesn't list yet as still going", () =>
+    Effect.gen(function* () {
+      const run = yield* started([{ ...proved, unlistedFor: 1 }]);
+      const watch = aristotle.watch(run.config, run.project, run.task, 5000);
+      expect(yield* watch).toEqual({ state: "running" });
+      expect((yield* watch).state).toBe("ended");
+    }),
+  );
+
   it.live(
     "says a lost answer may have gone in, and one Aristotle surely didn't take wasn't sent",
     () =>
