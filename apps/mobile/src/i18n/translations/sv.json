@@ -13418,5 +13418,34 @@
   "e23ed4273edc44c1": ["Starta ", ["name"], "?"],
   "574f4b324660d781": "En ny körning startar nu.",
   "75cb64fdfbce23da": ["Starta en körning på ", ["environment"]],
-  "c85769280573010d": ["Starta ", ["name"]]
+  "c85769280573010d": ["Starta ", ["name"]],
+  "82c292a215e760c5": "Det går inte att logga in här",
+  "97c0f4655f202832": "Sidan har ingen http- eller https-adress, så det finns inget att logga in på.",
+  "10dee50e7312b49e": "Webbläsaren svarade inte. Ta kontrollen över fliken och försök igen.",
+  "4e6462d52d53224e": "Logga in",
+  "300fc3a825802ed9": "Fyllde i det som sidan frågar efter. Fortsätt på sidan och fyll sedan i resten här.",
+  "ed41f58846d187e6": "Fyll i resten",
+  "4f23b637a1617c26": "Logga in",
+  "dcdb84f6e449962f": ["Fyller i på ", ["origin"]],
+  "102d5b81bfa0c501": "Sidan är inte krypterad. Vem som helst i nätverket mellan den här servern och webbplatsen kan läsa det du fyller i.",
+  "af0dd8fb0ec99eb9": "Engångskod",
+  "f221d3b32e51fbee": "Ta kontrollen över fliken för att fylla i.",
+  "061b2664606d9b8c": "Fyll i",
+  "475a9007ddb2c855": "Fyll i skriver i sidans egna inloggningsfält och skickar aldrig. En agent som använder fliken kan läsa det du fyller i och agera som du.",
+  "132fcd3dd519ea38": "Sidan har inget inloggningsfält för de här värdena, så inget skrevs.",
+  "7f8f1f1a5d20fac1": [
+    "Sidan gick till ",
+    ["origin"],
+    " efter att du öppnade det här, så inget skrevs och värdena rensades. Öppna Logga in igen för att fylla i den webbplatsen."
+  ],
+  "bb3bc023548a5fa8": [
+    "Inloggningsfälten verkar ligga i en ram från ",
+    ["origin"],
+    ", en annan webbplats, så inget skrevs."
+  ],
+  "f1e8e22a93802e1b": "Inloggningsfälten verkar ligga i en ram från en annan webbplats, så inget skrevs.",
+  "b516f53e993358e7": "Ta kontrollen över fliken först. Inget skrevs.",
+  "5f8d41e4173e6c97": "Webbläsaren är inte ansluten, så inget skickades.",
+  "91ba0075f235246d": "Anslutningen bröts innan sidan svarade. Kontrollera sidan innan du försöker igen.",
+  "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen."
 }

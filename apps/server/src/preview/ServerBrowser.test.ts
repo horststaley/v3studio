@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   EnvironmentId,
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
@@ -3238,6 +3239,150 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Made-up values only; the pages are served from memory and never reach a network.
+const SIGN_IN = {
+  username: "fixture-user@example.test",
+  password: `pa"ss\\wörd😀`,
+  code: "424242",
+};
+const SIGN_IN_SITE = "https://login.example.test";
+
+/** A controlling viewer on a real Chromium tab whose sites are served from memory. */
+const realLoginPage = Effect.gen(function* () {
+  const chromiumBrowser = yield* Effect.acquireRelease(
+    Effect.promise(() => chromium.launch({ headless: true })),
+    (launched) => Effect.promise(() => launched.close()),
+  );
+  const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+  const pages = new Map<string, string>();
+  yield* Effect.promise(() =>
+    context.route("**/*", (route) => {
+      const body = pages.get(route.request().url());
+      return body === undefined
+        ? route.fulfill({ status: 404, body: "" })
+        : route.fulfill({ status: 200, contentType: "text/html", body });
+    }),
+  );
+  realContextOverride = context;
+  const { browser, broker, tabId } = yield* ready;
+  const page = context.pages()[0]!;
+  const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+  yield* viewer.input({ type: "takeControl" });
+  yield* Queue.clear(viewer.output);
+  const open = (url: string, body: string) => {
+    pages.set(url, `<!doctype html><html><body>${body}</body></html>`);
+    return Effect.promise(() => page.goto(url));
+  };
+  const sent: Array<unknown> = [];
+  /** Sends a sign-in request and returns its answer; every output is kept for inspection. */
+  const request = (target: ServerBrowser.ServerBrowserViewer, input: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      yield* target.input(input);
+      const items = yield* Queue.clear(target.output);
+      sent.push(...items);
+      return items.flatMap((item) =>
+        item._tag === "login" && item.requestId === input.requestId ? [item.result] : [],
+      );
+    });
+  const value = (selector: string) => Effect.promise(() => page.locator(selector).inputValue());
+  return { browser, broker, tabId, page, viewer, open, request, value, sent };
+});
+
+it.live(
+  "a viewer signs in through its stream, and no value reaches its output, a log or an agent",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const logged: Array<unknown> = [];
+        for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+          const spy = vi.spyOn(console, method).mockImplementation((...args) => {
+            logged.push(args);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+        }
+        const { broker, tabId, viewer, open, request, value, sent } = yield* realLoginPage;
+        yield* open(
+          `${SIGN_IN_SITE}/login`,
+          `<form><input name="user" autocomplete="username"><input name="pass" type="password">
+            <input name="otp" autocomplete="one-time-code"></form>`,
+        );
+        expect(yield* request(viewer, { type: "loginSite", requestId: "site" })).toEqual([
+          { outcome: "site", origin: SIGN_IN_SITE },
+        ]);
+        expect(
+          yield* request(viewer, {
+            type: "login",
+            requestId: "fill",
+            origin: SIGN_IN_SITE,
+            username: SIGN_IN.username,
+            password: SIGN_IN.password,
+            oneTimeCode: SIGN_IN.code,
+          }),
+        ).toEqual([{ outcome: "filled", filled: ["username", "password", "oneTimeCode"] }]);
+        expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+
+        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const seen = JSON.stringify({ sent, logged, snapshot });
+        expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
+          SIGN_IN.password,
+        );
+        expect(JSON.stringify({ sent, logged })).not.toContain(SIGN_IN.username);
+        expect(JSON.stringify({ sent, logged })).not.toContain(SIGN_IN.code);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("a sign-in types nothing once the page has left the site the viewer was shown", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, open, request, value } = yield* realLoginPage;
+      yield* open(`${SIGN_IN_SITE}/login`, `<input name="pass" type="password">`);
+      const [site] = yield* request(viewer, { type: "loginSite", requestId: "site" });
+      const other = "https://login.example-lookalike.test";
+      yield* open(`${other}/login`, `<input name="pass" type="password">`);
+      expect(
+        yield* request(viewer, {
+          type: "login",
+          requestId: "fill",
+          origin: (site as { origin: string }).origin,
+          password: SIGN_IN.password,
+        }),
+      ).toEqual([{ outcome: "siteChanged", origin: other }]);
+      expect(yield* value("[name=pass]")).toBe("");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("only the viewer holding control can sign in, and agents have no way to", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, open, request, value } = yield* realLoginPage;
+      yield* open(`${SIGN_IN_SITE}/login`, `<input name="pass" type="password">`);
+      const fill = (requestId: string) => ({
+        type: "login",
+        requestId,
+        origin: SIGN_IN_SITE,
+        password: SIGN_IN.password,
+      });
+      const watcher = yield* browser.attachViewer(viewerInput(tabId, true));
+      expect(yield* request(watcher, fill("watcher"))).toEqual([{ outcome: "notInControl" }]);
+      const reader = yield* browser.attachViewer(viewerInput(tabId, false));
+      expect(yield* request(reader, fill("reader")), "a read-only viewer gets no answer").toEqual(
+        [],
+      );
+      expect(yield* value("[name=pass]")).toBe("");
+      expect(
+        PREVIEW_AUTOMATION_SERVER_OPERATIONS.filter((operation) => /login|sign/i.test(operation)),
+      ).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

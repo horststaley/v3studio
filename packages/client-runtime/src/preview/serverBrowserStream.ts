@@ -155,7 +155,66 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
   | { readonly type: "probe"; readonly x: number; readonly y: number }
-  | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
+  | { readonly type: "selectMenu"; readonly id: string; readonly index: number }
+  | PreviewStreamLoginRequest;
+
+export type PreviewStreamLoginFieldKind = "username" | "password" | "oneTimeCode";
+
+/**
+ * Sign-in from the viewer's own sheet. `loginSite` asks for the page's origin, which `login`
+ * then names: the server types only into a document still on it, and never submits.
+ */
+export type PreviewStreamLoginRequest =
+  | { readonly type: "loginSite"; readonly requestId: string }
+  | {
+      readonly type: "login";
+      readonly requestId: string;
+      readonly origin: string;
+      readonly username?: string;
+      readonly password?: string;
+      readonly oneTimeCode?: string;
+    };
+
+/** The server's answer to a sign-in request, which never carries a value. */
+export type PreviewStreamLoginResult =
+  | { readonly outcome: "site"; readonly origin: string | null }
+  | {
+      readonly outcome: "filled";
+      readonly filled: ReadonlyArray<PreviewStreamLoginFieldKind>;
+    }
+  | { readonly outcome: "noField" }
+  | { readonly outcome: "siteChanged"; readonly origin: string }
+  | { readonly outcome: "crossSiteFrame"; readonly origin: string }
+  | { readonly outcome: "notInControl" }
+  | { readonly outcome: "failed" };
+
+const LOGIN_FIELD_KINDS: ReadonlyArray<PreviewStreamLoginFieldKind> = [
+  "username",
+  "password",
+  "oneTimeCode",
+];
+
+const decodeLoginResult = (value: unknown): PreviewStreamLoginResult | null => {
+  if (typeof value !== "object" || value === null) return null;
+  const { outcome, origin, filled } = value as Record<string, unknown>;
+  switch (outcome) {
+    case "site":
+      return origin === null || typeof origin === "string" ? { outcome, origin } : null;
+    case "filled":
+      return Array.isArray(filled)
+        ? { outcome, filled: LOGIN_FIELD_KINDS.filter((kind) => filled.includes(kind)) }
+        : null;
+    case "siteChanged":
+    case "crossSiteFrame":
+      return typeof origin === "string" ? { outcome, origin } : null;
+    case "noField":
+    case "notInControl":
+    case "failed":
+      return { outcome };
+    default:
+      return null;
+  }
+};
 
 export interface PreviewStreamDownload {
   readonly fileName: string;
@@ -282,6 +341,7 @@ export interface PreviewStreamEvents {
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
   readonly onSelectMenu?: (menu: PreviewStreamSelectMenu | null) => void;
+  readonly onLogin?: (requestId: string, result: PreviewStreamLoginResult) => void;
   readonly onConnectedChange: (connected: boolean) => void;
   /** The upgrade was refused; refresh access and start a new client. */
   readonly onUnauthorized: () => void;
@@ -404,6 +464,8 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        requestId,
+        result,
         message: reason,
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
@@ -451,6 +513,9 @@ export function createPreviewStreamClient(
         typeof sequence === "number"
       ) {
         events.onPointer?.({ phase, x, y, sequence });
+      } else if (type === "login" && typeof requestId === "string") {
+        const decoded = decodeLoginResult(result);
+        if (decoded) events.onLogin?.(requestId, decoded);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {

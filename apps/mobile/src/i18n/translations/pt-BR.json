@@ -13545,5 +13545,34 @@
   "e23ed4273edc44c1": ["Iniciar ", ["name"], "?"],
   "574f4b324660d781": "Uma nova execução começa agora.",
   "75cb64fdfbce23da": ["Iniciar uma execução em ", ["environment"]],
-  "c85769280573010d": ["Iniciar ", ["name"]]
+  "c85769280573010d": ["Iniciar ", ["name"]],
+  "82c292a215e760c5": "Não é possível entrar aqui",
+  "97c0f4655f202832": "Esta página não tem um endereço http ou https, então não há onde entrar.",
+  "10dee50e7312b49e": "O navegador não respondeu. Assuma o controle da aba e tente de novo.",
+  "4e6462d52d53224e": "Entrar",
+  "300fc3a825802ed9": "O que esta página pede foi preenchido. Continue na página e depois preencha o resto aqui.",
+  "ed41f58846d187e6": "Preencher o resto",
+  "4f23b637a1617c26": "Entrar",
+  "dcdb84f6e449962f": ["Preenche em ", ["origin"]],
+  "102d5b81bfa0c501": "Esta página não é criptografada. Qualquer pessoa na rede entre este servidor e o site poderia ler o que você preencher.",
+  "af0dd8fb0ec99eb9": "Código de uso único",
+  "f221d3b32e51fbee": "Assuma o controle da aba para preencher.",
+  "061b2664606d9b8c": "Preencher",
+  "475a9007ddb2c855": "Preencher digita nos próprios campos de login da página e nunca envia o formulário. Um agente usando esta aba pode ler o que você preencher e agir como você.",
+  "132fcd3dd519ea38": "Esta página não tem campo de login para esses valores, então nada foi digitado.",
+  "7f8f1f1a5d20fac1": [
+    "A página foi para ",
+    ["origin"],
+    " depois que você abriu isto, então nada foi digitado e os valores foram apagados. Abra Entrar de novo para preencher esse site."
+  ],
+  "bb3bc023548a5fa8": [
+    "Os campos de login parecem estar em um quadro de ",
+    ["origin"],
+    ", outro site, então nada foi digitado."
+  ],
+  "f1e8e22a93802e1b": "Os campos de login parecem estar em um quadro de outro site, então nada foi digitado.",
+  "b516f53e993358e7": "Assuma o controle da aba primeiro. Nada foi digitado.",
+  "5f8d41e4173e6c97": "O navegador não está conectado, então nada foi enviado.",
+  "91ba0075f235246d": "A conexão caiu antes que a página respondesse. Verifique a página antes de tentar de novo.",
+  "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo."
 }

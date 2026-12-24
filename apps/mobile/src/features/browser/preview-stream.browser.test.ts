@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { command, start, stop } from "./preview-stream.browser";
+import { command, login, start, stop } from "./preview-stream.browser";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -227,5 +227,68 @@ describe("preview stream viewer", () => {
     document.querySelector("textarea")!.dispatchEvent(paste);
     expect(paste.defaultPrevented).toBe(true);
     expect(viewer.socket().inputs().at(-1)).toEqual({ type: "text", text: "p4ss​w0rd" });
+  });
+
+  describe("sign-in", () => {
+    const fill = {
+      type: "login",
+      requestId: "r1",
+      origin: "https://login.example.test",
+      password: "made-up",
+    } as const;
+    const answers = (posted: Array<{ type: string }>) =>
+      posted.filter((message) => message.type === "login");
+
+    it("sends a sign-in on the stream and passes on the server's answer", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      viewer.control("you");
+      login(fill);
+      expect(viewer.socket().inputs().at(-1)).toEqual(fill);
+      viewer.socket().message(
+        JSON.stringify({
+          type: "login",
+          requestId: "r1",
+          result: { outcome: "filled", filled: ["password"] },
+        }),
+      );
+      expect(answers(viewer.posted)).toEqual([
+        { type: "login", requestId: "r1", result: { outcome: "filled", filled: ["password"] } },
+      ]);
+    });
+
+    it("says at once when it could not send, and why", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      login(fill);
+      viewer.control("agent");
+      login({ ...fill, requestId: "r2" });
+      stop();
+      login({ ...fill, requestId: "r3" });
+      expect(viewer.socket().inputs()).not.toContainEqual(expect.objectContaining(fill));
+      expect(answers(viewer.posted)).toEqual([
+        { type: "login", requestId: "r1", result: { outcome: "notSent" } },
+        { type: "login", requestId: "r2", result: { outcome: "notInControl" } },
+        { type: "login", requestId: "r3", result: { outcome: "notSent" } },
+      ]);
+    });
+
+    it("reports a sign-in the connection dropped under, once", async () => {
+      const viewer = viewerFixture();
+      await viewer.resize(390, 700);
+      viewer.socket().dispatchEvent(new Event("open"));
+      viewer.control("you");
+      login(fill);
+      viewer.socket().dispatchEvent(new CloseEvent("close", { code: 1006 }));
+      // A late answer from the old connection changes nothing.
+      viewer
+        .socket()
+        .message(
+          JSON.stringify({ type: "login", requestId: "r1", result: { outcome: "noField" } }),
+        );
+      expect(answers(viewer.posted)).toEqual([
+        { type: "login", requestId: "r1", result: { outcome: "connectionLost" } },
+      ]);
+    });
   });
 });

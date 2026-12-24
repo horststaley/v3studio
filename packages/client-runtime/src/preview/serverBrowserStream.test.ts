@@ -425,3 +425,63 @@ describe("retainPreviewStreamControl", () => {
     ).toEqual([false, false, true, false]);
   });
 });
+
+describe("preview stream sign-in", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+  const connect = () => {
+    const onLogin = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onLogin,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    return { client, socket: FakeSocket.current, onLogin };
+  };
+  const login = {
+    type: "login",
+    requestId: "r1",
+    origin: "https://login.example.test",
+    password: "made-up",
+  } as const;
+
+  it("sends a sign-in only while this viewer holds control", () => {
+    const { client, socket } = connect();
+    expect(client.send(login)).toBe(false);
+    socket.control({ canOperate: true, controller: "agent", generation: 1, dialog: null });
+    expect(client.send(login)).toBe(false);
+    socket.control({ canOperate: true, controller: "you", generation: 2, dialog: null });
+    expect(client.send(login)).toBe(true);
+    expect(socket.sent.map((value) => JSON.parse(value))).toEqual([login]);
+  });
+
+  it("passes on the server's answers and drops malformed ones", () => {
+    const { socket, onLogin } = connect();
+    const answer = (requestId: unknown, result: unknown) =>
+      socket.message(JSON.stringify({ type: "login", requestId, result }));
+    answer("r1", { outcome: "site", origin: "https://login.example.test" });
+    answer("r2", { outcome: "site", origin: null });
+    answer("r3", { outcome: "filled", filled: ["password", "username", "other"] });
+    answer("r4", { outcome: "siteChanged", origin: "https://other.test" });
+    answer("r5", { outcome: "crossSiteFrame", origin: "" });
+    answer("r6", { outcome: "noField" });
+    answer("r7", { outcome: "notInControl" });
+    answer("r8", { outcome: "failed" });
+    answer("bad", { outcome: "siteChanged" });
+    answer("bad", { outcome: "filled" });
+    answer("bad", { outcome: "unknown" });
+    answer(7, { outcome: "noField" });
+    expect(onLogin.mock.calls).toEqual([
+      ["r1", { outcome: "site", origin: "https://login.example.test" }],
+      ["r2", { outcome: "site", origin: null }],
+      ["r3", { outcome: "filled", filled: ["username", "password"] }],
+      ["r4", { outcome: "siteChanged", origin: "https://other.test" }],
+      ["r5", { outcome: "crossSiteFrame", origin: "" }],
+      ["r6", { outcome: "noField" }],
+      ["r7", { outcome: "notInControl" }],
+      ["r8", { outcome: "failed" }],
+    ]);
+  });
+});

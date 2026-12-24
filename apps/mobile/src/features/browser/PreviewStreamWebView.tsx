@@ -11,6 +11,7 @@ import {
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
+  type PreviewStreamLoginRequest,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
@@ -43,11 +44,15 @@ import { previewPromptText } from "./previewPromptText";
 import {
   previewStreamDocument,
   previewStreamMessage,
+  scriptLiteral,
   type PreviewStreamConfiguration,
+  type PreviewStreamViewerLoginResult,
 } from "./preview-stream-document";
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
+  /** Sends a sign-in request on this view's stream; the answer never holds a value. */
+  readonly login: (request: PreviewStreamLoginRequest) => Promise<PreviewStreamViewerLoginResult>;
   readonly paste: () => void;
   readonly togglePictureInPicture: () => void;
 }
@@ -340,8 +345,24 @@ function PreviewStreamDocumentView({
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
-      `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
+      `window.T3PreviewStream?.command(${scriptLiteral(input)}); true;`,
     );
+  const pendingLogins = useRef(new Map<string, (result: PreviewStreamViewerLoginResult) => void>());
+  const settleLogins = (result: PreviewStreamViewerLoginResult) => {
+    const pending = [...pendingLogins.current.values()];
+    pendingLogins.current.clear();
+    for (const resolve of pending) resolve(result);
+  };
+  const login = (request: PreviewStreamLoginRequest) =>
+    new Promise<PreviewStreamViewerLoginResult>((resolve) => {
+      const view = webView.current;
+      if (!view || !active.current || failed.current) {
+        resolve({ outcome: "notSent" });
+        return;
+      }
+      pendingLogins.current.set(request.requestId, resolve);
+      view.injectJavaScript(`window.T3PreviewStream?.login(${scriptLiteral(request)}); true;`);
+    });
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
   const paste = () =>
@@ -361,6 +382,7 @@ function PreviewStreamDocumentView({
     failed.current = true;
     clearBootstrapTimer();
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
+    settleLogins({ outcome: "connectionLost" });
     onStreamingChange?.(false);
     setControl(null);
     setFileChooser(null);
@@ -373,6 +395,7 @@ function PreviewStreamDocumentView({
     fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
   );
   const streamEnded = useEffectEvent(() => {
+    settleLogins({ outcome: "connectionLost" });
     onStreamingChange?.(false);
     onControl?.(null);
   });
@@ -400,6 +423,7 @@ function PreviewStreamDocumentView({
   };
   useImperativeHandle(ref, () => ({
     command,
+    login,
     paste,
     togglePictureInPicture: () =>
       webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
@@ -500,6 +524,12 @@ function PreviewStreamDocumentView({
               case "selectMenu":
                 setSelectMenu(message.menu);
                 return;
+              case "login": {
+                const resolve = pendingLogins.current.get(message.requestId);
+                pendingLogins.current.delete(message.requestId);
+                resolve?.(message.result);
+                return;
+              }
               case "pictureInPicture":
                 onPictureInPicture?.(message, message.detail);
                 return;

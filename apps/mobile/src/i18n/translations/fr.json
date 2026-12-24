@@ -13602,5 +13602,34 @@
   "e23ed4273edc44c1": ["Démarrer ", ["name"], " ?"],
   "574f4b324660d781": "Une nouvelle exécution démarre maintenant.",
   "75cb64fdfbce23da": ["Démarrer une exécution sur ", ["environment"]],
-  "c85769280573010d": ["Démarrer ", ["name"]]
+  "c85769280573010d": ["Démarrer ", ["name"]],
+  "82c292a215e760c5": "Impossible de se connecter ici",
+  "97c0f4655f202832": "Cette page n’a pas d’adresse http ou https, il n’y a donc nulle part où se connecter.",
+  "10dee50e7312b49e": "Le navigateur n’a pas répondu. Prenez le contrôle de l’onglet et réessayez.",
+  "4e6462d52d53224e": "Se connecter",
+  "300fc3a825802ed9": "Ce que cette page demande a été rempli. Continuez sur la page, puis remplissez le reste ici.",
+  "ed41f58846d187e6": "Remplir le reste",
+  "4f23b637a1617c26": "Se connecter",
+  "dcdb84f6e449962f": ["Remplit dans ", ["origin"]],
+  "102d5b81bfa0c501": "Cette page n’est pas chiffrée. Toute personne sur le réseau entre ce serveur et le site pourrait lire ce que vous remplissez.",
+  "af0dd8fb0ec99eb9": "Code à usage unique",
+  "f221d3b32e51fbee": "Prenez le contrôle de l’onglet pour remplir.",
+  "061b2664606d9b8c": "Remplir",
+  "475a9007ddb2c855": "Remplir saisit dans les propres champs de connexion de la page et n’envoie jamais le formulaire. Un agent qui utilise cet onglet peut lire ce que vous remplissez et agir en votre nom.",
+  "132fcd3dd519ea38": "Cette page n’a aucun champ de connexion pour ces valeurs, rien n’a donc été saisi.",
+  "7f8f1f1a5d20fac1": [
+    "La page est passée à ",
+    ["origin"],
+    " après l’ouverture de ce panneau : rien n’a été saisi et les valeurs ont été effacées. Rouvrez Se connecter pour remplir ce site."
+  ],
+  "bb3bc023548a5fa8": [
+    "Les champs de connexion semblent se trouver dans un cadre de ",
+    ["origin"],
+    ", un autre site, rien n’a donc été saisi."
+  ],
+  "f1e8e22a93802e1b": "Les champs de connexion semblent se trouver dans un cadre d’un autre site, rien n’a donc été saisi.",
+  "b516f53e993358e7": "Prenez d’abord le contrôle de l’onglet. Rien n’a été saisi.",
+  "5f8d41e4173e6c97": "Le navigateur n’est pas connecté, rien n’a donc été envoyé.",
+  "91ba0075f235246d": "La connexion a été coupée avant que la page ne réponde. Vérifiez la page avant de réessayer.",
+  "1b760bda921b7957": "La page n’a pas accepté les valeurs. Vérifiez-la avant de réessayer."
 }

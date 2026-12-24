@@ -13345,5 +13345,34 @@
   "e23ed4273edc44c1": ["Start ", ["name"], "?"],
   "574f4b324660d781": "A new run of it starts now.",
   "75cb64fdfbce23da": ["Start a run on ", ["environment"]],
-  "c85769280573010d": ["Start ", ["name"]]
+  "c85769280573010d": ["Start ", ["name"]],
+  "82c292a215e760c5": "Can't sign in here",
+  "97c0f4655f202832": "This page has no http or https address, so there's nowhere to sign in.",
+  "10dee50e7312b49e": "The browser didn't answer. Take control of the tab and try again.",
+  "4e6462d52d53224e": "Sign in",
+  "300fc3a825802ed9": "Filled what this page asks for. Continue on the page, then fill the rest here.",
+  "ed41f58846d187e6": "Fill the rest",
+  "4f23b637a1617c26": "Sign in",
+  "dcdb84f6e449962f": ["Fills into ", ["origin"]],
+  "102d5b81bfa0c501": "This page isn't encrypted. Anyone on the network between this server and the site could read what you fill in.",
+  "af0dd8fb0ec99eb9": "One-time code",
+  "f221d3b32e51fbee": "Take control of the tab to fill.",
+  "061b2664606d9b8c": "Fill",
+  "475a9007ddb2c855": "Fill types into the page's own sign-in fields and never submits. An agent using this tab can read what you fill in and act as you.",
+  "132fcd3dd519ea38": "This page has no sign-in field for these values, so nothing was typed.",
+  "7f8f1f1a5d20fac1": [
+    "The page moved to ",
+    ["origin"],
+    " after you opened this, so nothing was typed and the values were cleared. Open Sign in again to fill that site."
+  ],
+  "bb3bc023548a5fa8": [
+    "The sign-in fields look to be in a frame from ",
+    ["origin"],
+    ", another site, so nothing was typed."
+  ],
+  "f1e8e22a93802e1b": "The sign-in fields look to be in a frame from another site, so nothing was typed.",
+  "b516f53e993358e7": "Take control of the tab first. Nothing was typed.",
+  "5f8d41e4173e6c97": "The browser isn't connected, so nothing was sent.",
+  "91ba0075f235246d": "The connection dropped before the page answered. Check the page before you try again.",
+  "1b760bda921b7957": "The page didn't take the values. Check it before you try again."
 }

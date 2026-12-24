@@ -90,6 +90,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as LoginFill from "./LoginFill.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -374,6 +375,7 @@ export type ServerBrowserViewerOutput =
       readonly fileName: string;
       readonly sizeBytes: number;
     }
+  | { readonly _tag: "login"; readonly requestId: string; readonly result: LoginFill.LoginAnswer }
   | { readonly _tag: "gone" }
   | { readonly _tag: "reconnect" };
 
@@ -3744,6 +3746,31 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // Sign-in values reach only the page: no log, span, error or other output carries them.
+  const answerLogin = async (
+    tab: ServerTab,
+    session: CDPSession,
+    viewer: ViewerState,
+    message: Record<string, unknown>,
+  ) => {
+    const requestId = message.requestId;
+    if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > 64) return;
+    const run = async (): Promise<LoginFill.LoginAnswer> => {
+      if (message.type === "loginSite") {
+        return { outcome: "site", origin: await LoginFill.readLoginSite(session) };
+      }
+      const origin = LoginFill.loginOrigin(message.origin);
+      const values = LoginFill.loginValues(message);
+      // A JavaScript dialog holds the page's scripts, so the fill would wait behind it.
+      if (origin === null || values === null || tab.dialog) return { outcome: "failed" };
+      return LoginFill.fillLogin(session, origin, values);
+    };
+    const result = await tab.control
+      .human(viewer.id, run)
+      .catch((): LoginFill.LoginAnswer => ({ outcome: "notInControl" }));
+    viewer.push({ _tag: "login", requestId, result });
+  };
+
   const attachViewer: ServerBrowser["Service"]["attachViewer"] = Effect.fn(
     "ServerBrowser.attachViewer",
   )(function* (input) {
@@ -3901,6 +3928,7 @@ const make = Effect.gen(function* () {
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
+            "login",
           ].includes(next._tag)
         ) {
           const dropped = runSyncExit(Queue.clear(output));
@@ -4115,6 +4143,8 @@ const make = Effect.gen(function* () {
               });
               broadcastControl(tab);
               await releasing;
+            } else if (message.type === "loginSite" || message.type === "login") {
+              await answerLogin(tab, session, viewer, message);
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&

@@ -25,6 +25,8 @@ import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
+import { pinnableSignInOrigin, signInRequestId } from "./signIn";
+import { SignInSheet } from "./SignInSheet";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs";
 import {
   PreviewStreamWebView,
@@ -97,6 +99,10 @@ function BrowserPreviewScreen({
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
+  // The origin the server answered when Sign in was chosen; the sheet holds the values.
+  const [signIn, setSignIn] = useState<{ readonly tabId: string; readonly origin: string } | null>(
+    null,
+  );
   const streamRef = useRef<PreviewStreamRef>(null);
   const heldControl = useRef<PreviewStreamHeldControl | null>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
@@ -107,6 +113,7 @@ function BrowserPreviewScreen({
   if (tabId !== null && tabId !== selectedTabId) {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(tabId);
+    setSignIn(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused route through the navigator once the thread has no browser tabs left
   useEffect(() => {
@@ -119,11 +126,32 @@ function BrowserPreviewScreen({
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
+    setSignIn(null);
   };
   const live = (focused && foreground) || pictureInPicture.active;
+  // Leaving the screen ends a sign-in, and its values with the sheet.
+  const signInShown = focused && foreground;
+  if (!signInShown && signIn !== null) setSignIn(null);
 
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
+  const login: PreviewStreamRef["login"] = (request) =>
+    streamRef.current?.login(request) ?? Promise.resolve({ outcome: "notSent" });
+  const openSignIn = (opening: string) => {
+    void login({ type: "loginSite", requestId: signInRequestId() }).then((result) => {
+      const origin = result.outcome === "site" ? pinnableSignInOrigin(result.origin) : null;
+      if (origin !== null) {
+        setSignIn({ tabId: opening, origin });
+        return;
+      }
+      Dialog.alert(
+        m(msg("Can't sign in here")),
+        result.outcome === "site"
+          ? m(msg("This page has no http or https address, so there's nowhere to sign in."))
+          : m(msg("The browser didn't answer. Take control of the tab and try again.")),
+      );
+    });
+  };
   const showPictureInPicture =
     // Android WebView cannot play video in picture in picture.
     Platform.OS === "ios" &&
@@ -194,6 +222,7 @@ function BrowserPreviewScreen({
                   tab={tab}
                   streaming={streaming}
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
+                  onSignIn={ready ? () => openSignIn(tab.tabId) : undefined}
                   onReleaseControl={
                     ready
                       ? () => {
@@ -211,30 +240,41 @@ function BrowserPreviewScreen({
         {({ onScrollDirection }) =>
           tab ? (
             live ? (
-              <PreviewStreamWebView
-                key={`stream:${tab.tabId}`}
-                environmentId={environmentId}
-                threadId={threadId}
-                tabId={tab.tabId}
-                pdfUri={pdfUri}
-                ref={streamRef}
-                interactive
-                background={themeVariables["--color-sheet-solid"]}
-                onPictureInPicture={onPictureInPicture}
-                onStreamingChange={setStreaming}
-                onScrollDirection={onScrollDirection}
-                onControl={(control) => {
-                  setCanControl(control?.controller === "you");
-                  const next = retainPreviewStreamControl(
-                    heldControl.current,
-                    tab.tabId,
-                    control,
-                    Date.now(),
-                  );
-                  heldControl.current = next.held;
-                  if (next.retake) command({ type: "takeControl" });
-                }}
-              />
+              <View className="flex-1">
+                <PreviewStreamWebView
+                  key={`stream:${tab.tabId}`}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  tabId={tab.tabId}
+                  pdfUri={pdfUri}
+                  ref={streamRef}
+                  interactive
+                  background={themeVariables["--color-sheet-solid"]}
+                  onPictureInPicture={onPictureInPicture}
+                  onStreamingChange={setStreaming}
+                  onScrollDirection={onScrollDirection}
+                  onControl={(control) => {
+                    setCanControl(control?.controller === "you");
+                    const next = retainPreviewStreamControl(
+                      heldControl.current,
+                      tab.tabId,
+                      control,
+                      Date.now(),
+                    );
+                    heldControl.current = next.held;
+                    if (next.retake) command({ type: "takeControl" });
+                  }}
+                />
+                {signIn?.tabId === tab.tabId && signInShown ? (
+                  <SignInSheet
+                    key={`${signIn.tabId}:${signIn.origin}`}
+                    origin={signIn.origin}
+                    login={login}
+                    ready={ready}
+                    onClose={() => setSignIn(null)}
+                  />
+                ) : null}
+              </View>
             ) : (
               <View className="flex-1" />
             )

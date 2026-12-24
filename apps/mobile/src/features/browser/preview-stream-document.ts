@@ -4,8 +4,15 @@ import type {
   PreviewStreamControl,
   PreviewStreamDownload,
   PreviewStreamFileChooser,
+  PreviewStreamLoginResult,
   PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+
+/** A sign-in request's answer; the viewer adds the two ways it can fail to reach the server. */
+export type PreviewStreamViewerLoginResult =
+  | PreviewStreamLoginResult
+  | { readonly outcome: "notSent" }
+  | { readonly outcome: "connectionLost" };
 
 export interface PreviewStreamConfiguration {
   readonly access: DeviceHubAccess;
@@ -39,6 +46,11 @@ export type PreviewStreamMessage =
   | ({ readonly type: "download" } & PreviewStreamDownload)
   | { readonly type: "fileChooser"; readonly chooser: PreviewStreamFileChooser | null }
   | { readonly type: "selectMenu"; readonly menu: PreviewStreamSelectMenu | null }
+  | {
+      readonly type: "login";
+      readonly requestId: string;
+      readonly result: PreviewStreamViewerLoginResult;
+    }
   | {
       readonly type: "pictureInPicture";
       readonly supported: boolean;
@@ -87,6 +99,14 @@ export function previewStreamDocument(
     clip: rect(0, 0, 0, 0); white-space: nowrap; font-size: 16px;
   }
 </style></head><body><script>window.addEventListener("error",function(){${failure}});window.addEventListener("unhandledrejection",function(){${failure}});\n${safeScript}\ntry{T3PreviewStream.start(${safeConfiguration});}catch{${failure}}</script></body></html>`;
+}
+
+/** JSON as a JavaScript literal that stays one string inside any script, `</script>` included. */
+export function scriptLiteral(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+    .replace(/<\//g, "<\\/");
 }
 
 export function previewStreamMessage(data: string): PreviewStreamMessage | null {

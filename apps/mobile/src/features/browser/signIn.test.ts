@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { scriptLiteral } from "./preview-stream-document";
+import {
+  afterSignIn,
+  NO_SIGN_IN_VALUES,
+  pinnableSignInOrigin,
+  signInFieldProps,
+  signInRequest,
+  signInSite,
+} from "./signIn";
+
+// Made-up values only.
+const values = { username: "fixture-user", password: "made-up", oneTimeCode: "424242" };
+
+describe("sign-in sheet", () => {
+  it("offers fields a password manager can fill, the password hidden", () => {
+    expect(signInFieldProps("username", "ios")).toEqual({
+      autoComplete: "username",
+      textContentType: "username",
+      secureTextEntry: false,
+    });
+    expect(signInFieldProps("password", "ios")).toEqual({
+      autoComplete: "current-password",
+      textContentType: "password",
+      secureTextEntry: true,
+    });
+    expect(signInFieldProps("oneTimeCode", "ios")).toMatchObject({
+      autoComplete: "one-time-code",
+      textContentType: "oneTimeCode",
+      secureTextEntry: false,
+    });
+    expect(signInFieldProps("oneTimeCode", "android").autoComplete).toBe("sms-otp");
+  });
+
+  it("sends only the values given", () => {
+    expect(
+      signInRequest("r1", "https://login.example.test", { ...values, oneTimeCode: "" }),
+    ).toEqual({
+      type: "login",
+      requestId: "r1",
+      origin: "https://login.example.test",
+      username: "fixture-user",
+      password: "made-up",
+    });
+  });
+
+  it("drops filled values and keeps the rest for the login's next page", () => {
+    expect(afterSignIn(values, { outcome: "filled", filled: ["username"] })).toEqual({
+      values: { username: "", password: "made-up", oneTimeCode: "424242" },
+      notice: null,
+      next: "nextPage",
+    });
+    expect(
+      afterSignIn(values, { outcome: "filled", filled: ["username", "password", "oneTimeCode"] }),
+    ).toEqual({ values: NO_SIGN_IN_VALUES, notice: null, next: "done" });
+  });
+
+  it("clears every value once the page has left the site", () => {
+    const result = { outcome: "siteChanged", origin: "https://other.test" } as const;
+    expect(afterSignIn(values, result)).toEqual({
+      values: NO_SIGN_IN_VALUES,
+      notice: result,
+      next: "siteLost",
+    });
+  });
+
+  it("keeps the values and says why when nothing was typed", () => {
+    for (const result of [
+      { outcome: "noField" },
+      { outcome: "crossSiteFrame", origin: "https://idp.test" },
+      { outcome: "notInControl" },
+      { outcome: "notSent" },
+      { outcome: "connectionLost" },
+      { outcome: "failed" },
+    ] as const) {
+      expect(afterSignIn(values, result)).toEqual({ values, notice: result, next: "stay" });
+    }
+  });
+
+  it("pins only an http(s) origin in ASCII form", () => {
+    expect(pinnableSignInOrigin("https://xn--bcher-kva.example.test")).toBe(
+      "https://xn--bcher-kva.example.test",
+    );
+    expect(pinnableSignInOrigin("http://localhost:3000")).toBe("http://localhost:3000");
+    for (const refused of [
+      null,
+      "null",
+      "https://bücher.example.test",
+      "https://login.example.test/",
+      "about:blank",
+      "data:text/html,x",
+      "blob:https://login.example.test/0f",
+      "file:///etc",
+      "javascript:alert(1)",
+    ]) {
+      expect(pinnableSignInOrigin(refused), String(refused)).toBeNull();
+    }
+    expect(signInSite("http://localhost:3000")).toEqual({
+      origin: "http://localhost:3000",
+      host: "localhost:3000",
+      plainHttp: true,
+    });
+    expect(signInSite("https://login.example.test").plainHttp).toBe(false);
+  });
+
+  it("encodes a request as one string inside any script", () => {
+    const request = {
+      type: "login",
+      password: `q"uo'te \\ back\\slash 😀 \u2028line\u2029para </script><script>alert(1)</script>`,
+    };
+    const literal = scriptLiteral(request);
+    expect(literal).not.toMatch(/[\u2028\u2029]|<\/script/i);
+    expect(new Function(`return ${literal};`)()).toEqual(request);
+  });
+});

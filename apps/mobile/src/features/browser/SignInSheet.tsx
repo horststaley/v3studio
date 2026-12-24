@@ -1,0 +1,212 @@
+import { useGT } from "gt-react-native";
+import { useRef, useState } from "react";
+import { Platform, View, type TextInputInstance } from "react-native";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { Sheet } from "../../components/ui/Sheet";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
+import type { PreviewStreamRef } from "./PreviewStreamWebView";
+import {
+  afterSignIn,
+  hasSignInValues,
+  NO_SIGN_IN_VALUES,
+  signInFieldProps,
+  signInRequest,
+  signInRequestId,
+  signInSite,
+  type SignInNotice,
+  type SignInValues,
+} from "./signIn";
+
+/**
+ * A native form a password manager can fill, typed into the streamed page's own sign-in fields.
+ * Its values live only here: filled ones go at once, and closing it drops the rest.
+ */
+export function SignInSheet(props: {
+  /** The page's origin as the server answered when the sheet opened; fills go only to it. */
+  readonly origin: string;
+  readonly login: PreviewStreamRef["login"];
+  /** Whether this viewer holds control, which a fill needs. */
+  readonly ready: boolean;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const site = signInSite(props.origin);
+  const [values, setValues] = useState<SignInValues>(NO_SIGN_IN_VALUES);
+  const [notice, setNotice] = useState<SignInNotice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [siteLost, setSiteLost] = useState(false);
+  // After a login's first page the form gives way to a banner, so the page can be used.
+  const [nextPage, setNextPage] = useState(false);
+  const nextPageRef = useRef(false);
+  const passwordField = useRef<TextInputInstance>(null);
+  const codeField = useRef<TextInputInstance>(null);
+  const canFill = props.ready && !busy && !siteLost && hasSignInValues(values);
+
+  const close = () => {
+    setValues(NO_SIGN_IN_VALUES);
+    props.onClose();
+  };
+  const fill = () => {
+    if (!canFill) return;
+    setBusy(true);
+    setNotice(null);
+    const sent = values;
+    void props.login(signInRequest(signInRequestId(), site.origin, sent)).then((result) => {
+      setBusy(false);
+      const step = afterSignIn(sent, result);
+      setValues((current) =>
+        step.next === "siteLost" || current === sent ? step.values : current,
+      );
+      setNotice(step.notice);
+      if (step.next === "siteLost") setSiteLost(true);
+      if (step.next === "done") close();
+      if (step.next === "nextPage") {
+        nextPageRef.current = true;
+        setNextPage(true);
+      }
+    });
+  };
+  const noticeText = notice ? signInNoticeText(gt, notice) : null;
+
+  if (nextPage) {
+    return (
+      <View className="absolute inset-x-3 top-3 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
+        <AppText accessibilityLiveRegion="polite" className="text-sm text-secondary-foreground">
+          {noticeText ??
+            gt`Filled what this page asks for. Continue on the page, then fill the rest here.`}
+        </AppText>
+        <View className="flex-row justify-end gap-3">
+          <Button label={gt`Cancel`} tone="text" onPress={close} />
+          {siteLost ? null : (
+            <Button
+              label={gt`Fill the rest`}
+              tone="secondary"
+              loading={busy}
+              disabled={!canFill}
+              onPress={fill}
+            />
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <Sheet
+      title={gt({ context: "sheet title, fills a web page's login" })`Sign in`}
+      onClose={() => {
+        // Unmounting the form for the banner may still report a dismissal.
+        if (!nextPageRef.current) close();
+      }}
+    >
+      <SheetScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, gap: 14 }}
+      >
+        <View className="flex-row items-center gap-2">
+          <SymbolView
+            name={site.plainHttp ? "exclamationmark.triangle" : { ios: "lock", android: "lock" }}
+            size={15}
+            tintColorClassName={
+              site.plainHttp ? "accent-danger-foreground" : "accent-foreground-muted"
+            }
+            type="monochrome"
+          />
+          <AppText
+            selectable
+            accessibilityLabel={gt`Fills into ${{ origin: site.origin }}`}
+            className="min-w-0 flex-1 font-mono text-sm text-foreground"
+          >
+            {site.origin}
+          </AppText>
+        </View>
+        {site.plainHttp ? (
+          <AppText accessibilityRole="alert" className="text-sm text-danger-foreground">
+            {gt`This page isn't encrypted. Anyone on the network between this server and the site could read what you fill in.`}
+          </AppText>
+        ) : null}
+        <AppTextInput
+          accessibilityLabel={gt`Username`}
+          placeholder={gt`Username`}
+          value={values.username}
+          onChangeText={(username) => setValues((current) => ({ ...current, username }))}
+          editable={!siteLost}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          {...signInFieldProps("username", Platform.OS)}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => passwordField.current?.focus()}
+        />
+        <AppTextInput
+          ref={passwordField}
+          accessibilityLabel={gt`Password`}
+          placeholder={gt`Password`}
+          value={values.password}
+          onChangeText={(password) => setValues((current) => ({ ...current, password }))}
+          editable={!siteLost}
+          {...signInFieldProps("password", Platform.OS)}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => codeField.current?.focus()}
+        />
+        <AppTextInput
+          ref={codeField}
+          accessibilityLabel={gt`One-time code`}
+          placeholder={gt`One-time code`}
+          value={values.oneTimeCode}
+          onChangeText={(oneTimeCode) => setValues((current) => ({ ...current, oneTimeCode }))}
+          editable={!siteLost}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          {...signInFieldProps("oneTimeCode", Platform.OS)}
+          returnKeyType="done"
+          onSubmitEditing={fill}
+        />
+        {noticeText ? (
+          <AppText accessibilityLiveRegion="polite" className="text-sm text-foreground">
+            {noticeText}
+          </AppText>
+        ) : null}
+        {props.ready ? null : (
+          <AppText className="text-sm text-foreground-muted">
+            {gt`Take control of the tab to fill.`}
+          </AppText>
+        )}
+        <Button label={gt`Fill`} tone="primary" loading={busy} disabled={!canFill} onPress={fill} />
+        <AppText className="text-xs text-foreground-muted">
+          {gt`Fill types into the page's own sign-in fields and never submits. An agent using this tab can read what you fill in and act as you.`}
+        </AppText>
+      </SheetScrollView>
+    </Sheet>
+  );
+}
+
+function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
+  switch (notice.outcome) {
+    case "noField":
+      return gt`This page has no sign-in field for these values, so nothing was typed.`;
+    case "siteChanged":
+      return gt`The page moved to ${{ origin: notice.origin }} after you opened this, so nothing was typed and the values were cleared. Open Sign in again to fill that site.`;
+    case "crossSiteFrame":
+      return notice.origin
+        ? gt`The sign-in fields look to be in a frame from ${{ origin: notice.origin }}, another site, so nothing was typed.`
+        : gt`The sign-in fields look to be in a frame from another site, so nothing was typed.`;
+    case "notInControl":
+      return gt`Take control of the tab first. Nothing was typed.`;
+    case "notSent":
+      return gt`The browser isn't connected, so nothing was sent.`;
+    case "connectionLost":
+      return gt`The connection dropped before the page answered. Check the page before you try again.`;
+    case "failed":
+      return gt`The page didn't take the values. Check it before you try again.`;
+  }
+}

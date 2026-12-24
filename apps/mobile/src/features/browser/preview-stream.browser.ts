@@ -5,11 +5,16 @@ import {
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
+  type PreviewStreamLoginRequest,
   type PreviewStreamPointer,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 
-import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
+import type {
+  PreviewStreamConfiguration,
+  PreviewStreamMessage,
+  PreviewStreamViewerLoginResult,
+} from "./preview-stream-document";
 
 declare global {
   interface Window {
@@ -46,6 +51,7 @@ const AGENT_CURSOR_SVG =
 interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
+  readonly login: (request: PreviewStreamLoginRequest) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -58,6 +64,21 @@ export function stop() {
 
 export function command(input: PreviewStreamInput) {
   activeViewer?.command(input);
+}
+
+// Sign-in values pass through here once, straight onto the stream, and are never kept.
+export function login(request: PreviewStreamLoginRequest) {
+  if (activeViewer) {
+    activeViewer.login(request);
+    return;
+  }
+  const message: PreviewStreamMessage = {
+    type: "login",
+    requestId: request.requestId,
+    result: { outcome: "notSent" },
+  };
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
+  window.ReactNativeWebView.postMessage(JSON.stringify(message));
 }
 
 export function pictureInPicture() {
@@ -142,6 +163,16 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  const pendingLogins = new Set<string>();
+  const answerLogin = (requestId: string, result: PreviewStreamViewerLoginResult) => {
+    if (pendingLogins.delete(requestId)) post({ type: "login", requestId, result });
+  };
+  // The server may or may not have typed what it got, so the sheet says to check the page.
+  const loseLogins = () => {
+    for (const requestId of pendingLogins) {
+      answerLogin(requestId, { outcome: "connectionLost" });
+    }
+  };
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -159,6 +190,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
+    loseLogins();
     control = null;
     clearInput();
     if (!cap || stopped) return;
@@ -178,6 +210,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
+        onLogin: answerLogin,
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;
@@ -220,6 +253,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         },
         onConnectedChange: (connected) => {
           if (!connected) {
+            loseLogins();
             control = null;
             clearInput();
             if (streaming) reportStatus("connecting");
@@ -737,12 +771,24 @@ export function start(configuration: PreviewStreamConfiguration) {
       painter.stop();
       client?.stop();
       client = null;
+      loseLogins();
       track?.stop();
       if (video) video.srcObject = null;
     },
     command: (message) => {
       probe = null;
       send(message);
+    },
+    login: (request) => {
+      if (send(request)) {
+        pendingLogins.add(request.requestId);
+        return;
+      }
+      post({
+        type: "login",
+        requestId: request.requestId,
+        result: { outcome: control && control.controller !== "you" ? "notInControl" : "notSent" },
+      });
     },
     togglePictureInPicture,
   };
