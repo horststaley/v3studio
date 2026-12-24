@@ -18,6 +18,8 @@ const STATE = NodePath.join(HOME, ".box-browser");
 const LOG = NodePath.join(STATE, "log");
 // An abstract socket: no file, and the box's network namespace is its own, so it is this box's.
 const ADDRESS = { path: `\0box-browser-${process.getuid()}` };
+// Held by a command while the browser it asked for starts, so `close` and `status` wait for it.
+const STARTING = { path: `\0box-browser-starting-${process.getuid()}` };
 const PICTURES = NodePath.join(HOME, "pictures");
 
 const VIEWS = { wide: { width: 1440, height: 900 }, narrow: { width: 390, height: 844 } };
@@ -294,6 +296,8 @@ async function serve() {
           }
         }
         touch();
+        // However much a page puts in a title, a URL or an error.
+        reply.text = cut(reply.text, MAX_TEXT + 4 * MAX_LINE);
         conn.end(`${JSON.stringify(reply)}\n`);
         if (request.over) stop();
       };
@@ -438,7 +442,8 @@ async function launch() {
     return parts.length === 0 ? "" : `\n${parts.join(", ")}: box-browser errors lists them`;
   };
   const settle = () => page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
-  const where = async () => `${page.url()}\ntitle: ${await page.title()}`;
+  const where = async () =>
+    `${cut(page.url(), MAX_LINE)}\ntitle: ${cut(await page.title(), MAX_LINE)}`;
 
   const commands = {
     async open({ url }) {
@@ -580,7 +585,7 @@ async function launch() {
       return lines.join("\n") + summary();
     },
     async status() {
-      return `${versions()}\nopen: ${page.url()}${summary()}`;
+      return `${versions()}\nopen: ${cut(page.url(), MAX_LINE)}${summary()}`;
     },
   };
 
@@ -595,9 +600,9 @@ async function launch() {
 
 // The command's side: asks the browser's process, starting it first if it isn't up.
 
-function answers() {
+function answers(address = ADDRESS) {
   return new Promise((done) => {
-    const conn = NodeNet.connect(ADDRESS);
+    const conn = NodeNet.connect(address);
     conn.on("connect", () => {
       conn.destroy();
       done(true);
@@ -627,6 +632,20 @@ function ask(request) {
 }
 
 async function start() {
+  // Another command may hold it already, starting a browser too: either is the one starting.
+  const starting = NodeNet.createServer((conn) => conn.destroy());
+  await new Promise((done) => {
+    starting.once("error", done);
+    starting.listen(STARTING, done);
+  });
+  try {
+    await spawnServer();
+  } finally {
+    starting.close();
+  }
+}
+
+async function spawnServer() {
   NodeFS.mkdirSync(STATE, { recursive: true, mode: 0o700 });
   const log = NodeFS.openSync(LOG, "a", 0o600);
   const child = NodeChildProcess.spawn(
@@ -660,7 +679,14 @@ async function send(request) {
     return { ok: false, text: `the command is too long: at most ${MAX_REQUEST / 1024} KB` };
   }
   if (request.command === "close" || request.command === "status") {
-    if (!(await answers())) return { ok: true, text: "no browser is running" };
+    // A browser another command is starting is running, as far as these go: wait for it.
+    const by = Date.now() + START_MS;
+    while (!(await answers())) {
+      if (!(await answers(STARTING)) || Date.now() > by) {
+        return { ok: true, text: "no browser is running" };
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
   } else if (!(await answers())) {
     await start();
   }
