@@ -1,0 +1,118 @@
+import type { WorkflowSettingsDeclaration, WorkflowSettingsField } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  changedCount,
+  fieldGroups,
+  problemsAt,
+  spanParts,
+  spanText,
+  valueText,
+} from "./workflowSettings.logic.ts";
+
+const field = (
+  key: string,
+  kind: WorkflowSettingsField["kind"],
+  more: Partial<WorkflowSettingsField> = {},
+): WorkflowSettingsField => ({
+  key,
+  kind,
+  title: key,
+  optional: false,
+  confirm: false,
+  ...more,
+});
+
+describe("spans", () => {
+  it("reads and writes the server's spans, one or many", () => {
+    expect(spanParts("1 hour")).toEqual({ amount: 1, unit: "hours" });
+    expect(spanParts("30 minutes")).toEqual({ amount: 30, unit: "minutes" });
+    expect(spanParts("soon")).toBeNull();
+    expect(spanParts(4)).toBeNull();
+    expect(spanText(1, "days")).toBe("1 day");
+    expect(spanText(7, "days")).toBe("7 days");
+  });
+});
+
+describe("fieldGroups", () => {
+  it("keeps declared order under groups in the order each first shows", () => {
+    const groups = fieldGroups([
+      field("a", "switch", { group: "One" }),
+      field("b", "switch", { group: "Two" }),
+      field("c", "switch", { group: "One" }),
+      field("d", "switch"),
+    ]);
+    expect(groups.map((group) => [group.group, group.fields.map((one) => one.key)])).toEqual([
+      ["One", ["a", "c"]],
+      ["Two", ["b"]],
+      [null, ["d"]],
+    ]);
+  });
+});
+
+describe("changedCount", () => {
+  const declaration: WorkflowSettingsDeclaration = {
+    name: "loop",
+    title: "Loop",
+    entryNoun: "project",
+    shared: [field("sweep", "span")],
+    fields: [field("rounds", "number"), field("labels", "choices")],
+  };
+  const saved = {
+    shared: { sweep: "15 minutes" },
+    entries: { app: { on: true, values: { rounds: 3, labels: ["loop"] } } },
+  };
+
+  it("counts each changed field and entry switch, not a reordered object", () => {
+    expect(changedCount(declaration, saved, saved)).toBe(0);
+    expect(
+      changedCount(declaration, saved, {
+        shared: { sweep: "1 hour" },
+        entries: { app: { on: false, values: { labels: ["loop"], rounds: 4 } } },
+      }),
+    ).toBe(3);
+  });
+
+  it("counts a new entry's switch and each of its fields", () => {
+    expect(
+      changedCount(declaration, saved, {
+        ...saved,
+        entries: { ...saved.entries, web: { on: true, values: { rounds: 3 } } },
+      }),
+    ).toBe(2);
+  });
+});
+
+describe("valueText", () => {
+  it("says a value in short, and leaves switches and long text to the caller", () => {
+    const model = { instanceId: "codex", model: "gpt", options: [{ id: "effort", value: "high" }] };
+    expect(valueText(field("on", "switch"), true)).toBeNull();
+    expect(valueText(field("brief", "long-text"), "text")).toBeNull();
+    expect(valueText(field("builder", "model"), model)).toBe("gpt · high");
+    expect(valueText(field("reviewers", "model-slots"), [{ name: "a", model }])).toBe(
+      "a: gpt · high",
+    );
+    expect(valueText(field("labels", "choices"), ["loop", "ui"])).toBe("loop, ui");
+    expect(
+      valueText(
+        field("merge", "choice", { options: [{ value: "squash", label: "Squash" }] }),
+        "squash",
+      ),
+    ).toBe("Squash");
+    expect(valueText(field("merge", "choice"), "rebase")).toBe("rebase");
+    expect(valueText(field("rounds", "number"), undefined)).toBeNull();
+  });
+});
+
+describe("problemsAt", () => {
+  it("finds the problems at one field or at the entry itself", () => {
+    const problems = [
+      { entry: "app", field: "rounds", message: "too many" },
+      { entry: "app", field: null, message: "no name" },
+      { entry: null, field: "sweep", message: "too short" },
+    ];
+    expect(problemsAt(problems, "app", "rounds").map((one) => one.message)).toEqual(["too many"]);
+    expect(problemsAt(problems, "app", null).map((one) => one.message)).toEqual(["no name"]);
+    expect(problemsAt(problems, null, "sweep").map((one) => one.message)).toEqual(["too short"]);
+  });
+});

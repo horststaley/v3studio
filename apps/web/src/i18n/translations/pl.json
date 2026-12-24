@@ -25047,5 +25047,113 @@
   "1e93ad8292ff962d": "Wznowienie uruchamia przebieg od miejsca, w którym się zatrzymał; to, co się zakończyło, zostaje zachowane.",
   "42473bd332ae2a3b": "Sam spróbuje ponownie albo Wznów spróbuje teraz.",
   "c037a1ccf18eab47": [["step"], " · niepowodzenie"],
-  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · niepowodzenie: ", ["reason"]],
+  "5c61461850239a1a": "Nie udało się odczytać ustawień przepływu pracy",
+  "27dbf61897f2a0f6": "Żaden przepływ pracy nie ma ustawień",
+  "ad22a0e4e5000e69": "Plik przepływu pracy, który deklaruje ustawienia przez T3.settings, ma tutaj swój formularz.",
+  "1ce275e97ca6fa95": "Nic nie zostało zapisane",
+  "985af7dd147add05": "Ustawienia do pokazania",
+  "cc059f86f0920d11": "Wspólne",
+  "2ca81cf2edfbd163": "Uruchamia przebiegi",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Zapisz",
+        "few": ["Zapisz ", ["changed"], " zmiany"],
+        "many": ["Zapisz ", ["changed"], " zmian"],
+        "one": ["Zapisz ", ["changed"], " zmianę"],
+        "other": ["Zapisz ", ["changed"], " zmiany"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "sekundy",
+  "3079611f0353811f": "minuty",
+  "54cfc941ce5eb384": "godziny",
+  "aba3f673b73d9a9a": "dni",
+  "ac3140520860ff19": "tygodnie",
+  "420d6223a90d1083": "Jednostka",
+  "81d6edcfb8f05e58": "Najpierw wybierz projekt.",
+  "9d5e2a29ce8ee826": "Szukaj gałęzi",
+  "4eca866525b47030": "Użyj domyślnego serwera",
+  "83557aa9b4d1c4a9": [["where"], "wyłączono"],
+  "25778e90bcffb8c0": [["where"], "dodano"],
+  "cf578c48e354b003": [["where"], "usunięto"],
+  "204a6ec18895c1dd": [["where"], "włączono"],
+  "a81c3a40131de70c": [["where"], ["title"], " zmieniono"],
+  "33f26ea7b031bbfb": "brak",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historia",
+  "2975b2af3046e1bc": "Wczytywanie ustawień przepływu pracy…",
+  "012f2f5b52c0cbed": "Wspólne",
+  "d7b0942fd3dc9dd3": "Wyłączone",
+  "3c3c91aede4cf36f": "Włączone",
+  "645cda4bd651e224": [
+    "Trwające przebiegi (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") zachowują ustawienia, z którymi wystartowały. Zmiana dotyczy przebiegów uruchomionych po zapisaniu."
+  ],
+  "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
+  "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
+  "05f187fb9e8beda0": "Zmienione",
+  "58eedc0166d16a3e": "Tylko odczyt",
+  "dfed4e8836eb9516": "Zmiana tutaj łagodzi kontrolę, więc czeka na Twoje potwierdzenie w wardenie. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
+  "ff2b1b3f373a3e9e": [
+    "Domyślnie: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Domyślnie: włączone",
+  "b1e72993a30d6743": "Domyślnie: wyłączone",
+  "a87212dee280b4c9": "Brak",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (nie znaleziono)"
+  ],
+  "b22deab3a031b37c": "Zapisanej wartości nie ma teraz wśród opcji. Zostaje, dopóki nie wybierzesz innej.",
+  "746590dd269a274e": "Brak etykiet",
+  "99425b3c1e3bc56c": "Zapisana etykieta, której tracker już nie pokazuje, zostaje, dopóki jej nie usuniesz.",
+  "447eb3f53f738414": "Brak gałęzi",
+  "2681d6a48e7ed226": "Projektu nie ma na tym serwerze, więc nie można wyświetlić jego gałęzi.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest teraz gałęzią projektu. Zostaje, dopóki nie wybierzesz innej."
+  ],
+  "52907942889a7b58": "Nie ustawiono modelu.",
+  "588086943b6ac521": "Użyj domyślnego serwera · Wybierz model",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie ma na tym serwerze (nie znaleziono)"
+  ],
+  "e017d356bebc3fe0": "Nic jeszcze nie zapisano. Pokazane ustawienia to ustawienia samego przepływu pracy.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Cofnij",
+  "b7a7d242d3a3f32f": "Ustawienia",
+  "26d5e12afe2aea35": "Ustawienia"
 }

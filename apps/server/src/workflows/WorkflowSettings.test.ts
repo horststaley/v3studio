@@ -1,0 +1,411 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { WorkflowSettingsValues } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import { declare, type SettingsInput, type SettingsSource } from "./settings.ts";
+import * as WorkflowSettings from "./WorkflowSettings.ts";
+
+const model = (name: string) => ({ instanceId: "codex", model: name });
+
+/** A small loop: one entry per project, a reviewer list held by the files until confirmed. */
+const loop = (seed?: SettingsInput["seed"]): SettingsInput => ({
+  title: "Loop",
+  entries: "project",
+  shared: { sweep: { kind: "span", title: "Sweep", default: "15 minutes" } },
+  fields: {
+    project: { kind: "choice", title: "Project", from: "projects" },
+    base: { kind: "choice", title: "Base", from: "branches", project: "project" },
+    rounds: { kind: "number", title: "Review rounds", min: 1, max: 20, default: 3 },
+    reviewers: { kind: "model-slots", title: "Reviewers", min: 1, confirm: true },
+    brief: { kind: "long-text", title: "Brief", optional: true },
+  },
+  check: (values) =>
+    Object.entries(values.entries).flatMap(([name, entry]) =>
+      entry.values["base"] === "forbidden"
+        ? [{ entry: name, field: "base", message: "That base is not allowed." }]
+        : [],
+    ),
+  ...(seed === undefined ? {} : { seed }),
+});
+
+const seeded =
+  (rounds = 3): SettingsInput["seed"] =>
+  () => ({
+    from: "projects.json",
+    values: {
+      entries: {
+        app: {
+          values: {
+            project: "p1",
+            base: "main",
+            rounds,
+            reviewers: [{ name: "a", model: model("gpt") }],
+          },
+        },
+      },
+    },
+  });
+
+const app = { label: "Phone", sessionId: "session-1" };
+
+/** A registry over `store` that has taken one file declaring `input`, as a load would. */
+const loaded = Effect.fn("loaded")(function* (
+  input: SettingsInput,
+  store: WorkflowSettings.SettingsStore = WorkflowSettings.memoryStore(),
+) {
+  const registry = yield* WorkflowSettings.makeRegistry(store);
+  const reloads: Array<string> = [];
+  const load = () => {
+    const made = declare("loop", input, registry.source);
+    return registry.accept("loop.ts", [made]).pipe(Effect.as(made));
+  };
+  const made = yield* load();
+  const service = registry.service({
+    runsUnderWay: () => Effect.succeed(2),
+    changed: (file) => Effect.sync(() => reloads.push(file)),
+  });
+  return { registry, store, made, service, reloads, load };
+});
+
+const valuesOf = (group: { readonly values: WorkflowSettingsValues }) => group.values;
+const withEntry = (
+  values: WorkflowSettingsValues,
+  name: string,
+  change: Readonly<Record<string, unknown>>,
+  on?: boolean,
+): WorkflowSettingsValues => {
+  const entry = values.entries[name]!;
+  return {
+    ...values,
+    entries: {
+      ...values.entries,
+      [name]: {
+        on: on ?? entry.on,
+        values: { ...entry.values, ...(change as WorkflowSettingsValues["shared"]) },
+      },
+    },
+  };
+};
+
+it("a declaration is checked as the file loads, so a mistake names the field", () => {
+  const wrong = (input: SettingsInput, says: string) =>
+    assert.throws(() => declare("loop", input), says);
+  wrong({ title: "Loop", fields: {} }, "has fields for each entry but no entries");
+  wrong(
+    { title: "Loop", shared: { n: { kind: "number", title: "N", default: "two" } } },
+    `field "n"'s default: N is a whole number.`,
+  );
+  wrong(
+    { title: "Loop", shared: { n: { kind: "number", title: "N", from: "projects" } } },
+    "a number field takes no `from`",
+  );
+  wrong(
+    {
+      title: "Loop",
+      entries: "project",
+      fields: { base: { kind: "choice", title: "Base", from: "branches" } },
+    },
+    "takes branches of a project",
+  );
+  wrong(
+    {
+      title: "Loop",
+      entries: "project",
+      shared: { a: { kind: "switch", title: "A" } },
+      fields: { a: { kind: "switch", title: "A" } },
+    },
+    `names the field "a" twice`,
+  );
+  wrong(
+    { title: "Loop", shared: { a: { kind: "switch", title: "A", colour: "red" } as never } },
+    "colour",
+  );
+  assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
+});
+
+it("a seed that breaks a rule stops the file loading, saying what is wrong where", () => {
+  assert.throws(() => declare("loop", loop(seeded(0))), "app: Review rounds is at least 1.");
+  const made = declare("loop", loop(seeded()));
+  assert.deepStrictEqual(made.handle.now(), {
+    version: 0,
+    shared: { sweep: "15 minutes" },
+    entries: {
+      app: {
+        on: true,
+        values: {
+          project: "p1",
+          base: "main",
+          rounds: 3,
+          reviewers: [{ name: "a", model: model("gpt") }],
+        },
+      },
+    },
+  });
+});
+
+it("once values are saved, only the seed's confirm fields count, and they win", () => {
+  const saved: WorkflowSettingsValues = {
+    shared: { sweep: "1 hour" },
+    entries: {
+      app: {
+        on: false,
+        values: {
+          project: "p1",
+          base: "dev",
+          rounds: 5,
+          reviewers: [{ name: "old", model: model("old") }],
+        },
+      },
+    },
+  };
+  const source: SettingsSource = { get: () => ({ version: 4, values: saved }) };
+  // The seed's rounds would fail the check, but the saved values hold rounds now.
+  const made = declare("loop", loop(seeded(0)), source);
+  const now = made.handle.now();
+  assert.strictEqual(now.version, 4);
+  assert.deepStrictEqual(now.shared, { sweep: "1 hour" });
+  assert.deepStrictEqual(now.entries["app"]?.values, {
+    project: "p1",
+    base: "dev",
+    rounds: 5,
+    reviewers: [{ name: "a", model: model("gpt") }],
+  });
+  assert.isUndefined(made.handle.entry("app"), "a turned-off entry reads as not there");
+});
+
+it.effect("the seed is imported once as the first version, then saves follow it", () =>
+  Effect.gen(function* () {
+    const { service, reloads, store, load } = yield* loaded(loop(seeded()));
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 1);
+    assert.strictEqual(group?.runsUnderWay, 2);
+    assert.deepStrictEqual(
+      group?.history.map((one) => [one.version, one.savedBy, one.note]),
+      [[1, "projects.json", "Imported from projects.json"]],
+    );
+
+    const next = withEntry(valuesOf(group!), "app", { rounds: 4, brief: "Be brief." });
+    assert.deepStrictEqual(
+      yield* service.save({ name: "loop", baseVersion: 1, values: next }, app),
+      {
+        version: 2,
+      },
+    );
+    assert.deepStrictEqual(reloads, ["loop.ts"]);
+    // Loading the file again imports nothing more: what was saved stands.
+    yield* load();
+    const [after] = (yield* service.list).groups;
+    assert.strictEqual(after?.version, 2);
+    assert.strictEqual(after?.values.entries["app"]?.values["rounds"], 4);
+    assert.deepStrictEqual(after?.history[0]?.changes, [
+      { entry: "app", field: "rounds", before: 3, after: 4 },
+      { entry: "app", field: "brief" },
+    ]);
+    assert.strictEqual((yield* store.versions("loop", 10)).length, 2);
+  }),
+);
+
+it.effect("only a signed-in app saves, and only over the version it read", () =>
+  Effect.gen(function* () {
+    const { service, reloads } = yield* loaded(loop(seeded()));
+    const [group] = (yield* service.list).groups;
+    const next = withEntry(valuesOf(group!), "app", { rounds: 4 });
+
+    const tokenSave = yield* service
+      .save({ name: "loop", baseVersion: 1, values: next }, { label: "t3 CLI" })
+      .pipe(Effect.flip);
+    assert.include(tokenSave.message, "Only a signed-in app can change workflow settings");
+
+    const stale = yield* service
+      .save({ name: "loop", baseVersion: 0, values: next }, app)
+      .pipe(Effect.flip);
+    assert.include(stale.message, "changed on another device");
+
+    const unknown = yield* service
+      .save({ name: "nothing", baseVersion: 1, values: next }, app)
+      .pipe(Effect.flip);
+    assert.include(unknown.message, `No loaded workflow declares settings("nothing")`);
+
+    // Saving what is there already keeps no new version.
+    assert.deepStrictEqual(
+      yield* service.save({ name: "loop", baseVersion: 1, values: valuesOf(group!) }, app),
+      { version: 1 },
+    );
+    assert.deepStrictEqual(reloads, []);
+  }),
+);
+
+it.effect("a save that breaks a rule or changes a confirm field keeps nothing", () =>
+  Effect.gen(function* () {
+    const { service, reloads } = yield* loaded(loop(seeded()));
+    const [group] = (yield* service.list).groups;
+    const values = valuesOf(group!);
+
+    const tooMany = yield* service
+      .save({ name: "loop", baseVersion: 1, values: withEntry(values, "app", { rounds: 99 }) }, app)
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(tooMany.problems, [
+      { entry: "app", field: "rounds", message: "Review rounds is at most 20." },
+    ]);
+
+    const ruled = yield* service
+      .save(
+        { name: "loop", baseVersion: 1, values: withEntry(values, "app", { base: "forbidden" }) },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(ruled.problems, [
+      { entry: "app", field: "base", message: "That base is not allowed." },
+    ]);
+
+    const reviewers = yield* service
+      .save(
+        {
+          name: "loop",
+          baseVersion: 1,
+          values: withEntry(values, "app", {
+            reviewers: [{ name: "a", model: model("cheaper") }],
+          }),
+        },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(
+      reviewers.problems.map((problem) => [problem.entry, problem.field]),
+      [["app", "reviewers"]],
+    );
+    assert.include(reviewers.problems[0]?.message ?? "", "Change it in projects.json");
+
+    const [after] = (yield* service.list).groups;
+    assert.strictEqual(after?.version, 1);
+    assert.deepStrictEqual(reloads, []);
+  }),
+);
+
+it.effect("undo sets back what one version changed, over what came after it", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded(loop(seeded()));
+    const first = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 4 }) },
+      app,
+    );
+    const second = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 2,
+        values: { ...withEntry(second, "app", {}, false), shared: { sweep: "1 hour" } },
+      },
+      app,
+    );
+
+    assert.deepStrictEqual(yield* service.undo({ name: "loop", baseVersion: 3, version: 2 }, app), {
+      version: 4,
+    });
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 3);
+    assert.strictEqual(group?.values.entries["app"]?.on, false, "version 3's change stands");
+    assert.strictEqual(group?.values.shared["sweep"], "1 hour");
+    assert.strictEqual(group?.history[0]?.note, "Undid version 2");
+    assert.strictEqual(group?.history[0]?.savedBy, "Phone");
+
+    const firstVersion = yield* service
+      .undo({ name: "loop", baseVersion: 4, version: 1 }, app)
+      .pipe(Effect.flip);
+    assert.include(firstVersion.message, "The first version is where the history starts");
+    const noSuch = yield* service
+      .undo({ name: "loop", baseVersion: 4, version: 9 }, app)
+      .pipe(Effect.flip);
+    assert.include(noSuch.message, "There is no version 9 to undo.");
+  }),
+);
+
+it.effect("undo refuses a version that changed an entry no longer there", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded(loop(seeded()));
+    const first = valuesOf((yield* service.list).groups[0]!);
+    const extra = {
+      on: true,
+      values: { ...first.entries["app"]!.values, project: "p2" },
+    };
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 1,
+        values: { ...first, entries: { ...first.entries, web: extra } },
+      },
+      app,
+    );
+    const second = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 2,
+        values: withEntry(second, "web", { rounds: 6 }),
+      },
+      app,
+    );
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 3,
+        values: { ...second, entries: { app: second.entries["app"]! } },
+      },
+      app,
+    );
+    const gone = yield* service
+      .undo({ name: "loop", baseVersion: 4, version: 3 }, app)
+      .pipe(Effect.flip);
+    assert.include(gone.message, "Version 3 changed web, which is no longer there.");
+  }),
+);
+
+it.effect("two files cannot declare the same settings", () =>
+  Effect.gen(function* () {
+    const { registry, made } = yield* loaded(loop());
+    assert.isUndefined(registry.clash("loop.ts", [made]));
+    assert.include(registry.clash("other.ts", [made]) ?? "", "declared in loop.ts already");
+    assert.include(registry.clash("loop.ts", [made, made]) ?? "", "twice");
+    registry.forget("loop.ts");
+    assert.isUndefined(registry.clash("other.ts", [made]));
+  }),
+);
+
+it.effect("the database keeps each version, and a second save over one version is stale", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-settings-" });
+    yield* Effect.gen(function* () {
+      const store = yield* WorkflowSettings.makeStore;
+      const { service } = yield* loaded(loop(seeded()), store);
+      const first = valuesOf((yield* service.list).groups[0]!);
+      yield* service.save(
+        { name: "loop", baseVersion: 1, values: withEntry(first, "app", { rounds: 7 }) },
+        app,
+      );
+      assert.strictEqual(
+        yield* store.insert("loop", 1, first, app, null),
+        "stale",
+        "version 2 is taken",
+      );
+      // A new registry over the same table reads what was saved, as after a restart.
+      const again = yield* loaded(loop(seeded()), yield* WorkflowSettings.makeStore);
+      const [group] = (yield* again.service.list).groups;
+      assert.strictEqual(group?.version, 2);
+      assert.strictEqual(group?.values.entries["app"]?.values["rounds"], 7);
+      assert.deepStrictEqual(
+        group?.history.map((one) => [one.version, one.savedBy]),
+        [
+          [2, "Phone"],
+          [1, "projects.json"],
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

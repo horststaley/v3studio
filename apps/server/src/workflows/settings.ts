@@ -1,0 +1,655 @@
+// A workflow file's settings: what it declares (each field's kind, default and help, so a client
+// draws the form), the checks a value passes before it is saved, and the handle its code reads
+// them through. The values live in the server's own table (`WorkflowSettings.ts`), never in the
+// store, which agents can write.
+import type {
+  WorkflowSettingsChange,
+  WorkflowSettingsDeclaration,
+  WorkflowSettingsEntry,
+  WorkflowSettingsField,
+  WorkflowSettingsFieldKind,
+  WorkflowSettingsProblem,
+  WorkflowSettingsSource,
+  WorkflowSettingsValues,
+} from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
+
+import { checkOptions } from "./options.ts";
+
+/** A field as a workflow file writes it. */
+export interface FieldInput {
+  readonly kind: WorkflowSettingsFieldKind;
+  readonly title: string;
+  readonly help?: string;
+  readonly group?: string;
+  readonly default?: unknown;
+  readonly optional?: boolean;
+  readonly confirm?: boolean;
+  readonly min?: number;
+  readonly max?: number;
+  readonly options?: ReadonlyArray<string | { readonly value: string; readonly label: string }>;
+  readonly from?: WorkflowSettingsSource;
+  readonly project?: string;
+  readonly spans?: ReadonlyArray<string>;
+}
+
+export type ProblemInput =
+  | string
+  | { readonly entry?: string; readonly field?: string; readonly message: string };
+
+/** What the workflow's own files hold, for an import when nothing was saved yet. */
+export interface Seed {
+  /** Where the values came from, as the history names it: "projects.json". */
+  readonly from: string;
+  readonly values: {
+    readonly shared?: Readonly<Record<string, unknown>>;
+    readonly entries?: Readonly<
+      Record<string, { readonly on?: boolean; readonly values: Readonly<Record<string, unknown>> }>
+    >;
+  };
+}
+
+export interface SettingsInput {
+  readonly title: string;
+  readonly description?: string;
+  /** What one entry is, as in "project": the settings then hold one set of `fields` per entry. */
+  readonly entries?: string;
+  readonly shared?: Readonly<Record<string, FieldInput>>;
+  readonly fields?: Readonly<Record<string, FieldInput>>;
+  /** Rules across fields and entries, as problems; nothing is saved while one is found. */
+  readonly check?: (values: WorkflowSettingsValues) => ReadonlyArray<ProblemInput>;
+  /**
+   * What the workflow's own files say. Imported once while nothing is saved, and the source of
+   * every `confirm` field each time the file loads, until the app can confirm such a change.
+   */
+  readonly seed?: () => Seed | undefined;
+}
+
+/** The values saved last, and the version they were saved as; 0 for none. */
+export interface Stored {
+  readonly version: number;
+  readonly values: WorkflowSettingsValues;
+}
+
+/** Where a declaration reads the values saved now. Each load is handed the runtime's. */
+export interface SettingsSource {
+  readonly get: (name: string) => Stored | undefined;
+}
+export const noSettings: SettingsSource = { get: () => undefined };
+
+/** The settings as a workflow's code reads them: the version, the shared values and each entry. */
+export interface SettingsNow extends WorkflowSettingsValues {
+  readonly version: number;
+}
+
+export interface SettingsHandle {
+  readonly name: string;
+  /** The settings in force now. Read them in a step, so a run journals what it started with. */
+  readonly now: () => SettingsNow;
+  /** One entry's values, or undefined for an entry that is not there or is turned off. */
+  readonly entry: (name: string) => WorkflowSettingsEntry["values"] | undefined;
+}
+
+/** A declaration as the runtime keeps it. */
+export interface Declared {
+  readonly declaration: WorkflowSettingsDeclaration;
+  readonly check: SettingsInput["check"];
+  /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
+  readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
+  readonly handle: SettingsHandle;
+}
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SPAN = /^(\d+) (millis|seconds?|minutes?|hours?|days?|weeks?)$/;
+const FIELD_OPTIONS = [
+  "kind",
+  "title",
+  "help",
+  "group",
+  "default",
+  "optional",
+  "confirm",
+  "min",
+  "max",
+  "options",
+  "from",
+  "project",
+  "spans",
+];
+const SOURCES: Readonly<Record<string, ReadonlyArray<WorkflowSettingsSource>>> = {
+  choice: ["projects", "branches", "tracker-states"],
+  choices: ["tracker-labels"],
+};
+const KINDS: ReadonlyArray<WorkflowSettingsFieldKind> = [
+  "switch",
+  "number",
+  "span",
+  "choice",
+  "choices",
+  "model",
+  "model-slots",
+  "text",
+  "long-text",
+];
+const DEFAULT_SPANS = [
+  "5 minutes",
+  "15 minutes",
+  "30 minutes",
+  "1 hour",
+  "2 hours",
+  "4 hours",
+  "8 hours",
+  "1 day",
+  "7 days",
+];
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One JSON text for equal values whatever their keys' order, so a diff sees only real changes. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, inner: unknown) =>
+    isRecord(inner)
+      ? Object.fromEntries(Object.entries(inner).toSorted(([a], [b]) => a.localeCompare(b)))
+      : inner,
+  ) ?? "null";
+export const same = (left: unknown, right: unknown) => canonical(left) === canonical(right);
+
+const isModel = (value: unknown): boolean =>
+  isRecord(value) &&
+  typeof value["instanceId"] === "string" &&
+  value["instanceId"].trim() !== "" &&
+  typeof value["model"] === "string" &&
+  value["model"].trim() !== "" &&
+  Object.keys(value).every((key) => ["instanceId", "model", "options"].includes(key)) &&
+  (value["options"] === undefined ||
+    (Array.isArray(value["options"]) &&
+      value["options"].every(
+        (option: unknown) =>
+          isRecord(option) &&
+          typeof option["id"] === "string" &&
+          (typeof option["value"] === "string" || typeof option["value"] === "boolean"),
+      )));
+
+/** What is wrong with `value` as `field`'s, in words for the owner; undefined when nothing is. */
+const valueProblem = (field: WorkflowSettingsField, value: unknown): string | undefined => {
+  if (value === undefined || value === null) {
+    return field.optional ? undefined : `${field.title} needs a value.`;
+  }
+  const listed = field.options?.map((option) => option.value);
+  switch (field.kind) {
+    case "switch":
+      return typeof value === "boolean" ? undefined : `${field.title} is on or off.`;
+    case "number": {
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        return `${field.title} is a whole number.`;
+      }
+      if (field.min !== undefined && value < field.min) {
+        return `${field.title} is at least ${field.min}.`;
+      }
+      if (field.max !== undefined && value > field.max) {
+        return `${field.title} is at most ${field.max}.`;
+      }
+      return undefined;
+    }
+    case "span": {
+      const match = typeof value === "string" ? SPAN.exec(value) : null;
+      return match !== null && Number(match[1]) > 0
+        ? undefined
+        : `${field.title} is a length of time, such as 30 minutes.`;
+    }
+    case "choice":
+      if (typeof value !== "string" || value.trim() === "") return `Pick a ${field.title}.`;
+      return listed === undefined || listed.includes(value)
+        ? undefined
+        : `${field.title} is one of ${listed.join(", ")}.`;
+    case "choices": {
+      if (
+        !Array.isArray(value) ||
+        !value.every((item) => typeof item === "string" && item.trim() !== "")
+      ) {
+        return `${field.title} is a list of names.`;
+      }
+      if (new Set(value).size !== value.length) return `${field.title} names one twice.`;
+      if (field.min !== undefined && value.length < field.min) {
+        return `${field.title} needs at least ${field.min}.`;
+      }
+      const unknown = listed === undefined ? [] : value.filter((item) => !listed.includes(item));
+      return unknown.length === 0 ? undefined : `${field.title} has no ${unknown.join(", ")}.`;
+    }
+    case "model":
+      return isModel(value) ? undefined : `${field.title} is a model and its options.`;
+    case "model-slots": {
+      if (
+        !Array.isArray(value) ||
+        !value.every(
+          (slot: unknown) =>
+            isRecord(slot) &&
+            typeof slot["name"] === "string" &&
+            slot["name"].trim() !== "" &&
+            isModel(slot["model"]),
+        )
+      ) {
+        return `${field.title} is a list of names, each with a model.`;
+      }
+      const names = value.map((slot: { readonly name: string }) => slot.name);
+      if (new Set(names).size !== names.length) return `${field.title} names one twice.`;
+      return field.min !== undefined && value.length < field.min
+        ? `${field.title} needs at least ${field.min}.`
+        : undefined;
+    }
+    case "text":
+      if (typeof value !== "string" || (value.trim() === "" && !field.optional)) {
+        return `${field.title} needs a value.`;
+      }
+      return /[\r\n]/.test(value) ? `${field.title} is one line.` : undefined;
+    case "long-text":
+      return typeof value === "string" ? undefined : `${field.title} is text.`;
+  }
+};
+
+const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSettingsField => {
+  const at = `${where} field "${key}"`;
+  if (!KEY.test(key)) {
+    throw new Error(`${at}: name a field with letters, digits and underscores.`);
+  }
+  if (!isRecord(input)) throw new Error(`${at} is an object, as in { kind: "number", title: … }.`);
+  checkOptions(at, input, FIELD_OPTIONS);
+  if (!KINDS.includes(input.kind)) {
+    throw new Error(`${at}: kind is one of ${KINDS.join(", ")}.`);
+  }
+  if (typeof input.title !== "string" || input.title.trim() === "") {
+    throw new Error(`${at} needs a title, its name in plain words.`);
+  }
+  const sources = SOURCES[input.kind] ?? [];
+  if (input.from !== undefined && !sources.includes(input.from)) {
+    throw new Error(
+      sources.length === 0
+        ? `${at}: a ${input.kind} field takes no \`from\`.`
+        : `${at}: a ${input.kind} field's \`from\` is one of ${sources.join(", ")}.`,
+    );
+  }
+  if (input.options !== undefined && sources.length === 0) {
+    throw new Error(`${at}: only a choice field takes \`options\`.`);
+  }
+  if (input.options !== undefined && input.from !== undefined) {
+    throw new Error(`${at} lists its options or names where they come \`from\`, not both.`);
+  }
+  if (input.spans !== undefined && input.kind !== "span") {
+    throw new Error(`${at}: only a span field takes \`spans\`.`);
+  }
+  const options = input.options?.map((option) =>
+    typeof option === "string" ? { value: option, label: option } : option,
+  );
+  const field: WorkflowSettingsField = {
+    key,
+    kind: input.kind,
+    title: input.title.trim(),
+    ...(input.help === undefined ? {} : { help: input.help }),
+    ...(input.group === undefined ? {} : { group: input.group }),
+    optional: input.optional === true,
+    confirm: input.confirm === true,
+    ...(input.min === undefined ? {} : { min: input.min }),
+    ...(input.max === undefined ? {} : { max: input.max }),
+    ...(options === undefined ? {} : { options }),
+    ...(input.from === undefined ? {} : { from: input.from }),
+    ...(input.project === undefined ? {} : { project: input.project }),
+    ...(input.kind === "span" ? { spans: input.spans ?? DEFAULT_SPANS } : {}),
+  };
+  if (input.default !== undefined) {
+    const wrong = valueProblem(field, input.default);
+    if (wrong !== undefined) throw new Error(`${at}'s default: ${wrong}`);
+    for (const span of field.spans ?? []) {
+      const bad = valueProblem(field, span);
+      if (bad !== undefined) throw new Error(`${at}'s spans: ${bad}`);
+    }
+    return { ...field, default: input.default as Schema.Json };
+  }
+  return field;
+};
+
+const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
+  if (fields === undefined) return [];
+  if (!isRecord(fields)) throw new Error(`${where} is each field by its name.`);
+  const made = Object.entries(fields).map(([key, input]) => fieldOf(where, key, input));
+  for (const field of made) {
+    if (
+      field.from !== "branches" &&
+      field.from !== "tracker-labels" &&
+      field.from !== "tracker-states"
+    ) {
+      continue;
+    }
+    const project = made.find((other) => other.key === field.project);
+    if (project === undefined || project.from !== "projects") {
+      throw new Error(
+        `${where} field "${field.key}" takes ${field.from} of a project: name a field beside it that picks from projects as its \`project\`.`,
+      );
+    }
+  }
+  return made;
+};
+
+/** Each field's default, for the fields that have one. */
+const defaultsOf = (fields: ReadonlyArray<WorkflowSettingsField>) =>
+  Object.fromEntries(
+    fields.flatMap((field) => (field.default === undefined ? [] : [[field.key, field.default]])),
+  );
+
+/** The values with what each field leaves out given its default, and what no field names dropped. */
+export const filled = (
+  declaration: WorkflowSettingsDeclaration,
+  values: WorkflowSettingsValues,
+): WorkflowSettingsValues => {
+  const fill = (fields: ReadonlyArray<WorkflowSettingsField>, given: Record<string, Schema.Json>) =>
+    Object.fromEntries(
+      fields.flatMap((field) => {
+        const value = given[field.key] ?? field.default;
+        return value === undefined || value === null ? [] : [[field.key, value]];
+      }),
+    );
+  return {
+    shared: fill(declaration.shared, values.shared),
+    entries:
+      declaration.entryNoun === undefined
+        ? {}
+        : Object.fromEntries(
+            Object.entries(values.entries).map(([name, entry]) => [
+              name,
+              { on: entry.on, values: fill(declaration.fields, entry.values) },
+            ]),
+          ),
+  };
+};
+
+const problemOf = (input: ProblemInput): WorkflowSettingsProblem =>
+  typeof input === "string"
+    ? { entry: null, field: null, message: input }
+    : { entry: input.entry ?? null, field: input.field ?? null, message: input.message };
+
+/** Everything wrong with `values`: each field's own check, then the declaration's `check`. */
+export const problems = (
+  declared: Pick<Declared, "declaration" | "check">,
+  values: WorkflowSettingsValues,
+): ReadonlyArray<WorkflowSettingsProblem> => {
+  const { declaration } = declared;
+  const own = [
+    ...declaration.shared.flatMap((field) => {
+      const wrong = valueProblem(field, values.shared[field.key]);
+      return wrong === undefined ? [] : [{ entry: null, field: field.key, message: wrong }];
+    }),
+    ...Object.entries(values.entries).flatMap(([name, entry]) => [
+      ...(NAME.test(name)
+        ? []
+        : [{ entry: name, field: null, message: `${name} is not a name an entry can have.` }]),
+      ...declaration.fields.flatMap((field) => {
+        const wrong = valueProblem(field, entry.values[field.key]);
+        return wrong === undefined ? [] : [{ entry: name, field: field.key, message: wrong }];
+      }),
+    ]),
+  ];
+  // The workflow's own rules read whole values, so they wait until each field is right.
+  if (own.length > 0 || declared.check === undefined) return own;
+  try {
+    return declared.check(values).map(problemOf);
+  } catch (error) {
+    return [
+      {
+        entry: null,
+        field: null,
+        message: `The workflow's check failed: ${error instanceof Error ? error.message : String(error)}`,
+      },
+    ];
+  }
+};
+
+const fieldChange = (
+  field: WorkflowSettingsField,
+  entry: string | null,
+  before: Schema.Json | undefined,
+  after: Schema.Json | undefined,
+): ReadonlyArray<WorkflowSettingsChange> =>
+  same(before ?? null, after ?? null)
+    ? []
+    : [
+        field.kind === "long-text"
+          ? { entry, field: field.key }
+          : {
+              entry,
+              field: field.key,
+              ...(before === undefined ? {} : { before }),
+              ...(after === undefined ? {} : { after }),
+            },
+      ];
+
+/** What changed from `before` to `after`, field by field, as the history shows it. */
+export const changes = (
+  declaration: WorkflowSettingsDeclaration,
+  before: WorkflowSettingsValues,
+  after: WorkflowSettingsValues,
+): ReadonlyArray<WorkflowSettingsChange> => [
+  ...declaration.shared.flatMap((field) =>
+    fieldChange(field, null, before.shared[field.key], after.shared[field.key]),
+  ),
+  ...[...new Set([...Object.keys(before.entries), ...Object.keys(after.entries)])]
+    .toSorted()
+    .flatMap((name) => {
+      const was = before.entries[name];
+      const now = after.entries[name];
+      return [
+        ...(was?.on === now?.on
+          ? []
+          : [
+              {
+                entry: name,
+                field: null,
+                ...(was === undefined ? {} : { before: was.on }),
+                ...(now === undefined ? {} : { after: now.on }),
+              },
+            ]),
+        ...declaration.fields.flatMap((field) =>
+          fieldChange(field, name, was?.values[field.key], now?.values[field.key]),
+        ),
+      ];
+    }),
+];
+
+/**
+ * `current` with each field the change from `before` to `after` made set back to how it was
+ * before, or the entries it named that are no longer there.
+ */
+export const undone = (
+  declaration: WorkflowSettingsDeclaration,
+  before: WorkflowSettingsValues,
+  after: WorkflowSettingsValues,
+  current: WorkflowSettingsValues,
+): { readonly values: WorkflowSettingsValues; readonly missing: ReadonlyArray<string> } => {
+  const shared: Record<string, Schema.Json> = { ...current.shared };
+  const entries: Record<string, WorkflowSettingsEntry> = { ...current.entries };
+  const missing = new Set<string>();
+  const setBack = (
+    target: Record<string, Schema.Json>,
+    key: string,
+    value: Schema.Json | undefined,
+  ) => {
+    if (value === undefined) delete target[key];
+    else target[key] = value;
+  };
+  for (const change of changes(declaration, before, after)) {
+    if (change.entry === null) {
+      if (change.field !== null) setBack(shared, change.field, before.shared[change.field]);
+      continue;
+    }
+    const was = before.entries[change.entry];
+    const now = entries[change.entry];
+    if (was === undefined || now === undefined) {
+      missing.add(change.entry);
+      continue;
+    }
+    const values = { ...now.values };
+    if (change.field !== null) setBack(values, change.field, was.values[change.field]);
+    entries[change.entry] = { on: change.field === null ? was.on : now.on, values };
+  }
+  return { values: { shared, entries }, missing: [...missing] };
+};
+
+/** `values` with each `confirm` field as `from` has it, for the entries both have. */
+export const withConfirmed = (
+  declaration: WorkflowSettingsDeclaration,
+  values: WorkflowSettingsValues,
+  from: WorkflowSettingsValues,
+): WorkflowSettingsValues => {
+  const take = (
+    fields: ReadonlyArray<WorkflowSettingsField>,
+    into: Record<string, Schema.Json>,
+    source: Record<string, Schema.Json>,
+  ) => {
+    const next = { ...into };
+    for (const field of fields) {
+      if (!field.confirm) continue;
+      const value = source[field.key];
+      if (value === undefined) delete next[field.key];
+      else next[field.key] = value;
+    }
+    return next;
+  };
+  return {
+    shared: take(declaration.shared, values.shared, from.shared),
+    entries: Object.fromEntries(
+      Object.entries(values.entries).map(([name, entry]) => {
+        const source = from.entries[name];
+        return [
+          name,
+          source === undefined
+            ? entry
+            : { on: entry.on, values: take(declaration.fields, entry.values, source.values) },
+        ];
+      }),
+    ),
+  };
+};
+
+/** The declaration with only its `confirm` fields. */
+const confirmOnly = (declaration: WorkflowSettingsDeclaration): WorkflowSettingsDeclaration => ({
+  ...declaration,
+  shared: declaration.shared.filter((field) => field.confirm),
+  fields: declaration.fields.filter((field) => field.confirm),
+});
+
+/** A problem as one line: where, then what. */
+export const problemText = (problem: WorkflowSettingsProblem) =>
+  [problem.entry, problem.message].filter((part) => part !== null).join(": ");
+
+const seedValues = (seed: Seed): WorkflowSettingsValues => ({
+  shared: { ...(seed.values.shared as Record<string, Schema.Json> | undefined) },
+  entries: Object.fromEntries(
+    Object.entries(seed.values.entries ?? {}).map(([name, entry]) => [
+      name,
+      { on: entry.on ?? true, values: { ...(entry.values as Record<string, Schema.Json>) } },
+    ]),
+  ),
+});
+
+/**
+ * Declare a workflow file's settings. V3 Studio draws the form from what each field declares and
+ * checks a value against it before saving; the file's code reads them through what this returns.
+ */
+export const declare = (
+  name: string,
+  input: SettingsInput,
+  source: SettingsSource = noSettings,
+): Declared => {
+  const where = `settings("${name}")`;
+  if (typeof name !== "string" || !NAME.test(name)) {
+    throw new Error(
+      `Name settings with letters, digits, dashes and underscores, as in settings("loop", …).`,
+    );
+  }
+  if (!isRecord(input)) throw new Error(`${where} takes its title and fields.`);
+  checkOptions(where, input, [
+    "title",
+    "description",
+    "entries",
+    "shared",
+    "fields",
+    "check",
+    "seed",
+  ]);
+  if (typeof input.title !== "string" || input.title.trim() === "") {
+    throw new Error(`${where} needs a title, its name in plain words.`);
+  }
+  if (
+    input.entries !== undefined &&
+    (typeof input.entries !== "string" || input.entries.trim() === "")
+  ) {
+    throw new Error(`${where}'s entries is what one entry is, as in entries: "project".`);
+  }
+  if (input.fields !== undefined && input.entries === undefined) {
+    throw new Error(
+      `${where} has fields for each entry but no entries: name what one is, as in entries: "project".`,
+    );
+  }
+  if (input.check !== undefined && typeof input.check !== "function") {
+    throw new Error(`${where}'s check is a function of the values that returns their problems.`);
+  }
+  if (input.seed !== undefined && typeof input.seed !== "function") {
+    throw new Error(`${where}'s seed is a function that returns what the workflow's files hold.`);
+  }
+  const declaration: WorkflowSettingsDeclaration = {
+    name,
+    title: input.title.trim(),
+    ...(input.description === undefined ? {} : { description: input.description }),
+    ...(input.entries === undefined ? {} : { entryNoun: input.entries.trim() }),
+    shared: fieldsOf(`${where}'s shared`, input.shared),
+    fields: fieldsOf(where, input.fields),
+  };
+  const keys = [...declaration.shared, ...declaration.fields].map((field) => field.key);
+  const twice = keys.find((key, at) => keys.indexOf(key) !== at);
+  if (twice !== undefined) throw new Error(`${where} names the field "${twice}" twice.`);
+
+  const given = input.seed?.();
+  const seed =
+    given === undefined || given === null
+      ? undefined
+      : { from: String(given.from), values: filled(declaration, seedValues(given)) };
+  if (seed !== undefined) {
+    // Once values are saved, the seed gives only the confirm fields, so only they must be right.
+    const saved = source.get(name) !== undefined;
+    const wrong = saved
+      ? problems({ declaration: confirmOnly(declaration), check: undefined }, seed.values)
+      : problems({ declaration, check: input.check }, seed.values);
+    if (wrong.length > 0) {
+      throw new Error(
+        `${where}: what ${seed.from} holds is not right: ${wrong.map(problemText).join("; ")}`,
+      );
+    }
+  }
+  const empty: WorkflowSettingsValues = { shared: defaultsOf(declaration.shared), entries: {} };
+  const now = (): SettingsNow => {
+    const stored = source.get(name);
+    if (stored === undefined) return { version: 0, ...(seed?.values ?? empty) };
+    return {
+      version: stored.version,
+      ...(seed === undefined
+        ? stored.values
+        : withConfirmed(declaration, stored.values, seed.values)),
+    };
+  };
+  const handle: SettingsHandle = {
+    name,
+    now,
+    entry: (entry) => {
+      const found = now().entries[entry];
+      return found === undefined || !found.on ? undefined : found.values;
+    },
+  };
+  return { declaration, check: input.check, seed, handle };
+};
+
+/**
+ * Declare settings once at the top of a workflow file, as in settings("loop", { title, fields }).
+ * The server keeps their values, and a client draws the form from what each field declares.
+ */
+export const settings = (name: string, input: SettingsInput): SettingsHandle =>
+  declare(name, input).handle;

@@ -480,6 +480,16 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  WorkflowSettingsChoices,
+  WorkflowSettingsChoicesInput,
+  WorkflowSettingsError,
+  WorkflowSettingsGetInput,
+  WorkflowSettingsList,
+  WorkflowSettingsSaveInput,
+  WorkflowSettingsSaveResult,
+  WorkflowSettingsUndoInput,
+} from "./workflowSettings.ts";
+import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
   ScheduledTaskError,
@@ -702,6 +712,10 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+  workflowSettingsGet: "workflowSettings.get",
+  workflowSettingsSave: "workflowSettings.save",
+  workflowSettingsUndo: "workflowSettings.undo",
+  workflowSettingsChoices: "workflowSettings.choices",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2627,6 +2641,30 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsWorkflowSettingsGetRpc = Rpc.make(WS_METHODS.workflowSettingsGet, {
+  payload: WorkflowSettingsGetInput,
+  success: WorkflowSettingsList,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsSaveRpc = Rpc.make(WS_METHODS.workflowSettingsSave, {
+  payload: WorkflowSettingsSaveInput,
+  success: WorkflowSettingsSaveResult,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsUndoRpc = Rpc.make(WS_METHODS.workflowSettingsUndo, {
+  payload: WorkflowSettingsUndoInput,
+  success: WorkflowSettingsSaveResult,
+  error: Schema.Union([WorkflowSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowSettingsChoicesRpc = Rpc.make(WS_METHODS.workflowSettingsChoices, {
+  payload: WorkflowSettingsChoicesInput,
+  success: WorkflowSettingsChoices,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2816,6 +2854,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsWorkflowSettingsGetRpc,
+  WsWorkflowSettingsSaveRpc,
+  WsWorkflowSettingsUndoRpc,
+  WsWorkflowSettingsChoicesRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

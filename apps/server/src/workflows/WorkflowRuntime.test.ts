@@ -28,6 +28,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import * as WorkflowSettings from "./WorkflowSettings.ts";
 import { type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -455,6 +456,87 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
       assert.deepStrictEqual(
         (yield* definitions.read).files.map((file) => file.workflows),
         [["greet@1"]],
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const tuned = (title: string) => `const tuned = T3.settings("tuned", {
+  title: ${JSON.stringify(title)},
+  shared: { word: { kind: "text", title: "Word", default: "hello" } },
+});
+T3.workflow("tuned", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.sync(() => String(tuned.now().shared.word)),
+);
+T3.workflow("late", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.sync(() => T3.settings("late", { title: "Late" })),
+);
+`;
+
+it.effect("a file's settings are listed, a save reaches its runs and loads it again", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* fileSystem.writeFileString(at("tuned.ts"), tuned("Tuned"));
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      const run = Effect.fn("run")(function* (key: string) {
+        const started = yield* workflows.start("tuned", {}, { idempotencyKey: key });
+        return (yield* workflows.waitFor(started.runId, (one) => one.status === "completed"))
+          .result;
+      });
+
+      const [group] = (yield* settings.list).groups;
+      assert.strictEqual(group?.declaration.title, "Tuned");
+      assert.deepStrictEqual(group?.values, { shared: { word: "hello" }, entries: {} });
+      assert.strictEqual(yield* run("a"), "hello");
+
+      // Another file may not declare the same settings.
+      const twice = yield* definitions.save(
+        "again.ts",
+        tuned("Again")
+          .replaceAll('"tuned"', '"again"')
+          .replace('T3.settings("again"', 'T3.settings("tuned"'),
+      );
+      assert.isFalse(twice.changed);
+      assert.include(
+        twice.problems[0]?.message ?? "",
+        'settings("tuned") are declared in tuned.ts',
+      );
+
+      const revision = (yield* Workflows.wholeLists(workflows.watch).pipe(Stream.runHead)).pipe(
+        Option.flatMap((snapshot) => Option.fromNullishOr(snapshot.definition?.revision)),
+        Option.getOrElse(() => 0),
+      );
+      assert.deepStrictEqual(
+        yield* settings.save(
+          { name: "tuned", baseVersion: 0, values: { shared: { word: "howdy" }, entries: {} } },
+          { label: "Laptop", sessionId: "s" },
+        ),
+        { version: 1 },
+      );
+      assert.strictEqual(yield* run("b"), "howdy");
+      // The file loads again, so what it makes from its settings follows them.
+      yield* Workflows.wholeLists(workflows.watch).pipe(
+        Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > revision),
+        Stream.runHead,
+      );
+
+      // Settings are declared as the file loads, never later from a run.
+      const late = yield* workflows.start("late", {}, { idempotencyKey: "l" });
+      const failed = yield* workflows.waitFor(late.runId, (one) => one.status !== "running");
+      assert.include(
+        JSON.stringify(failed),
+        "T3.settings was called after its file finished loading",
       );
     }).pipe(
       Effect.provide(runtime),

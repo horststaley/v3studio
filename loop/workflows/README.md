@@ -81,7 +81,25 @@ require `loop/gate` from its App.
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
-Settings live in `projects.json` next to `ticket.ts`, or in the file `LOOP_PROJECTS` names.
+The loop's settings are changed in the app: Workflows, then Settings. `ticket.ts` declares
+them with `T3.settings("loop", …)` (in `lib/projects.ts`), and the server keeps every version
+in its own database, with who saved it, a history and undo. Only a signed-in app can save
+them; an MCP client, a thread, a run or a token issued from the command line can't. A save
+is checked whole first, so a refused one changes nothing, and a run keeps the settings it
+started with.
+
+`projects.json` next to `ticket.ts`, or the file `LOOP_PROJECTS` names, still holds what
+belongs to the machine (the warden, the GitHub App, the box command, each project's
+`environment`, `checkout`, `worktrees` and `briefs` folder). The first time the file loads
+with nothing saved, the server imports the per-project fields from it, and each brief from
+the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
+
+Two things still come from the files each time `ticket.ts` loads, and are read only in the
+app: each project's `reviewers` and its reviewer brief (`reviewer.md`). A change to either
+can loosen the review, so it will wait for the owner's confirmation at the warden; until the
+app can ask for that, change them in `projects.json` and the briefs folder, then touch
+`ticket.ts`.
+
 `projects.example.json` shows every field. Copy it and fill it in. Keep the real file, the
 briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.json` and
 `briefs/`.
@@ -112,8 +130,9 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.
 
-Triggers come from the settings when the file loads. After editing `projects.json`, touch
-`ticket.ts` so the server loads it again.
+Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`
+again, so intake follows it. After editing `projects.json`, touch `ticket.ts` so the server
+loads it again.
 
 ## Not yet
 

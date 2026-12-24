@@ -160,6 +160,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -1982,6 +1983,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -2090,6 +2092,19 @@ export const layerWsRpc = (
         ),
       );
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      // Who sends a request, as a workflow answer and a settings save keep it. The label names
+      // the device to others; a session only a signed-in app has: a token issued from the
+      // command line is a bot's.
+      const signedInAs = serverAuth.listClientSessions(currentSessionId).pipe(
+        Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((client) => ({
+          label: EnvironmentAuth.clientSessionLabel(client),
+          ...(client === undefined || client.deviceType === "bot"
+            ? {}
+            : { sessionId: currentSessionId }),
+        })),
+      );
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -3070,17 +3085,7 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsAbout]: (input) =>
           workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
-          serverAuth.listClientSessions(currentSessionId).pipe(
-            Effect.map((sessions) => sessions.find((session) => session.current)?.client),
-            Effect.orElseSucceed(() => undefined),
-            // The label names it to others; the session tells its own client the answer is its own.
-            // A token issued from the command line is a bot's, not a signed-in app's.
-            Effect.map((client) => ({
-              label: EnvironmentAuth.clientSessionLabel(client),
-              ...(client === undefined || client.deviceType === "bot"
-                ? {}
-                : { sessionId: currentSessionId }),
-            })),
+          signedInAs.pipe(
             Effect.flatMap((answeredBy) =>
               workflows.answer(
                 input.runId,
@@ -3105,6 +3110,13 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.workflowSettingsGet]: (_input) => workflowSettings.list,
+        [WS_METHODS.workflowSettingsSave]: (input) =>
+          Effect.flatMap(signedInAs, (by) => workflowSettings.save(input, by)),
+        [WS_METHODS.workflowSettingsUndo]: (input) =>
+          Effect.flatMap(signedInAs, (by) => workflowSettings.undo(input, by)),
+        [WS_METHODS.workflowSettingsChoices]: (input) =>
+          WorkflowSettings.trackerChoices(issues, input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -23415,5 +23415,111 @@
   "1e93ad8292ff962d": "Reanudar vuelve a iniciar la ejecución donde se detuvo; lo que terminó se conserva.",
   "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora.",
   "c037a1ccf18eab47": [["step"], " · falló"],
-  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]],
+  "5c61461850239a1a": "No se pudieron leer los ajustes del flujo de trabajo",
+  "27dbf61897f2a0f6": "Ningún flujo de trabajo tiene ajustes",
+  "ad22a0e4e5000e69": "Un archivo de flujo de trabajo que declara ajustes con T3.settings tiene aquí su formulario.",
+  "1ce275e97ca6fa95": "No se guardó nada",
+  "985af7dd147add05": "Ajustes que mostrar",
+  "cc059f86f0920d11": "Compartido",
+  "2ca81cf2edfbd163": "Inicia ejecuciones",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Guardar",
+        "one": ["Guardar ", ["changed"], " cambio"],
+        "other": ["Guardar ", ["changed"], " cambios"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "segundos",
+  "3079611f0353811f": "minutos",
+  "54cfc941ce5eb384": "horas",
+  "aba3f673b73d9a9a": "días",
+  "ac3140520860ff19": "semanas",
+  "420d6223a90d1083": "Unidad",
+  "81d6edcfb8f05e58": "Elige primero el proyecto.",
+  "9d5e2a29ce8ee826": "Buscar ramas",
+  "4eca866525b47030": "Usar el predeterminado del servidor",
+  "83557aa9b4d1c4a9": [["where"], "desactivado"],
+  "25778e90bcffb8c0": [["where"], "añadido"],
+  "cf578c48e354b003": [["where"], "eliminado"],
+  "204a6ec18895c1dd": [["where"], "activado"],
+  "a81c3a40131de70c": [["where"], ["title"], " editado"],
+  "33f26ea7b031bbfb": "ninguno",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historial",
+  "2975b2af3046e1bc": "Cargando ajustes del flujo de trabajo…",
+  "012f2f5b52c0cbed": "Compartido",
+  "d7b0942fd3dc9dd3": "Desactivado",
+  "3c3c91aede4cf36f": "Activado",
+  "645cda4bd651e224": [
+    "Las ejecuciones en curso (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") conservan los ajustes con los que empezaron. Un cambio se aplica a las ejecuciones que empiecen después de guardar."
+  ],
+  "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
+  "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
+  "05f187fb9e8beda0": "Cambiado",
+  "58eedc0166d16a3e": "Solo lectura",
+  "dfed4e8836eb9516": "Un cambio aquí relaja una comprobación, así que espera tu confirmación en el warden. Hasta que la app pueda pedirla, cámbialo en los archivos del flujo de trabajo en el servidor.",
+  "ff2b1b3f373a3e9e": [
+    "Predeterminado: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Predeterminado: activado",
+  "b1e72993a30d6743": "Predeterminado: desactivado",
+  "a87212dee280b4c9": "Ninguno",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (no encontrado)"
+  ],
+  "b22deab3a031b37c": "El valor guardado no está ahora entre las opciones. Se mantiene hasta que elijas otro.",
+  "746590dd269a274e": "Sin etiquetas",
+  "99425b3c1e3bc56c": "Una etiqueta guardada que el tracker ya no muestra se mantiene hasta que la quites.",
+  "447eb3f53f738414": "Sin ramas",
+  "2681d6a48e7ed226": "El proyecto no está en este servidor, así que no se pueden listar sus ramas.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no es ahora una rama del proyecto. Se mantiene hasta que elijas otra."
+  ],
+  "52907942889a7b58": "No hay ningún modelo definido.",
+  "588086943b6ac521": "Usar el predeterminado del servidor · Elegir un modelo",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no está en este servidor (no encontrado)"
+  ],
+  "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Deshacer",
+  "b7a7d242d3a3f32f": "Ajustes",
+  "26d5e12afe2aea35": "Ajustes"
 }

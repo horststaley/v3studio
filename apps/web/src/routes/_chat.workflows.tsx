@@ -35,6 +35,8 @@ export const Route = createFileRoute("/_chat/workflows")({
     ...(raw.view === "queue" ? { view: "queue" as const } : {}),
     ...(raw.view === "queue" && raw.detail === "run" ? { detail: "run" as const } : {}),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
+    ...(raw.settings === true || raw.settings === "true" ? { settings: true } : {}),
+    ...(typeof raw.entry === "string" ? { entry: raw.entry.slice(0, PARAM_MAX) } : {}),
     // Kept whole: a cut name would open, and save over, a different file.
     file: typeof raw.file === "string" && raw.file.trim() ? raw.file : undefined,
   }),
