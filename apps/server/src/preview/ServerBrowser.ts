@@ -1551,6 +1551,7 @@ const make = Effect.gen(function* () {
     });
     // Not awaited: a tab opens without waiting on them, and a tap before they answer is refused.
     void cdp.send("Page.setLifecycleEventsEnabled", { enabled: true }).catch(constVoid);
+    void LoginFill.watchLoginScrolls(cdp).catch(constVoid);
     void cdp
       .send("Page.getFrameTree")
       .then(({ frameTree }) => {
@@ -3913,6 +3914,7 @@ const make = Effect.gen(function* () {
         // Read before the capture, so a scroll between them refuses a sign-in tap rather than
         // letting a stale picture pass.
         const document = tab.paintedDocument;
+        const at = Date.now();
         let layoutTimer: ReturnType<typeof setTimeout> | undefined;
         const layout = await Promise.race([
           session.send("Page.getLayoutMetrics").catch(() => null),
@@ -3933,7 +3935,7 @@ const make = Effect.gen(function* () {
           layout?.cssLayoutViewport;
         view =
           document !== null && viewport !== undefined && tab.paintedDocument === document
-            ? { document, scrollX: viewport.pageX, scrollY: viewport.pageY }
+            ? { document, scrollX: viewport.pageX, scrollY: viewport.pageY, at }
             : null;
         return captured;
       }).catch(() => null);
@@ -4102,6 +4104,8 @@ const make = Effect.gen(function* () {
         void startScreencast(1);
       }
       const document = tab.paintedDocument;
+      // When the frame was drawn, by the browser's clock; its arrival when that is missing or odd.
+      const drawnAt = (frame.metadata.timestamp ?? 0) * 1000;
       const view =
         document === null
           ? null
@@ -4109,6 +4113,7 @@ const make = Effect.gen(function* () {
               document,
               scrollX: frame.metadata.scrollOffsetX,
               scrollY: frame.metadata.scrollOffsetY,
+              at: drawnAt <= arrivedAt && drawnAt > arrivedAt - 5_000 ? drawnAt : arrivedAt,
             };
       if (pushFrame(data, ack, view) === "dropped") mayHaveDropped = true;
       scheduleSettle();

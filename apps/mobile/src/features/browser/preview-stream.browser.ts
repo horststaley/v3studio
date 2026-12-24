@@ -460,8 +460,13 @@ export function start(configuration: PreviewStreamConfiguration) {
   // The page point and frame of a tap in place mode, for the sheet; it never reaches the page.
   const place = (event: PointerEvent) => {
     const point = pagePoint(event.clientX, event.clientY, false, true);
-    if (!point) return;
-    const frame = shown?.connection === connection ? shown.frame : 0;
+    if (!point || !viewport) return;
+    // A new viewport heard before its first frame paints maps the tap onto the old picture
+    // wrongly: a picture of another shape names no frame, so the server types nothing.
+    const drawn = canvas.width / canvas.height;
+    const page = viewport.width / viewport.height;
+    const fits = Math.abs(drawn - page) <= page * 0.02;
+    const frame = fits && shown?.connection === connection ? shown.frame : 0;
     post({ type: "placeTap", x: point.x, y: point.y, frame });
   };
   const onPointerDown = (event: PointerEvent) => {

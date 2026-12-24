@@ -370,6 +370,22 @@ describe("preview stream viewer", () => {
       expect(pageInput(viewer)).toEqual([]);
     });
 
+    it("names no frame for a tap on a picture of another shape than the page now is", async () => {
+      const viewer = await shown();
+      // The phone turned: the server's new viewport arrives before a frame of it.
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 700, height: 390 }));
+      placeMode(true);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)).toEqual([
+        expect.objectContaining({ type: "placeTap", frame: 0 }),
+      ]);
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[1]).toEqual(expect.objectContaining({ frame: 2 }));
+    });
+
     it("names no frame for a tap on one shown before the connection changed", async () => {
       const viewer = await shown();
       viewer.socket().dispatchEvent(new Event("open"));

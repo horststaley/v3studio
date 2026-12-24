@@ -14,6 +14,7 @@ import {
   loginValues,
   placeLogin,
   readLoginSite,
+  watchLoginScrolls,
   type LoginFieldKind,
   type LoginFrameView,
 } from "./LoginFill.ts";
@@ -58,6 +59,7 @@ describe("sign-in fill", () => {
     });
     tab = await context.newPage();
     cdp = await context.newCDPSession(tab);
+    await watchLoginScrolls(cdp);
   });
   afterEach(async () => {
     await context.close();
@@ -70,11 +72,24 @@ describe("sign-in fill", () => {
   const value = (selector: string) => tab.locator(selector).inputValue();
   const events = () => tab.evaluate("window.events") as Promise<Array<string>>;
 
-  // The page as a frame of it would show it now: its main document and scroll.
+  // The page as a frame of it would show it now: its main document, scroll and time.
   const seen = async (): Promise<LoginFrameView> => {
     const { frameTree } = await cdp.send("Page.getFrameTree");
-    const [scrollX, scrollY] = (await tab.evaluate("[scrollX, scrollY]")) as [number, number];
-    return { document: frameTree.frame.loaderId, scrollX, scrollY };
+    // The time by the page's clock, which its scrolls are noted by.
+    const [scrollX, scrollY, at] = (await tab.evaluate("[scrollX, scrollY, Date.now()]")) as [
+      number,
+      number,
+      number,
+    ];
+    return { document: frameTree.frame.loaderId, scrollX, scrollY, at };
+  };
+  // The same view a second earlier, past the slack a scroll's event is given.
+  const earlier = (view: LoginFrameView) => ({ ...view, at: view.at - 1_000 });
+  // A scroll's event comes at the page's next frame, after the scroll itself.
+  const scrollThen = async (frame: { evaluate: Page["evaluate"] }, script: string) => {
+    await frame.evaluate(
+      `new Promise((done) => { addEventListener("scroll", () => done(), { capture: true, once: true }); ${script}; })`,
+    );
   };
   const centre = async (selector: string, url?: string) => {
     const box = await (url ? tab.frame({ url })! : tab).locator(selector).boundingBox();
@@ -995,6 +1010,149 @@ describe("sign-in fill", () => {
     expect(await value("[name=user]")).toBe("");
   });
 
+  it("types nothing when a box in the page, or a frame in it, scrolled since the frame tapped", async () => {
+    await open(
+      `${SITE}/boxed`,
+      `<div id="box" style="height:200px;overflow:auto"><input name="first">
+        <div style="height:150px"></div><input name="second"><div style="height:600px"></div></div>`,
+    );
+    const before = earlier(await seen());
+    const spot = await centre("[name=first]");
+    await scrollThen(
+      tab,
+      "box.scrollTop = document.querySelector('[name=second]').offsetTop - document.querySelector('[name=first]').offsetTop",
+    );
+    expect(await place("username", USERNAME, spot, before)).toEqual({ outcome: "moved" });
+    expect(await value("[name=second]")).toBe("");
+    // A frame drawn after the scroll shows what the tap is on.
+    expect(await place("username", USERNAME, spot)).toEqual({
+      outcome: "placed",
+      kind: "username",
+      field: "text",
+    });
+    expect(await value("[name=second]")).toBe(USERNAME);
+
+    pages.set(
+      `${SITE}/long-frame`,
+      page(
+        `<input name="first"><div style="height:150px"></div><input name="second"><div style="height:900px"></div>`,
+      ),
+    );
+    await open(
+      `${SITE}/framed-long`,
+      `<iframe src="${SITE}/long-frame" style="width:400px;height:200px"></iframe>`,
+    );
+    const inner = tab.frame({ url: `${SITE}/long-frame` })!;
+    await inner.waitForLoadState();
+    // The frame's load counts as a change: the view is drawn after it, and the page's own clock
+    // then moves past the slack a scroll's event is given.
+    const framed = await seen();
+    const top = await centre("[name=first]", `${SITE}/long-frame`);
+    await tab.evaluate("new Promise((done) => setTimeout(done, 150))");
+    await scrollThen(
+      inner,
+      "scrollTo(0, document.querySelector('[name=second]').offsetTop - document.querySelector('[name=first]').offsetTop)",
+    );
+    expect(await place("username", USERNAME, top, framed)).toEqual({ outcome: "moved" });
+    expect(await inner.locator("[name=second]").inputValue()).toBe("");
+  });
+
+  it("asks again for a tap into a frame the scroll watch hadn't yet seen, then takes it", async () => {
+    pages.set(`${SITE}/frame`, page(`<input name="password" type="password">`));
+    // A frame inside a shadow root loads unheard, so the watch meets it only at the tap.
+    await open(
+      `${SITE}/shadowed`,
+      `<div id="host"></div><script>
+        host.attachShadow({ mode: "open" }).innerHTML =
+          '<iframe src="${SITE}/frame" style="width:400px;height:200px;border:0"></iframe>';
+      </script>`,
+    );
+    await tab.frame({ url: `${SITE}/frame` })!.waitForLoadState();
+    const spot = await centre("[name=password]", `${SITE}/frame`);
+    expect(await place("password", PASSWORD, spot)).toEqual({ outcome: "moved" });
+    expect(
+      await tab
+        .frame({ url: `${SITE}/frame` })!
+        .locator("input")
+        .inputValue(),
+    ).toBe("");
+    expect(await place("password", PASSWORD, spot)).toEqual({
+      outcome: "placed",
+      kind: "password",
+      field: "password",
+    });
+  });
+
+  it("types nothing into a frame that CSS turns or flips, which a tap doesn't map onto", async () => {
+    // Read straight, a tap on the corner field as shown would land on another corner's field.
+    const corner = (name: string, where: string) =>
+      `<input name="${name}" style="position:absolute;${where};width:80px;margin:0">`;
+    pages.set(
+      `${SITE}/corners`,
+      page(
+        corner("a", "left:0;top:0") +
+          corner("b", "right:0;top:0") +
+          corner("c", "right:0;bottom:0"),
+      ),
+    );
+    for (const style of ["transform:rotate(180deg)", "scale:-1 1", "rotate:180deg"]) {
+      await open(
+        `${SITE}/turned`,
+        `<div style="${style};width:400px"><iframe src="${SITE}/corners" style="width:400px;height:200px;border:0"></iframe></div>`,
+      );
+      const frame = tab.frame({ url: `${SITE}/corners` })!;
+      await frame.waitForLoadState();
+      expect(
+        await place("username", USERNAME, await centre("[name=a]", `${SITE}/corners`)),
+        style,
+      ).toEqual({ outcome: "notField" });
+      for (const name of ["a", "b", "c"]) {
+        expect(await frame.locator(`[name=${name}]`).inputValue()).toBe("");
+      }
+    }
+  });
+
+  it("types nothing into a field whose kind the page changes as it takes focus", async () => {
+    await open(`${SITE}/turning`, `<input name="user" onfocus="this.type = 'password'">`);
+    expect(await place("username", USERNAME, await centre("[name=user]"))).toEqual({
+      outcome: "moved",
+    });
+    expect(await value("[name=user]")).toBe("");
+    await open(
+      `${SITE}/renewing`,
+      `<input name="secret" type="password" onfocus="this.autocomplete = 'new-password'">`,
+    );
+    expect(await place("password", PASSWORD, await centre("[name=secret]"))).toEqual({
+      outcome: "moved",
+    });
+    expect(await value("[name=secret]")).toBe("");
+  });
+
+  it("types nothing on a page whose scrolls aren't watched", async () => {
+    const unwatched = await context.newPage();
+    const session = await context.newCDPSession(unwatched);
+    pages.set(`${SITE}/plain`, page(`<input name="user">`));
+    await unwatched.goto(`${SITE}/plain`);
+    const { frameTree } = await session.send("Page.getFrameTree");
+    const box = (await unwatched.locator("[name=user]").boundingBox())!;
+    expect(
+      await placeLogin(session, {
+        origin: SITE,
+        kind: "username",
+        value: USERNAME,
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+        seen: {
+          document: frameTree.frame.loaderId,
+          scrollX: 0,
+          scrollY: 0,
+          at: (await unwatched.evaluate("Date.now()")) as number,
+        },
+      }),
+    ).toEqual({ outcome: "moved" });
+    expect(await unwatched.locator("[name=user]").inputValue()).toBe("");
+  });
+
   it("spreads a code tapped on one box over the alike boxes beside it", async () => {
     const boxes = (count: number) =>
       [...Array(count).keys()].map((index) => `<input name="b${index}" maxlength="1">`).join("");
@@ -1044,7 +1202,7 @@ describe("sign-in fill", () => {
   });
 
   it("reads a place request only as the stream hands it on, and answers failed with no detail", async () => {
-    const view = { document: "loader", scrollX: 0, scrollY: 12.5 };
+    const view = { document: "loader", scrollX: 0, scrollY: 12.5, at: 1_700_000_000_000 };
     const request = {
       type: "loginPlace",
       origin: SITE,

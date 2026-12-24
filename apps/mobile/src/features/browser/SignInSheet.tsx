@@ -154,8 +154,11 @@ export function SignInSheet(props: {
   const [placing, setPlacing] = useState<PreviewStreamLoginFieldKind | null>(null);
   const [placeNotice, setPlaceNotice] = useState<SignInPlaceNotice | null>(null);
   const placingBox = useRef<PlacingSheet | null>(null);
-  // Unmounting the form for the bar may still report a dismissal.
+  // Unmounting the form for the bar may still report a dismissal, even once the form is back:
+  // each sheet shown answers only for its own opening.
   const placingRef = useRef(false);
+  const [opening, setOpening] = useState(0);
+  const openingRef = useRef(0);
   const { onPlaceMode } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer still on its way when the sheet goes must not keep its setters, and the page's taps go back to it
   useEffect(
@@ -183,6 +186,8 @@ export function SignInSheet(props: {
     setPlaceNotice(null);
     setPlacing(kind);
     placingRef.current = true;
+    openingRef.current += 1;
+    setOpening(openingRef.current);
     placingBox.current = {
       inFlight: false,
       setBusy,
@@ -311,7 +316,8 @@ export function SignInSheet(props: {
       dismissDisabled={busy}
       onClose={() => {
         // Unmounting the form for the banner or the bar may still report a dismissal.
-        if (!nextPageRef.current && !placingRef.current) close();
+        if (nextPageRef.current || placingRef.current || opening !== openingRef.current) return;
+        close();
       }}
     >
       <SheetScrollView

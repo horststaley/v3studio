@@ -62,14 +62,74 @@ export type LoginAnswer =
   | { readonly outcome: "site"; readonly origin: string | null }
   | { readonly outcome: "notInControl" };
 
-/** The page a streamed frame showed: its main document, by loader id, and where it was scrolled. */
+/**
+ * The page a streamed frame showed: its main document, by loader id, where it was scrolled, and
+ * when it was drawn, in ms since the epoch, which a scroll inside the page is checked against.
+ */
 export interface LoginFrameView {
   readonly document: string;
   readonly scrollX: number;
   readonly scrollY: number;
+  readonly at: number;
 }
 
 const MAX_VALUE_LENGTH = 4_096;
+
+// Where the scroll watch keeps the time of the page's last scroll and the documents it watches.
+const SCROLLS = "__t3PreviewScrolls";
+// A scroll's event comes a frame or so after a picture already showing it can be drawn.
+const SCROLL_SLACK_MS = 100;
+
+/**
+ * Notes when anything in the page scrolls: a box within it, the page, or a same-site frame, so a
+ * tap on a picture older than that scroll types nothing. It runs in the snapshot's world of each
+ * new main document; a frame's document is watched once it loads, which counts as a change.
+ */
+const SCROLL_WATCH_SCRIPT = `(() => {
+  if (window.frameElement !== null || globalThis[${JSON.stringify(SCROLLS)}]) return;
+  const scrolls = { at: 0, documents: new WeakSet(), watch: null };
+  globalThis[${JSON.stringify(SCROLLS)}] = scrolls;
+  const mark = () => {
+    scrolls.at = Date.now();
+  };
+  const frame = (element) => {
+    try {
+      const inner = element.contentDocument;
+      if (inner && inner.defaultView && inner.defaultView.origin === self.origin) scrolls.watch(inner);
+    } catch {}
+  };
+  scrolls.watch = (watched) => {
+    if (scrolls.documents.has(watched) || !watched.defaultView) return;
+    scrolls.documents.add(watched);
+    const view = watched.defaultView;
+    view.addEventListener("scroll", mark, { capture: true, passive: true });
+    // A frame's load reaches its document, not the window.
+    watched.addEventListener(
+      "load",
+      (event) => {
+        const target = event.target;
+        if (target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
+          mark();
+          frame(target);
+        }
+      },
+      { capture: true },
+    );
+    for (const element of watched.querySelectorAll("iframe, frame")) frame(element);
+  };
+  scrolls.watch(document);
+})()`;
+
+/** Starts the scroll watch in each main document the tab loads from now on, and in this one. */
+export const watchLoginScrolls = async (cdp: CDPSession): Promise<void> => {
+  // Scripts for new documents run only while this session's Page domain is on.
+  await cdp.send("Page.enable");
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: SCROLL_WATCH_SCRIPT,
+    worldName: SNAPSHOT_WORLD,
+    runImmediately: true,
+  });
+};
 const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCode"];
 
 /**
@@ -381,12 +441,18 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
 
 /**
  * Types one value into the field under a tap at (x, y) in the main frame's viewport, when the page
- * is scrolled as it was in the frame the tap was on. Same-site frames and open shadow roots are
+ * is scrolled as it was in the frame the tap was on and nothing in it has scrolled since. Same-site frames and open shadow roots are
  * stepped into; a password goes only into a password field, and nothing else ever does.
  */
-const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY) {
+const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY, seenAt) {
   ${LOGIN_PRELUDE}
-  const scrolled = () => Math.abs(scrollX - seenX) > 1 || Math.abs(scrollY - seenY) > 1;
+  // A page whose scrolls aren't watched may have scrolled a box since the picture.
+  const scrolls = globalThis[${JSON.stringify(SCROLLS)}];
+  const scrolled = () =>
+    !scrolls ||
+    scrolls.at > seenAt + ${SCROLL_SLACK_MS} ||
+    Math.abs(scrollX - seenX) > 1 ||
+    Math.abs(scrollY - seenY) > 1;
   if (scrolled()) return finish({ outcome: "moved" });
   // The input under the point, or the input a label under it is for, or another site's frame.
   const hit = () => {
@@ -408,12 +474,25 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY)
       }
       const inner = sameSite(element);
       if (!inner) return { foreign: frameOrigin(element) };
-      // A frame scaled or turned by CSS doesn't map the point simply, so it takes no tap.
+      // A frame scaled, turned or flipped by CSS, itself or by what holds it, doesn't map the
+      // point simply, so it takes no tap.
       const rect = element.getBoundingClientRect();
       if (Math.abs(rect.width - element.offsetWidth) > 1 || Math.abs(rect.height - element.offsetHeight) > 1) {
         return { field: null };
       }
-      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      const view = element.ownerDocument.defaultView;
+      for (let at = element; at; at = at.parentElement || at.getRootNode().host || null) {
+        const each = view.getComputedStyle(at);
+        if (each.transform !== "none" || each.rotate !== "none" || each.scale !== "none" || parseFloat(each.zoom) !== 1) {
+          return { field: null };
+        }
+      }
+      // A frame's document the watch hasn't seen may have scrolled unseen: watched from now on.
+      if (!scrolls.documents.has(inner)) {
+        scrolls.watch(inner);
+        return { unwatched: true };
+      }
+      const style = view.getComputedStyle(element);
       px -= rect.left + element.clientLeft + parseFloat(style.paddingLeft);
       py -= rect.top + element.clientTop + parseFloat(style.paddingTop);
       root = inner;
@@ -421,16 +500,20 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY)
     return { field: null };
   };
   const found = hit();
+  if (found.unwatched) return finish({ outcome: "moved" });
   if (found.foreign !== undefined) return finish({ outcome: "crossSiteFrame", origin: found.foreign });
   const field = found.field;
   if (!field || !usable(field)) return finish({ outcome: "notField" });
-  if (kind === "password") {
-    if (field.type !== "password") return finish({ outcome: "wrongField", field: "notPassword" });
-    if (tokens(field).includes("new-password")) return finish({ outcome: "wrongField", field: "newPassword" });
-  } else {
-    if (field.type === "password") return finish({ outcome: "wrongField", field: "password" });
-    if (!TEXT_TYPES.includes(field.type)) return finish({ outcome: "notField" });
-  }
+  // Why a field can't take this kind of value, or null when it can.
+  const unfit = (input) =>
+    kind === "password"
+      ? input.type !== "password" ? { outcome: "wrongField", field: "notPassword" }
+        : tokens(input).includes("new-password") ? { outcome: "wrongField", field: "newPassword" }
+        : null
+      : input.type === "password" ? { outcome: "wrongField", field: "password" }
+        : !TEXT_TYPES.includes(input.type) ? { outcome: "notField" }
+        : null;
+  if (unfit(field)) return finish(unfit(field));
   // A code tapped into a box of one character goes over the run of alike boxes beside it.
   const characters = [...value];
   const run = kind === "oneTimeCode" && field.maxLength === 1 && characters.length > 1
@@ -438,12 +521,14 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY)
     : null;
   if (run && run.length !== characters.length) return finish({ outcome: "refused" });
   // Focus runs the page's handlers: the page must still be scrolled as it was, with the same
-  // field under the tap and the same boxes beside it, before each value goes in.
-  const still = () =>
+  // field under the tap, still of a kind for the value, and the same boxes beside it.
+  const still = (box) =>
     leaving === null &&
     field.isConnected &&
     usable(field) &&
     !scrolled() &&
+    !unfit(field) &&
+    !unfit(box) &&
     hit().field === field &&
     (!run || sameRun(boxRun(field, recollect()), run));
   const boxes = run ?? [field];
@@ -451,7 +536,7 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY)
   const typed = [];
   for (const [index, box] of boxes.entries()) {
     box.focus({ preventScroll: true });
-    if (!still()) {
+    if (!still(box)) {
       clear(typed);
       return finish({ outcome: "moved" });
     }
@@ -584,9 +669,14 @@ const coordinate = (value: unknown): value is number =>
 
 const frameView = (value: unknown): LoginFrameView | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { document, scrollX, scrollY } = value as Record<string, unknown>;
-  return typeof document === "string" && coordinate(scrollX) && coordinate(scrollY)
-    ? { document, scrollX, scrollY }
+  const { document, scrollX, scrollY, at } = value as Record<string, unknown>;
+  return typeof document === "string" &&
+    coordinate(scrollX) &&
+    coordinate(scrollY) &&
+    typeof at === "number" &&
+    Number.isFinite(at) &&
+    at > 0
+    ? { document, scrollX, scrollY, at }
     : null;
 };
 
@@ -730,7 +820,7 @@ export const placeLogin = async (cdp: CDPSession, place: LoginPlace): Promise<Lo
   const answer = await runLoginScript(
     cdp,
     PLACE_LOGIN_SCRIPT,
-    [origin, kind, value, x, y, seen.scrollX, seen.scrollY],
+    [origin, kind, value, x, y, seen.scrollX, seen.scrollY, seen.at],
     seen.document,
   );
   if (typeof answer === "object") return asPlaceResult(answer.value);

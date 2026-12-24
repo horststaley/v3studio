@@ -320,7 +320,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
-      const view = (document: string) => ({ document, scrollX: 0, scrollY: 40 });
+      const view = (document: string) => ({
+        document,
+        scrollX: 0,
+        scrollY: 40,
+        at: 1_700_000_000_000,
+      });
       const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
         _tag: "frame",
         data: new Uint8Array([id]),
