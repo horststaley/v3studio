@@ -129,8 +129,10 @@ describe("the loop's settings", () => {
     expect(loop.handle.now().entries["example"]?.values["rounds"]).toBe(
       saved.entries["example"]?.values["rounds"],
     );
-    // As the first settings, the declaration checks them.
+    // As the first settings, the declaration checks them, a group that isn't one among them.
     expect(declared).toThrow("Review rounds");
+    settingsWith({ timeouts: "1 hour" });
+    expect(declared).toThrow("Planning");
   });
 });
 

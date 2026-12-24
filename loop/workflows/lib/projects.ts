@@ -184,11 +184,16 @@ const brief = (folder: string | undefined, role: string) => {
   return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
 };
 
-/** `key` of a group such as `timeouts`; a group that isn't one is passed on, for its check. */
-const inside = (group: unknown, key: string) =>
-  group !== null && typeof group === "object" && !Array.isArray(group)
+/**
+ * `key` of a group such as `timeouts`. A group that isn't one gives each of its fields itself,
+ * wrapped, which no field takes, so the import refuses each by name.
+ */
+const inside = (group: unknown, key: string) => {
+  if (group === undefined) return undefined;
+  return group !== null && typeof group === "object" && !Array.isArray(group)
     ? (group as Record<string, unknown>)[key]
-    : group;
+    : { [key]: group };
+};
 
 /** A file entry's values as the app's fields hold them, leaving out what it leaves out. */
 const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
