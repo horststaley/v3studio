@@ -13,6 +13,7 @@ import {
   resultLine,
   scrub,
   secretsIn,
+  sendable,
   since,
 } from "../lib/proof.ts";
 
@@ -62,7 +63,15 @@ describe("what goes to Aristotle", () => {
     expect(
       pathProblems(
         ["src/ring.c", "../etc/passwd.c", "/abs/a.c", "src/./a.c"],
-        ["src/.env", "id_rsa", "certs/server.pem", ".ssh/config.h", "docs/a.md", "src/ring.c"],
+        [
+          "src/.env",
+          "id_rsa",
+          "certs/server.pem",
+          ".ssh/config.h",
+          "deploy/.env/keys.h",
+          "docs/a.md",
+          "src/ring.c",
+        ],
         ["src/ring.c"],
       ),
     ).toEqual([
@@ -73,6 +82,7 @@ describe("what goes to Aristotle", () => {
       "id_rsa: named like a file that holds a credential",
       "certs/server.pem: named like a file that holds a credential",
       ".ssh/config.h: named like a file that holds a credential",
+      "deploy/.env/keys.h: named like a file that holds a credential",
       "docs/a.md: not C, C++, Rust or Verilog, nor a build file they need",
       "src/ring.c: named twice",
     ]);
@@ -103,6 +113,7 @@ describe("what goes to Aristotle", () => {
           `arstl_${"k".repeat(20)}`,
           "glpat-AbCdEfGhIjKlMnOpQrSt",
           "xoxe-1-AbCdEfGhIjKl",
+          "xapp-1-A0123456789-1234567890123-abcdef",
           `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
         ].join("\n"),
       ),
@@ -116,6 +127,10 @@ describe("what goes to Aristotle", () => {
       "a JSON web token",
     ]);
     expect(secretsIn("int ring_push(struct ring *r, int v);")).toEqual([]);
+    // A NUL inside a token hides it until the NUL is dropped, as it is before an answer goes.
+    const split = `ghp_${"x".repeat(15)}\u0000${"x".repeat(21)}`;
+    expect(secretsIn(split)).toEqual([]);
+    expect(secretsIn(sendable(split))).toEqual(["a GitHub token"]);
   });
 
   it("scrubs secret-shaped text from what the CLI says", () => {

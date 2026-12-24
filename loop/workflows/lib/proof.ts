@@ -10,9 +10,9 @@ const HEADERS = /\.(h|hh|hpp|hxx|h\+\+|ipp|inl|tpp|vh|svh)$/i;
 const BUILD =
   /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain(\.toml)?|Makefile|makefile|GNUmakefile|[^/]+\.mk|CMakeLists\.txt|[^/]+\.cmake|meson\.build|compile_flags\.txt|aristotle\.f|aristotle\.toml)$/;
 
-/** Names that hold a credential, whatever their content. */
+/** Names that hold a credential, whatever their content: a file's, or any folder's on its path. */
 const CREDENTIAL_NAMES =
-  /(^|\/)(\.env[^/]*|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]+\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg|asc|ovpn))$|(^|\/)\.(ssh|aws|gnupg|docker|kube|git)\//i;
+  /(^|\/)(\.env[^/]*|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]+\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg|asc|ovpn))(\/|$)|(^|\/)\.(ssh|aws|gnupg|docker|kube|git)\//i;
 
 /** Text shaped like a secret, by kind: the kind is said, the text never. */
 const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
@@ -26,12 +26,15 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["an OpenAI key", /\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g],
   ["an AWS key", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
-  ["a Slack token", /\bxox[abceposr]-[A-Za-z0-9-]{10,}/g],
+  ["a Slack token", /\b(xox[abcdeposr]|xapp)-[A-Za-z0-9%-]{10,}/g],
   ["a Google key", /\bAIza[0-9A-Za-z_-]{35}/g],
   ["an Aristotle key", /\barstl_[A-Za-z0-9_-]{8,}/g],
   ["a Stripe key", /\b[rs]k_live_[0-9A-Za-z]{16,}/g],
   ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g],
 ];
+
+/** An answer as it goes to Aristotle: one argument holds no NUL. Scan this, not the text typed. */
+export const sendable = (text: string) => text.replaceAll("\u0000", "");
 
 /** The kinds of secret `text` holds, each once. */
 export const secretsIn = (text: string) =>

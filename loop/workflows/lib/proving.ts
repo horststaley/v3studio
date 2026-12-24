@@ -731,16 +731,17 @@ const prove = Effect.fn("prove")(function* (
                 },
                 { title: "Asks you to answer Aristotle", group },
               );
-        if (text === undefined || text.trim() === "") continue;
+        const reply = text === undefined ? "" : proof.sendable(text);
+        if (reply.trim() === "") continue;
         yield* step(
           name(`reply/${n}`),
           {
             returns: Schema.Literals(["answered", "closed", "unsure", "unsent", "refused"]),
             label: { title: "Sending the answer to Aristotle", group, outcome: proof.replyOutcome },
           },
-          proof.secretsIn(text).length > 0
+          proof.secretsIn(reply).length > 0
             ? Effect.succeed("refused" as const)
-            : aristotle.answer(ctx.config, sent.project, open.id, text).pipe(
+            : aristotle.answer(ctx.config, sent.project, open.id, reply).pipe(
                 // Surely not sent, as when rate limited: sending it again can't send it twice.
                 Effect.repeat({
                   schedule: Schedule.spaced(RESEND),
@@ -849,7 +850,8 @@ export interface Proofs {
   /** The heads the run has proved, or tried or declined to. */
   readonly proved: Set<string>;
   /** What the merge question says for the head whose proof ended last. */
-  said: { readonly head: string; readonly line: string } | undefined;
+  /** What the merge question says of each head's proof, as a PR may come back to a head. */
+  said: Map<string, string>;
 }
 
 /**
@@ -873,7 +875,7 @@ export const proofsOf = (
         skipped: false,
         last: undefined,
         proved: new Set(),
-        said: undefined,
+        said: new Map(),
       };
 
 /**
@@ -898,7 +900,10 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
     proofs.last =
       proven.result.status === "PAUSED"
         ? "the last proof's run is paused on Aristotle"
-        : proven.sent;
+        : // Its refutations were never sent back: a continue would read them as earlier ones.
+          moved
+          ? "the last proof's refutations were of a head the pull request moved past"
+          : proven.sent;
   }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") {
@@ -909,7 +914,7 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
   if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
-  if (line !== undefined) proofs.said = { head, line };
+  if (line !== undefined) proofs.said.set(head, line);
   const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result) : [];
   return refuted.length === 0
     ? ({ kind: "gate" } as const)
@@ -921,4 +926,4 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
 
 /** What the merge question for `head` says of its proof, after its own words. */
 export const mergeWhy = (proofs: Proofs | undefined, head: string, why: string) =>
-  proofs?.said?.head === head ? `${why} ${proofs.said.line}` : why;
+  proofs?.said.has(head) === true ? `${why} ${proofs.said.get(head)}` : why;

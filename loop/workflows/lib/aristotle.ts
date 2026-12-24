@@ -546,7 +546,8 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
  */
 export const answer = (config: AristotleConfig, project: string, question: string, reply: string) =>
   attempt(async (signal) => {
-    // One argument holds at most 128 KiB on Linux, and none holds a NUL.
+    // One argument holds at most 128 KiB on Linux, and none holds a NUL (`proof.sendable` drops
+    // them before the secret scan; this keeps the call safe on its own).
     const sent = cut(reply.replaceAll("\u0000", ""), ANSWER_MAX);
     const exit = await exec(
       config,

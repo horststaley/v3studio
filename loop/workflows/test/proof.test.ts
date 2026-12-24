@@ -770,6 +770,8 @@ describe("proving a PR with Aristotle", () => {
     ]);
     const comments = prComments(ended.world).filter((body) => body.startsWith("Aristotle checked"));
     expect(comments[0]).toContain(`at ${H1}.`);
+    // The next proof starts a new project: a continue would read H1's unsent refutation as earlier.
+    expect(commands(ended.world)).toEqual(["submit", "show", "submit", "show"]);
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 
@@ -829,6 +831,31 @@ describe("proving a PR with Aristotle", () => {
     expect(
       prComments(ended.world).filter((body) => body.startsWith("Aristotle checked")),
     ).toHaveLength(1);
+  });
+
+  it("says a new project whose files don't read back holds no proof, without calling them older", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [proved()], loseSubmit: true, dropUploads: true },
+        answer: (name) =>
+          name === "proof/1/ask" ? "Prove it" : name === `merge/${H1}` ? "Merge" : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // Not watched, and nothing sent again.
+    expect(commands(ended.world)).toEqual(["submit", "show", "download"]);
+    const told = prComments(ended.world).find((body) => body.includes("proof didn't reach"))!;
+    expect(told).toContain("Aristotle may have run on what reached its new project instead");
+    expect(asked(ended.world, `merge/${H1}`).title).toContain(
+      "No proof of this head: Aristotle's new project doesn't show its files, and the run may have used credits.",
+    );
   });
 
   it("refuses a file holding text shaped like a secret, or too big to read, by name, and asks and sends nothing", async () => {

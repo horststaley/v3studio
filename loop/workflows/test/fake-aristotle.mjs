@@ -314,7 +314,7 @@ if (command === "download") {
   args.forEach((arg, at) => {
     if (arg !== "--artifact") return;
     const path = args[at + 1];
-    if (!(path in project.files)) return missing.push(path);
+    if (!(path in project.files) || state.dropUploads === true) return missing.push(path);
     const saved = NodePath.join(to, path);
     NodeFS.mkdirSync(NodePath.dirname(saved), { recursive: true });
     NodeFS.writeFileSync(saved, project.files[path]);
