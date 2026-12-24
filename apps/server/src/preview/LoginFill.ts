@@ -182,19 +182,34 @@ const LOGIN_PRELUDE = `
     const rect = element.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
     // Below the fold is fine, but off to either side or above the page is where honeypots go.
-    // A field in a frame is measured against that frame's own viewport.
-    const view = element.ownerDocument.defaultView;
-    // A fixed field doesn't scroll into view: it must be on the screen as it is.
-    let pinned = false;
-    for (let at = element; at && !pinned; at = at.parentElement) {
-      pinned = view.getComputedStyle(at).position === "fixed";
-    }
-    if (
-      rect.right <= 0 ||
-      rect.left >= view.innerWidth ||
-      (pinned ? rect.bottom <= 0 || rect.top >= view.innerHeight : rect.bottom + view.scrollY <= 0)
-    ) {
-      return false;
+    // A field in a frame is measured in that frame's viewport, then in each one out to the page's.
+    let { left, top, right, bottom } = rect;
+    for (let at = element; ; ) {
+      const view = at.ownerDocument.defaultView;
+      // A fixed field doesn't scroll into view: it must be on the screen as it is. The climb
+      // goes through shadow hosts, which a fixed one can be.
+      let pinned = false;
+      for (let up = at; up && !pinned; up = up.parentElement || up.getRootNode().host || null) {
+        pinned = view.getComputedStyle(up).position === "fixed";
+      }
+      if (
+        right <= 0 ||
+        left >= view.innerWidth ||
+        (pinned ? bottom <= 0 || top >= view.innerHeight : bottom + view.scrollY <= 0)
+      ) {
+        return false;
+      }
+      const frame = view.frameElement;
+      if (!frame) break;
+      const box = frame.getBoundingClientRect();
+      const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
+      const dx = box.left + frame.clientLeft + parseFloat(style.paddingLeft);
+      const dy = box.top + frame.clientTop + parseFloat(style.paddingTop);
+      left += dx;
+      right += dx;
+      top += dy;
+      bottom += dy;
+      at = frame;
     }
     return element.checkVisibility
       ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
@@ -435,7 +450,10 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   if (filled.length > 0 || refused.length > 0) {
     return finish(refused.length > 0 ? { outcome: "filled", filled, refused } : { outcome: "filled", filled });
   }
-  if (foreign.length > 0) return finish({ outcome: "crossSiteFrame", origin: foreign[0] });
+  // Another site's frame holds the login only when this page has no field to tap: on a page with
+  // fields of its own, a frame is an embed, a video or a captcha.
+  const typeable = candidates.some((input) => input.type === "password" || TEXT_TYPES.includes(input.type));
+  if (foreign.length > 0 && !typeable) return finish({ outcome: "crossSiteFrame", origin: foreign[0] });
   return finish({ outcome: "noField" });
 }`;
 

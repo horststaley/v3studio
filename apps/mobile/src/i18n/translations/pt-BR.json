@@ -13568,7 +13568,6 @@
     ["origin"],
     ", outro site, então nada foi digitado."
   ],
-  "f1e8e22a93802e1b": "Os campos de login parecem estar em um quadro de outro site, então nada foi digitado.",
   "b516f53e993358e7": "Assuma o controle da aba primeiro. Nada foi digitado.",
   "5f8d41e4173e6c97": "O navegador não está conectado, então nada foi enviado.",
   "91ba0075f235246d": "A conexão caiu antes que a página respondesse. Verifique a página antes de tentar de novo.",
@@ -13592,14 +13591,12 @@
   "f7e6ca3c5edfa451": "A página não marca um único campo para o nome de usuário, então ele não foi digitado. Toque no campo dele ou vá para a próxima página e preencha o resto lá.",
   "8988408668406d29": "A página não marca um único campo para a senha, então ela não foi digitada. Toque no campo dela ou vá para a próxima página e preencha o resto lá.",
   "beedecd381b6bff0": "A página não marca um único campo para o código de uso único, então ele não foi digitado. Toque no campo dele ou vá para a próxima página e preencha o resto lá.",
-  "308774b51ba296d4": "Isso não é um campo em que se possa digitar, então nada foi digitado. Toque no próprio campo.",
   "94396896055b799b": "A página mudou desde a imagem em que você tocou, então nada foi digitado. Toque no campo de novo.",
   "56e1abe34d726276": [
     "Esse campo está em um quadro de ",
     ["origin"],
     ", outro site, então nada foi digitado."
   ],
-  "a88c3e3c88c66471": "Esse campo está em um quadro de outro site, então nada foi digitado.",
   "2983c0a768bce176": "Uma senha só vai em um campo de senha, então nada foi digitado. Toque no campo da senha.",
   "ff1542cebc295d3d": "Esse campo é para uma senha nova, então nada foi digitado. Toque no campo da sua senha atual.",
   "4b53782a170fa03e": "Esse é um campo de senha, então o nome de usuário não foi digitado. Toque no campo do nome de usuário.",
@@ -13613,5 +13610,8 @@
   "1ce5720bc776635c": "Código de uso único digitado no campo de e-mail.",
   "29b4329bc7167091": "Código de uso único digitado no campo de número de telefone.",
   "66119a5f362c7cee": "Código de uso único digitado no campo numérico.",
-  "011ae67f125ce9e5": "Código de uso único digitado no campo de texto."
+  "011ae67f125ce9e5": "Código de uso único digitado no campo de texto.",
+  "3f06ff32a886e593": "Os campos de login parecem estar em um quadro em que não dá para digitar daqui, então nada foi digitado.",
+  "a8ec011c37f8a746": "Nada sob esse toque pode receber o valor, então nada foi digitado. Toque no próprio campo ou digite o valor na página você mesmo.",
+  "54db019ade6e992f": "Esse campo está em um quadro em que não dá para digitar daqui, então nada foi digitado."
 }

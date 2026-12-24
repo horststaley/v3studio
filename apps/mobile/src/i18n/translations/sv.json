@@ -13441,7 +13441,6 @@
     ["origin"],
     ", en annan webbplats, så inget skrevs."
   ],
-  "f1e8e22a93802e1b": "Inloggningsfälten verkar ligga i en ram från en annan webbplats, så inget skrevs.",
   "b516f53e993358e7": "Ta kontrollen över fliken först. Inget skrevs.",
   "5f8d41e4173e6c97": "Webbläsaren är inte ansluten, så inget skickades.",
   "91ba0075f235246d": "Anslutningen bröts innan sidan svarade. Kontrollera sidan innan du försöker igen.",
@@ -13465,14 +13464,12 @@
   "f7e6ca3c5edfa451": "Sidan märker inget enskilt fält för användarnamnet, så det skrevs inte in. Tryck på dess fält, eller gå vidare till nästa sida och fyll i resten där.",
   "8988408668406d29": "Sidan märker inget enskilt fält för lösenordet, så det skrevs inte in. Tryck på dess fält, eller gå vidare till nästa sida och fyll i resten där.",
   "beedecd381b6bff0": "Sidan märker inget enskilt fält för engångskoden, så den skrevs inte in. Tryck på dess fält, eller gå vidare till nästa sida och fyll i resten där.",
-  "308774b51ba296d4": "Det är inget fält man kan skriva i, så inget skrevs in. Tryck på själva fältet.",
   "94396896055b799b": "Sidan har ändrats sedan bilden du tryckte på, så inget skrevs in. Tryck på fältet igen.",
   "56e1abe34d726276": [
     "Det fältet ligger i en ram från ",
     ["origin"],
     ", en annan webbplats, så inget skrevs in."
   ],
-  "a88c3e3c88c66471": "Det fältet ligger i en ram från en annan webbplats, så inget skrevs in.",
   "2983c0a768bce176": "Ett lösenord hör bara hemma i ett lösenordsfält, så inget skrevs in. Tryck på lösenordsfältet.",
   "ff1542cebc295d3d": "Det fältet är för ett nytt lösenord, så inget skrevs in. Tryck på fältet för ditt nuvarande lösenord.",
   "4b53782a170fa03e": "Det är ett lösenordsfält, så användarnamnet skrevs inte in. Tryck på fältet för användarnamnet.",
@@ -13486,5 +13483,8 @@
   "1ce5720bc776635c": "Engångskoden skrevs in i e-postfältet.",
   "29b4329bc7167091": "Engångskoden skrevs in i telefonnummerfältet.",
   "66119a5f362c7cee": "Engångskoden skrevs in i sifferfältet.",
-  "011ae67f125ce9e5": "Engångskoden skrevs in i textfältet."
+  "011ae67f125ce9e5": "Engångskoden skrevs in i textfältet.",
+  "3f06ff32a886e593": "Inloggningsfälten verkar ligga i en ram som inte går att skriva i härifrån, så inget skrevs in.",
+  "a8ec011c37f8a746": "Inget under det trycket kan ta emot värdet, så inget skrevs in. Tryck på själva fältet, eller skriv in värdet på sidan själv.",
+  "54db019ade6e992f": "Det fältet ligger i en ram som inte går att skriva i härifrån, så inget skrevs in."
 }

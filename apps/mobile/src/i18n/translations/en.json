@@ -13368,7 +13368,6 @@
     ["origin"],
     ", another site, so nothing was typed."
   ],
-  "f1e8e22a93802e1b": "The sign-in fields look to be in a frame from another site, so nothing was typed.",
   "b516f53e993358e7": "Take control of the tab first. Nothing was typed.",
   "5f8d41e4173e6c97": "The browser isn't connected, so nothing was sent.",
   "91ba0075f235246d": "The connection dropped before the page answered. Check the page before you try again.",
@@ -13392,14 +13391,12 @@
   "f7e6ca3c5edfa451": "The page doesn't mark one field for the username, so it wasn't typed. Tap its field, or go on to the next page and fill the rest there.",
   "8988408668406d29": "The page doesn't mark one field for the password, so it wasn't typed. Tap its field, or go on to the next page and fill the rest there.",
   "beedecd381b6bff0": "The page doesn't mark one field for the one-time code, so it wasn't typed. Tap its field, or go on to the next page and fill the rest there.",
-  "308774b51ba296d4": "That isn't a field you can type in, so nothing was typed. Tap the field itself.",
   "94396896055b799b": "The page changed since the picture you tapped, so nothing was typed. Tap the field again.",
   "56e1abe34d726276": [
     "That field is in a frame from ",
     ["origin"],
     ", another site, so nothing was typed."
   ],
-  "a88c3e3c88c66471": "That field is in a frame from another site, so nothing was typed.",
   "2983c0a768bce176": "A password only goes in a password field, so nothing was typed. Tap the password field.",
   "ff1542cebc295d3d": "That field is for a new password, so nothing was typed. Tap the field for your current password.",
   "4b53782a170fa03e": "That's a password field, so the username wasn't typed. Tap the field for the username.",
@@ -13413,5 +13410,8 @@
   "1ce5720bc776635c": "One-time code typed into the email field.",
   "29b4329bc7167091": "One-time code typed into the phone number field.",
   "66119a5f362c7cee": "One-time code typed into the number field.",
-  "011ae67f125ce9e5": "One-time code typed into the text field."
+  "011ae67f125ce9e5": "One-time code typed into the text field.",
+  "3f06ff32a886e593": "The sign-in fields look to be in a frame that can't be typed into from here, so nothing was typed.",
+  "a8ec011c37f8a746": "Nothing under that tap can take the value, so nothing was typed. Tap the field itself, or type the value into the page yourself.",
+  "54db019ade6e992f": "That field is in a frame that can't be typed into from here, so nothing was typed."
 }

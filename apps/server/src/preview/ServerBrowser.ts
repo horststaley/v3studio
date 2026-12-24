@@ -1543,9 +1543,13 @@ const make = Effect.gen(function* () {
       });
       await cdp.send("Page.enable");
     }
-    // A sign-in tap is tied to the document its frame showed.
+    // A sign-in tap is tied to the document its frame showed, once that document has painted: a
+    // page of bare fields paints but has no contentful paint.
     cdp.on("Page.lifecycleEvent", ({ loaderId, name }) => {
-      if (name === "firstContentfulPaint" && loaderId === tab.mainDocument) {
+      if (
+        (name === "firstPaint" || name === "firstContentfulPaint") &&
+        loaderId === tab.mainDocument
+      ) {
         tab.paintedDocument = loaderId;
       }
     });

@@ -13614,7 +13614,6 @@
     ["origin"],
     " zu liegen, einer anderen Website, daher wurde nichts eingetippt."
   ],
-  "f1e8e22a93802e1b": "Die Anmeldefelder scheinen in einem Frame einer anderen Website zu liegen, daher wurde nichts eingetippt.",
   "b516f53e993358e7": "Übernimm zuerst die Steuerung des Tabs. Es wurde nichts eingetippt.",
   "5f8d41e4173e6c97": "Der Browser ist nicht verbunden, daher wurde nichts gesendet.",
   "91ba0075f235246d": "Die Verbindung brach ab, bevor die Seite antwortete. Prüfe die Seite, bevor du es erneut versuchst.",
@@ -13638,14 +13637,12 @@
   "f7e6ca3c5edfa451": "Die Seite kennzeichnet kein eindeutiges Feld für den Benutzernamen, daher wurde er nicht eingetippt. Tippe auf sein Feld oder geh zur nächsten Seite und fülle dort den Rest aus.",
   "8988408668406d29": "Die Seite kennzeichnet kein eindeutiges Feld für das Passwort, daher wurde es nicht eingetippt. Tippe auf sein Feld oder geh zur nächsten Seite und fülle dort den Rest aus.",
   "beedecd381b6bff0": "Die Seite kennzeichnet kein eindeutiges Feld für den Einmalcode, daher wurde er nicht eingetippt. Tippe auf sein Feld oder geh zur nächsten Seite und fülle dort den Rest aus.",
-  "308774b51ba296d4": "Das ist kein Feld, in das man tippen kann, daher wurde nichts eingetippt. Tippe auf das Feld selbst.",
   "94396896055b799b": "Die Seite hat sich seit dem angetippten Bild geändert, daher wurde nichts eingetippt. Tippe das Feld noch einmal an.",
   "56e1abe34d726276": [
     "Dieses Feld liegt in einem Frame von ",
     ["origin"],
     ", einer anderen Website, daher wurde nichts eingetippt."
   ],
-  "a88c3e3c88c66471": "Dieses Feld liegt in einem Frame einer anderen Website, daher wurde nichts eingetippt.",
   "2983c0a768bce176": "Ein Passwort gehört nur in ein Passwortfeld, daher wurde nichts eingetippt. Tippe auf das Passwortfeld.",
   "ff1542cebc295d3d": "Dieses Feld ist für ein neues Passwort, daher wurde nichts eingetippt. Tippe auf das Feld für dein aktuelles Passwort.",
   "4b53782a170fa03e": "Das ist ein Passwortfeld, daher wurde der Benutzername nicht eingetippt. Tippe auf das Feld für den Benutzernamen.",
@@ -13659,5 +13656,8 @@
   "1ce5720bc776635c": "Einmalcode in das E-Mail-Feld eingetippt.",
   "29b4329bc7167091": "Einmalcode in das Telefonnummernfeld eingetippt.",
   "66119a5f362c7cee": "Einmalcode in das Zahlenfeld eingetippt.",
-  "011ae67f125ce9e5": "Einmalcode in das Textfeld eingetippt."
+  "011ae67f125ce9e5": "Einmalcode in das Textfeld eingetippt.",
+  "3f06ff32a886e593": "Die Anmeldefelder liegen anscheinend in einem Frame, in den von hier aus nichts eingetippt werden kann, daher wurde nichts eingetippt.",
+  "a8ec011c37f8a746": "Unter diesem Tippen kann nichts den Wert aufnehmen, daher wurde nichts eingetippt. Tippe auf das Feld selbst oder gib den Wert selbst auf der Seite ein.",
+  "54db019ade6e992f": "Dieses Feld liegt in einem Frame, in den von hier aus nichts eingetippt werden kann, daher wurde nichts eingetippt."
 }

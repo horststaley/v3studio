@@ -414,6 +414,34 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=real]")).toBe(PASSWORD);
     expect(await value("[name=trap]")).toBe("");
+
+    // A fixed shadow host above or below the screen, and a fixed frame partly off it, hide their
+    // fields as well.
+    const shadowed = (where: string) =>
+      `<div style="position:fixed;${where}"><span id="host"></span></div>
+        <div style="height:6000px"></div><script>
+          host.attachShadow({ mode: "open" }).innerHTML = '<input name="trap" autocomplete="username">';
+        </script>`;
+    for (const where of ["top:-100px", "top:4000px"]) {
+      await open(`${SITE}/fixed-host`, shadowed(where));
+      await tab.evaluate("window.scrollTo(0, 1000)");
+      expect(await fillLogin(cdp, SITE, { username: USERNAME }), where).toEqual({
+        outcome: "noField",
+      });
+      expect(await tab.locator("input").inputValue()).toBe("");
+    }
+    pages.set(
+      `${SITE}/trap-frame`,
+      page(`<input name="trap" autocomplete="username" style="margin:0">`),
+    );
+    await open(
+      `${SITE}/fixed-frame`,
+      `<iframe src="${SITE}/trap-frame" style="position:fixed;top:-100px;height:200px;border:0"></iframe>`,
+    );
+    const trapFrame = tab.frame({ url: `${SITE}/trap-frame` })!;
+    await trapFrame.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({ outcome: "noField" });
+    expect(await trapFrame.locator("input").inputValue()).toBe("");
   });
 
   it("says a field took no value it refused, rather than that there was none", async () => {
@@ -675,6 +703,17 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "crossSiteFrame",
       origin: "",
+    });
+
+    // Beside fields of the page's own, another site's frame is an embed, and the fields await a tap.
+    await open(
+      `${SITE}/with-embed`,
+      `<input name="user"><input name="pass" type="password" autocomplete="new-password">
+        <iframe src="${OTHER}/frame" style="width:304px;height:78px"></iframe>`,
+    );
+    await tab.frame({ url: `${OTHER}/frame` })!.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "noField",
     });
   });
 

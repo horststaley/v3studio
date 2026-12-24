@@ -13625,7 +13625,6 @@
     ["origin"],
     ", un autre site, rien n’a donc été saisi."
   ],
-  "f1e8e22a93802e1b": "Les champs de connexion semblent se trouver dans un cadre d’un autre site, rien n’a donc été saisi.",
   "b516f53e993358e7": "Prenez d’abord le contrôle de l’onglet. Rien n’a été saisi.",
   "5f8d41e4173e6c97": "Le navigateur n’est pas connecté, rien n’a donc été envoyé.",
   "91ba0075f235246d": "La connexion a été coupée avant que la page ne réponde. Vérifiez la page avant de réessayer.",
@@ -13649,14 +13648,12 @@
   "f7e6ca3c5edfa451": "La page ne marque pas un seul champ pour l'identifiant, il n'a donc pas été saisi. Touchez son champ, ou passez à la page suivante et remplissez-y le reste.",
   "8988408668406d29": "La page ne marque pas un seul champ pour le mot de passe, il n'a donc pas été saisi. Touchez son champ, ou passez à la page suivante et remplissez-y le reste.",
   "beedecd381b6bff0": "La page ne marque pas un seul champ pour le code à usage unique, il n'a donc pas été saisi. Touchez son champ, ou passez à la page suivante et remplissez-y le reste.",
-  "308774b51ba296d4": "Ce n'est pas un champ où l'on peut écrire, donc rien n'a été saisi. Touchez le champ lui-même.",
   "94396896055b799b": "La page a changé depuis l'image que vous avez touchée, donc rien n'a été saisi. Touchez de nouveau le champ.",
   "56e1abe34d726276": [
     "Ce champ se trouve dans un cadre de ",
     ["origin"],
     ", un autre site, donc rien n'a été saisi."
   ],
-  "a88c3e3c88c66471": "Ce champ se trouve dans un cadre d'un autre site, donc rien n'a été saisi.",
   "2983c0a768bce176": "Un mot de passe ne va que dans un champ de mot de passe, donc rien n'a été saisi. Touchez le champ du mot de passe.",
   "ff1542cebc295d3d": "Ce champ est destiné à un nouveau mot de passe, donc rien n'a été saisi. Touchez le champ de votre mot de passe actuel.",
   "4b53782a170fa03e": "C'est un champ de mot de passe, donc l'identifiant n'a pas été saisi. Touchez le champ de l'identifiant.",
@@ -13670,5 +13667,8 @@
   "1ce5720bc776635c": "Code à usage unique saisi dans le champ e-mail.",
   "29b4329bc7167091": "Code à usage unique saisi dans le champ du numéro de téléphone.",
   "66119a5f362c7cee": "Code à usage unique saisi dans le champ numérique.",
-  "011ae67f125ce9e5": "Code à usage unique saisi dans le champ de texte."
+  "011ae67f125ce9e5": "Code à usage unique saisi dans le champ de texte.",
+  "3f06ff32a886e593": "Les champs de connexion semblent se trouver dans un cadre où l'on ne peut pas saisir d'ici, donc rien n'a été saisi.",
+  "a8ec011c37f8a746": "Rien sous ce toucher ne peut recevoir la valeur, donc rien n'a été saisi. Touchez le champ lui-même, ou saisissez la valeur dans la page vous-même.",
+  "54db019ade6e992f": "Ce champ se trouve dans un cadre où l'on ne peut pas saisir d'ici, donc rien n'a été saisi."
 }

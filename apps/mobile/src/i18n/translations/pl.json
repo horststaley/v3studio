@@ -14672,7 +14672,6 @@
     ["origin"],
     ", innej witryny, więc nic nie zostało wpisane."
   ],
-  "f1e8e22a93802e1b": "Pola logowania wyglądają na umieszczone w ramce z innej witryny, więc nic nie zostało wpisane.",
   "b516f53e993358e7": "Najpierw przejmij sterowanie kartą. Nic nie zostało wpisane.",
   "5f8d41e4173e6c97": "Przeglądarka nie jest połączona, więc nic nie zostało wysłane.",
   "91ba0075f235246d": "Połączenie zerwało się, zanim strona odpowiedziała. Sprawdź stronę, zanim spróbujesz ponownie.",
@@ -14696,14 +14695,12 @@
   "f7e6ca3c5edfa451": "Strona nie oznacza jednego pola dla nazwy użytkownika, więc jej nie wpisano. Dotknij jej pola albo przejdź na następną stronę i tam uzupełnij resztę.",
   "8988408668406d29": "Strona nie oznacza jednego pola dla hasła, więc go nie wpisano. Dotknij jego pola albo przejdź na następną stronę i tam uzupełnij resztę.",
   "beedecd381b6bff0": "Strona nie oznacza jednego pola dla kodu jednorazowego, więc go nie wpisano. Dotknij jego pola albo przejdź na następną stronę i tam uzupełnij resztę.",
-  "308774b51ba296d4": "To nie jest pole, w którym można pisać, więc nic nie wpisano. Dotknij samego pola.",
   "94396896055b799b": "Strona zmieniła się od obrazu, którego dotknięto, więc nic nie wpisano. Dotknij pola jeszcze raz.",
   "56e1abe34d726276": [
     "To pole jest w ramce z ",
     ["origin"],
     ", innej witryny, więc nic nie wpisano."
   ],
-  "a88c3e3c88c66471": "To pole jest w ramce z innej witryny, więc nic nie wpisano.",
   "2983c0a768bce176": "Hasło trafia tylko do pola hasła, więc nic nie wpisano. Dotknij pola hasła.",
   "ff1542cebc295d3d": "To pole jest na nowe hasło, więc nic nie wpisano. Dotknij pola obecnego hasła.",
   "4b53782a170fa03e": "To pole hasła, więc nazwy użytkownika nie wpisano. Dotknij pola nazwy użytkownika.",
@@ -14717,5 +14714,8 @@
   "1ce5720bc776635c": "Wpisano kod jednorazowy w pole adresu e-mail.",
   "29b4329bc7167091": "Wpisano kod jednorazowy w pole numeru telefonu.",
   "66119a5f362c7cee": "Wpisano kod jednorazowy w pole liczbowe.",
-  "011ae67f125ce9e5": "Wpisano kod jednorazowy w pole tekstowe."
+  "011ae67f125ce9e5": "Wpisano kod jednorazowy w pole tekstowe.",
+  "3f06ff32a886e593": "Pola logowania wydają się być w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane.",
+  "a8ec011c37f8a746": "Nic pod tym dotknięciem nie może przyjąć wartości, więc nic nie zostało wpisane. Dotknij samego pola albo wpisz wartość na stronie samodzielnie.",
+  "54db019ade6e992f": "To pole jest w ramce, w której nie można stąd pisać, więc nic nie zostało wpisane."
 }

@@ -431,7 +431,7 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
     case "crossSiteFrame":
       return notice.origin
         ? gt`The sign-in fields look to be in a frame from ${{ origin: notice.origin }}, another site, so nothing was typed.`
-        : gt`The sign-in fields look to be in a frame from another site, so nothing was typed.`;
+        : gt`The sign-in fields look to be in a frame that can't be typed into from here, so nothing was typed.`;
     case "notInControl":
       return gt`Take control of the tab first. Nothing was typed.`;
     case "notSent":
@@ -504,7 +504,7 @@ function placeNoticeText(
 ) {
   switch (notice.outcome) {
     case "notField":
-      return gt`That isn't a field you can type in, so nothing was typed. Tap the field itself.`;
+      return gt`Nothing under that tap can take the value, so nothing was typed. Tap the field itself, or type the value into the page yourself.`;
     case "moved":
       return gt`The page changed since the picture you tapped, so nothing was typed. Tap the field again.`;
     case "refused":
@@ -512,7 +512,7 @@ function placeNoticeText(
     case "crossSiteFrame":
       return notice.origin
         ? gt`That field is in a frame from ${{ origin: notice.origin }}, another site, so nothing was typed.`
-        : gt`That field is in a frame from another site, so nothing was typed.`;
+        : gt`That field is in a frame that can't be typed into from here, so nothing was typed.`;
     case "wrongField":
       switch (notice.field) {
         case "notPassword":

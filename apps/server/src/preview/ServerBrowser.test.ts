@@ -3364,10 +3364,11 @@ it.live(
           operation: "snapshot",
           input: {},
         });
-        // A value placed by a tap on a frame of the page, at that frame's document and scroll.
+        // A value placed by a tap on a frame of the page, at that frame's document and scroll. A
+        // page of bare fields has no contentful paint, only a first paint.
         yield* open(
           `${SIGN_IN_SITE}/tap`,
-          `<p>Sign in</p><input name="plain"><input name="secret" type="password">`,
+          `<input name="plain"><input name="secret" type="password">`,
         );
         const shown = yield* shownView(viewer);
         expect(shown.scrollY).toBe(0);

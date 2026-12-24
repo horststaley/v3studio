@@ -13580,7 +13580,6 @@
     ["origin"],
     ", otro sitio, así que no se escribió nada."
   ],
-  "f1e8e22a93802e1b": "Los campos de inicio de sesión parecen estar en un marco de otro sitio, así que no se escribió nada.",
   "b516f53e993358e7": "Primero toma el control de la pestaña. No se escribió nada.",
   "5f8d41e4173e6c97": "El navegador no está conectado, así que no se envió nada.",
   "91ba0075f235246d": "La conexión se cortó antes de que la página respondiera. Revisa la página antes de volver a intentarlo.",
@@ -13604,14 +13603,12 @@
   "f7e6ca3c5edfa451": "La página no marca un único campo para el nombre de usuario, así que no se escribió. Toca su campo o pasa a la página siguiente y rellena allí el resto.",
   "8988408668406d29": "La página no marca un único campo para la contraseña, así que no se escribió. Toca su campo o pasa a la página siguiente y rellena allí el resto.",
   "beedecd381b6bff0": "La página no marca un único campo para el código de un solo uso, así que no se escribió. Toca su campo o pasa a la página siguiente y rellena allí el resto.",
-  "308774b51ba296d4": "Eso no es un campo en el que se pueda escribir, así que no se escribió nada. Toca el propio campo.",
   "94396896055b799b": "La página cambió desde la imagen que tocaste, así que no se escribió nada. Vuelve a tocar el campo.",
   "56e1abe34d726276": [
     "Ese campo está en un marco de ",
     ["origin"],
     ", otro sitio, así que no se escribió nada."
   ],
-  "a88c3e3c88c66471": "Ese campo está en un marco de otro sitio, así que no se escribió nada.",
   "2983c0a768bce176": "Una contraseña solo va en un campo de contraseña, así que no se escribió nada. Toca el campo de la contraseña.",
   "ff1542cebc295d3d": "Ese campo es para una contraseña nueva, así que no se escribió nada. Toca el campo de tu contraseña actual.",
   "4b53782a170fa03e": "Ese es un campo de contraseña, así que no se escribió el nombre de usuario. Toca el campo del nombre de usuario.",
@@ -13625,5 +13622,8 @@
   "1ce5720bc776635c": "Código de un solo uso escrito en el campo de correo electrónico.",
   "29b4329bc7167091": "Código de un solo uso escrito en el campo de número de teléfono.",
   "66119a5f362c7cee": "Código de un solo uso escrito en el campo numérico.",
-  "011ae67f125ce9e5": "Código de un solo uso escrito en el campo de texto."
+  "011ae67f125ce9e5": "Código de un solo uso escrito en el campo de texto.",
+  "3f06ff32a886e593": "Los campos de inicio de sesión parecen estar en un marco en el que no se puede escribir desde aquí, así que no se escribió nada.",
+  "a8ec011c37f8a746": "Nada bajo ese toque puede recibir el valor, así que no se escribió nada. Toca el propio campo o escribe el valor en la página tú mismo.",
+  "54db019ade6e992f": "Ese campo está en un marco en el que no se puede escribir desde aquí, así que no se escribió nada."
 }
