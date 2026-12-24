@@ -1,5 +1,13 @@
-import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts";
+import {
+  WorkflowHook,
+  WorkflowRunStatus,
+  workflowResultCut,
+  workflowStepShown,
+  workflowStepWords,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { plainLine } from "@t3tools/shared/String";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -46,22 +54,59 @@ const jsonArgument = (text: string, what: string) =>
 const runLine = (run: WorkflowRun) =>
   [run.runId, run.status.padEnd(9), run.workflow, run.title, run.detail ?? ""].join("  ").trimEnd();
 
+// A result that is words, as the apps show it outside all steps.
+const RESULT_SHOWN = 200;
+
 const printRun = Effect.fn("cli.workflow.printRun")(function* (
   result: typeof RunResult.Type,
   json: boolean,
+  all = false,
 ) {
   if (json) return yield* printJson(result);
   yield* Console.log(runLine(result.run));
-  for (const step of result.steps) {
+  // As the apps show a run: bookkeeping only when asked for, or when it failed or is stuck,
+  // which for an ended run is as it stood when it ended.
+  const nowMs =
+    result.run.endedAt === null ? yield* Clock.currentTimeMillis : Date.parse(result.run.endedAt);
+  const shown = result.steps.filter((step) => all || workflowStepShown(step, nowMs));
+  let group: string | undefined;
+  for (const step of shown) {
+    if (step.group !== undefined && step.group !== group) yield* Console.log(`  ${step.group}`);
+    group = step.group;
+    const words = workflowStepWords(step);
     yield* Console.log(
-      `  ${step.status.padEnd(9)}  ${step.kind.padEnd(5)}  ${step.name}${
-        step.attempts > 1 ? `  (${step.attempts} tries)` : ""
-      }${step.environmentId === null ? "" : `  in ${step.environmentId}`}${
-        step.detail === null ? "" : `  ${step.detail}`
-      }`,
+      `  ${step.status.padEnd(9)}  ${step.kind.padEnd(5)}  ${words}${
+        words === step.name ? "" : `  [${step.name}]`
+      }${step.attempts > 1 ? `  (${step.attempts} tries)` : ""}${
+        step.environmentId === null ? "" : `  in ${step.environmentId}`
+      }${step.detail === null ? "" : `  ${step.detail}`}`,
+    );
+    // While it runs, what it was asked to do, as its sheet in the apps shows it.
+    if (step.status === "running" && step.task !== undefined) {
+      yield* Console.log(`             asked to: ${step.task}`);
+      for (const point of step.taskPoints ?? []) yield* Console.log(`             - ${point}`);
+    }
+    for (const point of step.status === "running" ? [] : (step.points ?? [])) {
+      yield* Console.log(`             - ${point}`);
+    }
+  }
+  const hidden = result.steps.length - shown.length;
+  if (hidden > 0) {
+    yield* Console.log(
+      `  (${hidden} bookkeeping step${hidden === 1 ? "" : "s"} not shown: pass --all)`,
     );
   }
-  if (result.run.result !== null) yield* printJson(result.run.result);
+  // A result's fields and JSON show with --all, as the apps show them among all steps; otherwise
+  // only a result that is words, as one plain line, when the run's detail doesn't already say
+  // what it came to.
+  const value = result.run.result;
+  if (value === null) return;
+  if (all) return yield* printJson(value);
+  const words =
+    typeof value === "object" || workflowResultCut(value)
+      ? ""
+      : plainLine(String(value), RESULT_SHOWN);
+  if (words !== "" && (result.run.detail ?? "") === "") yield* Console.log(words);
 });
 
 const runArgument = Argument.String("run").pipe(Argument.withDescription("Run id."));
@@ -167,13 +212,17 @@ const showCommand = Command.make("show", {
   ...projectLocationFlags,
   run: runArgument,
   json: jsonFlag,
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("Also list the bookkeeping steps the apps show only among all steps."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
-  Command.withDescription("Show a run and its steps."),
+  Command.withDescription("Show a run and its steps, in the words its workflow gives them."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.workflow.show")(function* (tools) {
-        yield* printRun(yield* readRun(tools, flags.run), flags.json);
+        yield* printRun(yield* readRun(tools, flags.run), flags.json, flags.all);
       }),
     ).pipe(reportThreadErrors),
   ),

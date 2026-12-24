@@ -1,4 +1,4 @@
-import { workflowStartInput } from "@t3tools/client-runtime/workflows";
+import { workflowLabel, workflowStartInput } from "@t3tools/client-runtime/workflows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -116,7 +116,7 @@ function WorkflowStartForm({
     <FitSheet
       header={
         <SheetHeader
-          title={name}
+          title={summary === undefined ? name : workflowLabel(summary)}
           subtitle={gt`Start a run`}
           onCancel={() => navigation.goBack()}
           dismissDisabled={busy}

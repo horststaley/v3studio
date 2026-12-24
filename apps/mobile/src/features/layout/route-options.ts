@@ -71,7 +71,7 @@ export interface SheetRouteOptions {
   readonly header?: HeaderStyle;
   /** The initial detent, or "full" for a sheet that always covers the window. */
   readonly detent: number | "full";
-  /** The largest detent. Defaults to the full window on iOS, where the Duo needs it. */
+  /** The largest detent. Defaults to the full window on iOS. */
   readonly maxDetent?: number;
   /** Android's expanded detent when `maxDetent` is unset. */
   readonly androidMaxDetent?: number;
@@ -94,7 +94,11 @@ function sheetDetents(options: SheetRouteOptions): number[] {
   return formSheetDetents(options.detent, options.androidMaxDetent);
 }
 
-/** A sheet over the workspace: a formSheet with a grabber that closes, never goes back. */
+/**
+ * A sheet over the workspace: a formSheet with a grabber that closes, never goes back. It keeps the
+ * Duo's rail: moving the status bar above a sheet dragged across its full detent is the likely
+ * cause of the GEN-163 hang.
+ */
 export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   const header = headerOptions(options.header ?? "glass", options.itemStyle ?? "standard");
   const shared = {
@@ -115,7 +119,6 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   return {
     ...shared,
     presentation: "formSheet",
-    sheetPrefersHorizontalBars: true,
     sheetGrabberVisible: true,
     sheetAllowedDetents:
       Platform.OS === "android" && options.androidFit ? "fitToContents" : sheetDetents(options),

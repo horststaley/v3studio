@@ -3,11 +3,13 @@ import {
   groupWorkflowRuns,
   listedWorkflowRuns,
   workflowChip,
+  workflowLabel,
   workflowQuestionKinds,
   workflowRunAsksKind,
   workflowRunLists,
   workflowRunNow,
   workflowRunState,
+  workflowStartGroups,
   workflowStartStep,
   type WorkflowListTab,
   type WorkflowRunNode,
@@ -91,6 +93,8 @@ export function WorkflowChip(props: { readonly name: string }) {
 
 function RunRow(props: {
   readonly node: WorkflowRunNode;
+  /** What a person calls the run's workflow. */
+  readonly workflow: string;
   readonly onOpen: () => void;
   /** Null when the run has no subject, or one this device cannot open. */
   readonly onOpenSubject: (() => void) | null;
@@ -108,7 +112,7 @@ function RunRow(props: {
       <View className="flex-row items-center gap-2">
         <WorkflowChip name={run.workflow} />
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {run.workflow}
+          {props.workflow}
         </Text>
         <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
           {state.word}
@@ -182,7 +186,7 @@ function WorkflowStartList(props: {
     }
     // Taken as the confirm opens, not as it's answered: two confirms open at once send one key.
     const { key } = startDrafts.read(environmentId, workflow.name);
-    Dialog.alert(gt`Start ${{ name: workflow.name }}?`, gt`A new run of it starts now.`, [
+    Dialog.alert(gt`Start ${{ name: workflowLabel(workflow) }}?`, gt`A new run of it starts now.`, [
       { text: gt`Cancel`, style: "cancel" },
       {
         text: gt({ context: "verb, starts a workflow run" })`Start`,
@@ -190,6 +194,40 @@ function WorkflowStartList(props: {
       },
     ]);
   };
+  const groups = workflowStartGroups(props.workflows);
+  const row = (workflow: WorkflowSummary, automatic: boolean) => (
+    <View
+      key={workflow.name}
+      className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
+    >
+      <WorkflowChip name={workflow.name} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="font-t3-medium text-base text-foreground" numberOfLines={2}>
+          {workflowLabel(workflow)}
+        </Text>
+        {workflow.description === undefined ? null : (
+          <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+            {workflow.description}
+          </Text>
+        )}
+        {automatic ? (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {gt`Automatic · ${{ triggers: workflow.triggers.join(", ") }}`}
+          </Text>
+        ) : null}
+      </View>
+      {canStart ? (
+        <Button
+          label={gt({ context: "verb, starts a workflow run" })`Start`}
+          accessibilityLabel={gt`Start ${{ name: workflowLabel(workflow) }}`}
+          size="compact"
+          loading={starting === workflow.name}
+          disabled={starting !== null}
+          onPress={() => ask(workflow)}
+        />
+      ) : null}
+    </View>
+  );
   return (
     <View>
       <Text className="px-5 pb-1 pt-5 font-t3-medium text-xs text-foreground-muted">
@@ -197,34 +235,17 @@ function WorkflowStartList(props: {
           ? gt`Start a run`
           : gt`Start a run on ${{ environment: props.label }}`}
       </Text>
-      {props.workflows.map((workflow) => (
-        <View
-          key={workflow.name}
-          className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
-        >
-          <WorkflowChip name={workflow.name} />
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
-              {workflow.name}
-            </Text>
-            {workflow.description === undefined ? null : (
-              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                {workflow.description}
-              </Text>
-            )}
-          </View>
-          {canStart ? (
-            <Button
-              label={gt({ context: "verb, starts a workflow run" })`Start`}
-              accessibilityLabel={gt`Start ${{ name: workflow.name }}`}
-              size="compact"
-              loading={starting === workflow.name}
-              disabled={starting !== null}
-              onPress={() => ask(workflow)}
-            />
-          ) : null}
-        </View>
-      ))}
+      {groups.byHand.map((workflow) => row(workflow, false))}
+      {groups.automatic.length === 0 ? null : (
+        <>
+          <Text className="px-5 pb-1 pt-4 font-t3-medium text-xs text-foreground-muted">
+            {gt({
+              context: "heading over workflows that start on their own triggers",
+            })`Run by themselves`}
+          </Text>
+          {groups.automatic.map((workflow) => row(workflow, true))}
+        </>
+      )}
     </View>
   );
 }
@@ -249,6 +270,10 @@ function EnvironmentRuns(props: {
     groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
   )[tab];
   const kind = tab === "needs-you" ? props.kind : null;
+  const labelOf = (name: string) => {
+    const summary = snapshot.workflows.find((workflow) => workflow.name === name);
+    return summary === undefined ? name : workflowLabel(summary);
+  };
   const listed =
     kind === null
       ? inTab
@@ -269,6 +294,7 @@ function EnvironmentRuns(props: {
           <RunRow
             key={node.run.runId}
             node={node}
+            workflow={labelOf(node.run.workflow)}
             onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
             onOpen={() =>
               navigation.navigate("WorkflowRun", {

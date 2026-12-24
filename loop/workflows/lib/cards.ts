@@ -51,6 +51,12 @@ const chosen = <C extends string>(
     ? answer.value.choice
     : undefined;
 
+/** How a question's step reads beside it in the apps: never part of what it asks. */
+export interface AskLabel {
+  readonly title?: string;
+  readonly group?: string;
+}
+
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
@@ -64,10 +70,12 @@ export const pickup = (
     readonly plan: string;
     readonly timeout: Duration.Input;
   },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "pickup",
+      ...(label === undefined ? {} : { label }),
       title: cut(`Pick up ${asked.ticket}, ${asked.title}?`, 200),
       choices: [
         { value: "Build", description: `Build it in ${asked.repo} and open a PR.` },
@@ -93,12 +101,14 @@ export const pickup = (
 export const permit = (
   name: string,
   asked: { readonly title: string; readonly policy: string; readonly timeout: Duration.Input },
+  label?: AskLabel,
 ) => {
   const body = permitBody(asked.policy);
   if (body === undefined) return Effect.succeed("unaskable" as const);
   return Effect.map(
     T3.ask(name, {
       kind: "permit",
+      ...(label === undefined ? {} : { label }),
       title: cut(asked.title, 200),
       choices: [
         {
@@ -118,19 +128,23 @@ export const permit = (
  * The merge question for one head, under the name the warden reads. `merge` for the owner's
  * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR.
  */
-export const merge = (asked: {
-  readonly pr: string;
-  readonly base: string;
-  readonly head: string;
-  readonly ticket: string;
-  readonly why: string;
-  readonly timeout: Duration.Input;
-}) => {
+export const merge = (
+  asked: {
+    readonly pr: string;
+    readonly base: string;
+    readonly head: string;
+    readonly ticket: string;
+    readonly why: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
   const body = mergeBody(asked.pr, asked.base, asked.head);
   if (body === undefined) return Effect.succeed("unaskable" as const);
   return Effect.map(
     T3.ask(mergeQuestion(asked.head), {
       kind: "merge",
+      ...(label === undefined ? {} : { label }),
       title: cut(`Merge ${asked.ticket}'s PR? ${asked.why}`, 200),
       choices: [
         {
@@ -156,10 +170,12 @@ export const stuck = (
     readonly last: string;
     readonly timeout: Duration.Input;
   },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "stuck",
+      ...(label === undefined ? {} : { label }),
       title: cut(`${asked.ticket} hasn't passed review in ${asked.rounds} rounds. Go on?`, 200),
       choices: [
         { value: "More rounds", description: `Give it ${asked.rounds} more rounds.` },
@@ -175,10 +191,12 @@ export const stuck = (
 export const refused = (
   name: string,
   asked: { readonly ticket: string; readonly why: string; readonly timeout: Duration.Input },
+  label?: AskLabel,
 ) =>
   Effect.map(
     T3.ask(name, {
       kind: "refused",
+      ...(label === undefined ? {} : { label }),
       title: cut(`${asked.ticket}'s PR wasn't merged. Try again?`, 200),
       choices: [
         {
