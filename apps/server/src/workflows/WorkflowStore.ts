@@ -1925,12 +1925,16 @@ export const make = Effect.gen(function* () {
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
       const full = jsonText(value);
-      // Cut short, words stay words; anything else becomes its JSON cut short, which the clients
-      // read as data.
+      // Words are kept by their own length and cut short as words; anything else becomes its JSON
+      // cut short, which the clients read as data.
       const kept =
-        full.length <= STEP_RESULT_KEPT
-          ? full
-          : jsonText(stepResultCut(typeof value === "string" ? value : full));
+        typeof value === "string"
+          ? value.length <= STEP_RESULT_KEPT
+            ? full
+            : jsonText(stepResultCut(value))
+          : full.length <= STEP_RESULT_KEPT
+            ? full
+            : jsonText(stepResultCut(full));
       const words = said?.trim() ?? "";
       const keptSaid =
         words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);

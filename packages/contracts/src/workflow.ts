@@ -195,7 +195,7 @@ export const workflowStepShown = (
  * short: data, not words, though it is a string. It starts as JSON does and ends with "…".
  */
 export const workflowResultCut = (result: unknown): boolean =>
-  typeof result === "string" && /^[[{"]/.test(result) && result.endsWith("…");
+  typeof result === "string" && /^[\s\uFEFF]*[[{"]/.test(result) && result.endsWith("…");
 
 /**
  * What a step reads as in a line, in its workflow's words: what it came to once it ended, else its

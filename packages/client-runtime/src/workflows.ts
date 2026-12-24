@@ -736,7 +736,13 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
 
 // The server cuts a run's detail and a step's reason at 2,000 characters, so a long reason's run
 // detail ends sooner: one at least this long that the reason starts with is that reason, cut.
+// Counted in code points, as the server's query counts.
 const REASON_CUT_AT = 1_000;
+const codePoints = (text: string) => {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+};
 
 /**
  * A step's failure pauses its run with "<name>: <reason>", its own reason, so the run's detail is
@@ -745,7 +751,7 @@ const REASON_CUT_AT = 1_000;
 const pausedBy = (detail: string | null, name: string, reason: string | null) => {
   if (detail?.startsWith(`${name}: `) !== true || reason === null) return false;
   const said = detail.slice(name.length + 2);
-  return said === reason || (said.length >= REASON_CUT_AT && reason.startsWith(said));
+  return said === reason || (codePoints(said) >= REASON_CUT_AT && reason.startsWith(said));
 };
 
 /**
@@ -903,6 +909,16 @@ export function workflowResultLines(
     value: typeof value === "string" ? fieldText(label, value) : JSON.stringify(value),
   }));
 }
+
+/**
+ * What of an agent's result shows beside what it said and its facts: among all steps, a result the
+ * server cut short, as its lines; nothing otherwise.
+ */
+export const workflowAgentCutResult = (
+  result: WorkflowRun["result"],
+  all: boolean,
+): ReadonlyArray<{ readonly label: string | null; readonly value: string }> =>
+  all && workflowResultCut(result) ? workflowResultLines(result) : [];
 
 /**
  * A result that is words, as one plain line; null for one with fields or items, whose names and

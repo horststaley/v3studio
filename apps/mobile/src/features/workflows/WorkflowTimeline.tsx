@@ -315,7 +315,7 @@ export function WorkflowTimeline(props: {
   /** The question a step waits on a person for. */
   readonly question: (beat: WorkflowBeat) => WorkflowQuestion | null;
   readonly loose: ReadonlyArray<WorkflowQuestion>;
-  /** `stepNamed` when it sits under its step's own row, which says the step in its words. */
+  /** `stepNamed` under its step's own row when that says the step in its words: not among all. */
   readonly renderQuestion: (question: WorkflowQuestion, stepNamed: boolean) => ReactNode;
   readonly pausedAt: WorkflowBeat | null;
   readonly pause: ReactNode;
@@ -445,7 +445,7 @@ export function WorkflowTimeline(props: {
     return (
       <>
         {asked === null ? null : (
-          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, true)}</View>
+          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, !props.all)}</View>
         )}
         {beat === props.pausedAt ? <View className="mt-1 mb-2 ms-8">{props.pause}</View> : null}
       </>

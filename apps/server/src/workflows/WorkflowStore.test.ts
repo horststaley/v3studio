@@ -154,6 +154,10 @@ it.effect("a step started again holds no result from its last attempt", () =>
       const words = JSON.parse((yield* step)?.result_json ?? "null") as string;
       assert.isTrue(words.startsWith("www") && words.endsWith("…"));
       assert.isFalse(workflowResultCut(words));
+      // Words that fit are kept whole, however long their JSON is.
+      const lines = `{${"\n".repeat(5000)}}`;
+      yield* store.stepResult("r1", "review/1/glm", lines);
+      assert.strictEqual(JSON.parse((yield* step)?.result_json ?? "null"), lines);
       yield* store.stepResult("r1", "review/1/glm", { payload: "x".repeat(9000) });
       const data = JSON.parse((yield* step)?.result_json ?? "null") as string;
       assert.isTrue(data.startsWith('{"payload":"xxx'));

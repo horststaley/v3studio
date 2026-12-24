@@ -8,6 +8,7 @@ import {
   workflowCommitUrl,
   workflowFailureCause,
   workflowShownResult,
+  workflowAgentCutResult,
   workflowLatestReplyId,
   workflowShortCommit,
   workflowStepCommits,
@@ -158,10 +159,13 @@ export function BeatCard(props: {
   const thread = opener === null ? null : beat.thread;
   const child = beat.childRun;
   const summary = workflowAgentSummary(beat);
-  // An agent's result is what it said, with a few facts; any other step's is the workflow's own
-  // value: one plain line when it is words, and its fields only among all steps.
+  // An agent's result is what it said, with a few facts, and among all steps one cut short; any
+  // other step's is the workflow's own value: one plain line when it is words, and its fields
+  // only among all steps.
   const ownResult = beat.kind !== "agent" && beat.kind !== "ask";
-  const resultLines = ownResult ? workflowShownResult(beat.result, props.all) : [];
+  const resultLines = ownResult
+    ? workflowShownResult(beat.result, props.all)
+    : workflowAgentCutResult(beat.result, props.all);
   const said = ownResult ? null : summary.said;
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;

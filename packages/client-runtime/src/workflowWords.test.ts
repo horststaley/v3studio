@@ -12,6 +12,7 @@ import {
   buildWorkflowTimeline,
   workflowBeatText,
   workflowCommitUrl,
+  workflowAgentCutResult,
   workflowAgentSummary,
   workflowFailureCause,
   workflowLatestReplyId,
@@ -477,6 +478,19 @@ describe("what a run is at, in its workflow's words", () => {
     );
     expect(workflowPausedBeat(long, "paused", `build: ${"x".repeat(200)} later`)).toBeNull();
     expect(workflowPausedBeat(long, "paused", `cut: ${"y".repeat(1995)}`)?.name).toBe("cut");
+    // Counted as the server counts, in characters: 996 emoji are fewer than the 1,000 it takes.
+    const emoji = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(),
+        steps: [
+          step("build", "agent", at(1), at(2), { status: "failed", detail: "😀".repeat(1000) }),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }),
+    );
+    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(996)}`)).toBeNull();
+    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(1000)}`)?.name).toBe("build");
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",
@@ -556,6 +570,10 @@ describe("lines outside all steps", () => {
     const cut = `{"payload":"${"x".repeat(50)}…`;
     expect(workflowResultWords(cut)).toBeNull();
     expect(workflowResultWords("[0,1,2,3…")).toBeNull();
+    expect(workflowResultWords('\uFEFF\n  {"files": 1…')).toBeNull();
+    expect(workflowAgentCutResult(cut, true)).toEqual([{ label: null, value: cut }]);
+    expect(workflowAgentCutResult(cut, false)).toEqual([]);
+    expect(workflowAgentCutResult("Fixed it", true)).toEqual([]);
     expect(workflowShownResult(cut, false)).toEqual([]);
     expect(workflowShownResult(cut, true)).toEqual([{ label: null, value: cut }]);
     expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null, facts: [] });

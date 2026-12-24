@@ -76,6 +76,7 @@ import {
   workflowPauseDetail,
   workflowPausedStepLabel,
   workflowPausedBeat,
+  workflowAgentCutResult,
   workflowLatestReplyId,
   workflowResultLines,
   workflowRunNowMs,
@@ -2129,6 +2130,7 @@ function WorkflowAgentCard({
         </div>
       )}
       {summary.facts.length === 0 || !allSteps ? null : <Facts facts={summary.facts} />}
+      <ResultLines lines={workflowAgentCutResult(beat.result, allSteps)} />
     </FeedCard>
   );
 }
