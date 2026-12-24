@@ -308,9 +308,14 @@ if (command === "questions") {
   if (task === undefined || task.script.closed === true) process.exit(4);
   if (task.script.answers === "lost") process.exit(7);
   if (task.script.answers === "interrupted") process.exit(130);
-  if (task.script.answers === "refusedByProxy") {
-    // The answer's own request refused on the way, with nothing on stdout.
-    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+  if (task.script.answers === "refusedByProxy" || task.script.answers === "refused") {
+    // The answer's own request refused on the way, by a proxy or a source the CLI can't name,
+    // with nothing on stdout.
+    process.stderr.write(
+      task.script.answers === "refused"
+        ? "Error: request refused (403 Forbidden)\n"
+        : "Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n",
+    );
     process.exit(4);
   }
   if (task.script.answers === "unsent" || task.script.answers === "blocked") {

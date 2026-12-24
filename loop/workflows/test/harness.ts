@@ -225,7 +225,7 @@ export interface FakeTask {
    * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
    * sent: rate limited, or blocked by a proxy.
    */
-  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted" | "refusedByProxy";
+  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted" | "refusedByProxy" | "refused";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
   /** How many watches show no task at first, as before Aristotle lists it. */

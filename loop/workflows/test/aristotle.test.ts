@@ -115,6 +115,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
           ["lost", "unsure"],
           ["interrupted", "unsure"],
           ["refusedByProxy", "unsent"],
+          ["refused", "unsent"],
           ["unsent", "unsent"],
           ["blocked", "unsent"],
         ] as const) {

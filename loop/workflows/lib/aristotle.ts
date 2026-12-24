@@ -537,9 +537,9 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
       return { state: "ended", result: resultOf(reply, listed) };
     }
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
-    // (`task` null, as after a submit that couldn't list it, even when the wait was cut off and
-    // printed that last): look again later.
-    const unlisted = [0, 130, null].includes(exit.code) && field(reply, "task") === null;
+    // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
+    // later.
+    const unlisted = field(reply, "task") === null;
     if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5)
       return { state: "running" };
     throw failure("show", exit);
