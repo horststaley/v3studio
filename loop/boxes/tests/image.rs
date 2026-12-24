@@ -17,9 +17,11 @@ use common::{TEST_LIMIT, git, run_within, skip, watch};
 /// The longest one image's build may take, and one look into it.
 const BUILD_LIMIT: Duration = Duration::from_secs(12 * 60);
 const RUN_LIMIT: Duration = Duration::from_secs(120);
-/// The longest the whole image test may take: both roles' builds and their looks, inside the
-/// Loop Box job's 50 minutes.
-const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(35 * 60);
+/// Longer than `box-browser selftest` gives itself, five minutes.
+const SELFTEST_LIMIT: Duration = Duration::from_secs(6 * 60);
+/// The longest the whole image test may take: both roles' builds, the builder's browser image's,
+/// and their looks, inside the Loop Box job's 60 minutes.
+const IMAGE_TEST_LIMIT: Duration = Duration::from_secs(50 * 60);
 
 const HELPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/image/git-credential-loop");
 
@@ -238,6 +240,106 @@ fn each_role_s_settings_are_claude_code_settings() {
     }
 }
 
+#[test]
+fn the_browser_image_pins_each_download_and_installs_from_the_snapshot_alone() {
+    let _watch = watch(TEST_LIMIT, None);
+    let pins = browser_pins();
+    for (version, digest, len) in [
+        ("PLAYWRIGHT_VERSION", "PLAYWRIGHT_SHA512", 128),
+        ("CHROME_VERSION", "CHROME_SHA256", 64),
+    ] {
+        let v = &pins[version];
+        assert!(
+            !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+            "{version}"
+        );
+        let d = &pins[digest];
+        assert_eq!(d.len(), len, "{digest}");
+        assert!(
+            d.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{digest}"
+        );
+    }
+    let snapshot = pins["UBUNTU_SNAPSHOT"].as_bytes();
+    assert!(
+        snapshot.len() == 16
+            && snapshot[8] == b'T'
+            && snapshot[15] == b'Z'
+            && snapshot[..8]
+                .iter()
+                .chain(&snapshot[9..15])
+                .all(u8::is_ascii_digit),
+        "UBUNTU_SNAPSHOT"
+    );
+
+    let containerfile = std::fs::read_to_string(image_dir().join("browser/Containerfile")).unwrap();
+    let lines: Vec<&str> = containerfile.lines().map(str::trim).collect();
+    let mut fetched = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("fetch ") else {
+            continue;
+        };
+        fetched += 1;
+        let file = rest.split_whitespace().next().unwrap();
+        let next = lines[i + 1];
+        assert!(
+            next.starts_with("echo \"${")
+                && next.contains(&format!("}}  {file}\""))
+                && (next.contains("| sha256sum -c -") || next.contains("| sha512sum -c -")),
+            "{file} isn't checked: {next}"
+        );
+    }
+    assert_eq!(fetched, 2);
+    for never in [
+        "npm install",
+        "npm i ",
+        "npx ",
+        "playwright install",
+        "curl ",
+        "wget ",
+        "pip ",
+    ] {
+        let uses = lines
+            .iter()
+            .filter(|l| !l.starts_with('#') && l.contains(never))
+            .count();
+        assert_eq!(uses, usize::from(never == "curl "), "{never}");
+    }
+    // apt reads the pinned snapshot and nothing else: the base's sources are removed first.
+    assert!(containerfile.contains("rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*;"));
+    assert!(
+        containerfile.contains("\"URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}\"")
+    );
+    assert_eq!(containerfile.matches("URIs:").count(), 1);
+    // The box image's proxy variables name its relay, which isn't there at build time: both steps
+    // that download unset them, and apt fails on an index it can't fetch.
+    assert_eq!(
+        containerfile
+            .matches("unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy;")
+            .count(),
+        2
+    );
+    assert_eq!(containerfile.matches("apt-get update").count(), 1);
+    assert!(containerfile.contains("apt-get update --error-on=any;"));
+
+    let skill = image_dir().join("browser/skills/box-browser/SKILL.md");
+    let text = std::fs::read_to_string(skill).unwrap();
+    assert!(text.starts_with("---\nname: box-browser\n"), "{text}");
+}
+
+fn browser_pins() -> BTreeMap<String, String> {
+    std::fs::read_to_string(image_dir().join("browser/pins"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let (k, v) = l.split_once('=').unwrap();
+            (k.to_owned(), v.to_owned())
+        })
+        .collect()
+}
+
 fn image_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("image")
 }
@@ -428,6 +530,9 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         assert_eq!(out.status.code(), Some(3), "{}", text(&out));
 
         a_box_commits_in_its_own_checkout(&podman, &tag, role);
+        if role == "builder" {
+            the_browser_image_pictures_a_local_page_in_a_box(&podman, &tag);
+        }
         if role == "reviewer" {
             a_fireworks_reviewer_reviews_through_its_route(&podman, &tag);
         }
@@ -570,6 +675,152 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
         "{role}: gh never sent the session's token to GitHub's API route: {firsts:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The browser image, built on the role's image: its pinned Chrome and Playwright, root's and
+/// closed to the agent. With the launcher's own options, `box-browser selftest` serves a page on
+/// the box's loopback, clicks it, reads it and pictures it wide and narrow, light and dark, while
+/// the page's requests to outside hosts are refused, and nothing reaches the proxy. The role's own
+/// image has no browser.
+fn the_browser_image_pictures_a_local_page_in_a_box(podman: &Path, box_image: &str) {
+    let tag = format!("{box_image}-browser");
+    let built = run_within(
+        Command::new(podman)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["build", "--pull=missing"])
+            .arg(format!("--build-arg=BOX={box_image}"))
+            .args(["-f", "image/browser/Containerfile", "-t", &tag, "."]),
+        b"",
+        BUILD_LIMIT,
+    );
+    assert!(
+        built.status.success(),
+        "building the browser image failed: {}",
+        common::show(&built)
+    );
+    let pins = browser_pins();
+    let out = sh(
+        podman,
+        &tag,
+        &[],
+        "box-browser --version; ls /etc/claude-code/.claude/skills; \
+         stat -c '%u %a %n' /usr/local/lib/box-browser/box-browser.mjs \
+           /usr/local/lib/box-browser/chrome-headless-shell-linux64/chrome-headless-shell \
+           /usr/local/lib/box-browser/node_modules/playwright-core/package.json \
+           /etc/claude-code/.claude/skills/box-browser/SKILL.md",
+    );
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "box-browser: Playwright {}, Chrome headless shell {}\n",
+            pins["PLAYWRIGHT_VERSION"], pins["CHROME_VERSION"]
+        )),
+        "{said}"
+    );
+    assert!(
+        said.contains("box-builder\n") && said.contains("box-browser\n"),
+        "{said}"
+    );
+    for line in said.lines().filter(|l| l.contains(" /")) {
+        let mut parts = line.split(' ');
+        let (uid, mode) = (parts.next().unwrap(), parts.next().unwrap());
+        assert_eq!(uid, "0", "{line}");
+        assert_eq!(u32::from_str_radix(mode, 8).unwrap() & 0o022, 0, "{line}");
+    }
+    let plain = sh(
+        podman,
+        box_image,
+        &[],
+        "if command -v box-browser || test -e /usr/local/lib/box-browser; then echo browser; \
+         else echo plain; fi",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&plain.stdout),
+        "plain\n",
+        "{}",
+        text(&plain)
+    );
+
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("image-browser-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README"), "an app with screens\n").unwrap();
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "README"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let socket = root.join("proxy.sock");
+    let heads = stand_in_proxy(&socket);
+    let limits = loop_box::config::Limits::default();
+    let program_args: Vec<std::ffi::OsString> = [
+        "-c",
+        "box-browser selftest || exit 1
+         if curl -sS --noproxy '*' --max-time 5 -o /dev/null http://1.1.1.1/ 2>/dev/null; then
+           echo reached-outside
+         else
+           echo outside-unreachable
+         fi",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let args = loop_box::podman::run_args(&loop_box::podman::Box {
+        name: &format!("loop-box-image-browser-{}", std::process::id()),
+        run: "image-test",
+        step: "build",
+        checkout: "/w/proj/wt-1",
+        objects: &repo.join(".git/objects"),
+        limits: &limits,
+        image: &tag,
+        proxy_socket: &socket,
+        program: "sh",
+        caller: 0,
+        // SAFETY: getuid and getgid can't fail.
+        user: unsafe { (libc::getuid(), libc::getgid()) },
+        args: &program_args,
+    });
+    let out = run_within(
+        Command::new(podman)
+            .args(args)
+            .env("GH_TOKEN", "ghs_imagetest0123")
+            .env("T3CODE_WORKFLOW_RUN_ID", "image-test")
+            .env("T3CODE_WORKFLOW_STEP", "build")
+            .env("LOOP_BOX_COMMIT", &commit)
+            .env("LOOP_BOX_BRANCH", "loop/image-test")
+            .env("LOOP_BOX_REPO", "o/r"),
+        b"",
+        SELFTEST_LIMIT,
+    );
+    let said = text(&out);
+    assert!(out.status.success(), "{}", common::show(&out));
+    for want in [
+        "ok - opens a page on the box's loopback\n",
+        "ok - takes four pictures\n",
+        "ok - the narrow dark picture is a 390x844 PNG\n",
+        "ok - refuses the page's and its workers' requests to example.com\n",
+        "ok - refuses the page's and its workers' requests to example.org\n",
+        "ok - refuses a redirect's, the workers' and WebSocketStream's connections to the relay's port\n",
+        "ok - won't open https://example.com/\n",
+        "selftest passed\n",
+        "outside-unreachable\n",
+    ] {
+        assert!(said.contains(want), "no {want:?} in {said}");
+    }
+    assert!(!said.contains("not ok"), "{said}");
+    let heads = heads.lock().unwrap().clone();
+    assert!(
+        heads.is_empty(),
+        "the browser reached the proxy: {heads:#?}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    run_within(
+        Command::new(podman).args(["rmi", "--force", &tag]),
+        b"",
+        RUN_LIMIT,
+    );
 }
 
 const FIREWORKS_MODEL: &str = "accounts/fireworks/models/kimi-k3p1-pro";
