@@ -140,8 +140,13 @@ export async function checkPng(bytes: Uint8Array): Promise<PngCheck> {
         break;
       }
       case "PLTE":
-        if (palette || idat.length > 0 || length === 0 || length % 3 !== 0) return broken;
+        if (palette || idat.length > 0 || length === 0 || length > 768 || length % 3 !== 0) {
+          return broken;
+        }
         palette = true;
+        break;
+      case "tRNS":
+        if (idat.length > 0) return broken;
         break;
       case "IDAT":
         if (afterData) return broken;

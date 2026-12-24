@@ -883,27 +883,36 @@ export const layerWorkflowPictureUploadRoute = HttpRouter.add(
     const token = (request.url.split("?", 1)[0] ?? "").slice(
       `${WorkflowPictures.PICTURE_UPLOAD_PATH}/`.length,
     );
+    // The box's proxy sends all of a body before it reads the answer, and an answer sent before
+    // the body was read closes the connection under it: the agent would get the proxy's 502, not
+    // the reason. So every body is read to its end, and only its first bytes, up to one past the
+    // limit, are kept.
+    let read = false;
+    const drain = request.stream.pipe(Stream.runDrain, Effect.ignore);
     if (!/^[0-9a-f]{64}$/.test(token)) {
+      yield* drain;
       return HttpServerResponse.text("No such upload address.\n", { status: 404 });
     }
     const length = request.headers["content-length"];
     const declared = length !== undefined && /^\d+$/.test(length) ? Number(length) : undefined;
-    // Read only until the limit is passed, which is enough to refuse it.
-    const read = Effect.suspend(() => {
+    const body = Effect.suspend(() => {
+      read = true;
       const chunks: Array<Uint8Array> = [];
       let size = 0;
       return request.stream.pipe(
-        Stream.takeWhile(() => size <= PICTURE_MAX_BYTES),
         Stream.runForEach((chunk) =>
           Effect.sync(() => {
-            chunks.push(chunk);
+            const room = PICTURE_MAX_BYTES + 1 - size;
+            if (room > 0) chunks.push(chunk.byteLength > room ? chunk.subarray(0, room) : chunk);
             size += chunk.byteLength;
           }),
         ),
         Effect.map(() => new Uint8Array(Buffer.concat(chunks))),
       );
     });
-    const result = yield* pictures.upload(token, declared, read);
+    const result = yield* pictures.upload(token, declared, body);
+    // Refused before its body was read: its token, or its declared size.
+    if (!read) yield* drain;
     return HttpServerResponse.text(result.text, { status: result.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,

@@ -226,7 +226,9 @@ export const make = Effect.gen(function* () {
       caption TEXT NOT NULL,
       view TEXT NOT NULL,
       expires_at TEXT NOT NULL,
-      used_at TEXT
+      used_at TEXT,
+      -- A used or expired token's refusal is recorded once, however often it is sent again.
+      refused_again INTEGER
     )
   `.pipe(Effect.orDie);
   yield* sql`
@@ -319,12 +321,15 @@ export const make = Effect.gen(function* () {
     slot: SlotRow,
     reason: PictureRefusal,
     measured: { readonly bytes?: number; readonly width?: number; readonly height?: number } = {},
+    record = true,
   ) {
-    yield* sql`
+    if (record) {
+      yield* sql`
         INSERT INTO workflow_picture_refusals (run_id, step, reason, bytes, width, height, at)
         VALUES (${slot.run_id}, ${slot.step}, ${reason}, ${measured.bytes ?? null},
           ${measured.width ?? null}, ${measured.height ?? null}, ${yield* now})
       `.pipe(Effect.orDie);
+    }
     const words = refusalWords(reason, [
       {
         step: slot.step,
@@ -367,7 +372,12 @@ export const make = Effect.gen(function* () {
           ${slot.caption}, ${slot.view}, ${checked.width}, ${checked.height}, ${takenAt})
       `;
       return null;
-    }).pipe(sql.withTransaction, Effect.orDie);
+    }).pipe(
+      sql.withTransaction,
+      Effect.orDie,
+      // A file with no row is one the sweep would never find.
+      Effect.onError(() => fileSystem.remove(path, { force: true }).pipe(Effect.ignore)),
+    );
     if (over !== null) {
       yield* fileSystem.remove(path, { force: true });
       return yield* refuse(slot, over);
@@ -392,14 +402,23 @@ export const make = Effect.gen(function* () {
       if (slot === undefined) {
         return { status: 404, text: "No such upload address.\n" } satisfies PictureUploadResult;
       }
-      if (slot.expires_at <= at) return yield* refuse(slot, "expired");
+      // Sent again on a token it can't use: recorded the first time only.
+      const first = sql`
+        UPDATE workflow_picture_slots SET refused_again = 1
+        WHERE token = ${token} AND refused_again IS NULL
+        RETURNING token
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.orDie,
+      );
+      if (slot.expires_at <= at) return yield* refuse(slot, "expired", {}, yield* first);
       // Spent before the body is read, so two requests with one token can't both be read.
       const spent = yield* sql`
         UPDATE workflow_picture_slots SET used_at = ${at}
         WHERE token = ${token} AND used_at IS NULL
         RETURNING token
       `.pipe(Effect.orDie);
-      if (spent.length === 0) return yield* refuse(slot, "used");
+      if (spent.length === 0) return yield* refuse(slot, "used", {}, yield* first);
       if (declaredBytes !== undefined && declaredBytes > PICTURE_MAX_BYTES) {
         return yield* refuse(slot, "size", { bytes: declaredBytes });
       }

@@ -125,10 +125,13 @@ it.effect("refuses each kind of bad upload, says why, and shows one line on the 
     Effect.gen(function* () {
       const used = yield* slot();
       assert.strictEqual((yield* send(used, makePng(1, 1))).status, 201);
-      assert.deepStrictEqual(yield* send(used, makePng(1, 1)), {
-        status: 410,
-        text: "Refused: sent to an address already used.\n",
-      });
+      // Sent again and again, it is refused each time but recorded once.
+      for (let i = 0; i < 3; i++) {
+        assert.deepStrictEqual(yield* send(used, makePng(1, 1)), {
+          status: 410,
+          text: "Refused: sent to an address already used.\n",
+        });
+      }
       assert.deepStrictEqual(yield* send(yield* slot(), Buffer.from("GIF89a")), {
         status: 422,
         text: "Refused: not a PNG.\n",
@@ -160,10 +163,12 @@ it.effect("refuses each kind of bad upload, says why, and shows one line on the 
       );
       const late = yield* slot();
       yield* TestClock.adjust(Duration.minutes(11));
-      assert.deepStrictEqual(yield* send(late, makePng(1, 1)), {
-        status: 410,
-        text: "Refused: sent to an address that had expired.\n",
-      });
+      for (let i = 0; i < 2; i++) {
+        assert.deepStrictEqual(yield* send(late, makePng(1, 1)), {
+          status: 410,
+          text: "Refused: sent to an address that had expired.\n",
+        });
+      }
       // An address never given names no step, so nothing is recorded.
       assert.strictEqual((yield* send("0".repeat(64), makePng(1, 1))).status, 404);
       const shown = yield* stepOf("run-1", "build");
@@ -228,6 +233,26 @@ it.effect("keeps 24 pictures a step and 120 a run, and refuses one past either",
         ok: false,
         why: "This run keeps 120 pictures and may keep 120: ask for 0 at most.",
       });
+    }),
+  ),
+);
+
+it.effect("leaves no file behind when its row can't be written", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const token = yield* slot();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE workflow_pictures`;
+      assert.strictEqual((yield* send(token, makePng(1, 1))).status, 500);
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const files = (yield* fileSystem.exists(attachmentsDir))
+        ? yield* fileSystem.readDirectory(attachmentsDir)
+        : [];
+      assert.deepStrictEqual(
+        files.filter((name) => name.endsWith(".png")),
+        [],
+      );
     }),
   ),
 );

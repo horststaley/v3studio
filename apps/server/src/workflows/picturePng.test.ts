@@ -47,6 +47,19 @@ describe("checkPng", () => {
     expect(await checkPng(makePng(2, 2, { colourType: 3 }))).toMatchObject({ reason: "broken" });
   });
 
+  it("refuses a palette of more than 256 colours, and transparency after the image data", async () => {
+    const palette = (entries: number) => pngChunk("PLTE", new Uint8Array(entries * 3));
+    expect(await checkPng(makePng(2, 2, { before: [palette(256)] }))).toMatchObject({ ok: true });
+    expect(await checkPng(makePng(2, 2, { before: [palette(257)] }))).toMatchObject({
+      reason: "broken",
+    });
+    const png = Buffer.from(makePng(2, 2));
+    const tRNS = pngChunk("tRNS", new Uint8Array(6));
+    expect(await checkPng(makePng(2, 2, { before: [tRNS] }))).toMatchObject({ ok: true });
+    const late = Buffer.concat([png.subarray(0, png.length - 12), tRNS, png.subarray(-12)]);
+    expect(await checkPng(late)).toMatchObject({ reason: "broken" });
+  });
+
   it("refuses a picture past 4,096 px wide or 16,384 px tall, before inflating it", async () => {
     expect(await checkPng(makePng(4097, 1, { idat: Buffer.from("x") }))).toEqual({
       ok: false,

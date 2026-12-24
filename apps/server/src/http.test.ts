@@ -394,45 +394,39 @@ describe("browser trace export", () => {
 });
 
 describe("workflow picture uploads", () => {
-  it("hands the store the token, the declared size and at most a byte past the limit", async () => {
+  it("keeps at most a byte past the limit, and reads every body to its end before answering", async () => {
     const seen: Array<{ token: string; declared: number | undefined; read: number | null }> = [];
+    const refused = "cd".repeat(32);
     const layer = ServerHttp.layerWorkflowPictureUploadRoute.pipe(
       Layer.provideMerge(
         Layer.mock(WorkflowPictures.WorkflowPictures, {
           upload: (token, declared, read) =>
-            read.pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((bytes) => {
-                seen.push({ token, declared, read: bytes?.length ?? null });
-                return { status: 201, text: "Kept.\n" };
-              }),
-            ),
+            // One token is refused before its body is read, as a used one or too big a one is.
+            token === refused
+              ? Effect.succeed({ status: 413, text: "Refused.\n" })
+              : read.pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((bytes) => {
+                    seen.push({ token, declared, read: bytes?.length ?? null });
+                    return { status: 201, text: "Kept.\n" };
+                  }),
+                ),
         }),
       ),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
     const token = "ab".repeat(32);
-    const post = (path: string, body: Uint8Array<ArrayBuffer>) =>
-      handler(
+    const big = PICTURE_MAX_BYTES * 2;
+    // In pieces, as a socket gives it; `left` says how many the route never read.
+    const post = (path: string, size: number) => {
+      const pieces = Array.from(
+        { length: Math.ceil(size / 65536) },
+        (_, i) => new Uint8Array(Math.min(65536, size - i * 65536)),
+      );
+      const response = handler(
         new Request(`http://127.0.0.1:3773${path}`, {
           method: "POST",
-          headers: { "content-length": String(body.length) },
-          body,
-        }),
-      );
-    const big = new Uint8Array(PICTURE_MAX_BYTES * 2);
-    try {
-      const kept = await post(`/mcp/pictures/${token}`, new Uint8Array([1, 2, 3]));
-      expect(kept.status).toBe(201);
-      expect(await kept.text()).toBe("Kept.\n");
-      // In pieces, as a socket gives it, so the route can stop reading part way.
-      const pieces = Array.from({ length: big.length / 65536 }, (_, i) =>
-        big.subarray(i * 65536, (i + 1) * 65536),
-      );
-      const streamed = await handler(
-        new Request(`http://127.0.0.1:3773/mcp/pictures/${token}`, {
-          method: "POST",
-          headers: { "content-length": String(big.length) },
+          headers: { "content-length": String(size) },
           body: new ReadableStream({
             pull: (controller) => {
               const piece = pieces.shift();
@@ -443,17 +437,37 @@ describe("workflow picture uploads", () => {
           duplex: "half",
         } as RequestInit),
       );
-      expect(streamed.status).toBe(201);
+      return response.then((answer) => ({ answer, left: pieces.length }));
+    };
+    try {
+      const kept = await post(`/mcp/pictures/${token}`, 3);
+      expect(kept.answer.status).toBe(201);
+      expect(await kept.answer.text()).toBe("Kept.\n");
+      const streamed = await post(`/mcp/pictures/${token}`, big);
+      expect(streamed).toMatchObject({ left: 0 });
+      expect(streamed.answer.status).toBe(201);
+      // One large piece is cut to a byte past the limit, not kept whole.
+      const whole = await handler(
+        new Request(`http://127.0.0.1:3773/mcp/pictures/${token}`, {
+          method: "POST",
+          headers: { "content-length": String(big) },
+          body: new Uint8Array(big),
+        }),
+      );
+      expect(whole.status).toBe(201);
+      const early = await post(`/mcp/pictures/${refused}`, big);
+      expect(early).toMatchObject({ left: 0 });
+      expect(await early.answer.text()).toBe("Refused.\n");
       for (const path of ["/mcp/pictures/short", `/mcp/pictures/${token}/more`]) {
-        expect((await post(path, new Uint8Array([1]))).status).toBe(404);
+        const answer = await post(path, big);
+        expect(answer).toMatchObject({ left: 0 });
+        expect(answer.answer.status).toBe(404);
       }
-      expect(seen.map(({ token, declared }) => ({ token, declared }))).toEqual([
-        { token, declared: 3 },
-        { token, declared: PICTURE_MAX_BYTES * 2 },
+      expect(seen).toEqual([
+        { token, declared: 3, read: 3 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
       ]);
-      expect(seen[0]!.read).toBe(3);
-      expect(seen[1]!.read).toBeGreaterThan(PICTURE_MAX_BYTES);
-      expect(seen[1]!.read).toBe(PICTURE_MAX_BYTES + 65536);
     } finally {
       await dispose();
     }
