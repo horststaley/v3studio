@@ -10,10 +10,16 @@ export type SignInValues = Readonly<Record<PreviewStreamLoginFieldKind, string>>
 export const NO_SIGN_IN_VALUES: SignInValues = { username: "", password: "", oneTimeCode: "" };
 
 /** What the sheet says after a fill; none of these carries a value. */
-export type SignInNotice = Exclude<
-  PreviewStreamViewerLoginResult,
-  { readonly outcome: "site" } | { readonly outcome: "filled" }
->;
+export type SignInNotice =
+  | Exclude<
+      PreviewStreamViewerLoginResult,
+      { readonly outcome: "site" } | { readonly outcome: "filled" }
+    >
+  | {
+      readonly outcome: "partly";
+      readonly unsure: ReadonlyArray<PreviewStreamLoginFieldKind>;
+      readonly missing: ReadonlyArray<PreviewStreamLoginFieldKind>;
+    };
 
 /** What lets iOS and Android offer a password manager's values for each field. */
 export function signInFieldProps(kind: PreviewStreamLoginFieldKind, os: string) {
@@ -100,12 +106,20 @@ export function afterSignIn(
   readonly next: "done" | "nextPage" | "stay" | "siteLost";
 } {
   switch (result.outcome) {
-    case "filled":
+    case "filled": {
+      // A value that went nowhere stays in the sheet, and the sheet says which and why: two
+      // fields fit it, or none on this page is clearly for it.
+      const missing = sent.filter(
+        (kind) => !result.filled.includes(kind) && !result.unsure.includes(kind),
+      );
       return {
-        // A value no field could be chosen for stays in the sheet, and the sheet says which.
-        notice: result.unsure.length > 0 ? { outcome: "unsure", unsure: result.unsure } : null,
+        notice:
+          result.unsure.length > 0 || missing.length > 0
+            ? { outcome: "partly", unsure: result.unsure, missing }
+            : null,
         next: sent.every((kind) => result.filled.includes(kind)) ? "done" : "nextPage",
       };
+    }
     case "siteChanged":
       return { notice: result, next: "siteLost" };
     case "site":

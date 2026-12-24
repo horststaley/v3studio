@@ -13451,5 +13451,8 @@
   "e2bd29e4da44b6e6": "Den här sidan har ingen webbplats att logga in på, som en tom eller isolerad sida.",
   "6bca3b073aa6844c": "Sidan har mer än ett fält där användarnamnet kan höra hemma, så det skrevs inte in. Skriv in det på sidan själv.",
   "c1603f7a79eeb2cb": "Sidan har mer än ett fält där lösenordet kan höra hemma, så det skrevs inte in. Skriv in det på sidan själv.",
-  "55030794be720f90": "Sidan har mer än ett fält där engångskoden kan höra hemma, så den skrevs inte in. Skriv in den på sidan själv."
+  "55030794be720f90": "Sidan har mer än ett fält där engångskoden kan höra hemma, så den skrevs inte in. Skriv in den på sidan själv.",
+  "ba53983dcbc072bf": "Inget fält på sidan är tydligt avsett för användarnamnet, så det skrevs inte in. Om sidan frågar efter det, skriv in det själv, eller gå vidare till nästa sida och fyll i resten här.",
+  "72d3a33d91f3bc7d": "Inget fält på sidan är tydligt avsett för lösenordet, så det skrevs inte in. Om sidan frågar efter det, skriv in det själv, eller gå vidare till nästa sida och fyll i resten här.",
+  "d478f5bcbaac1b9b": "Inget fält på sidan är tydligt avsett för engångskoden, så den skrevs inte in. Om sidan frågar efter den, skriv in den själv, eller gå vidare till nästa sida och fyll i resten här."
 }

@@ -14682,5 +14682,8 @@
   "e2bd29e4da44b6e6": "Ta strona nie ma witryny, do której można się zalogować, jak w przypadku pustej lub odizolowanej strony.",
   "6bca3b073aa6844c": "Strona ma więcej niż jedno pole, w które mogłaby trafić nazwa użytkownika, więc jej nie wpisano. Wpisz ją na stronie samodzielnie.",
   "c1603f7a79eeb2cb": "Strona ma więcej niż jedno pole, w które mogłoby trafić hasło, więc go nie wpisano. Wpisz je na stronie samodzielnie.",
-  "55030794be720f90": "Strona ma więcej niż jedno pole, w które mógłby trafić kod jednorazowy, więc go nie wpisano. Wpisz go na stronie samodzielnie."
+  "55030794be720f90": "Strona ma więcej niż jedno pole, w które mógłby trafić kod jednorazowy, więc go nie wpisano. Wpisz go na stronie samodzielnie.",
+  "ba53983dcbc072bf": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na nazwę użytkownika, więc jej nie wpisano. Jeśli strona o nią prosi, wpisz ją samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj.",
+  "72d3a33d91f3bc7d": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na hasło, więc go nie wpisano. Jeśli strona o nie prosi, wpisz je samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj.",
+  "d478f5bcbaac1b9b": "Żadne pole na tej stronie nie jest wyraźnie przeznaczone na kod jednorazowy, więc go nie wpisano. Jeśli strona o niego prosi, wpisz go samodzielnie albo przejdź na następną stronę i uzupełnij resztę tutaj."
 }

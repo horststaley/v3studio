@@ -13624,5 +13624,8 @@
   "e2bd29e4da44b6e6": "Diese Seite hat keine Website, bei der du dich anmelden könntest, etwa bei einer leeren oder abgeschirmten Seite.",
   "6bca3b073aa6844c": "Die Seite hat mehr als ein Feld, in das der Benutzername gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein.",
   "c1603f7a79eeb2cb": "Die Seite hat mehr als ein Feld, in das das Passwort gehören könnte, daher wurde es nicht eingetippt. Gib es selbst auf der Seite ein.",
-  "55030794be720f90": "Die Seite hat mehr als ein Feld, in das der Einmalcode gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein."
+  "55030794be720f90": "Die Seite hat mehr als ein Feld, in das der Einmalcode gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein.",
+  "ba53983dcbc072bf": "Kein Feld auf dieser Seite ist eindeutig für den Benutzernamen, daher wurde er nicht eingetippt. Wenn die Seite danach fragt, gib ihn selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus.",
+  "72d3a33d91f3bc7d": "Kein Feld auf dieser Seite ist eindeutig für das Passwort, daher wurde es nicht eingetippt. Wenn die Seite danach fragt, gib es selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus.",
+  "d478f5bcbaac1b9b": "Kein Feld auf dieser Seite ist eindeutig für den Einmalcode, daher wurde er nicht eingetippt. Wenn die Seite danach fragt, gib ihn selbst ein, oder geh zur nächsten Seite und fülle den Rest hier aus."
 }

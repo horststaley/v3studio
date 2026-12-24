@@ -55,7 +55,11 @@ describe("sign-in sheet", () => {
       password: "made-up",
       oneTimeCode: "424242",
     });
-    expect(afterSignIn(signInKinds(values), filled)).toEqual({ notice: null, next: "nextPage" });
+    // The sheet names what had no field here, for the page to ask for next or the owner to enter.
+    expect(afterSignIn(signInKinds(values), filled)).toEqual({
+      notice: { outcome: "partly", unsure: [], missing: ["password", "oneTimeCode"] },
+      next: "nextPage",
+    });
     const all = {
       outcome: "filled",
       filled: ["username", "password", "oneTimeCode"],
@@ -71,7 +75,7 @@ describe("sign-in sheet", () => {
     const partly = { outcome: "filled", filled: ["password"], unsure: ["username"] } as const;
     expect(keptSignInValues(values, partly)).toEqual({ ...values, password: "" });
     expect(afterSignIn(signInKinds(values), partly)).toEqual({
-      notice: { outcome: "unsure", unsure: ["username"] },
+      notice: { outcome: "partly", unsure: ["username"], missing: ["oneTimeCode"] },
       next: "nextPage",
     });
     const none = { outcome: "unsure", unsure: ["password", "oneTimeCode"] } as const;

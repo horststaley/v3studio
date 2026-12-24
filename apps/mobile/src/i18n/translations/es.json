@@ -13590,5 +13590,8 @@
   "e2bd29e4da44b6e6": "Esta página no tiene un sitio en el que iniciar sesión, como ocurre con una página en blanco o aislada.",
   "6bca3b073aa6844c": "La página tiene más de un campo donde podría ir el nombre de usuario, así que no se escribió. Escríbelo tú en la página.",
   "c1603f7a79eeb2cb": "La página tiene más de un campo donde podría ir la contraseña, así que no se escribió. Escríbela tú en la página.",
-  "55030794be720f90": "La página tiene más de un campo donde podría ir el código de un solo uso, así que no se escribió. Escríbelo tú en la página."
+  "55030794be720f90": "La página tiene más de un campo donde podría ir el código de un solo uso, así que no se escribió. Escríbelo tú en la página.",
+  "ba53983dcbc072bf": "Ningún campo de esta página es claramente para el nombre de usuario, así que no se escribió. Si la página lo pide, escríbelo tú, o pasa a la página siguiente y rellena el resto aquí.",
+  "72d3a33d91f3bc7d": "Ningún campo de esta página es claramente para la contraseña, así que no se escribió. Si la página la pide, escríbela tú, o pasa a la página siguiente y rellena el resto aquí.",
+  "d478f5bcbaac1b9b": "Ningún campo de esta página es claramente para el código de un solo uso, así que no se escribió. Si la página lo pide, escríbelo tú, o pasa a la página siguiente y rellena el resto aquí."
 }

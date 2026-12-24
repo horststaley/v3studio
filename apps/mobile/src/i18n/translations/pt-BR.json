@@ -13578,5 +13578,8 @@
   "e2bd29e4da44b6e6": "Esta página não tem um site em que entrar, como acontece com uma página em branco ou isolada.",
   "6bca3b073aa6844c": "A página tem mais de um campo onde o nome de usuário poderia entrar, então ele não foi digitado. Digite-o você mesmo na página.",
   "c1603f7a79eeb2cb": "A página tem mais de um campo onde a senha poderia entrar, então ela não foi digitada. Digite-a você mesmo na página.",
-  "55030794be720f90": "A página tem mais de um campo onde o código de uso único poderia entrar, então ele não foi digitado. Digite-o você mesmo na página."
+  "55030794be720f90": "A página tem mais de um campo onde o código de uso único poderia entrar, então ele não foi digitado. Digite-o você mesmo na página.",
+  "ba53983dcbc072bf": "Nenhum campo desta página é claramente para o nome de usuário, então ele não foi digitado. Se a página pedir, digite-o você mesmo, ou siga para a próxima página e preencha o resto aqui.",
+  "72d3a33d91f3bc7d": "Nenhum campo desta página é claramente para a senha, então ela não foi digitada. Se a página pedir, digite-a você mesmo, ou siga para a próxima página e preencha o resto aqui.",
+  "d478f5bcbaac1b9b": "Nenhum campo desta página é claramente para o código de uso único, então ele não foi digitado. Se a página pedir, digite-o você mesmo, ou siga para a próxima página e preencha o resto aqui."
 }

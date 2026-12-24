@@ -141,6 +141,9 @@ describe("sign-in fill", () => {
       `<input name="f" type="password" placeholder="Security code">`,
       `<label for="p">Enter the <strong>code</strong> we sent</label><input id="p" name="f" type="password">`,
       `<input name="employee_code" type="password">`,
+      `<input name="cvv" type="password" autocomplete="cc-csc">`,
+      `<input name="f" type="password" autocomplete="cc-csc">`,
+      `<input name="f" type="password" aria-label="Card number">`,
       `<input name="f" type="password" aria-label="Gift card PIN">`,
       `<label for="p"><span class="required">*</span> Verification code</label><input id="p" name="f" type="password">`,
       `<label for="p"><svg><title>Shield</title></svg>Verification code</label><input id="p" name="f" type="password">`,
@@ -184,6 +187,10 @@ describe("sign-in fill", () => {
         <input name="indentPass" type="password" autocomplete="current-password" style="text-indent:9999px">
         <input name="percentPass" type="password" autocomplete="current-password" style="text-indent:100%">
         <input name="minusPass" type="password" autocomplete="current-password" style="text-indent:-100%">
+        <label>Password <input name="inlinePass" type="password" autocomplete="current-password"
+          style="text-indent:50%;width:100px"></label>
+        <input name="calcPass" type="password" autocomplete="current-password"
+          style="text-indent:calc(100% + 10px)">
         <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
         <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
         <input name="trapPass" type="password"
@@ -204,6 +211,8 @@ describe("sign-in fill", () => {
       "indentPass",
       "percentPass",
       "minusPass",
+      "inlinePass",
+      "calcPass",
       "hiddenUser",
       "offUser",
       "trapPass",
@@ -553,7 +562,12 @@ describe("sign-in fill", () => {
       `<label for="f">Enter <strong>promo code</strong></label><input id="f" name="f">`,
       `<label for="f"><span class="material-icons">code</span> Promo code</label><input id="f" name="f">`,
       `<label for="f"><span class="material-icons">pin_drop</span> Address</label><input id="f" name="f">`,
+      `<label for="f">C&oacute;digo de cliente</label><input id="f" name="f">`,
+      `<label for="f">C&oacute;digo de descuento</label><input id="f" name="f">`,
+      `<label for="f">C&oacute;digo de pa&iacute;s</label><input id="f" name="f">`,
       `<input name="f" autocomplete="postal-code">`,
+      `<input name="code" autocomplete="postal-code">`,
+      `<input name="securityCode" autocomplete="cc-csc">`,
       `<input name="f" placeholder="Search">`,
     ]) {
       await open(`${SITE}/named-other`, `<form>${field}<input name="x2" type="password"></form>`);
@@ -563,6 +577,17 @@ describe("sign-in fill", () => {
       ).toEqual({ outcome: "filled", filled: ["password"], unsure: [] });
       expect(await value("input:not([type=password])"), field).toBe("");
     }
+    // A field marked for its own kind, with qualifiers or a section, still takes it.
+    await open(
+      `${SITE}/marked-kinds`,
+      `<form><input name="phone" autocomplete="section-login mobile tel">
+        <input name="p" type="password" autocomplete="section-login current-password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+      unsure: [],
+    });
 
     // A caption the rules can't read, in any language, could be for anything: no username there.
     for (const caption of [
@@ -578,8 +603,13 @@ describe("sign-in fill", () => {
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD });
       expect(await value("[name=token]"), caption).toBe("");
     }
-    // The two verification codes are code fields.
-    for (const caption of ["Best&auml;tigungscode", "C&oacute;digo de verificaci&oacute;n"]) {
+    // A verification code is a code field in the languages "verif" covers; elsewhere, nothing.
+    await open(
+      `${SITE}/unknown-code`,
+      `<form><label for="c">Best&auml;tigungscode</label><input id="c" name="token"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    for (const caption of ["C&oacute;digo de verificaci&oacute;n", "Code de v&eacute;rification"]) {
       await open(
         `${SITE}/foreign-code`,
         `<form><label for="c">${caption}</label><input id="c" name="token"></form>`,
@@ -697,7 +727,24 @@ describe("sign-in fill", () => {
       );
       expect(await value("input[type=password]"), field).toBe("");
     }
-    // Beside a new one, the remaining password field is the account's.
+    // Beside a new one, a confirm field in words the rules don't know isn't the account's either.
+    for (const [fresh, confirm] of [
+      ["Nuova password", "Conferma password"],
+      ["Neues Passwort", "Passwort erneut eingeben"],
+      ["Nouveau mot de passe", "R&eacute;p&eacute;tez le mot de passe"],
+      ["Nova senha", "Repita a senha"],
+    ]) {
+      await open(
+        `${SITE}/change-foreign`,
+        `<form><label for="p1">${fresh}</label><input id="p1" name="p1" type="password">
+          <label for="p2">${confirm}</label><input id="p2" name="p2" type="password"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), confirm).toEqual({
+        outcome: "noField",
+      });
+      expect(await value("[name=p2]"), confirm).toBe("");
+    }
+    // Beside a new one, the password field named for the old one is the account's.
     await open(
       `${SITE}/change`,
       `<form><input name="old" type="password"><input name="new_password" type="password"></form>`,

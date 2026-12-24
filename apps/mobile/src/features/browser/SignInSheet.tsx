@@ -262,15 +262,35 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
     case "failed":
       return gt`The page didn't take the values. Check it before you try again.`;
     case "unsure":
+      return unsureText(gt, notice.unsure);
+    case "partly":
       // A value goes only into a field the page names for it, so these weren't typed.
-      return notice.unsure
-        .map((kind) =>
+      return [
+        unsureText(gt, notice.unsure),
+        ...notice.missing.map((kind) =>
           kind === "username"
-            ? gt`The page has more than one field the username could go in, so it wasn't typed. Enter it on the page yourself.`
+            ? gt`No field on this page is clearly for the username, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.`
             : kind === "password"
-              ? gt`The page has more than one field the password could go in, so it wasn't typed. Enter it on the page yourself.`
-              : gt`The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself.`,
-        )
+              ? gt`No field on this page is clearly for the password, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.`
+              : gt`No field on this page is clearly for the one-time code, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.`,
+        ),
+      ]
+        .filter(Boolean)
         .join(" ");
   }
+}
+
+function unsureText(
+  gt: ReturnType<typeof useGT>,
+  unsure: ReadonlyArray<PreviewStreamLoginFieldKind>,
+) {
+  return unsure
+    .map((kind) =>
+      kind === "username"
+        ? gt`The page has more than one field the username could go in, so it wasn't typed. Enter it on the page yourself.`
+        : kind === "password"
+          ? gt`The page has more than one field the password could go in, so it wasn't typed. Enter it on the page yourself.`
+          : gt`The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself.`,
+    )
+    .join(" ");
 }

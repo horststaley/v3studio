@@ -13378,5 +13378,8 @@
   "e2bd29e4da44b6e6": "This page has no site to sign in to, as with a blank or sandboxed page.",
   "6bca3b073aa6844c": "The page has more than one field the username could go in, so it wasn't typed. Enter it on the page yourself.",
   "c1603f7a79eeb2cb": "The page has more than one field the password could go in, so it wasn't typed. Enter it on the page yourself.",
-  "55030794be720f90": "The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself."
+  "55030794be720f90": "The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself.",
+  "ba53983dcbc072bf": "No field on this page is clearly for the username, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.",
+  "72d3a33d91f3bc7d": "No field on this page is clearly for the password, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here.",
+  "d478f5bcbaac1b9b": "No field on this page is clearly for the one-time code, so it wasn't typed. If the page asks for it, enter it yourself, or go on to the next page and fill the rest here."
 }

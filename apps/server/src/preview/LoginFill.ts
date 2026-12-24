@@ -104,13 +104,16 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     }
     return false;
   };
-  // A percentage indent is of the containing block, which is at least the field's width.
+  // A percentage indent is of the nearest block container; one the page computes some other way
+  // (calc) can't be judged, so it counts as pushed out.
   const indentOf = (input) => {
     const indent = getComputedStyle(input).textIndent;
-    const amount = parseFloat(indent) || 0;
-    if (!indent.endsWith("%")) return amount;
-    const block = input.parentElement ? input.parentElement.clientWidth : 0;
-    return (amount / 100) * Math.max(block, input.getBoundingClientRect().width);
+    if (/^-?[\\d.]+px$/.test(indent)) return parseFloat(indent);
+    if (!/^-?[\\d.]+%$/.test(indent)) return Infinity;
+    let block = input.parentElement;
+    while (block && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
+    const width = block ? block.clientWidth : innerWidth;
+    return (parseFloat(indent) / 100) * Math.max(width, input.getBoundingClientRect().width);
   };
   const usable = (input) =>
     !input.matches(":disabled") &&
@@ -148,6 +151,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // The field rule at the top of this file: named fields only, and "unsure" between two.
   const UNSURE = "unsure";
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
+  // The purpose an autocomplete value names, if any; a field marked for one is only ever that.
+  const qualifiers = ["", "on", "off", "shipping", "billing", "home", "work", "mobile", "fax", "pager", "webauthn"];
+  const purposes = (input) =>
+    tokens(input).filter((token) => !qualifiers.includes(token) && !token.startsWith("section-"));
+  const markedOnlyFor = (input, allowed) =>
+    purposes(input).every((token) => allowed.some((each) => token === each || token.startsWith(each + "-")));
   // What names the field: its own name and id first, then the whole of its captions (aria-label,
   // <label>s and aria-labelledby) and placeholder, read as shown: icons and hidden text left out,
   // and each element's text a word apart, so "Code<br>client" reads "code client".
@@ -186,7 +195,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // "phoneCode" and "account_pin" all say code. In prose, a code word is a whole word.
   const codeWords = /code|otp|pin(?![a-z])/;
   const codeHint =
-    /one.?time|otp|2fa|two.?factor|mfa|verif|passcode|c[oó]digo|best[aä]tigung|einmal|sicherheit/;
+    /one.?time|otp|2fa|two.?factor|mfa|verif|passcode/;
   const proseCode = new RegExp("\\\\b(codes?|otp|pin|passcode)\\\\b|" + codeHint.source);
   const userHint = /user|login|e-?mail|account|identifier|phone|mobile|cell/;
   // Codes that aren't for signing in, and some logins name the account itself a code: an
@@ -215,9 +224,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const isCode = (input) => {
     if (!textual(input)) return false;
     if (tokens(input).includes("one-time-code")) return true;
-    if (input.type === "email" || tokens(input).includes("username") || tokens(input).includes("email")) {
-      return false;
-    }
+    if (input.type === "email" || purposes(input).length > 0) return false;
     const all = everything(input);
     if (otherCodes.test(all) || otherField.test(all)) return false;
     const name = own(input);
@@ -231,6 +238,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     textual(input) &&
     input.type !== "number" &&
     !isCode(input) &&
+    markedOnlyFor(input, ["username", "email", "tel"]) &&
     (tokens(input).includes("username") ||
       tokens(input).includes("email") ||
       input.type === "email" ||
@@ -247,14 +255,23 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
-      !tokens(input).includes("new-password") &&
-      !tokens(input).includes("one-time-code") &&
+      markedOnlyFor(input, ["current-password", "password"]) &&
       !newPassword.test(everything(input)) &&
+      !otherCodes.test(everything(input)) &&
+      !otherField.test(everything(input)) &&
       !codeWords.test(everything(input)) &&
       !codeHint.test(everything(input)),
   );
   const current = passwords.filter((input) => tokens(input).includes("current-password"));
-  const password = only(current.length > 0 ? current : passwords);
+  // Beside a new-password field (a sign-up or change form), only a field marked or named for the
+  // current password is the account's: a confirm field in words the rules don't know isn't.
+  const changing = candidates.some(
+    (input) =>
+      input.type === "password" &&
+      (tokens(input).includes("new-password") || newPassword.test(everything(input))),
+  );
+  const named = passwords.filter((input) => /current|(^|[^a-z])old/.test(everything(input)));
+  const password = only(current.length > 0 ? current : changing ? named : passwords);
   // The username: a field that says so, in the password's form when there is one, and one marked
   // username before one that only takes an email; or else the one text field in that form that
   // nothing is said about.
@@ -262,7 +279,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     textual(input) &&
     input.type !== "number" &&
     !isCode(input) &&
-    tokens(input).every((token) => token === "" || token === "on" || token === "off") &&
+    purposes(input).length === 0 &&
     !otherField.test(everything(input)) &&
     // Only a field with nothing said about it, or one named for an account code: a caption the
     // rules can't read, in any language, could be for anything.
