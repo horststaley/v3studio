@@ -12,9 +12,11 @@ export const pngChunk = (type: string, data: Uint8Array = new Uint8Array()) => {
 
 export const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
+const SAMPLES: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
 /**
- * An RGBA PNG of `width` by `height`, its rows all zero, with `before` chunks after its header
- * and `idat` in place of its own image data when given.
+ * A PNG of `width` by `height`, RGBA at 8 bits unless told otherwise, its rows all zero, with
+ * `before` chunks after its header and `idat` in place of its own image data when given.
  */
 export const makePng = (
   width: number,
@@ -23,14 +25,19 @@ export const makePng = (
     readonly before?: ReadonlyArray<Buffer>;
     readonly idat?: Uint8Array;
     readonly colourType?: number;
+    readonly depth?: number;
   } = {},
 ) => {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  header[9] = options.colourType ?? 6;
-  const raw = Buffer.alloc(height * (1 + width * 4));
+  const colourType = options.colourType ?? 6;
+  const depth = options.depth ?? 8;
+  header[8] = depth;
+  header[9] = colourType;
+  const raw = Buffer.alloc(
+    height * (1 + Math.ceil((width * (SAMPLES[colourType] ?? 4) * depth) / 8)),
+  );
   return new Uint8Array(
     Buffer.concat([
       PNG_SIGNATURE,

@@ -16,6 +16,13 @@ const Picture = Schema.Struct({
   }),
 });
 
+/**
+ * The longest side of a picture sent to an agent. Anthropic refuses a request holding an image over
+ * 2000 px on a side once it holds more than 20 images, and a turn that gathered them could not go
+ * on; the owner still sees the picture whole.
+ */
+export const PICTURE_SHOWN_MAX_EDGE = 2000;
+
 const ShownPicture = Schema.Struct({
   step: Schema.String,
   caption: Schema.String,
@@ -23,6 +30,11 @@ const ShownPicture = Schema.Struct({
   role: Schema.String,
   commit: Schema.NullOr(Schema.String),
   takenAt: Schema.String,
+  width: Schema.Int,
+  height: Schema.Int,
+  shown: Schema.Boolean.annotate({
+    description: `Whether it is among the images; one over ${PICTURE_SHOWN_MAX_EDGE} px on a side is not.`,
+  }),
 });
 
 const PictureSlotsTool = Tool.make("t3_picture_slots", {
@@ -54,7 +66,7 @@ const PictureSlotsTool = Tool.make("t3_picture_slots", {
 export const PICTURES_SHOWN = 4;
 
 export const PicturesViewTool = Tool.make("t3_pictures_view", {
-  description: `The pictures other steps of this workflow run took, newest first, ${PICTURES_SHOWN} at a time, with who took each, the commit its checkout started at and when. \`step\` narrows to one step; \`skip\` pages on.`,
+  description: `The pictures other steps of this workflow run took, newest first, ${PICTURES_SHOWN} at a time, with who took each, the commit its checkout started at and when. One over ${PICTURE_SHOWN_MAX_EDGE} px on a side is listed but not shown. \`step\` narrows to one step; \`skip\` pages on.`,
   parameters: Schema.Struct({
     step: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
     skip: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),

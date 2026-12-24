@@ -92,7 +92,10 @@ export async function checkPng(bytes: Uint8Array): Promise<PngCheck> {
   let header: { width: number; height: number; bitsPerPixel: number; interlaced: boolean } | null =
     null;
   let colourType = -1;
-  let palette = false;
+  let depth = 0;
+  /** Its palette's entries, or 0 before its PLTE. */
+  let palette = 0;
+  let transparency = false;
   let afterData = false;
   let ended = false;
   let at = SIGNATURE.length;
@@ -114,7 +117,7 @@ export async function checkPng(bytes: Uint8Array): Promise<PngCheck> {
         if (length !== 13) return broken;
         const width = view.getUint32(at + 8);
         const height = view.getUint32(at + 12);
-        const depth = data[8]!;
+        depth = data[8]!;
         colourType = data[9]!;
         const colour = COLOUR_TYPES[colourType];
         if (
@@ -140,13 +143,35 @@ export async function checkPng(bytes: Uint8Array): Promise<PngCheck> {
         break;
       }
       case "PLTE":
-        if (palette || idat.length > 0 || length === 0 || length > 768 || length % 3 !== 0) {
+        // Grey images have no palette, and an indexed one has no more entries than its depth names.
+        if (
+          palette > 0 ||
+          transparency ||
+          idat.length > 0 ||
+          colourType === 0 ||
+          colourType === 4 ||
+          length === 0 ||
+          length % 3 !== 0 ||
+          length / 3 > (colourType === 3 ? 2 ** depth : 256)
+        ) {
           return broken;
         }
-        palette = true;
+        palette = length / 3;
         break;
       case "tRNS":
-        if (idat.length > 0) return broken;
+        // One grey or one RGB sample, or an alpha for up to each palette entry; none with alpha.
+        if (
+          transparency ||
+          idat.length > 0 ||
+          (colourType === 0
+            ? length !== 2
+            : colourType === 2
+              ? length !== 6
+              : colourType !== 3 || palette === 0 || length > palette)
+        ) {
+          return broken;
+        }
+        transparency = true;
         break;
       case "IDAT":
         if (afterData) return broken;
@@ -164,7 +189,7 @@ export async function checkPng(bytes: Uint8Array): Promise<PngCheck> {
     if (KEPT.has(type)) kept.push(bytes.subarray(at, end));
     at = end;
   }
-  if (header === null || !ended || idat.length === 0 || (colourType === 3 && !palette)) {
+  if (header === null || !ended || idat.length === 0 || (colourType === 3 && palette === 0)) {
     return broken;
   }
   const expected = inflatedSize(

@@ -47,17 +47,38 @@ describe("checkPng", () => {
     expect(await checkPng(makePng(2, 2, { colourType: 3 }))).toMatchObject({ reason: "broken" });
   });
 
-  it("refuses a palette of more than 256 colours, and transparency after the image data", async () => {
+  it("holds the palette and transparency to the image's colour type and depth", async () => {
     const palette = (entries: number) => pngChunk("PLTE", new Uint8Array(entries * 3));
-    expect(await checkPng(makePng(2, 2, { before: [palette(256)] }))).toMatchObject({ ok: true });
-    expect(await checkPng(makePng(2, 2, { before: [palette(257)] }))).toMatchObject({
+    const tRNS = (bytes: number) => pngChunk("tRNS", new Uint8Array(bytes));
+    const check = (options: Parameters<typeof makePng>[2]) => checkPng(makePng(2, 2, options));
+    // RGBA: a suggested palette of up to 256 colours, and no transparency chunk.
+    expect(await check({ before: [palette(256)] })).toMatchObject({ ok: true });
+    expect(await check({ before: [palette(257)] })).toMatchObject({ reason: "broken" });
+    expect(await check({ before: [tRNS(6)] })).toMatchObject({ reason: "broken" });
+    // RGB: one transparent colour, once, before the image data.
+    expect(await check({ colourType: 2, before: [tRNS(6)] })).toMatchObject({ ok: true });
+    expect(await check({ colourType: 2, before: [tRNS(4)] })).toMatchObject({ reason: "broken" });
+    expect(await check({ colourType: 2, before: [tRNS(6), tRNS(6)] })).toMatchObject({
       reason: "broken",
     });
-    const png = Buffer.from(makePng(2, 2));
-    const tRNS = pngChunk("tRNS", new Uint8Array(6));
-    expect(await checkPng(makePng(2, 2, { before: [tRNS] }))).toMatchObject({ ok: true });
-    const late = Buffer.concat([png.subarray(0, png.length - 12), tRNS, png.subarray(-12)]);
+    const png = Buffer.from(makePng(2, 2, { colourType: 2 }));
+    const late = Buffer.concat([png.subarray(0, png.length - 12), tRNS(6), png.subarray(-12)]);
     expect(await checkPng(late)).toMatchObject({ reason: "broken" });
+    // Grey: one transparent level, and no palette.
+    expect(await check({ colourType: 0, before: [tRNS(2)] })).toMatchObject({ ok: true });
+    expect(await check({ colourType: 0, before: [palette(2)] })).toMatchObject({
+      reason: "broken",
+    });
+    // Indexed at 1 bit: two entries at most, and alphas for no more than those, after them.
+    const indexed = { colourType: 3, depth: 1 };
+    expect(await check({ ...indexed, before: [palette(2), tRNS(2)] })).toMatchObject({ ok: true });
+    expect(await check({ ...indexed, before: [palette(3)] })).toMatchObject({ reason: "broken" });
+    expect(await check({ ...indexed, before: [palette(2), tRNS(3)] })).toMatchObject({
+      reason: "broken",
+    });
+    expect(await check({ ...indexed, before: [tRNS(1), palette(2)] })).toMatchObject({
+      reason: "broken",
+    });
   });
 
   it("refuses a picture past 4,096 px wide or 16,384 px tall, before inflating it", async () => {

@@ -6,7 +6,12 @@ import * as WorkflowPictures from "../../../workflows/WorkflowPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
-import { PICTURES_SHOWN, PictureSlotsToolkit, PicturesViewToolkit } from "./tools.ts";
+import {
+  PICTURE_SHOWN_MAX_EDGE,
+  PICTURES_SHOWN,
+  PictureSlotsToolkit,
+  PicturesViewToolkit,
+} from "./tools.ts";
 
 const notAStep = () =>
   new OrchestratorMcpFailure({
@@ -79,6 +84,8 @@ export const layerView = McpToolAccess.toLayer(PicturesViewToolkit, {
         skip: input.skip ?? 0,
         limit: PICTURES_SHOWN,
       });
+      const fits = (picture: { readonly width: number; readonly height: number }) =>
+        Math.max(picture.width, picture.height) <= PICTURE_SHOWN_MAX_EDGE;
       return {
         total,
         pictures: shown.map((picture) => ({
@@ -88,8 +95,11 @@ export const layerView = McpToolAccess.toLayer(PicturesViewToolkit, {
           role: picture.role,
           commit: picture.commit,
           takenAt: picture.takenAt,
+          width: picture.width,
+          height: picture.height,
+          shown: fits(picture),
         })),
-        screenshots: shown.map((picture) => ({
+        screenshots: shown.filter(fits).map((picture) => ({
           mimeType: "image/png" as const,
           data: Buffer.from(picture.png).toString("base64"),
           width: picture.width,
