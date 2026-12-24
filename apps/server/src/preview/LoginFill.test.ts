@@ -376,6 +376,33 @@ describe("sign-in fill", () => {
     }
   });
 
+  it("fills and places a split code whose focused box grows or moves", async () => {
+    const focus = [
+      "input { width: 40px; height: 48px }",
+      "input:focus { transform: scale(1.1) translateY(-3px); border-width: 3px }",
+    ].join(" ");
+    const boxes = [0, 1, 2, 3, 4, 5]
+      .map(
+        (index) =>
+          `<input name="b${index}" maxlength="1"${index === 0 ? ' autocomplete="one-time-code"' : ""}>`,
+      )
+      .join("");
+    const typed = () => Promise.all([0, 1, 2, 3, 4, 5].map((index) => value(`[name=b${index}]`)));
+    await open(`${SITE}/grown`, `<style>${focus}</style><form>${boxes}</form>`);
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+    });
+    expect((await typed()).join("")).toBe(CODE);
+    await open(`${SITE}/grown-tap`, `<style>${focus}</style><form>${boxes}</form>`);
+    expect(await place("oneTimeCode", CODE, await centre("[name=b2]"))).toEqual({
+      outcome: "placed",
+      kind: "oneTimeCode",
+      field: "boxes",
+    });
+    expect((await typed()).join("")).toBe(CODE);
+  });
+
   it("keeps a box the page marks for something else out of a code's run", async () => {
     const box = (index: number, mark = "") =>
       `<input name="b${index}" maxlength="1"${mark ? ` autocomplete="${mark}"` : ""}>`;
@@ -1029,9 +1056,10 @@ describe("sign-in fill", () => {
   });
 
   it("types nothing when a box in the page, or a frame in it, scrolled, or the app moved on, since the frame tapped", async () => {
-    // An app moving to its next page within the document redraws it without a scroll.
+    // An app moving to its next page within the document redraws it without a scroll, even
+    // just after the picture was drawn.
     await open(`${SITE}/app`, `<div id="view"><input name="user"></div>`);
-    const app = earlier(await seen());
+    const app = await seen();
     const appSpot = await centre("[name=user]");
     await tab.evaluate(
       `history.pushState({}, "", "/app/code"); view.innerHTML = '<input name="otp">'`,

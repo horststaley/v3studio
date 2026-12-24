@@ -87,10 +87,16 @@ const SCROLL_SLACK_MS = 100;
  */
 const SCROLL_WATCH_SCRIPT = `(() => {
   if (window.frameElement !== null || globalThis[${JSON.stringify(SCROLLS)}]) return;
-  const scrolls = { at: 0, documents: new WeakSet(), watch: null };
+  const scrolls = { at: 0, stepped: 0, documents: new WeakSet(), watch: null };
   globalThis[${JSON.stringify(SCROLLS)}] = scrolls;
   const mark = () => {
     scrolls.at = Date.now();
+  };
+  // A history step's event comes as the step is taken, before any picture of the page it moves to,
+  // so it gets no slack.
+  const step = () => {
+    scrolls.at = Date.now();
+    scrolls.stepped = scrolls.at;
   };
   const frame = (element) => {
     try {
@@ -105,9 +111,9 @@ const SCROLL_WATCH_SCRIPT = `(() => {
     view.addEventListener("scroll", mark, { capture: true, passive: true });
     // A history step within the document, as an app moves between its pages, can redraw the page
     // without scrolling it; so can one in a frame.
-    view.navigation?.addEventListener("currententrychange", mark);
-    view.addEventListener("popstate", mark);
-    view.addEventListener("hashchange", mark);
+    view.navigation?.addEventListener("currententrychange", step);
+    view.addEventListener("popstate", step);
+    view.addEventListener("hashchange", step);
     // A frame's load reaches its document, not the window.
     watched.addEventListener(
       "load",
@@ -265,11 +271,13 @@ const LOGIN_PRELUDE = `
   };
   // The run of alike single-character boxes a box belongs to, by where they sit alone, reaching
   // back as well as on: the box marked or tapped needn't be the first. A box on its own is a run
-  // of one. Each box is the same size, on the same line, within a box's width of the last.
+  // of one. Each box is the same size, on the same line, within a box's width of the last. A
+  // focus style can grow or nudge the box focused, so sizes and lines match within a quarter box.
   const boxRun = (input, list) => {
     const first = list.indexOf(input);
     if (input.maxLength !== 1 || first < 0) return [input];
     const size = input.getBoundingClientRect();
+    const slack = Math.max(1, Math.min(size.width, size.height) / 4);
     const alike = (other) => {
       const rect = other.getBoundingClientRect();
       return (
@@ -279,9 +287,9 @@ const LOGIN_PRELUDE = `
         TEXT_TYPES.includes(other.type) &&
         other.form === input.form &&
         other.ownerDocument === input.ownerDocument &&
-        Math.abs(rect.top - size.top) <= 1 &&
-        Math.abs(rect.width - size.width) <= 1 &&
-        Math.abs(rect.height - size.height) <= 1
+        Math.abs(rect.top - size.top) <= slack &&
+        Math.abs(rect.width - size.width) <= slack &&
+        Math.abs(rect.height - size.height) <= slack
       );
     };
     // The gap between two boxes either way round, so a run laid out right to left is measured too.
@@ -451,6 +459,7 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY,
   const scrolled = () =>
     !scrolls ||
     scrolls.at > seenAt + ${SCROLL_SLACK_MS} ||
+    scrolls.stepped >= seenAt ||
     Math.abs(scrollX - seenX) > 1 ||
     Math.abs(scrollY - seenY) > 1;
   if (scrolled()) return finish({ outcome: "moved" });
