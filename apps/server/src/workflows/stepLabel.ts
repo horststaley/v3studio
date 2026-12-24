@@ -1,0 +1,182 @@
+import * as Effect from "effect/Effect";
+
+import { checkOptions } from "./options.ts";
+import type { StepRow } from "./WorkflowStore.ts";
+
+/** What a step's outcome function may give: a line, or a line with points under it. */
+export type StepOutcome =
+  | string
+  | { readonly text: string; readonly points?: ReadonlyArray<string> }
+  | undefined;
+
+/**
+ * How a step reads to a person. None of it is journaled, so adding or changing it never disturbs
+ * a replay; a step keeps the words it had when it ran.
+ */
+export interface StepLabel<A = unknown> {
+  /** The step in words, as a row reads while it runs: "Kimi is reviewing". */
+  readonly title?: string;
+  /** The heading it sits under, such as "Round 1". */
+  readonly group?: string;
+  /**
+   * What it was asked to do, as its sheet shows from the start: a line, or a line with points
+   * under it, such as the findings a fix works on.
+   */
+  readonly task?: string | { readonly text: string; readonly points?: ReadonlyArray<string> };
+  /** What steps under the same words that run at once are called together: "2 reviews". */
+  readonly together?: string;
+  /** Bookkeeping a person need not follow, or what decides it from the step's value. */
+  readonly bookkeeping?: boolean | ((value: A) => boolean);
+  /** What it came to, from its value: "Kimi approved". */
+  readonly outcome?: (value: A) => StepOutcome;
+}
+
+/** What the store keeps of a label as the step starts. */
+export interface LabelStart {
+  readonly title: string | null;
+  readonly group: string | null;
+  readonly task: string | null;
+  readonly taskPoints: ReadonlyArray<string>;
+  readonly together: string | null;
+  readonly bookkeeping: boolean;
+}
+
+/** What the store keeps of a label once the step completes. */
+export interface LabelEnd {
+  readonly outcome: string | null;
+  readonly points: ReadonlyArray<string>;
+  readonly bookkeeping: boolean;
+}
+
+const LABEL_OPTIONS = ["title", "group", "task", "together", "bookkeeping", "outcome"];
+
+/** Refuses a label a workflow file got wrong, as `checkOptions` does: the file is not type-checked. */
+export const checkLabel = (what: string, label: unknown) => {
+  if (label === undefined) return;
+  if (typeof label !== "object" || label === null) {
+    throw new Error(`${what}'s \`label\` must be an object such as { title: "Reads the ticket" }.`);
+  }
+  checkOptions(`${what}'s label`, label, LABEL_OPTIONS);
+  const { title, group, task, together, bookkeeping, outcome } = label as Record<string, unknown>;
+  for (const [key, value] of [
+    ["title", title],
+    ["group", group],
+    ["together", together],
+  ] as const) {
+    if (value !== undefined && typeof value !== "string") {
+      throw new Error(`${what}'s label \`${key}\` must be a string.`);
+    }
+  }
+  if (task !== undefined && typeof task !== "string") {
+    if (typeof task === "object" && task !== null) {
+      checkOptions(`${what}'s label \`task\``, task, ["text", "points"]);
+    }
+    const { text, points } = (typeof task === "object" && task !== null ? task : {}) as Record<
+      string,
+      unknown
+    >;
+    if (
+      typeof text !== "string" ||
+      (points !== undefined &&
+        (!Array.isArray(points) || points.some((point) => typeof point !== "string")))
+    ) {
+      throw new Error(
+        `${what}'s label \`task\` must be a string, or { text, points } with points a list of strings.`,
+      );
+    }
+  }
+  if (
+    bookkeeping !== undefined &&
+    typeof bookkeeping !== "boolean" &&
+    typeof bookkeeping !== "function"
+  ) {
+    throw new Error(`${what}'s label \`bookkeeping\` must be true, false or a function.`);
+  }
+  if (outcome !== undefined && typeof outcome !== "function") {
+    throw new Error(`${what}'s label \`outcome\` must be a function of the step's value.`);
+  }
+};
+
+const words = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() !== "" ? value : null;
+
+/** A line and the points under it, as a task or an outcome gives them: points need a line. */
+const lineAndPoints = (given: StepOutcome) => {
+  const text =
+    typeof given === "object" && given !== null ? words(given.text) : words(given ?? null);
+  const points =
+    text !== null && typeof given === "object" && given !== null && Array.isArray(given.points)
+      ? given.points.flatMap((point) => (words(point) === null ? [] : [point]))
+      : [];
+  return { text, points };
+};
+
+/** A label as its step starts: one decided by the step's value counts as bookkeeping till then. */
+export const labelStart = (label: StepLabel<never> | undefined): LabelStart | undefined => {
+  if (label === undefined) return undefined;
+  const task = lineAndPoints(label.task);
+  return {
+    title: label.title ?? null,
+    group: label.group ?? null,
+    task: task.text,
+    taskPoints: task.points,
+    together: label.together ?? null,
+    bookkeeping: label.bookkeeping !== undefined && label.bookkeeping !== false,
+  };
+};
+
+/**
+ * A label once its step completed with `value`. The workflow's functions are its own code, so one
+ * that throws or gives something else leaves the step with no outcome, never failing it.
+ */
+export const labelEnd = <A>(
+  label: StepLabel<A> | undefined,
+  value: A,
+): Effect.Effect<LabelEnd | undefined> =>
+  label === undefined || (label.outcome === undefined && typeof label.bookkeeping !== "function")
+    ? Effect.undefined
+    : Effect.sync(() => {
+        const { text, points } = lineAndPoints(attempt(() => label.outcome?.(value)));
+        const decided =
+          typeof label.bookkeeping === "function"
+            ? attempt(() => (label.bookkeeping as (value: A) => boolean)(value))
+            : label.bookkeeping;
+        return { outcome: text, points, bookkeeping: decided === true };
+      });
+
+function attempt<A>(run: () => A): A | undefined {
+  try {
+    return run();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The cleanup a run's end runs: bookkeeping, unless it fails. */
+export const END_LABEL: StepLabel = { title: "Cleaning up", bookkeeping: true };
+
+const readPoints = (json: string | null): ReadonlyArray<string> => {
+  if (json === null) return [];
+  try {
+    const points: unknown = JSON.parse(json);
+    return Array.isArray(points) ? points.filter((point) => typeof point === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+/** A step row's label, as a run's detail lists it: only the parts it has. */
+export const stepLabelFields = (row: StepRow) => {
+  const points = readPoints(row.points_json);
+  const taskPoints = readPoints(row.task_points_json);
+  return {
+    ...(row.title === null ? {} : { title: row.title }),
+    ...(row.task === null ? {} : { task: row.task }),
+    ...(taskPoints.length === 0 ? {} : { taskPoints }),
+    ...(row.outcome === null ? {} : { outcome: row.outcome }),
+    ...(points.length === 0 ? {} : { points }),
+    ...(row.group_name === null ? {} : { group: row.group_name }),
+    ...(row.together === null ? {} : { together: row.together }),
+    ...(row.bookkeeping === null || Number(row.bookkeeping) === 0 ? {} : { bookkeeping: true }),
+  };
+};

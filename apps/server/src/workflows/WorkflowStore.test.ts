@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { workflowResultCut } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -147,6 +148,20 @@ it.effect("a step started again holds no result from its last attempt", () =>
       yield* store.stepResult("r1", "review/1/glm", { verdict: "approve" }, "looks fine");
       yield* store.stepEnded("r1", "review/1/glm", "completed", null);
       assert.equal((yield* step)?.result_json, '{"verdict":"approve"}');
+      // Too large to keep whole: words stay words cut short; data becomes its JSON cut short,
+      // which the clients read as data rather than words.
+      yield* store.stepResult("r1", "review/1/glm", "w".repeat(9000));
+      const words = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(words.startsWith("www") && words.endsWith("…"));
+      assert.isFalse(workflowResultCut(words));
+      // Words that fit are kept whole, however long their JSON is.
+      const lines = `{${"\n".repeat(5000)}}`;
+      yield* store.stepResult("r1", "review/1/glm", lines);
+      assert.strictEqual(JSON.parse((yield* step)?.result_json ?? "null"), lines);
+      yield* store.stepResult("r1", "review/1/glm", { payload: "x".repeat(9000) });
+      const data = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(data.startsWith('{"payload":"xxx'));
+      assert.isTrue(workflowResultCut(data));
       yield* store.stepStarted("r1", "review/1/glm", "agent");
       const again = yield* step;
       assert.deepStrictEqual(
@@ -329,6 +344,105 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       const parallel = (yield* store.progress(["r2"])).get("r2");
       assert.strictEqual(parallel?.step?.name, "review");
       assert.strictEqual(parallel?.done, 2);
+
+      // Two steps at once both fail: the failed step named is the one the run's reason is about,
+      // not the one started last.
+      yield* store.stepStarted("r2", "tags/a", "step");
+      yield* store.stepStarted("r2", "tags/b", "step");
+      yield* store.stepEnded("r2", "tags/b", "failed", "the disk is full");
+      yield* store.stepEnded("r2", "tags/a", "failed", "the token expired");
+      yield* store.runPaused("r2", "tags/a: the token expired");
+      assert.strictEqual((yield* store.progress(["r2"])).get("r2")?.failedStep?.name, "tags/a");
+      // A reason that names no step, such as the body breaking after a failure the workflow
+      // took as an answer: no failed step is what the pause is about.
+      yield* start("r4");
+      yield* store.stepStarted("r4", "tags/a", "agent");
+      yield* store.stepEnded("r4", "tags/a", "failed", "the token expired");
+      yield* store.runPaused("r4", "the body broke");
+      assert.isUndefined((yield* store.progress(["r4"])).get("r4")?.failedStep);
+      // Nor a break of the body's own that starts with that step's name.
+      yield* start("r5");
+      yield* store.stepStarted("r5", "build", "agent");
+      yield* store.stepEnded("r5", "build", "failed", "exit 1");
+      yield* store.runPaused("r5", "build: the state is invalid");
+      assert.isUndefined((yield* store.progress(["r5"])).get("r5")?.failedStep);
+
+      // A long reason, kept cut as the run's detail is, is still that step's failure; one that
+      // goes on otherwise after a long shared start is not.
+      yield* start("r7");
+      yield* store.stepStarted("r7", "build", "agent");
+      yield* store.stepEnded("r7", "build", "failed", "y".repeat(2500));
+      yield* store.runPaused("r7", `build: ${"y".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r7"])).get("r7")?.failedStep?.name, "build");
+      yield* start("r8");
+      yield* store.stepStarted("r8", "build", "agent");
+      yield* store.stepEnded("r8", "build", "failed", `${"x".repeat(200)} first`);
+      yield* store.runPaused("r8", `build: ${"x".repeat(200)} later`);
+      assert.isUndefined((yield* store.progress(["r8"])).get("r8")?.failedStep);
+      // A reason of emoji, which the cut counts in UTF-16 units: still the step's.
+      yield* start("r9");
+      yield* store.stepStarted("r9", "build", "agent");
+      yield* store.stepEnded("r9", "build", "failed", "😀".repeat(2500));
+      yield* store.runPaused("r9", `build: ${"😀".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r9"])).get("r9")?.failedStep?.name, "build");
+      // A long character across the limit: the cut stops where it starts, well short of it.
+      const marked = `${"x".repeat(1930)}e${"\u0301".repeat(67)}${"y".repeat(100)}`;
+      yield* start("r10");
+      yield* store.stepStarted("r10", "pr", "agent");
+      yield* store.stepEnded("r10", "pr", "failed", marked);
+      yield* store.runPaused("r10", `pr: ${marked}`);
+      assert.strictEqual((yield* store.run("r10"))?.detail?.length, 1934);
+      assert.strictEqual((yield* store.progress(["r10"])).get("r10")?.failedStep?.name, "pr");
+      // A break of the body's own, near the limit but whole, that starts the step's failure.
+      yield* start("r11");
+      yield* store.stepStarted("r11", "build", "agent");
+      yield* store.stepEnded("r11", "build", "failed", `${"x".repeat(1950)}tail`);
+      yield* store.runPaused("r11", `build: ${"x".repeat(1950)}`);
+      assert.isUndefined((yield* store.progress(["r11"])).get("r11")?.failedStep);
+      // Whatever falls at the limit, the step's failure is kept cut as the run's detail is: line
+      // ends, marks that join the character before or after, Hangul and Thai.
+      const edges = ["\r\n", "\u0600x", "\u1100\u1100", "\u1160", "\u0e33", "\u0915\u094d\u0937"];
+      for (const [index, edge] of edges.entries()) {
+        for (const shift of [0, 1, 2, 3]) {
+          const id = `edge-${index}-${shift}`;
+          const reason = `${"x".repeat(1990 + shift)}${edge.repeat(6)}`;
+          yield* start(id);
+          yield* store.stepStarted(id, "build", "agent");
+          yield* store.stepEnded(id, "build", "failed", reason);
+          yield* store.runPaused(id, `build: ${reason}`);
+          assert.strictEqual((yield* store.progress([id])).get(id)?.failedStep?.name, "build", id);
+        }
+      }
+      // Of steps whose names are alike, the latest to fail with that reason is where it paused.
+      yield* start("alike-1");
+      yield* store.stepStarted("alike-1", "pr", "agent");
+      yield* store.stepEnded("alike-1", "pr", "failed", "comments: x");
+      yield* store.stepStarted("alike-1", "pr: comments", "agent");
+      yield* store.stepEnded("alike-1", "pr: comments", "failed", "x");
+      yield* store.runPaused("alike-1", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-1"])).get("alike-1")?.failedStep?.name,
+        "pr: comments",
+      );
+      yield* start("alike-2");
+      yield* store.stepStarted("alike-2", "pr: comments", "agent");
+      yield* store.stepEnded("alike-2", "pr: comments", "failed", "x");
+      yield* store.stepStarted("alike-2", "pr", "agent");
+      yield* store.stepEnded("alike-2", "pr", "failed", "comments: x");
+      yield* store.runPaused("alike-2", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-2"])).get("alike-2")?.failedStep?.name,
+        "pr",
+      );
+
+      // Agents at work at once: the current step is the one the run says it waits for, which
+      // the step started last need not be.
+      yield* start("r6");
+      yield* store.stepStarted("r6", "review/first", "agent");
+      yield* store.stepStarted("r6", "review/second", "agent");
+      yield* store.runResumed("r6");
+      assert.strictEqual((yield* store.run("r6"))?.detail, "agent review/first");
+      assert.strictEqual((yield* store.progress(["r6"])).get("r6")?.step?.name, "review/first");
     }),
   ),
 );
@@ -1262,3 +1376,27 @@ it("cuts a long detail between grapheme clusters", () => {
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });
+
+it.effect("a list sends a large result as data, never a field name in words", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const listed = Effect.gen(function* () {
+        const rows = yield* store.runs(undefined, "preview");
+        return rows.map((row) => JSON.parse(row.result_json ?? "null") as Schema.Json);
+      });
+      yield* store.runStarted({
+        runId: "big",
+        workflow: "fix",
+        version: 1,
+        engineTag: "fix@1",
+        idempotencyKey: "big",
+        input: {},
+      });
+      yield* store.runEnded("big", "completed", null, { ["k".repeat(400)]: "x".repeat(3000) });
+      const [preview] = yield* listed;
+      assert.isTrue(typeof preview === "string" && preview.startsWith('{"kkk'));
+      assert.isTrue(workflowResultCut(preview));
+    }),
+  ),
+);

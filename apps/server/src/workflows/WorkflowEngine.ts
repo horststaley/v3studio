@@ -61,6 +61,7 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
+import { END_LABEL, labelStart, stepLabelFields } from "./stepLabel.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
@@ -898,7 +899,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
-      yield* store.stepStarted(row.run_id, END_STEP, "step");
+      yield* store.stepStarted(row.run_id, END_STEP, "step", labelStart(END_LABEL));
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
       yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
@@ -1076,6 +1077,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             {
               name,
               version: found[0].version,
+              ...(found[0].title === undefined ? {} : { title: found[0].title }),
               ...(found[0].description === undefined ? {} : { description: found[0].description }),
               triggers: found[0].triggers.map(triggerText),
               ...payloadField(found[0].payload),
@@ -1600,6 +1602,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ...(step.asking === null ? {} : { asking: step.asking }),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
+          ...stepLabelFields(step),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),

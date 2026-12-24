@@ -63,6 +63,21 @@ export function truncate(text: string, maxLength = 50): string {
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
+// Line breaks, controls and the marks that reorder the text around them.
+const UNSAFE_IN_LINE = /[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu;
+
+/**
+ * Text someone else wrote, such as a workflow's or an agent's, as one plain line of at most
+ * `maxLength` characters: it reads as written, and cannot break the line it sits in.
+ */
+export function plainLine(text: string, maxLength: number): string {
+  const line = text.replace(UNSAFE_IN_LINE, " ").replace(/\s+/g, " ").trim();
+  const characters = Array.from(line);
+  if (characters.length <= maxLength) return line;
+  const end = graphemeCutIndex(characters, Math.max(0, maxLength - 1));
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
+}
+
 /** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
 export function graphemeCutIndex(characters: readonly string[], end: number): number {
   // GB9: a joiner always belongs to the character before it.

@@ -15,12 +15,16 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
   type WorkflowSummary,
+  readableWorkflowStepName,
+  workflowPausedBy,
+  workflowResultCut,
+  workflowStepShown,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -231,6 +235,8 @@ export interface WorkflowRunNode {
 /** One workflow and the runs of it that nobody has to act on. */
 export interface WorkflowSection {
   readonly name: string;
+  /** Its name in plain words, from its definition; null when it gives none. */
+  readonly title: string | null;
   /** What starts it, in words. Null for a workflow this server no longer has registered. */
   readonly triggers: ReadonlyArray<string> | null;
   readonly active: ReadonlyArray<WorkflowRunNode>;
@@ -323,6 +329,7 @@ export function groupWorkflowRuns(
     workflows: names
       .map((name) => ({
         name,
+        title: workflowTitleOf(registered.get(name)),
         triggers: registered.get(name)?.triggers ?? null,
         active: sections.get(name)?.active ?? [],
         finished: sections.get(name)?.finished ?? [],
@@ -376,6 +383,62 @@ export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFall
     ? resolve(msg("Started by hand"))
     : resolve(msg`Starts on ${{ triggers: section.triggers.join(", ") }}`);
 }
+
+// A workflow's words are its own and can hold an agent's: kept to one plain line, this long.
+const TITLE_SHOWN = 120;
+const GROUP_SHOWN = 60;
+const OUTCOME_SHOWN = 200;
+const POINT_SHOWN = 300;
+const POINTS_SHOWN = 12;
+
+/** Text a workflow gave, as one plain line, or null when nothing is left of it. */
+const workflowText = (value: unknown, max: number): string | null => {
+  if (typeof value !== "string") return null;
+  const line = plainLine(value, max);
+  return line === "" ? null : line;
+};
+
+/** Points a workflow gave under a line: a few, each one plain line. */
+const workflowPoints = (points: ReadonlyArray<string> | undefined): ReadonlyArray<string> =>
+  (points ?? []).slice(0, POINTS_SHOWN).flatMap((point) => workflowText(point, POINT_SHOWN) ?? []);
+
+/** A workflow's plain name from its definition, or null when it gives none. */
+const workflowTitleOf = (workflow: Pick<WorkflowSummary, "title"> | undefined) =>
+  workflowText(workflow?.title, TITLE_SHOWN);
+
+/** What a person calls a workflow: its plain name, else its name. */
+export const workflowLabel = (workflow: Pick<WorkflowSummary, "name" | "title">) =>
+  workflowTitleOf(workflow) ?? workflow.name;
+
+/**
+ * The workflows a person can start, split as a start list shows them: those started by hand, and
+ * those that run by themselves on a trigger, kept apart. Each keeps the order it came in.
+ */
+export function workflowStartGroups<W extends Pick<WorkflowSummary, "triggers">>(
+  workflows: ReadonlyArray<W>,
+): { readonly byHand: ReadonlyArray<W>; readonly automatic: ReadonlyArray<W> } {
+  return {
+    byHand: workflows.filter((workflow) => workflow.triggers.length === 0),
+    automatic: workflows.filter((workflow) => workflow.triggers.length > 0),
+  };
+}
+
+/** A step's title as its workflow gave it, kept plain and short, or null when it gave none. */
+export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
+  workflowText(step.title, TITLE_SHOWN);
+
+/** What a step came to, as its workflow put it, kept plain and short; null when it gave nothing. */
+export const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
+  workflowText(step.outcome, OUTCOME_SHOWN);
+
+/** What a step reads as on its own row: its title, else its name made readable. */
+export const workflowStepLabel = (step: Pick<WorkflowStep, "name" | "title">) =>
+  workflowStepTitle(step) ?? readableWorkflowStepName(step.name);
+
+/** What a step reads as in a line: what it came to once it ended, else its row's words. */
+export const workflowStepText = (
+  step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome">,
+) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
 
@@ -598,7 +661,147 @@ export function workflowRunState(
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
-/** What a run is at right now, as the line under its title. */
+/** What a completed run came to, in its workflow's words, kept plain and short; else null. */
+export const workflowRunOutcome = (run: Pick<WorkflowRun, "status" | "detail">) =>
+  run.status === "completed" ? workflowText(run.detail, OUTCOME_SHOWN) : null;
+
+/** The time a run is read at: now while it goes on; once it ended, when it ended. */
+export const workflowRunNowMs = (run: Pick<WorkflowRun, "endedAt">, clockMs: number): number =>
+  run.endedAt === null ? clockMs : Date.parse(run.endedAt);
+
+/**
+ * The reply an agent at work gave last in its thread: its own, at the top level, after the last
+ * message the thread was sent. An earlier turn's reply or a helper agent's is not it.
+ */
+export function workflowLatestReplyId<Id extends string>(
+  items: ReadonlyArray<{
+    readonly visibility: string;
+    readonly item: { readonly type: string; readonly id: Id; readonly parentItemId: string | null };
+  }>,
+): Id | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const { visibility, item } = items[index]!;
+    if (item.parentItemId !== null) continue;
+    if (item.type === "user_message") return null;
+    if (item.type === "assistant_message" && visibility === "local") return item.id;
+  }
+  return null;
+}
+
+/** The title of the step `name`, when the run's progress names that step and it has one. */
+const progressTitle = (run: WorkflowRun, name: string): string | null =>
+  run.progress?.step?.name === name ? workflowStepTitle(run.progress.step) : null;
+
+// The services a step's failure can name, by what their tools and addresses say in it.
+const FAILING_SERVICES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bgithub\b|\bgh\b/i, "GitHub"],
+  [/\blinear\b/i, "Linear"],
+];
+const NOT_ANSWERING =
+  /timed? ?out|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket hang up|could not resolve host|connection (?:refused|reset)/i;
+
+/**
+ * What a step's failure comes to, in words, when it is a kind a person knows: a service that had a
+ * problem or did not answer, a limit reached, or no permission. Null for any other failure, which
+ * reads as it is.
+ */
+export function workflowFailureCause(detail: string | null, resolve: M = mFallback): string | null {
+  if (detail === null) return null;
+  const service = FAILING_SERVICES.find(([pattern]) => pattern.test(detail))?.[1];
+  if (service === undefined) return null;
+  const code =
+    /\bHTTP(?:\/[\d.]+)?\s+(\d{3})\b/i.exec(detail)?.[1] ??
+    /\b(?:status(?: code)?:?\s*)(\d{3})\b/i.exec(detail)?.[1] ??
+    /\b(\d{3})\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out|Internal Server Error|Too Many Requests|Forbidden|Unauthorized)\b/i.exec(
+      detail,
+    )?.[1];
+  const status = code === undefined ? null : Number(code);
+  if (status === 429 || /rate.?limit|too many requests/i.test(detail)) {
+    return resolve(msg`${{ service }}'s rate limit was reached`);
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    /bad credentials|permission denied|not authori[sz]ed|forbidden/i.test(detail)
+  ) {
+    return status === null
+      ? resolve(msg`${{ service }} refused it: no permission`)
+      : resolve(msg`${{ service }} refused it: no permission (${{ status }})`);
+  }
+  if (status !== null && status >= 500 && status <= 599) {
+    return resolve(msg`${{ service }} had a problem (${{ status }})`);
+  }
+  if (NOT_ANSWERING.test(detail)) return resolve(msg`${{ service }} didn't answer`);
+  return null;
+}
+
+/**
+ * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
+ * which with steps in parallel need not be the latest one. A server that sends none names none.
+ */
+const pausedStepOf = (run: Pick<WorkflowRun, "progress">) => run.progress?.failedStep ?? null;
+
+/** The step a paused run stopped at, in its workflow's words; null when its progress names none. */
+export const workflowPausedStepLabel = (run: Pick<WorkflowRun, "progress">): string | null => {
+  const step = pausedStepOf(run);
+  return step === null ? null : workflowStepLabel(step);
+};
+
+/**
+ * Why a paused run's step failed, as the step said it: the run's own detail names the step first,
+ * which a person reads in its words instead. Null when nothing says.
+ */
+export function workflowPauseDetail(
+  run: Pick<WorkflowRun, "detail" | "progress">,
+  failed?: Pick<WorkflowBeat, "name" | "detail"> | null,
+): string | null {
+  if (failed?.detail != null && failed.detail.trim() !== "") return failed.detail;
+  const detail = run.detail;
+  const name = failed?.name ?? pausedStepOf(run)?.name;
+  return detail !== null && name !== undefined && detail.startsWith(`${name}: `)
+    ? detail.slice(name.length + 2)
+    : detail;
+}
+
+/**
+ * What stopped a paused run, in a line: the step that failed, in its workflow's words, and why.
+ * The step is `failed` when the run's steps say which, else the one its progress names as failed.
+ */
+export function workflowPauseLine(
+  run: WorkflowRun,
+  resolve: M = mFallback,
+  failed?: Pick<WorkflowBeat, "label" | "name" | "detail"> | null,
+): string {
+  const detail = workflowPauseDetail(run, failed);
+  const reason = workflowFailureCause(detail, resolve) ?? firstLine(detail ?? "");
+  const label = failed?.label ?? workflowPausedStepLabel(run) ?? undefined;
+  if (label === undefined) return reason === "" ? resolve(msg("A step failed")) : reason;
+  return reason === ""
+    ? resolve(msg`${{ step: label }} · failed`)
+    : resolve(msg`${{ step: label }} · failed: ${{ reason }}`);
+}
+
+/** What a person can do about a paused run, in a line. */
+export function workflowPauseAction(
+  run: Pick<WorkflowRun, "retired" | "resumesAt">,
+  resolve: M = mFallback,
+  /** A step failed; else the run stopped outside any step, and resuming goes on from there. */
+  stepFailed = true,
+): string {
+  if (run.retired) {
+    return resolve(msg("It can go on once its workflow's version is registered again."));
+  }
+  if (!stepFailed) {
+    return run.resumesAt === null
+      ? resolve(msg("Resume starts the run again from where it stopped; what finished is kept."))
+      : resolve(msg("It tries again by itself, or Resume tries it now."));
+  }
+  return run.resumesAt === null
+    ? resolve(msg("Resume runs the failed step again; what finished before it is kept."))
+    : resolve(msg("It tries the failed step again by itself, or Resume tries it now."));
+}
+
+/** What a run is at right now, as the line under its title, in its workflow's words. */
 export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
@@ -616,18 +819,31 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
   );
   switch (run.status) {
     case "paused":
-      return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
+      return workflowPauseLine(run, resolve);
     case "running":
-    case "waiting":
+    case "waiting": {
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
-      if (run.status === "running") return resolve(msg("Running its own steps"));
+      const step = run.progress?.step;
+      if (run.status === "running") {
+        const title =
+          step?.status === "running" && step.kind !== "queue" ? workflowStepTitle(step) : null;
+        return title ?? resolve(msg("Running its own steps"));
+      }
       if (detail.startsWith("agent ")) {
-        return resolve(msg`${{ step: detail.slice(6) }} is working`);
+        const name = detail.slice(6);
+        return (
+          progressTitle(run, name) ??
+          resolve(msg`${{ step: readableWorkflowStepName(name) }} is working`)
+        );
       }
       if (detail.startsWith("sleep ")) {
-        return resolve(msg`Sleeping at ${{ step: detail.slice(6) }}`);
+        const name = detail.slice(6);
+        return (
+          progressTitle(run, name) ??
+          resolve(msg`Sleeping at ${{ step: readableWorkflowStepName(name, false) }}`)
+        );
       }
       if (detail.startsWith("queue ")) {
         return resolve(msg`Queued for ${{ pool: detail.slice(6) }}`);
@@ -638,15 +854,22 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
           ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
           : resolve(msg`${{ count: open.length }} runs under way`);
       }
-      return detail === ""
-        ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
-        : resolve(msg`Waiting for ${{ step: detail }}`);
-    case "completed": {
-      const line = workflowResultLines(run.result)[0];
-      if (line === undefined) {
-        return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
+      if (detail === "") {
+        return resolve(msg({ context: "what a workflow run is doing now" })`Waiting`);
       }
-      return firstLine(line.label === null ? line.value : `${line.label}: ${line.value}`);
+      return (
+        progressTitle(run, detail) ??
+        resolve(msg`Waiting for ${{ step: readableWorkflowStepName(detail, false) }}`)
+      );
+    }
+    case "completed": {
+      // A completed run's detail is what it came to, in its workflow's words; else a result that
+      // is words, its first line kept plain.
+      const said =
+        workflowRunOutcome(run) ??
+        workflowResultWords(typeof run.result === "string" ? firstLine(run.result) : run.result);
+      if (said !== null) return said;
+      return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
     }
     case "stopped":
     case "skipped":
@@ -664,8 +887,44 @@ export function workflowResultLines(
   if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
   return Object.entries(result).map(([label, value]) => ({
     label,
-    value: typeof value === "string" ? value : JSON.stringify(value),
+    value: typeof value === "string" ? fieldText(label, value) : JSON.stringify(value),
   }));
+}
+
+/**
+ * What of an agent's result shows beside what it said and its facts: among all steps, a result the
+ * server cut short, as its lines; nothing otherwise.
+ */
+export const workflowAgentCutResult = (
+  result: WorkflowRun["result"],
+  all: boolean,
+): ReadonlyArray<{ readonly label: string | null; readonly value: string }> =>
+  all && workflowResultCut(result) ? workflowResultLines(result) : [];
+
+/** A result with more to it than words outside all steps: fields, items, or one cut short. */
+export const workflowResultBeyondWords = (result: WorkflowRun["result"]): boolean =>
+  result !== null && workflowResultWords(result) === null;
+
+/**
+ * A result that is words, as one plain line; null for one with fields or items, whose names and
+ * JSON only all steps show.
+ */
+export const workflowResultWords = (result: WorkflowRun["result"]): string | null =>
+  result === null || typeof result === "object" || workflowResultCut(result)
+    ? null
+    : workflowText(String(result), OUTCOME_SHOWN);
+
+/**
+ * A result as the lines a person reads: its fields among all steps; otherwise only a result that
+ * is words, as one plain line.
+ */
+export function workflowShownResult(
+  result: WorkflowRun["result"],
+  all: boolean,
+): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
+  if (all) return workflowResultLines(result);
+  const words = workflowResultWords(result);
+  return words === null ? [] : [{ label: null, value: words }];
 }
 
 // A step this short is bookkeeping between the parts of a run that take time.
@@ -674,6 +933,24 @@ const QUICK_STEP_MS = 1_000;
 export interface WorkflowBeat {
   readonly kind: WorkflowStep["kind"] | "run";
   readonly name: string;
+  /** What its row reads as: its title, else its name made readable. */
+  readonly label: string;
+  /** Its workflow titled it, so `label` is in the workflow's words. */
+  readonly titled: boolean;
+  /** What it came to once it completed, in its workflow's words. */
+  readonly outcome: string | null;
+  /** The points under its outcome, such as a reviewer's findings. */
+  readonly points: ReadonlyArray<string>;
+  /** What it was asked to do, in its workflow's words, from its start. */
+  readonly task: string | null;
+  /** The points under its task, such as the findings a fix works on. */
+  readonly taskPoints: ReadonlyArray<string>;
+  /** The heading it sits under, such as a review round. */
+  readonly group: string | null;
+  /** What it and the steps that run at once with it are called together, such as "2 reviews". */
+  readonly together: string | null;
+  /** Its workflow marked it bookkeeping, shown only among all steps unless it went wrong. */
+  readonly bookkeeping: boolean;
   readonly status: WorkflowStep["status"];
   readonly attempts: number;
   /** A failure's reason, or when a sleep wakes. */
@@ -707,19 +984,23 @@ export interface WorkflowTimeline {
   readonly rows: ReadonlyArray<WorkflowTimelineRow>;
   readonly startMs: number;
   readonly endMs: number;
+  /** How many bookkeeping steps it leaves out; all steps show them. */
+  readonly hidden: number;
 }
 
 /**
- * A run's steps as the story of the run: what took time or involved someone is a beat, and the
- * quick steps between two beats fold into one row, since a journal of them hides where the run
- * is. An invoked run takes the place of the two steps that started and awaited it.
+ * A run's steps as its story: what was titled, took time or involved someone is a beat; quick steps
+ * between beats fold into one row; bookkeeping is left out unless it failed or is stuck; an invoked
+ * run stands for the steps that started and awaited it. With `all`, every step is a beat.
  */
 export function buildWorkflowTimeline(input: {
   readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt">;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly children: ReadonlyArray<WorkflowRun>;
   readonly nowMs: number;
+  readonly all?: boolean;
 }): WorkflowTimeline {
+  const all = input.all === true;
   const childByStep = new Map(
     input.children
       .filter((child) => child.parentRunId === input.run.runId && child.parentStep !== null)
@@ -735,6 +1016,7 @@ export function buildWorkflowTimeline(input: {
   const endMs = input.run.endedAt === null ? nowMs : Date.parse(input.run.endedAt);
   const rows: WorkflowTimelineRow[] = [];
   const beats: WorkflowBeat[] = [];
+  let hidden = 0;
   let quick: WorkflowStep[] = [];
   const flush = () => {
     if (quick.length === 0) return;
@@ -748,14 +1030,28 @@ export function buildWorkflowTimeline(input: {
   };
   for (const step of input.steps) {
     // The step that started an invoked run is told by the wait that follows it.
-    if (step.kind === "step" && step.name.endsWith("/start")) {
+    if (!all && step.kind === "step" && step.name.endsWith("/start")) {
       if (childByStep.has(step.name.slice(0, -"/start".length))) continue;
     }
     const stepStart = Date.parse(step.startedAt);
     const stepEnd = step.endedAt === null ? nowMs : Date.parse(step.endedAt);
     const childRun = step.kind === "wait" ? (childByStep.get(step.name) ?? null) : null;
+    const title = workflowStepTitle(step);
+    const bookkeeping = step.bookkeeping === true;
+    if (!all && !workflowStepShown(step, nowMs)) {
+      hidden += 1;
+      continue;
+    }
     // A place given at once is bookkeeping too; a wait for one is a beat.
     const isBeat =
+      all ||
+      title !== null ||
+      // Words a quick row has no room for: what it was asked, the points under its outcome, and
+      // the heading or the name it shares with steps beside it.
+      typeof step.task === "string" ||
+      workflowText(step.group, GROUP_SHOWN) !== null ||
+      workflowText(step.together, GROUP_SHOWN) !== null ||
+      (step.status !== "running" && (step.points?.length ?? 0) > 0) ||
       (step.kind !== "step" && step.kind !== "queue") ||
       step.status !== "completed" ||
       step.attempts > 1 ||
@@ -765,9 +1061,21 @@ export function buildWorkflowTimeline(input: {
       continue;
     }
     flush();
+    // What it came to once ended: a failure the workflow took as an answer can say so too.
+    const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+    const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
       name: step.name,
+      label: title ?? childRun?.title ?? readableWorkflowStepName(step.name),
+      titled: title !== null,
+      outcome,
+      points: outcome === null ? [] : workflowPoints(step.points),
+      task,
+      taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
+      group: workflowText(step.group, GROUP_SHOWN),
+      together: workflowText(step.together, GROUP_SHOWN),
+      bookkeeping,
       status: step.status,
       attempts: step.attempts,
       detail: step.detail,
@@ -797,6 +1105,7 @@ export function buildWorkflowTimeline(input: {
     ),
     startMs,
     endMs: Math.max(endMs, ...beats.map((beat) => beat.endMs), startMs + 1),
+    hidden,
   };
 }
 
@@ -874,7 +1183,13 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
       rows.push(row);
       continue;
     }
-    if (together.length > 0 && row.parallel && row.startMs < until) {
+    // Steps at once share a row only under the same heading, so each keeps its own.
+    if (
+      together.length > 0 &&
+      row.parallel &&
+      row.startMs < until &&
+      together.every((beat) => beat.group === row.group)
+    ) {
       together.push(row);
       until = Math.max(until, openEnd(row));
       continue;
@@ -885,6 +1200,46 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
   }
   flush();
   return rows;
+}
+
+/**
+ * What steps that ran at the same time are called on their row: what their workflow calls them
+ * together when they all agree, else how many they are.
+ */
+export function workflowTogetherName(
+  beats: ReadonlyArray<Pick<WorkflowBeat, "together">>,
+  resolve: M = mFallback,
+): string {
+  const named = beats[0]?.together ?? null;
+  return named !== null && beats.every((beat) => beat.together === named)
+    ? named
+    : resolve(msg`${{ count: beats.length }} steps at once`);
+}
+
+/** What a beat's row says: what it came to once it completed, else what it is. */
+export const workflowBeatText = (beat: Pick<WorkflowBeat, "label" | "outcome">) =>
+  beat.outcome ?? beat.label;
+
+/**
+ * The headings a feed shows, by the row each goes above: one wherever a row starts a stretch of
+ * rows under a group other than the one before it. Quick steps sit inside whatever stretch they
+ * are in.
+ */
+export function workflowFeedHeadings(
+  rows: ReadonlyArray<WorkflowFeedRow>,
+): ReadonlyMap<WorkflowFeedRow, string> {
+  const headings = new Map<WorkflowFeedRow, string>();
+  let current: string | null = null;
+  for (const row of rows) {
+    if (row.kind === "quick") continue;
+    const group =
+      row.kind === "together"
+        ? (row.beats.find((beat) => beat.group !== null)?.group ?? null)
+        : row.group;
+    if (group !== null && group !== current) headings.set(row, group);
+    current = group;
+  }
+  return headings;
 }
 
 /** The steps of a feed that take a place in the run's flow: every beat, in order. */
@@ -898,10 +1253,23 @@ const beatsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
 export function workflowPausedBeat(
   rows: ReadonlyArray<WorkflowFeedRow>,
   status: WorkflowRun["status"],
+  /**
+   * The run's reason, which is the failure of the step it is about, when steps failed at once too.
+   * Given, only a failed step whose failure it is is where the run paused; a body that broke, even
+   * with a step's name in front, is none.
+   */
+  detail?: string | null,
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
-  const failed = beatsOf(rows).findLast((beat) => beat.status === "failed");
+  const failures = beatsOf(rows).filter((beat) => beat.status === "failed");
+  const failed =
+    detail === undefined
+      ? failures.at(-1)
+      : // The one started last, should two names read alike, as the server picks.
+        failures.findLast((beat) => workflowPausedBy(detail, beat.name, beat.detail));
   if (failed === undefined) return null;
+  // The reason names it: that is where the run paused, whatever started beside it.
+  if (detail !== undefined) return failed;
   const wentOn = rows.some((row) =>
     row.kind === "together"
       ? row.beats.some((beat) => beat !== failed && beat.startMs >= failed.endMs)
@@ -920,6 +1288,8 @@ export function workflowFlowFocus(input: {
   readonly ended: boolean;
   /** The names of the questions that wait on a person. */
   readonly questions: ReadonlyArray<string>;
+  /** The run's own detail: a paused run's reason, which names its step. */
+  readonly detail?: string | null;
 }): string | null {
   const beats = beatsOf(input.rows);
   const asked = input.questions[0];
@@ -931,7 +1301,7 @@ export function workflowFlowFocus(input: {
     return at === undefined ? `question:${asked}` : `step:${at.name}`;
   }
   if (input.status === "paused") {
-    const failed = workflowPausedBeat(input.rows, input.status);
+    const failed = workflowPausedBeat(input.rows, input.status, input.detail);
     return failed === null ? "pause" : `step:${failed.name}`;
   }
   if (input.ended) return "end";
@@ -950,15 +1320,82 @@ const words = (key: string) =>
     .replace(/[_-]+/g, " ")
     .toLowerCase();
 
-function factValue(value: unknown): string | null {
+const COMMIT = /^[0-9a-f]{40}$/;
+// A field that holds a commit says so in its name, such as `head`, `sha` or `mergeCommit`.
+const COMMIT_FIELD = /(?:^| )(?:sha|commit|head|base|rev|revision|oid)$/;
+
+/** A full commit id as its first seven characters, as a person reads one; anything else as it is. */
+export const workflowShortCommit = (value: string) =>
+  COMMIT.test(value) ? value.slice(0, 7) : value;
+
+/** A result's field as it reads: a commit, in a field named for one, by its first seven characters. */
+const fieldText = (key: string, value: string) =>
+  COMMIT_FIELD.test(words(key)) ? workflowShortCommit(value) : value;
+
+/** The full commit ids a step's result names at its top level, in fields named for them, each once. */
+export function workflowStepCommits(result: WorkflowStep["result"]): ReadonlyArray<string> {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return [];
+  return [
+    ...new Set(
+      Object.entries(result).flatMap(([key, value]) =>
+        typeof value === "string" && COMMIT.test(value) && COMMIT_FIELD.test(words(key))
+          ? [value]
+          : [],
+      ),
+    ),
+  ];
+}
+
+const PULL_PATH = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/\d+\/?$/;
+
+/**
+ * Where a commit opens: in the one repository, on the one host, every pull request the run touched
+ * is in by its recorded address, at the one web address `https://<host>/<owner>/<repo>/pull/<n>`
+ * they have that agrees with it. Null otherwise, so no link goes where the commit may not be.
+ */
+export function workflowCommitUrl(
+  commit: string,
+  references: ReadonlyArray<WorkflowRunSubject>,
+): string | null {
+  if (!COMMIT.test(commit)) return null;
+  const repositories = new Set<string>();
+  const hosts = new Set<string>();
+  const webs = new Set<string>();
+  for (const reference of references) {
+    if (reference.kind !== WorkflowReferenceKind.pullRequest) continue;
+    const pullRequest = workflowReferencePullRequest(reference);
+    if (pullRequest === null) return null;
+    const repository = pullRequest.repository.toLowerCase();
+    const host = pullRequest.host?.toLowerCase();
+    repositories.add(repository);
+    if (host !== undefined) hosts.add(host);
+    const url = reference.url === null ? null : parseUrl(reference.url);
+    const path = url?.protocol === "https:" ? PULL_PATH.exec(url.pathname) : null;
+    if (url == null || path == null) continue;
+    const at = `${url.host}/${path[1]}/${path[2]}`.toLowerCase();
+    if (at === `${host ?? url.host.toLowerCase()}/${repository}`) webs.add(at);
+  }
+  const [web] = webs;
+  const [host] = hosts;
+  return repositories.size === 1 &&
+    hosts.size <= 1 &&
+    webs.size === 1 &&
+    (host === undefined || web!.startsWith(`${host}/`))
+    ? `https://${web}/commit/${commit}`
+    : null;
+}
+
+/** A short fact's value as it reads; `commit` for a field named for one, whose ids read short. */
+function factValue(value: unknown, commit: boolean): string | null {
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") return String(value);
+  if (typeof value === "string" && commit && COMMIT.test(value)) return value.slice(0, 7);
   if (typeof value === "string") {
     const text = value.trim();
     return text !== "" && text.length <= FACT_LENGTH && !text.includes("\n") ? text : null;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 4) {
-    const parts = value.map(factValue);
+    const parts = value.map((part) => factValue(part, commit));
     const joined = parts.join(", ");
     return parts.every((part) => part !== null) && joined.length <= FACT_LENGTH ? joined : null;
   }
@@ -975,7 +1412,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
 } {
   const { result } = beat;
   const kept = beat.said?.trim() ?? "";
-  if (typeof result === "string") {
+  if (typeof result === "string" && !workflowResultCut(result)) {
     return { said: kept !== "" ? kept : result.trim() === "" ? null : result.trim(), facts: [] };
   }
   if (result === null || typeof result !== "object" || Array.isArray(result)) {
@@ -996,7 +1433,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
     said: kept !== "" ? kept : (prose?.[1].trim() ?? null),
     facts: entries
       .flatMap(([key, value]) => {
-        const text = factValue(value);
+        const text = factValue(value, COMMIT_FIELD.test(words(key)));
         return text === null ? [] : [{ label: words(key), value: text }];
       })
       .slice(0, FACTS_SHOWN),
