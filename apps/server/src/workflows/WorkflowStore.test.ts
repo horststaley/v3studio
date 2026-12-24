@@ -385,6 +385,20 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r9", "build", "failed", "😀".repeat(2500));
       yield* store.runPaused("r9", `build: ${"😀".repeat(2500)}`);
       assert.strictEqual((yield* store.progress(["r9"])).get("r9")?.failedStep?.name, "build");
+      // A long character across the limit: the cut stops where it starts, well short of it.
+      const marked = `${"x".repeat(1930)}e${"\u0301".repeat(67)}${"y".repeat(100)}`;
+      yield* start("r10");
+      yield* store.stepStarted("r10", "pr", "agent");
+      yield* store.stepEnded("r10", "pr", "failed", marked);
+      yield* store.runPaused("r10", `pr: ${marked}`);
+      assert.strictEqual((yield* store.run("r10"))?.detail?.length, 1934);
+      assert.strictEqual((yield* store.progress(["r10"])).get("r10")?.failedStep?.name, "pr");
+      // A break of the body's own, near the limit but whole, that starts the step's failure.
+      yield* start("r11");
+      yield* store.stepStarted("r11", "build", "agent");
+      yield* store.stepEnded("r11", "build", "failed", `${"x".repeat(1950)}tail`);
+      yield* store.runPaused("r11", `build: ${"x".repeat(1950)}`);
+      assert.isUndefined((yield* store.progress(["r11"])).get("r11")?.failedStep);
 
       // Agents at work at once: the current step is the one the run says it waits for, which
       // the step started last need not be.

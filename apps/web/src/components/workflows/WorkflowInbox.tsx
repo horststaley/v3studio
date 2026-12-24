@@ -19,6 +19,7 @@ import {
   workflowStepTitle,
   workflowRunInvolves,
   workflowRunLists,
+  workflowRunNowMs,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
@@ -30,6 +31,7 @@ import {
   type WorkflowRunReference,
   type WorkflowRunSubject,
   WorkflowRequestError,
+  type WorkflowRun,
   type WorkflowStep,
   workflowStepShown,
 } from "@t3tools/contracts";
@@ -1752,7 +1754,7 @@ function InboxPreview({
             {view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
-            <Evidence steps={steps} />
+            <Evidence steps={steps} run={run} />
           </div>
         </ScrollArea>
         {runDetail}
@@ -2082,9 +2084,17 @@ function LinkedViewer({
 }
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
-function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
+function Evidence({
+  steps: all,
+  run,
+}: {
+  readonly steps: ReadonlyArray<WorkflowStep>;
+  /** Its run, which once ended is read as it stood then. */
+  readonly run: Pick<WorkflowRun, "endedAt"> | null;
+}) {
   // Bookkeeping is left out, as the run's own timeline leaves it, unless it went wrong or is stuck.
-  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const clockMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const nowMs = run === null ? clockMs : workflowRunNowMs(run, clockMs);
   const steps = all.filter((step) => step.kind !== "ask" && workflowStepShown(step, nowMs));
   if (steps.length === 0) return null;
   return (

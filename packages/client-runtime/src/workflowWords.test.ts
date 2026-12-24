@@ -495,6 +495,21 @@ describe("what a run is at, in its workflow's words", () => {
     );
     expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(996)}`)?.name).toBe("build");
     expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(500)}`)).toBeNull();
+    // A detail near the limit but whole is all of a reason, or not the step's.
+    const near = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(),
+        steps: [
+          step("build", "agent", at(1), at(2), {
+            status: "failed",
+            detail: `${"x".repeat(1950)}tail`,
+          }),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }),
+    );
+    expect(workflowPausedBeat(near, "paused", `build: ${"x".repeat(1950)}`)).toBeNull();
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",
