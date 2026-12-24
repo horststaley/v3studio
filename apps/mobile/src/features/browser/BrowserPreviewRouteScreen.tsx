@@ -10,7 +10,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -143,6 +143,13 @@ function BrowserPreviewScreen({
   const login: PreviewStreamRef["login"] = (request) =>
     streamRef.current?.login(request) ?? Promise.resolve({ outcome: "notSent" });
   const asking = useRef<string | null>(null);
+  // The tab on screen as of the last commit, which a site answer that comes late is checked
+  // against: the old tab's stream answers connectionLost as it goes.
+  const shownTab = useRef(tabId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the shown tab for late site answers; a layout effect, so it is set before an unmounting stream's answer is read
+  useLayoutEffect(() => {
+    shownTab.current = tabId;
+  }, [tabId]);
   const openSignIn = (opening: string) => {
     const requestId = signInRequestId();
     asking.current = requestId;
@@ -156,9 +163,8 @@ function BrowserPreviewScreen({
         if (current?.requestId !== requestId) return current;
         return origin === null ? null : { ...current, origin };
       });
-      // Leaving the screen or the tab while it was asked drops the request, alert and all; a
-      // stream that ended, as the old tab's does, answers connectionLost.
-      if (origin !== null || result.outcome === "connectionLost") return;
+      // Leaving the screen or the tab while it was asked drops the request, alert and all.
+      if (origin !== null || shownTab.current !== opening) return;
       if (!navigation.isFocused() || !isAppForeground()) return;
       Dialog.alert(
         m(msg("Can't sign in here")),

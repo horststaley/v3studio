@@ -104,28 +104,32 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     [input.name, input.id, input.getAttribute("aria-label")].join(" ").toLowerCase();
   const hint = (input) => (label(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
-  // Names join words with "_" or camel case, so "otp" counts anywhere in one.
-  const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode|(security|auth(entication)?|sms|e-?mail|login|access|verify).?(code|pin)/;
+  // Names join words with "_" or camel case, so words count inside one: "email_otp",
+  // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count.
+  const codeWords = /code|otp|pin(?![a-z])/;
+  const otherCodes = /(zip|post(al)?|country|area|promo|coupon|discount|gift|bar|invite|referral).?code/;
+  const saysCode = (input) => codeWords.test(label(input)) && !otherCodes.test(label(input));
+  const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
   const named = (input) => textual(input) && tokens(input).includes("one-time-code");
-  // A hint names a code field only when nothing marks it as a username or email field. A field
-  // named for an email or username counts only when its name or label, not its placeholder,
-  // also says code: "enter your email to get a code" is still the email field.
+  // A code field is marked for one, or its name or label says code. Failing that, a hint in its
+  // placeholder can say so, but not on a field named for an email or username: "enter your
+  // email to get a code" is still the email field.
   const isCode = (input) =>
     named(input) ||
     (textual(input) &&
       input.type !== "email" &&
       !tokens(input).includes("username") &&
       !tokens(input).includes("email") &&
-      (!/e-?mail|user.?name/.test(hint(input)) || /code|otp/.test(label(input))) &&
-      codeHint.test(hint(input)));
+      (saysCode(input) || (!/e-?mail|user.?name/.test(hint(input)) && codeHint.test(hint(input)))));
   // A password field for a new password or a one-time code isn't the account's.
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
       !tokens(input).includes("new-password") &&
-      !tokens(input).includes("one-time-code"),
+      !tokens(input).includes("one-time-code") &&
+      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(label(input)),
   );
   const password =
     passwords.find((input) => tokens(input).includes("current-password")) || passwords[0] || null;

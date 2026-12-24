@@ -279,6 +279,32 @@ describe("sign-in fill", () => {
     });
     expect(await value("[name=sms_otp]")).toBe(CODE);
 
+    // A name or label that says code, otp or pin makes a code field, never a username field.
+    for (const field of [
+      `<input name="phone_code" inputmode="numeric">`,
+      `<input name="code" placeholder="Enter the code sent to your email">`,
+      `<input name="user_code">`,
+      `<input name="account_pin">`,
+      `<input name="email_pin" aria-label="Verification PIN">`,
+    ]) {
+      await open(`${SITE}/says-code`, `<form>${field}</form>`);
+      expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE }), field).toEqual({
+        outcome: "filled",
+        filled: ["oneTimeCode"],
+      });
+      expect(await value("input"), field).toBe(CODE);
+    }
+    // A postal code is no sign-in code, and a masked verification PIN is no account password.
+    await open(
+      `${SITE}/not-codes`,
+      `<form><input name="zipcode"><input name="email_pin" type="password" aria-label="Verification PIN"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD, oneTimeCode: CODE })).toEqual({
+      outcome: "noField",
+    });
+    expect(await value("[name=zipcode]")).toBe("");
+    expect(await value("[name=email_pin]")).toBe("");
+
     // A placeholder that promises a code doesn't make the email field the code field.
     await open(
       `${SITE}/promise`,
