@@ -86,6 +86,8 @@ interface LaunchFixtureOptions {
   readonly refuse?: (command: OrchestrationV2ServerCommand) => boolean;
   /** A command dispatched just before the given one, as another client's that lands first. */
   readonly before?: (command: OrchestrationV2ServerCommand) => OrchestrationV2ServerCommand | null;
+  /** A command dispatched just after the given one, as another client's that lands next. */
+  readonly after?: (command: OrchestrationV2ServerCommand) => OrchestrationV2ServerCommand | null;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -169,13 +171,14 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
                 cause: "The current session is still running background agents or commands.",
               }),
             )
-          : Effect.flatMap(
-              (() => {
-                const first = options.before?.(command) ?? null;
-                return first === null ? Effect.void : Effect.asVoid(threads.dispatch(first));
-              })(),
-              () => threads.dispatch(command),
-            ),
+          : Effect.gen(function* () {
+              const first = options.before?.(command) ?? null;
+              if (first !== null) yield* threads.dispatch(first);
+              const result = yield* threads.dispatch(command);
+              const next = options.after?.(command) ?? null;
+              if (next !== null) yield* threads.dispatch(next);
+              return result;
+            }),
     })),
   ).pipe(
     Layer.provide(
@@ -909,6 +912,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
     /** The second try's failure, when it is to stop. */
     readonly stops?: string;
     readonly before?: LaunchFixtureOptions["before"];
+    readonly after?: LaunchFixtureOptions["after"];
     readonly leave?: (ctx: {
       readonly worktree: string;
       readonly run: RunGit;
@@ -951,6 +955,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
               )
             : Effect.succeed({ status: "no-script" as const }),
         ...(options.before === undefined ? {} : { before: options.before }),
+        ...(options.after === undefined ? {} : { after: options.after }),
       });
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -1078,6 +1083,34 @@ it.live("a step stops when an earlier try's thread binds the checkout as the ste
     ({ first, firstWorktree, run }) =>
       Effect.gen(function* () {
         // The checkout and branch stay, and the first try has its checkout back.
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+        assert.equal(first.thread.worktreePath, firstWorktree);
+      }),
+  ),
+);
+
+it.live("a step stops when its last try takes its checkout back as the step clears it", () =>
+  stepRetried(
+    "launch-step-late-rebind-",
+    {
+      stops: `thread thread:try-1 took up a checkout on it while the step cleared it. The step did not start.`,
+      // The first try binds its checkout again just after it let go of it.
+      after: (command) =>
+        command.type === "thread.metadata.update" &&
+        command.threadId === "thread:try-1" &&
+        command.worktreePath === null &&
+        typeof command.expectedWorktreePath === "string"
+          ? {
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:try-1-rebinds"),
+              threadId: ThreadId.make("thread:try-1"),
+              worktreePath: command.expectedWorktreePath,
+              branch: stepBranch,
+            }
+          : null,
+    },
+    ({ first, firstWorktree, run }) =>
+      Effect.gen(function* () {
         assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
         assert.equal(first.thread.worktreePath, firstWorktree);
       }),

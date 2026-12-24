@@ -350,10 +350,13 @@ export const make = Effect.gen(function* () {
       // checkout. Every earlier try is checked, those whose checkout stays among them, and so is
       // any thread that took up one of the checkouts since they were first looked at.
       const letGo = leaving.flatMap((entry) => entry.holders);
-      // Who is bound to which checkout, so a thread that binds one since is seen, known or not.
+      // Who is still bound to which checkout, so a thread that binds one since is seen, known or
+      // not, and so is one that let go of its checkout and took it back.
       const binding = (thread: { readonly threadId: ThreadId; readonly home: string | null }) =>
         `${thread.threadId}\0${thread.home}`;
-      const bound = new Set(others.filter((thread) => thread.home !== null).map(binding));
+      const bound = new Set(
+        others.filter((thread) => thread.home !== null && !letGo.includes(thread)).map(binding),
+      );
       yield* Effect.gen(function* () {
         for (const thread of others) {
           if (yield* busy(thread)) return yield* stillRuns(thread);
