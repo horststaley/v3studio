@@ -308,6 +308,11 @@ if (command === "questions") {
   if (task === undefined || task.script.closed === true) process.exit(4);
   if (task.script.answers === "lost") process.exit(7);
   if (task.script.answers === "interrupted") process.exit(130);
+  if (task.script.answers === "limited") {
+    // The answer's own request rate limited, after its lookup went through.
+    process.stderr.write("Error: too many requests\n");
+    process.exit(6);
+  }
   if (task.script.answers === "refusedByProxy" || task.script.answers === "refused") {
     // The answer's own request refused on the way, by a proxy or a source the CLI can't name,
     // with nothing on stdout.
@@ -329,6 +334,10 @@ if (command === "questions") {
   process.exit(0);
 }
 if (command === "download") {
+  if (state.downloadRefused === true) {
+    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+    process.exit(4);
+  }
   const project = state.projects.find((each) => each.id === args[1]);
   const to = option("--destination");
   const files = [];

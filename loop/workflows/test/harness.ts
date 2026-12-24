@@ -203,6 +203,8 @@ export interface Scenario {
     readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
     readonly dropUploads?: boolean;
+    /** A proxy refuses every `download`, so nothing reads back. */
+    readonly downloadRefused?: boolean;
     /** The CLI's dry run finds nothing it would send (exit 2). */
     readonly dryRunRefused?: boolean;
     /** A conversation project's first watch after a continue still shows its last run. */
@@ -225,7 +227,14 @@ export interface FakeTask {
    * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
    * sent: rate limited, or blocked by a proxy.
    */
-  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted" | "refusedByProxy" | "refused";
+  readonly answers?:
+    | "lost"
+    | "unsent"
+    | "blocked"
+    | "interrupted"
+    | "refusedByProxy"
+    | "refused"
+    | "limited";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
   /** How many watches show no task at first, as before Aristotle lists it. */

@@ -16,7 +16,7 @@ const proved: FakeTask = {
 /** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
 const started = Effect.fn("started")(function* (
   script: ReadonlyArray<FakeTask>,
-  options: { readonly lookupLimited?: boolean } = {},
+  options: { readonly lookupLimited?: boolean; readonly downloadRefused?: boolean } = {},
 ) {
   const folder = yield* Effect.acquireRelease(
     Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-aristotle-"))),
@@ -114,6 +114,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
         for (const [answers, said] of [
           ["lost", "unsure"],
           ["interrupted", "unsure"],
+          ["limited", "unsure"],
           ["refusedByProxy", "unsent"],
           ["refused", "unsent"],
           ["unsent", "unsent"],
@@ -136,6 +137,17 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(yield* holds("src/a.c", "int a;\n")).toBeNull();
       expect(yield* holds("src/a.c", "int b;\n")).toBe("Aristotle's project holds another src/a.c");
       expect(yield* holds("src/b.c", "int b;\n")).toBe("Aristotle's project has no src/b.c");
+    }),
+  );
+
+  it.live("doesn't confirm files a refused download couldn't read back", () =>
+    Effect.gen(function* () {
+      const run = yield* started([proved], { downloadRefused: true });
+      expect(
+        yield* aristotle.holds(run.config, run.project, [{ path: "src/a.c", content: "int a;\n" }]),
+      ).toBe(
+        "Aristotle's CLI couldn't read them back (Error: request blocked by a proxy (403 Forbidden, via proxy.test))",
+      );
     }),
   );
 });

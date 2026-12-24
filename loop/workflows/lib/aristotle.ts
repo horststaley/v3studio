@@ -447,7 +447,7 @@ export const changedBy = (config: AristotleConfig, project: string, task: string
 
 /**
  * Whether `project` holds each of `files` as it is here, read back with `download --artifact`,
- * and why not when it doesn't.
+ * and why not when it doesn't or can't be read back.
  */
 export const holds = (
   config: AristotleConfig,
@@ -476,7 +476,10 @@ export const holds = (
         const named = missing.filter((path): path is string => typeof path === "string");
         return `Aristotle's project has no ${cut(scrub(named.join(", ")), 300) || "such file"}`;
       }
-      if (exit.code !== 0) throw failure("download", exit);
+      // Refused on the way, rate limited, or cut off: not read back, so not confirmed either.
+      if (exit.code !== 0) {
+        return `Aristotle's CLI couldn't read them back (${said(exit) || `exit ${exit.code ?? "by a signal"}`})`;
+      }
       for (const file of files) {
         const held = await NodeFSP.readFile(NodePath.join(into, file.path), "utf8").catch(
           () => undefined,
@@ -569,7 +572,7 @@ export const answer = (config: AristotleConfig, project: string, question: strin
       return "unsent" as const;
     }
     if (exit.code === 4) return "closed" as const;
-    // Lost after it may have gone in (7), or cut off by the timer or a signal before it said.
-    if (exit.code === 7 || exit.code === 130 || exit.code === null) return "unsure" as const;
-    throw failure("questions --answer", exit);
+    // Anything else may or may not have gone in: lost after it was sent (7), cut off by the timer
+    // or a signal, or the answer's own request failing (3, or 6 when rate limited).
+    return "unsure" as const;
   });
