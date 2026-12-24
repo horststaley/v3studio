@@ -102,7 +102,8 @@ export function afterSignIn(
   switch (result.outcome) {
     case "filled":
       return {
-        notice: null,
+        // A value no field could be chosen for stays in the sheet, and the sheet says which.
+        notice: result.unsure.length > 0 ? { outcome: "unsure", unsure: result.unsure } : null,
         next: sent.every((kind) => result.filled.includes(kind)) ? "done" : "nextPage",
       };
     case "siteChanged":

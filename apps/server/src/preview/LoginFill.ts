@@ -3,6 +3,11 @@ import type { CDPSession } from "playwright-core";
 
 import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
+// Field rule: a value goes only into a field the page names for it, or a username into the one
+// text field in the password's form. Two fitting fields mean `unsure`; none means nothing typed.
+// A wrong field is a bug; an empty field with a clear message is not, so judge new pages by that.
+// The site check and what agents can see stay strict.
+
 export type LoginFieldKind = "username" | "password" | "oneTimeCode";
 
 export interface LoginValues {
@@ -11,9 +16,17 @@ export interface LoginValues {
   readonly oneTimeCode?: string;
 }
 
-/** What a sign-in fill did. It never carries a value. */
+/**
+ * What a sign-in fill did. It never carries a value. `unsure` names the values left untyped
+ * because more than one field could take them.
+ */
 export type LoginFillResult =
-  | { readonly outcome: "filled"; readonly filled: ReadonlyArray<LoginFieldKind> }
+  | {
+      readonly outcome: "filled";
+      readonly filled: ReadonlyArray<LoginFieldKind>;
+      readonly unsure: ReadonlyArray<LoginFieldKind>;
+    }
+  | { readonly outcome: "unsure"; readonly unsure: ReadonlyArray<LoginFieldKind> }
   | { readonly outcome: "noField" }
   | { readonly outcome: "siteChanged"; readonly origin: string }
   | { readonly outcome: "crossSiteFrame"; readonly origin: string }
@@ -30,8 +43,7 @@ const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCo
 
 /**
  * Runs in the snapshot's isolated world of the main frame, in one synchronous turn: the origin it
- * checks is the document's it types into, since the page's focus handlers can change fields but
- * can't move a document to another site.
+ * checks is the document's it types into, since focus handlers can't move it to another site.
  */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
@@ -99,6 +111,33 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     !hiddenAbove(input) &&
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
+  // The run of alike single-character boxes a box belongs to, reaching back as well as on: the
+  // box marked for the code needn't be the first. A box on its own is a run of one.
+  function boxRun(input) {
+    if (input.maxLength !== 1) return [input];
+    const size = input.getBoundingClientRect();
+    const alike = (other) => {
+      const rect = other.getBoundingClientRect();
+      return (
+        other.maxLength === 1 &&
+        textual(other) &&
+        other.form === input.form &&
+        Math.abs(rect.top - size.top) <= 1 &&
+        Math.abs(rect.width - size.width) <= 1 &&
+        Math.abs(rect.height - size.height) <= 1
+      );
+    };
+    let first = candidates.indexOf(input);
+    while (first > 0 && alike(candidates[first - 1])) first -= 1;
+    const boxes = [];
+    for (const other of candidates.slice(first)) {
+      if (!alike(other)) break;
+      boxes.push(other);
+    }
+    return boxes;
+  }
+  // The field rule at the top of this file: named fields only, and "unsure" between two.
+  const UNSURE = "unsure";
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
   // What names the field: its own name and id, then the leading phrase of each caption
   // (aria-label, <label>s and aria-labelledby). Captions are prose, and an aside after the lead
@@ -116,72 +155,74 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       .map((text) => text.toLowerCase().split(/[(.,:;\\n]/)[0].trim());
   };
   const naming = (input) => [own(input), ...leads(input)].join(" ");
-  const hint = (input) => (naming(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
-  // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count.
+  // "phoneCode" and "account_pin" all say code. Codes that aren't for signing in don't count,
+  // and some logins name the account itself a code: an employee or customer code is no OTP.
   const codeWords = /code|otp|pin(?![a-z])/;
-  // Some logins name the account itself a code: an employee or customer code is the username.
   const otherCodes =
     /(zip|post(al)?|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
   const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
-  const named = (input) => textual(input) && tokens(input).includes("one-time-code");
-  // A code field is marked for one, or its own name says code. Failing that, a field whose own
-  // name is for an account (email, user, login, phone) is never one; otherwise a caption's lead
-  // that says code, a code word in its own name, or a hint with no account word makes one.
+  // A code field says so: marked one-time-code, or its own name says code. A field whose own
+  // name is for an account (email, user, login, phone) is otherwise never one; for the rest, a
+  // code word in a caption's lead, or a code hint in its name or a lead, says code.
   const isCode = (input) =>
-    named(input) ||
-    (textual(input) &&
-      input.type !== "email" &&
-      !tokens(input).includes("username") &&
-      !tokens(input).includes("email") &&
-      (namesCode(own(input)) ||
-        (!userHint.test(own(input)) &&
-          (leads(input).some(namesCode) ||
-            codeHint.test(own(input)) ||
-            (!userHint.test(hint(input)) && codeHint.test(hint(input)))))));
-  // A password field for a new password or a one-time code isn't the account's.
+    textual(input) &&
+    (tokens(input).includes("one-time-code") ||
+      (input.type !== "email" &&
+        !tokens(input).includes("username") &&
+        !tokens(input).includes("email") &&
+        (namesCode(own(input)) ||
+          (!userHint.test(own(input)) &&
+            (codeHint.test(own(input)) ||
+              leads(input).some((lead) => namesCode(lead) || codeHint.test(lead)))))));
+  const saysUser = (input) =>
+    textual(input) &&
+    input.type !== "number" &&
+    !isCode(input) &&
+    (tokens(input).includes("username") ||
+      tokens(input).includes("email") ||
+      input.type === "email" ||
+      userHint.test(naming(input)));
+  // One field, or unsure between several, or none.
+  const only = (fits) => (fits.length === 1 ? fits[0] : fits.length > 1 ? UNSURE : null);
+  // A password field for a new password or a one-time code isn't the account's; of the rest, one
+  // marked current-password, or else the only one.
   const passwords = candidates.filter(
     (input) =>
       input.type === "password" &&
       !tokens(input).includes("new-password") &&
       !tokens(input).includes("one-time-code") &&
-      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(hint(input)),
+      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(
+        naming(input) + " " + input.placeholder.toLowerCase(),
+      ),
   );
-  const password =
-    passwords.find((input) => tokens(input).includes("current-password")) || passwords[0] || null;
-  const code = candidates.find(named) || candidates.find(isCode) || null;
-  const usernames = candidates.filter(
-    (input) =>
-      textual(input) &&
-      input.type !== "number" &&
-      !isCode(input) &&
-      (tokens(input).includes("username") ||
-        tokens(input).includes("email") ||
-        input.type === "email" ||
-        userHint.test(hint(input))),
-  );
-  // Candidates come in page order, frames and shadow roots in place, which comparing nodes
-  // across documents or shadow trees doesn't give.
-  const before = (input) =>
-    candidates
-      .slice(0, candidates.indexOf(input))
-      .filter((other) => textual(other) && other.type !== "number" && !isCode(other));
-  // Outside a form, the field just before the password is its username, not any email field.
-  // Without a password, a field named for an account beats one that only takes an email.
-  const username = !password
-    ? usernames.find((input) => tokens(input).includes("username")) ||
-      usernames.find((input) => /user|login|identifier|account/.test(hint(input))) ||
-      usernames[0] ||
-      null
-    : password.form
-      ? usernames.find((input) => input.form === password.form) ||
-        before(password).filter((input) => input.form === password.form).at(-1) ||
-        null
-      : before(password).filter((input) => !input.form).at(-1) || null;
+  const current = passwords.filter((input) => tokens(input).includes("current-password"));
+  const password = only(current.length > 0 ? current : passwords);
+  // The username: a field that says so, in the password's form when there is one, and one marked
+  // username before one that only takes an email; or else the one text field in that form.
+  const form = password && password !== UNSURE ? password.form : null;
+  const scope = form ? candidates.filter((input) => input.form === form) : candidates;
+  const said = scope.filter(saysUser);
+  const marked = said.filter((input) => tokens(input).includes("username"));
+  const username = said.length
+    ? only(marked.length ? marked : said)
+    : form
+      ? only(scope.filter((input) => textual(input) && input.type !== "number" && !isCode(input)))
+      : null;
+  // The code: one field, or one run of single-character boxes; one marked one-time-code first.
+  const codes = candidates.filter(isCode);
+  const markedCodes = codes.filter((input) => tokens(input).includes("one-time-code"));
+  const codePool = markedCodes.length ? markedCodes : codes;
+  const run = codePool.length ? boxRun(codePool[0]) : [];
+  const code = !codePool.length
+    ? null
+    : codePool.every((input) => input === codePool[0] || run.includes(input))
+      ? codePool[0]
+      : UNSURE;
   const fields = { username, password, oneTimeCode: code };
   // Focus runs the page's handlers, which can change or move a field: what was chosen is checked
   // again just before its value goes in, so a password never lands in a field that shows text.
@@ -218,26 +259,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // one per character, or none of them.
   const setCode = (input, value) => {
     if (input.maxLength !== 1 || value.length < 2) return setValue(input, value, "oneTimeCode");
-    const size = input.getBoundingClientRect();
-    const alike = (other) => {
-      const rect = other.getBoundingClientRect();
-      return (
-        other.maxLength === 1 &&
-        textual(other) &&
-        other.form === input.form &&
-        Math.abs(rect.top - size.top) <= 1 &&
-        Math.abs(rect.width - size.width) <= 1 &&
-        Math.abs(rect.height - size.height) <= 1
-      );
-    };
-    // The run reaches back too: the box marked for the code needn't be the first.
-    let first = candidates.indexOf(input);
-    while (first > 0 && alike(candidates[first - 1])) first -= 1;
-    const boxes = [];
-    for (const other of candidates.slice(first)) {
-      if (!alike(other)) break;
-      boxes.push(other);
-    }
+    const boxes = boxRun(input);
     const characters = [...value];
     if (boxes.length !== characters.length) return false;
     const typed = [];
@@ -256,14 +278,20 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     return true;
   };
   const filled = [];
+  const unsure = [];
   for (const kind of ["username", "password", "oneTimeCode"]) {
     const value = values[kind];
     const field = fields[kind];
     if (typeof value !== "string" || value === "" || !field) continue;
+    if (field === UNSURE) {
+      unsure.push(kind);
+      continue;
+    }
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
   }
-  if (filled.length > 0) return { outcome: "filled", filled };
+  if (filled.length > 0) return { outcome: "filled", filled, unsure };
+  if (unsure.length > 0) return { outcome: "unsure", unsure };
   if (foreign.length > 0) return { outcome: "crossSiteFrame", origin: foreign[0] };
   return { outcome: "noField" };
 }`;
@@ -271,13 +299,16 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
 const asResult = (value: unknown): LoginFillResult => {
   if (typeof value !== "object" || value === null) return { outcome: "failed" };
   const record = value as Record<string, unknown>;
+  const kinds = (list: unknown) =>
+    Array.isArray(list) ? KINDS.filter((kind) => list.includes(kind)) : [];
   switch (record.outcome) {
     case "filled":
       return Array.isArray(record.filled)
-        ? {
-            outcome: "filled",
-            filled: KINDS.filter((kind) => (record.filled as Array<unknown>).includes(kind)),
-          }
+        ? { outcome: "filled", filled: kinds(record.filled), unsure: kinds(record.unsure) }
+        : { outcome: "failed" };
+    case "unsure":
+      return Array.isArray(record.unsure)
+        ? { outcome: "unsure", unsure: kinds(record.unsure) }
         : { outcome: "failed" };
     case "noField":
       return { outcome: "noField" };

@@ -13632,5 +13632,8 @@
   "91ba0075f235246d": "La connexion a été coupée avant que la page ne réponde. Vérifiez la page avant de réessayer.",
   "1b760bda921b7957": "La page n’a pas accepté les valeurs. Vérifiez-la avant de réessayer.",
   "1f8b21bbb3a2bd48": "La page a quitté ce site après que vous avez ouvert ceci : rien n’a été saisi et les valeurs ont été effacées.",
-  "e2bd29e4da44b6e6": "Cette page n’a pas de site auquel se connecter, comme une page vide ou isolée."
+  "e2bd29e4da44b6e6": "Cette page n’a pas de site auquel se connecter, comme une page vide ou isolée.",
+  "6bca3b073aa6844c": "La page a plus d'un champ où l'identifiant pourrait aller, il n'a donc pas été saisi. Saisissez-le vous-même sur la page.",
+  "c1603f7a79eeb2cb": "La page a plus d'un champ où le mot de passe pourrait aller, il n'a donc pas été saisi. Saisissez-le vous-même sur la page.",
+  "55030794be720f90": "La page a plus d'un champ où le code à usage unique pourrait aller, il n'a donc pas été saisi. Saisissez-le vous-même sur la page."
 }

@@ -3322,7 +3322,9 @@ it.live(
             password: SIGN_IN.password,
             oneTimeCode: SIGN_IN.code,
           }),
-        ).toEqual([{ outcome: "filled", filled: ["username", "password", "oneTimeCode"] }]);
+        ).toEqual([
+          { outcome: "filled", filled: ["username", "password", "oneTimeCode"], unsure: [] },
+        ]);
         expect(yield* value("[name=user]")).toBe(SIGN_IN.username);
         expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
         expect(yield* value("[name=otp]")).toBe(SIGN_IN.code);

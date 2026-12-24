@@ -13575,5 +13575,8 @@
   "91ba0075f235246d": "A conexão caiu antes que a página respondesse. Verifique a página antes de tentar de novo.",
   "1b760bda921b7957": "A página não aceitou os valores. Verifique-a antes de tentar de novo.",
   "1f8b21bbb3a2bd48": "A página saiu deste site depois que você abriu isto, então nada foi digitado e os valores foram apagados.",
-  "e2bd29e4da44b6e6": "Esta página não tem um site em que entrar, como acontece com uma página em branco ou isolada."
+  "e2bd29e4da44b6e6": "Esta página não tem um site em que entrar, como acontece com uma página em branco ou isolada.",
+  "6bca3b073aa6844c": "A página tem mais de um campo onde o nome de usuário poderia entrar, então ele não foi digitado. Digite-o você mesmo na página.",
+  "c1603f7a79eeb2cb": "A página tem mais de um campo onde a senha poderia entrar, então ela não foi digitada. Digite-a você mesmo na página.",
+  "55030794be720f90": "A página tem mais de um campo onde o código de uso único poderia entrar, então ele não foi digitado. Digite-o você mesmo na página."
 }

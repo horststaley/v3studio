@@ -13448,5 +13448,8 @@
   "91ba0075f235246d": "Anslutningen bröts innan sidan svarade. Kontrollera sidan innan du försöker igen.",
   "1b760bda921b7957": "Sidan tog inte emot värdena. Kontrollera den innan du försöker igen.",
   "1f8b21bbb3a2bd48": "Sidan lämnade den här webbplatsen efter att du öppnade det här, så inget skrevs och värdena rensades.",
-  "e2bd29e4da44b6e6": "Den här sidan har ingen webbplats att logga in på, som en tom eller isolerad sida."
+  "e2bd29e4da44b6e6": "Den här sidan har ingen webbplats att logga in på, som en tom eller isolerad sida.",
+  "6bca3b073aa6844c": "Sidan har mer än ett fält där användarnamnet kan höra hemma, så det skrevs inte in. Skriv in det på sidan själv.",
+  "c1603f7a79eeb2cb": "Sidan har mer än ett fält där lösenordet kan höra hemma, så det skrevs inte in. Skriv in det på sidan själv.",
+  "55030794be720f90": "Sidan har mer än ett fält där engångskoden kan höra hemma, så den skrevs inte in. Skriv in den på sidan själv."
 }

@@ -72,6 +72,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username", "password"],
+      unsure: [],
     });
     expect(await value("[name=email]")).toBe(USERNAME);
     expect(await value("[name=password]")).toBe(PASSWORD);
@@ -95,6 +96,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username"],
+      unsure: [],
     });
     expect(await value("[name=identifier]")).toBe(USERNAME);
     expect(await value("[name=hidden]")).toBe("");
@@ -107,6 +109,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["password"],
+      unsure: [],
     });
     expect(await value("[name=secret]")).toBe(PASSWORD);
   });
@@ -141,7 +144,7 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username"] });
+    ).toEqual({ outcome: "filled", filled: ["username"], unsure: [] });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=pass]"), "a field turned to text gets no password").toBe("");
     expect(await value("[name=otp]"), "a field turned to password gets no code").toBe("");
@@ -169,6 +172,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username", "password"],
+      unsure: [],
     });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=pass]")).toBe(PASSWORD);
@@ -188,6 +192,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
       outcome: "filled",
       filled: ["username"],
+      unsure: [],
     });
     expect(await value("[name=user]")).toBe(USERNAME);
     expect(await value("[name=shadowUser]")).toBe("");
@@ -208,6 +213,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["password"],
+      unsure: [],
     });
     expect(await value("[name=pass]")).toBe(PASSWORD);
     expect(
@@ -228,6 +234,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["password"],
+      unsure: [],
     });
     expect(await value("[name=pass]")).toBe(PASSWORD);
     expect(
@@ -247,7 +254,7 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"] });
+    ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"], unsure: [] });
     expect(await value("[name=verificationEmail]")).toBe(USERNAME);
     expect(await value("[name=otp]")).toBe(CODE);
 
@@ -260,6 +267,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD, oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["password", "oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=code]")).toBe(CODE);
 
@@ -270,12 +278,13 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["password", "oneTimeCode"] });
+    ).toEqual({ outcome: "filled", filled: ["password", "oneTimeCode"], unsure: [] });
     expect(await value("[name=email_otp]")).toBe(CODE);
     await open(`${SITE}/sms`, `<input name="sms_otp">`);
     expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=sms_otp]")).toBe(CODE);
 
@@ -291,6 +300,7 @@ describe("sign-in fill", () => {
       expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE }), field).toEqual({
         outcome: "filled",
         filled: ["oneTimeCode"],
+        unsure: [],
       });
       expect(await value("input"), field).toBe(CODE);
     }
@@ -317,7 +327,7 @@ describe("sign-in fill", () => {
       expect(
         await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
         field,
-      ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
       expect(await value("input:not([type=password])"), field).toBe(USERNAME);
     }
 
@@ -333,6 +343,7 @@ describe("sign-in fill", () => {
       expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD }), form).toEqual({
         outcome: "filled",
         filled: ["username"],
+        unsure: [],
       });
       expect(await value("[name=challenge]"), form).toBe("");
     }
@@ -345,7 +356,7 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=identifier]")).toBe(USERNAME);
 
     // The same promise in an aria-label, while an aria-label that names a code still does.
@@ -356,7 +367,7 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=identifier]")).toBe(USERNAME);
     await open(
       `${SITE}/aria-code`,
@@ -365,6 +376,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=c1]")).toBe(CODE);
 
@@ -378,6 +390,7 @@ describe("sign-in fill", () => {
       expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE }), name).toEqual({
         outcome: "filled",
         filled: ["oneTimeCode"],
+        unsure: [],
       });
       expect(await value("#v"), name).toBe(CODE);
     }
@@ -395,7 +408,7 @@ describe("sign-in fill", () => {
       expect(
         await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
         name,
-      ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+      ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
       expect(await value("#a"), name).toBe(USERNAME);
     }
 
@@ -427,7 +440,7 @@ describe("sign-in fill", () => {
     );
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
-    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    ).toEqual({ outcome: "filled", filled: ["username", "password"], unsure: [] });
     expect(await value("[name=email]")).toBe(USERNAME);
 
     // Named for an email without saying so in its type, it still isn't the code field.
@@ -439,12 +452,13 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["username", "oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=verificationEmail]")).toBe(USERNAME);
     expect(await value("[name=otp]")).toBe(CODE);
   });
 
-  it("takes the field just before a password outside any form, not an email field elsewhere", async () => {
+  it("types a username into neither of two fields that fit, and says it's unsure", async () => {
     await open(
       `${SITE}/formless`,
       `<header><input name="newsletter" type="email" placeholder="Email"></header>
@@ -452,13 +466,59 @@ describe("sign-in fill", () => {
     );
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
-      filled: ["username", "password"],
+      filled: ["password"],
+      unsure: ["username"],
     });
-    expect(await value("[name=loginId]")).toBe(USERNAME);
+    expect(await value("[name=loginId]")).toBe("");
     expect(await value("[name=newsletter]")).toBe("");
 
-    // Page order holds across a same-site frame that loads after the password field exists.
-    pages.set(`${SITE}/id-frame`, page(`<input name="frameId" placeholder="Your id">`));
+    // In the password's form, the one text field is the username even when nothing names it.
+    await open(
+      `${SITE}/unnamed`,
+      `<input name="search"><form><input name="x1"><input name="x2" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["username", "password"],
+      unsure: [],
+    });
+    expect(await value("[name=x1]")).toBe(USERNAME);
+    expect(await value("[name=search]")).toBe("");
+
+    // Two such fields in that form, and no name to choose by: neither gets it.
+    await open(
+      `${SITE}/two-unnamed`,
+      `<form><input name="x1"><input name="x3"><input name="x2" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+      unsure: ["username"],
+    });
+    expect(await value("[name=x1]")).toBe("");
+    expect(await value("[name=x3]")).toBe("");
+
+    // Two password fields, or two code fields, are as unsure.
+    await open(
+      `${SITE}/two-passwords`,
+      `<form><input name="a" type="password"><input name="b" type="password"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "unsure",
+      unsure: ["password"],
+    });
+    expect(await value("[name=a]")).toBe("");
+    expect(await value("[name=b]")).toBe("");
+    await open(`${SITE}/two-codes`, `<input name="sms_code"><input name="email_code">`);
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "unsure",
+      unsure: ["oneTimeCode"],
+    });
+    expect(await value("[name=sms_code]")).toBe("");
+    expect(await value("[name=email_code]")).toBe("");
+
+    // A field in a same-site frame that loads after the password field exists still counts.
+    pages.set(`${SITE}/id-frame`, page(`<input name="frameId" autocomplete="username">`));
     await open(
       `${SITE}/framed-id`,
       `<iframe src="${SITE}/id-frame" style="width:400px;height:100px"></iframe>
@@ -468,6 +528,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["username", "password"],
+      unsure: [],
     });
     expect(
       await tab
@@ -476,17 +537,17 @@ describe("sign-in fill", () => {
         .inputValue(),
     ).toBe(USERNAME);
 
-    // With no password yet, a field named for the account beats a newsletter's email field.
+    // With no password to place it, a newsletter's email field fits as well as the account's.
     await open(
       `${SITE}/identifier-first`,
       `<header><input name="newsletter" type="email" placeholder="Email"></header>
         <form><input name="identifier"></form>`,
     );
     expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
-      outcome: "filled",
-      filled: ["username"],
+      outcome: "unsure",
+      unsure: ["username"],
     });
-    expect(await value("[name=identifier]")).toBe(USERNAME);
+    expect(await value("[name=identifier]")).toBe("");
     expect(await value("[name=newsletter]")).toBe("");
   });
 
@@ -507,6 +568,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=otp]")).toBe(CODE);
 
@@ -519,6 +581,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     const boxes = await Promise.all([...CODE].map((_, index) => value(`[name=d${index}]`)));
     expect(boxes.join("")).toBe(CODE);
@@ -549,6 +612,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     const marked = await Promise.all([...CODE].map((_, index) => value(`[name=m${index}]`)));
     expect(marked.join("")).toBe(CODE);
@@ -559,7 +623,10 @@ describe("sign-in fill", () => {
         .map((index) => `<input name="r${index}" maxlength="1" autocomplete="one-time-code">`)
         .join("");
     await open(`${SITE}/rows`, `<form><div>${row(0)}</div><div>${row(3)}</div></form>`);
-    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "unsure",
+      unsure: ["oneTimeCode"],
+    });
     expect(await value("[name=r0]")).toBe("");
 
     // A box the page takes away midway leaves none of the code behind.
@@ -587,6 +654,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
       outcome: "filled",
       filled: ["oneTimeCode"],
+      unsure: [],
     });
     expect(await value("[name=otp]")).toBe(CODE);
     expect(await value("[name=pin]")).toBe("");
@@ -627,6 +695,7 @@ describe("sign-in fill", () => {
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
       outcome: "filled",
       filled: ["password"],
+      unsure: [],
     });
     expect(
       await tab

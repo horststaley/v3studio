@@ -14679,5 +14679,8 @@
   "91ba0075f235246d": "Połączenie zerwało się, zanim strona odpowiedziała. Sprawdź stronę, zanim spróbujesz ponownie.",
   "1b760bda921b7957": "Strona nie przyjęła wartości. Sprawdź ją, zanim spróbujesz ponownie.",
   "1f8b21bbb3a2bd48": "Strona opuściła tę witrynę po otwarciu tego okna, więc nic nie zostało wpisane, a wartości zostały wyczyszczone.",
-  "e2bd29e4da44b6e6": "Ta strona nie ma witryny, do której można się zalogować, jak w przypadku pustej lub odizolowanej strony."
+  "e2bd29e4da44b6e6": "Ta strona nie ma witryny, do której można się zalogować, jak w przypadku pustej lub odizolowanej strony.",
+  "6bca3b073aa6844c": "Strona ma więcej niż jedno pole, w które mogłaby trafić nazwa użytkownika, więc jej nie wpisano. Wpisz ją na stronie samodzielnie.",
+  "c1603f7a79eeb2cb": "Strona ma więcej niż jedno pole, w które mogłoby trafić hasło, więc go nie wpisano. Wpisz je na stronie samodzielnie.",
+  "55030794be720f90": "Strona ma więcej niż jedno pole, w które mógłby trafić kod jednorazowy, więc go nie wpisano. Wpisz go na stronie samodzielnie."
 }

@@ -249,11 +249,15 @@ describe("preview stream viewer", () => {
         JSON.stringify({
           type: "login",
           requestId: "r1",
-          result: { outcome: "filled", filled: ["password"] },
+          result: { outcome: "filled", filled: ["password"], unsure: [] },
         }),
       );
       expect(answers(viewer.posted)).toEqual([
-        { type: "login", requestId: "r1", result: { outcome: "filled", filled: ["password"] } },
+        {
+          type: "login",
+          requestId: "r1",
+          result: { outcome: "filled", filled: ["password"], unsure: [] },
+        },
       ]);
     });
 

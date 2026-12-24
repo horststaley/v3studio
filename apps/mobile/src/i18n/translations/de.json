@@ -13621,5 +13621,8 @@
   "91ba0075f235246d": "Die Verbindung brach ab, bevor die Seite antwortete. Prüfe die Seite, bevor du es erneut versuchst.",
   "1b760bda921b7957": "Die Seite hat die Werte nicht übernommen. Prüfe sie, bevor du es erneut versuchst.",
   "1f8b21bbb3a2bd48": "Die Seite hat diese Website verlassen, nachdem du dies geöffnet hast. Daher wurde nichts eingetippt und die Werte wurden gelöscht.",
-  "e2bd29e4da44b6e6": "Diese Seite hat keine Website, bei der du dich anmelden könntest, etwa bei einer leeren oder abgeschirmten Seite."
+  "e2bd29e4da44b6e6": "Diese Seite hat keine Website, bei der du dich anmelden könntest, etwa bei einer leeren oder abgeschirmten Seite.",
+  "6bca3b073aa6844c": "Die Seite hat mehr als ein Feld, in das der Benutzername gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein.",
+  "c1603f7a79eeb2cb": "Die Seite hat mehr als ein Feld, in das das Passwort gehören könnte, daher wurde es nicht eingetippt. Gib es selbst auf der Seite ein.",
+  "55030794be720f90": "Die Seite hat mehr als ein Feld, in das der Einmalcode gehören könnte, daher wurde er nicht eingetippt. Gib ihn selbst auf der Seite ein."
 }

@@ -261,5 +261,16 @@ function signInNoticeText(gt: ReturnType<typeof useGT>, notice: SignInNotice) {
       return gt`The connection dropped before the page answered. Check the page before you try again.`;
     case "failed":
       return gt`The page didn't take the values. Check it before you try again.`;
+    case "unsure":
+      // A value goes only into a field the page names for it, so these weren't typed.
+      return notice.unsure
+        .map((kind) =>
+          kind === "username"
+            ? gt`The page has more than one field the username could go in, so it wasn't typed. Enter it on the page yourself.`
+            : kind === "password"
+              ? gt`The page has more than one field the password could go in, so it wasn't typed. Enter it on the page yourself.`
+              : gt`The page has more than one field the one-time code could go in, so it wasn't typed. Enter it on the page yourself.`,
+        )
+        .join(" ");
   }
 }

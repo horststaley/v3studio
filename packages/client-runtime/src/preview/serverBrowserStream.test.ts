@@ -469,19 +469,24 @@ describe("preview stream sign-in", () => {
     answer("r6", { outcome: "noField" });
     answer("r7", { outcome: "notInControl" });
     answer("r8", { outcome: "failed" });
+    answer("r9", { outcome: "filled", filled: ["password"], unsure: ["username"] });
+    answer("r10", { outcome: "unsure", unsure: ["oneTimeCode", "other"] });
     answer("bad", { outcome: "siteChanged" });
+    answer("bad", { outcome: "unsure" });
     answer("bad", { outcome: "filled" });
     answer("bad", { outcome: "unknown" });
     answer(7, { outcome: "noField" });
     expect(onLogin.mock.calls).toEqual([
       ["r1", { outcome: "site", origin: "https://login.example.test" }],
       ["r2", { outcome: "site", origin: null }],
-      ["r3", { outcome: "filled", filled: ["username", "password"] }],
+      ["r3", { outcome: "filled", filled: ["username", "password"], unsure: [] }],
       ["r4", { outcome: "siteChanged", origin: "https://other.test" }],
       ["r5", { outcome: "crossSiteFrame", origin: "" }],
       ["r6", { outcome: "noField" }],
       ["r7", { outcome: "notInControl" }],
       ["r8", { outcome: "failed" }],
+      ["r9", { outcome: "filled", filled: ["password"], unsure: ["username"] }],
+      ["r10", { outcome: "unsure", unsure: ["oneTimeCode"] }],
     ]);
   });
 });

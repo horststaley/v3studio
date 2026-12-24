@@ -48,7 +48,7 @@ describe("sign-in sheet", () => {
   });
 
   it("drops filled values and keeps the rest for the login's next page", () => {
-    const filled = { outcome: "filled", filled: ["username"] } as const;
+    const filled = { outcome: "filled", filled: ["username"], unsure: [] } as const;
     expect(signInKinds(values)).toEqual(["username", "password", "oneTimeCode"]);
     expect(keptSignInValues(values, filled)).toEqual({
       username: "",
@@ -56,11 +56,27 @@ describe("sign-in sheet", () => {
       oneTimeCode: "424242",
     });
     expect(afterSignIn(signInKinds(values), filled)).toEqual({ notice: null, next: "nextPage" });
-    const all = { outcome: "filled", filled: ["username", "password", "oneTimeCode"] } as const;
+    const all = {
+      outcome: "filled",
+      filled: ["username", "password", "oneTimeCode"],
+      unsure: [],
+    } as const;
     expect(keptSignInValues(values, all)).toEqual(NO_SIGN_IN_VALUES);
     expect(afterSignIn(signInKinds(values), all)).toEqual({ notice: null, next: "done" });
     // Only the kinds sent decide whether the sheet is done.
     expect(afterSignIn(["username"], filled)).toEqual({ notice: null, next: "done" });
+  });
+
+  it("keeps a value no field could be chosen for, and says which", () => {
+    const partly = { outcome: "filled", filled: ["password"], unsure: ["username"] } as const;
+    expect(keptSignInValues(values, partly)).toEqual({ ...values, password: "" });
+    expect(afterSignIn(signInKinds(values), partly)).toEqual({
+      notice: { outcome: "unsure", unsure: ["username"] },
+      next: "nextPage",
+    });
+    const none = { outcome: "unsure", unsure: ["password", "oneTimeCode"] } as const;
+    expect(keptSignInValues(values, none)).toBe(values);
+    expect(afterSignIn(signInKinds(values), none)).toEqual({ notice: none, next: "stay" });
   });
 
   it("clears every value once the page has left the site", () => {
