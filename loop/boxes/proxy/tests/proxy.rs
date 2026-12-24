@@ -15,10 +15,13 @@ use loop_proxy::http::MAX_HEAD;
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::{Net, tls_config};
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::secret::Secret;
 use loop_proxy::usage::{Basis, Charge, Why};
 use loop_proxy::warden::{MemorySpending, Refusal};
 
 const KEY: &str = "sk-ant-real-0123456789abcdef";
+/// The session's GitHub token, which the proxy adds on GitHub's routes.
+const GH_TOKEN: &str = "ghs_session0123456789abcdefghij";
 const FIREWORKS_KEY: &str = "fw-real-0123456789abcdef";
 
 /// Resolves names from a table, and dials every address to one local server.
@@ -32,6 +35,8 @@ struct FakeNet {
     own: Mutex<Vec<IpAddr>>,
     /// How long each dial takes.
     delay: Mutex<Duration>,
+    /// How long each name takes to resolve.
+    resolving: Mutex<Duration>,
     /// The certificates the proxy trusts.
     roots: Mutex<Vec<rustls::pki_types::CertificateDer<'static>>>,
     /// Whether the proxy's connections get small send buffers, so a host that doesn't read
@@ -59,6 +64,7 @@ fn shrink(fd: std::os::fd::RawFd, option: libc::c_int) {
 impl Net for FakeNet {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
         self.resolved.lock().unwrap().push(host.to_owned());
+        thread::sleep(*self.resolving.lock().unwrap());
         self.names
             .get(host)
             .map(|addrs| {
@@ -172,6 +178,7 @@ fn rig_from(text: &str) -> Rig {
         dialled: Mutex::new(Vec::new()),
         own: Mutex::new(Vec::new()),
         delay: Mutex::new(Duration::ZERO),
+        resolving: Mutex::new(Duration::ZERO),
         roots: Mutex::new(Vec::new()),
         small: Mutex::new(false),
     });
@@ -193,13 +200,15 @@ fn rig_from(text: &str) -> Rig {
 
 impl Rig {
     fn session(&self, expires_at: u64) -> Session {
-        Session {
-            run: "run-1".into(),
-            step: "build".into(),
-            repo: "owner/repo".into(),
+        Session::new(
+            "run-1".into(),
+            "build".into(),
+            "owner/repo".into(),
+            self.config.allowlist("owner/repo").unwrap(),
             expires_at,
-            allowlist: self.config.allowlist("owner/repo").unwrap(),
-        }
+            u64::MAX,
+            Secret::new(GH_TOKEN.as_bytes().to_vec()),
+        )
     }
 
     /// A connection from the box, served by the proxy in a thread of its own.
@@ -208,10 +217,14 @@ impl Rig {
     }
 
     fn connect_until(&self, expires_at: u64) -> TcpStream {
+        self.connect_to(Arc::new(self.session(expires_at)))
+    }
+
+    /// A connection from the box, in `session`, which the test may renew or end.
+    fn connect_to(&self, session: Arc<Session>) -> TcpStream {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let proxy = Arc::clone(&self.proxy);
-        let session = self.session(expires_at);
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             proxy.serve(Box::new(stream), &session);
@@ -226,6 +239,15 @@ impl Rig {
     fn lines(&self) -> Vec<String> {
         self.log.lines.lock().unwrap().clone()
     }
+}
+
+/// The `authorization` header the proxy adds for a session's GitHub token.
+fn github_header(token: &str) -> String {
+    let encoded = loop_proxy::secret::base64(format!("x-access-token:{token}").as_bytes());
+    format!(
+        "authorization: Basic {}\r\n",
+        std::str::from_utf8(encoded.expose()).unwrap()
+    )
 }
 
 fn read_all(mut s: TcpStream) -> String {
@@ -610,7 +632,7 @@ fn a_host_that_stops_reading_gets_nothing_after_the_ticket_ends() {
     );
     assert!(
         !String::from_utf8_lossy(&got).contains(KEY),
-        "the host got the credential after the ticket ended"
+        "the host got the credential after the session ended"
     );
 }
 
@@ -897,6 +919,53 @@ fn refuses_a_compressed_answer_on_a_route() {
 }
 
 #[test]
+fn a_github_answer_that_quotes_the_session_s_token_is_cut_and_a_compressed_one_refused() {
+    // The token itself, its base64, and the header's: any of them, the box gets none of.
+    let header = loop_proxy::secret::base64(format!("x-access-token:{GH_TOKEN}").as_bytes());
+    let header = std::str::from_utf8(header.expose()).unwrap().to_owned();
+    let encoded = loop_proxy::secret::base64(GH_TOKEN.as_bytes());
+    let encoded = std::str::from_utf8(encoded.expose()).unwrap().to_owned();
+    for quote in [GH_TOKEN.to_owned(), encoded, header] {
+        let body = format!("{{\"message\":\"Bad credentials {quote}\"}}");
+        let quoted: &'static [u8] = Box::leak(
+            format!(
+                "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+            .into_boxed_slice(),
+        );
+        let (port, _) = upstream(quoted);
+        let r = rig_route("github", port);
+        let mut c = r.connect();
+        c.write_all(b"GET http://github.localhost/o/r.git/info/refs HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let answer = read_all(c);
+        assert!(!answer.contains(&quote[..20]), "{answer}");
+        let lines = r.lines();
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .contains("the answer quoted a credential the proxy adds"),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains(&quote[..20])), "{lines:?}");
+    }
+    // One that comes compressed could hide the token from the scan, so the box gets none of it.
+    let (port, _) = upstream(
+        b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: 4\r\n\r\n\x1f\x8b\x08\x00",
+    );
+    let r = rig_route("github", port);
+    let mut c = r.connect();
+    c.write_all(b"GET http://github.localhost/o/r.git/info/refs HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(answer.contains("compressed"), "{answer}");
+}
+
+#[test]
 fn a_request_still_coming_when_the_ticket_ends_goes_no_further() {
     // The host records everything it is sent until the proxy hangs up.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -970,11 +1039,12 @@ fn the_machine_s_own_addresses_are_read() {
 
 #[test]
 fn a_dial_that_ends_after_the_ticket_sends_nothing() {
-    // The ticket ends while the proxy is still connecting: the route's credential never goes out.
+    // The session ends while the proxy is still connecting: the route's credential never goes
+    // out. It lasts 1 to 2 s, so the request is in before it ends; the dial takes 3.
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let r = rig(port, 1);
-    *r.net.delay.lock().unwrap() = Duration::from_secs(2);
-    let mut c = r.connect_until(now() + 1);
+    *r.net.delay.lock().unwrap() = Duration::from_secs(3);
+    let mut c = r.connect_until(now() + 2);
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);
@@ -987,6 +1057,17 @@ fn a_dial_that_ends_after_the_ticket_sends_nothing() {
             .iter()
             .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
         "the host got the credential"
+    );
+    // Logged as allowed before the dial, and then as refused.
+    let lines = r.lines();
+    assert!(lines[0].contains(r#""decision":"allow""#), "{lines:?}");
+    assert!(
+        lines.last().unwrap().contains(r#""decision":"deny""#)
+            && lines
+                .last()
+                .unwrap()
+                .contains("ended as the host was reached"),
+        "{lines:?}"
     );
 }
 
@@ -1083,6 +1164,99 @@ fn tls_upstream_as(
         }
     });
     (seen, names)
+}
+
+/// Sends a TLS record's header claiming 16 KiB, then a byte of it every 200 ms for 20 s, so a
+/// reader that waits for the whole record always has something come before any timeout.
+fn trickle(tcp: &mut TcpStream) {
+    let _ = tcp.write_all(&[0x17, 0x03, 0x03, 0x40, 0x00]);
+    for _ in 0..100 {
+        if tcp.write_all(&[0]).is_err() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_host_that_trickles_its_handshake_is_cut_within_a_second_of_the_end() {
+    let r = tls_rig();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut tcp = stream.unwrap();
+            thread::spawn(move || trickle(&mut tcp));
+        }
+    });
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
+fn a_host_that_trickles_its_answer_over_tls_is_cut_within_a_second_of_the_end() {
+    let r = tls_rig();
+    let made = rcgen::generate_simple_self_signed(vec!["api.anthropic.com".to_owned()]).unwrap();
+    let cert = made.cert.der().clone();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
+    r.net.roots.lock().unwrap().push(cert.clone());
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    *r.net.target.lock().unwrap() = Some(listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut tcp = stream.unwrap();
+            let config = Arc::clone(&config);
+            thread::spawn(move || {
+                let mut tls = rustls::ServerConnection::new(config).unwrap();
+                while tls.is_handshaking() {
+                    if !matches!(tls.complete_io(&mut tcp), Ok((r, w)) if r + w > 0) {
+                        return;
+                    }
+                }
+                let mut stream = rustls::StreamOwned::new(tls, tcp);
+                let mut buf = [0u8; 4096];
+                let mut got = Vec::new();
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => got.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100000\r\n\r\n");
+                let _ = stream.flush();
+                trickle(&mut stream.sock);
+            });
+        }
+    });
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(2));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(3), "{answer}");
+    // Its head came before the end: the body was what trickled.
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
 #[test]
@@ -1193,7 +1367,7 @@ fn a_route_speaks_only_tls_to_its_host() {
 }
 
 #[test]
-fn the_github_route_passes_the_box_s_own_token_and_no_other_credential() {
+fn the_github_route_adds_the_session_s_token_and_none_of_the_box_s() {
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
     let r = rig_route("github", port);
     let mut c = r.connect();
@@ -1219,11 +1393,15 @@ fn the_github_route_passes_the_box_s_own_token_and_no_other_credential() {
         sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
         "{sent}"
     );
-    assert!(
-        sent.contains("authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hzX2JveA==\r\n"),
-        "{sent}"
-    );
-    for gone in ["box-key", "proxy-authorization", "github.loop.internal"] {
+    // The session's token, as GitHub takes it for git, in place of the box's.
+    assert!(sent.contains(&github_header(GH_TOKEN)), "{sent}");
+    assert_eq!(sent.matches("authorization:").count(), 1, "{sent}");
+    for gone in [
+        "Z2hzX2JveA",
+        "box-key",
+        "proxy-authorization",
+        "github.loop.internal",
+    ] {
         assert!(!sent.contains(gone), "{gone} reached the host: {sent}");
     }
     // Neither the model's credentials nor any other route's go with it.
@@ -1248,7 +1426,8 @@ fn reaches_a_route_by_its_local_name() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let sent = String::from_utf8_lossy(&seen.lock().unwrap()[0]).into_owned();
     assert!(sent.starts_with("POST /graphql HTTP/1.1\r\n"), "{sent}");
-    assert!(sent.contains("authorization: token ghs_box\r\n"), "{sent}");
+    assert!(sent.contains(&github_header(GH_TOKEN)), "{sent}");
+    assert!(!sent.contains("ghs_box"), "{sent}");
     assert!(
         sent.contains(&format!("host: 127.0.0.1:{port}\r\n")),
         "{sent}"
@@ -1476,6 +1655,107 @@ fn a_tls_handshake_that_ends_after_the_ticket_sends_nothing() {
 }
 
 #[test]
+fn a_session_that_ends_while_its_host_s_name_resolves_is_refused_within_a_second() {
+    // The name takes 20 s to resolve; the session ends a second in.
+    let r = tls_rig();
+    *r.net.resolving.lock().unwrap() = Duration::from_secs(20);
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(2), "{answer}");
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+    assert!(r.spending.reserved.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_session_that_ends_mid_handshake_cuts_it_within_a_second() {
+    // The host holds its side of the handshake for 20 s; the session ends a second in.
+    let r = tls_rig();
+    let seen = tls_upstream(&r, || thread::sleep(Duration::from_secs(20)));
+    let session = Arc::new(r.session(now() + 3600));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    let ended = Instant::now();
+    session.finish();
+    let answer = read_all(c);
+    assert!(ended.elapsed() < Duration::from_secs(2), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|got| !String::from_utf8_lossy(got).contains(KEY)),
+        "the host got the credential"
+    );
+}
+
+#[test]
+fn a_renewal_moves_the_session_s_end_either_way_and_an_ended_one_stays_ended() {
+    let r = rig(1, 1);
+    let s = r.session(now() + 600);
+    let renewed = |n: u8| Secret::new(format!("ghs_renewed{n}").into_bytes());
+    // A token that ends sooner than the grant it replaces ends the session sooner.
+    assert!(s.renew(renewed(1), now() + 60).is_some());
+    assert!(s.end() <= now() + 60);
+    assert!(s.renew(renewed(2), now() + 3600).is_some());
+    assert!(s.end() > now() + 600);
+    assert_eq!(s.token().expose(), b"ghs_renewed2");
+    // Once ended, it takes no token: the one it held stays, for the warden's `end`.
+    s.finish();
+    assert!(s.renew(renewed(3), now() + 3600).is_none());
+    assert!(s.expired());
+    assert_eq!(s.token().expose(), b"ghs_renewed2");
+}
+
+#[test]
+fn a_connection_taken_as_the_session_ends_waits_a_second_or_so_for_its_head() {
+    // Taken once the session has ended: a whole head gets its refusal, one that never ends is
+    // closed in about a second, not the head's 30.
+    let r = rig(1, 1);
+    let session = Arc::new(r.session(now() + 3600));
+    session.finish();
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    let mut c = r.connect_to(Arc::clone(&session));
+    let started = Instant::now();
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n")
+        .unwrap();
+    let answer = read_all(c);
+    assert!(started.elapsed() < Duration::from_secs(3), "{answer}");
+    assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
+fn a_renewal_mid_handshake_lets_it_finish() {
+    // The handshake takes 4 s; the session would end 2 to 3 s in, but is renewed a second in.
+    let r = tls_rig();
+    tls_upstream(&r, || thread::sleep(Duration::from_secs(4)));
+    let session = Arc::new(r.session(now() + 3));
+    let mut c = r.connect_to(Arc::clone(&session));
+    c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    assert!(
+        session
+            .renew(Secret::new(GH_TOKEN.as_bytes().to_vec()), now() + 3600)
+            .is_some()
+    );
+    let answer = read_all(c);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+}
+
+#[test]
 fn a_route_with_no_credential_still_drops_the_box_s() {
     let (port, seen) = upstream(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
     let text = include_str!("../config.example.json").replace(
@@ -1618,7 +1898,7 @@ fn a_write_blocked_in_the_ticket_s_last_second_ends_with_it() {
     let got = seen.lock().unwrap().take().expect("the host read");
     assert!(
         !String::from_utf8_lossy(&got).contains(KEY),
-        "the host got the credential after the ticket ended ({} bytes)",
+        "the host got the credential after the session ended ({} bytes)",
         got.len()
     );
 }

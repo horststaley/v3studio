@@ -77,8 +77,12 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     );
     assert_eq!(bed.provider_env("LOOP_BOX_BRANCH").as_deref(), Some(BRANCH));
     assert_eq!(bed.provider_env("LOOP_BOX_REPO").as_deref(), Some("o/r"));
-    // The grant reaches the box under its own names, and never podman's arguments.
-    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    // The box's names for its session, and a placeholder for the token the proxy adds, never in
+    // podman's arguments.
+    assert_eq!(
+        bed.provider_env("GH_TOKEN").as_deref(),
+        Some(GH_PLACEHOLDER)
+    );
     assert_eq!(
         bed.provider_env("T3CODE_WORKFLOW_RUN_ID").as_deref(),
         Some(RUN)
@@ -95,7 +99,7 @@ fn the_box_passes_arguments_stdio_and_the_exit_code_through() {
     assert!(
         !podman
             .iter()
-            .any(|a| a.contains(TOKEN) || a.contains(TICKET))
+            .any(|a| a.contains(GH_PLACEHOLDER) || a.contains(TICKET))
     );
 }
 
@@ -267,7 +271,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         ),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "claude", RUN, STEP, ROLE, worktree])
@@ -325,7 +328,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
         ),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(&args)
@@ -333,12 +335,6 @@ fn the_inner_half_refuses_what_it_wasn_t_built_for() {
             .unwrap();
         refused(&out, why);
     }
-    let out = bed
-        .inner_run(&[])
-        .env_remove("LOOP_BOX_GITHUB_TOKEN")
-        .output()
-        .unwrap();
-    refused(&out, "LOOP_BOX_GITHUB_TOKEN isn't set");
     let out = bed
         .inner_run(&[])
         .env("LOOP_BOX_PROXY_TICKET", "a b")
@@ -593,7 +589,6 @@ fn a_step_with_no_role_or_a_role_with_no_image_starts_no_box() {
         ("root", "\"root\" isn't a role"),
     ] {
         let out = Command::new(&bed.bin)
-            .env("LOOP_BOX_GITHUB_TOKEN", TOKEN)
             .env("LOOP_BOX_PROXY_TICKET", TICKET)
             .env("SUDO_UID", me_uid().to_string())
             .args(["inner", "run", "claude", RUN, STEP, role, wt])
@@ -726,8 +721,11 @@ fn the_ticket_never_enters_the_box() {
             .iter()
             .any(|a| a.contains(TICKET) || a.contains("TICKET"))
     );
-    // The token the box does need is there, by its own name.
-    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    // gh and git's credential helper get a placeholder; the proxy adds the session's token.
+    assert_eq!(
+        bed.provider_env("GH_TOKEN").as_deref(),
+        Some(GH_PLACEHOLDER)
+    );
 }
 
 #[test]

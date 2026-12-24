@@ -1,10 +1,11 @@
 //! Streams in and out: a box's connection, and the proxy's own to the hosts it allows.
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 
@@ -156,9 +157,49 @@ pub fn resolve_public(net: &dyn Net, host: &str, port: u16) -> Result<Vec<Socket
     Ok(addrs)
 }
 
-/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most.
-pub fn connect(net: &dyn Net, addrs: &[SocketAddr], port: u16) -> Result<TcpStream, DialError> {
+/// `resolve_public` on a thread of its own, given up on once `ended` says so, checked every
+/// `slice`, so a name slow to resolve holds a request no longer than its session lasts. None if
+/// it was given up on: the lookup finishes on its own, and its answer goes unread.
+pub fn resolve_public_until(
+    net: &Arc<dyn Net>,
+    host: &str,
+    port: u16,
+    slice: Duration,
+    ended: &dyn Fn() -> bool,
+) -> Option<Result<Vec<SocketAddr>, DialError>> {
+    let (answer, answered) = mpsc::sync_channel(1);
+    let looking = Arc::clone(net);
+    let name = host.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("resolve".into())
+        .spawn(move || {
+            let _ = answer.send(resolve_public(looking.as_ref(), &name, port));
+        });
+    if spawned.is_err() {
+        return Some(Err(DialError::Failed));
+    }
+    loop {
+        match answered.recv_timeout(slice) {
+            Ok(found) => return Some(found),
+            Err(mpsc::RecvTimeoutError::Timeout) if !ended() => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Some(Err(DialError::Failed)),
+        }
+    }
+}
+
+/// Connects to the first of `addrs`, as `resolve_public` checked them, that answers; four at most,
+/// and none once `ended` says so.
+pub fn connect(
+    net: &dyn Net,
+    addrs: &[SocketAddr],
+    port: u16,
+    ended: &dyn Fn() -> bool,
+) -> Result<TcpStream, DialError> {
     for a in addrs.iter().take(4) {
+        if ended() {
+            break;
+        }
         if let Ok(stream) = net.dial(SocketAddr::new(a.ip(), port)) {
             return Ok(stream);
         }
@@ -178,36 +219,106 @@ pub fn dial_loopback(net: &dyn Net, ip: IpAddr, port: u16) -> Result<TcpStream, 
 /// An upstream stream, plain or TLS.
 pub enum Upstream {
     Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, Sliced>>),
+}
+
+/// A connection to a host under TLS whose every read and write, each of rustls's own among them,
+/// fails as timed out once the slice its caller last set is over. rustls reads on while a read
+/// brings anything, so a host that sends a byte at a time would otherwise keep it reading past
+/// any timeout of the socket's, and past the session's end.
+pub struct Sliced {
+    tcp: TcpStream,
+    by: Cell<Option<Instant>>,
+}
+
+impl Sliced {
+    fn new(tcp: TcpStream) -> Sliced {
+        Sliced {
+            tcp,
+            by: Cell::new(None),
+        }
+    }
+
+    /// Gives every read and write from now `limit` in all.
+    pub fn limit(&self, limit: Duration) {
+        self.by.set(Some(Instant::now() + limit));
+    }
+
+    /// What's left of the slice, set as the socket's timeouts, or TimedOut if it's over.
+    fn left(&self) -> io::Result<()> {
+        let Some(by) = self.by.get() else {
+            return Ok(());
+        };
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the slice is over"));
+        }
+        let _ = self.tcp.set_read_timeout(Some(left));
+        let _ = self.tcp.set_write_timeout(Some(left));
+        Ok(())
+    }
+}
+
+impl Read for Sliced {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.left()?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Sliced {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.left()?;
+        self.tcp.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
 }
 
 impl Upstream {
-    /// Starts TLS and finishes the handshake, calling `each_step` before each step of it (to
-    /// set `tcp`'s timeouts, or give up). Done here, and not in the first write as rustls would,
-    /// so the caller can check the ticket after it and before anything of the request goes out.
+    /// Starts TLS and finishes the handshake, calling `each_step` before each step of it, and
+    /// again each time a step's wait times out, to set its slice or give up: a step that times
+    /// out is taken up where it was. Done here, and not in the first write as rustls
+    /// would, so the caller can check the ticket after it and before anything of the request
+    /// goes out.
     pub fn tls(
         net: &dyn Net,
         host: &str,
-        mut tcp: TcpStream,
-        each_step: impl Fn(&TcpStream) -> io::Result<()>,
+        tcp: TcpStream,
+        each_step: impl Fn(&Sliced) -> io::Result<()>,
     ) -> io::Result<Upstream> {
+        let mut tcp = Sliced::new(tcp);
         let name = ServerName::try_from(host.to_owned())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a server name"))?;
         let mut conn = rustls::ClientConnection::new(net.tls(), name)
             .map_err(|_| io::Error::other("TLS failed"))?;
         while conn.is_handshaking() {
             each_step(&tcp)?;
-            if conn.complete_io(&mut tcp)? == (0, 0) {
-                return Err(io::ErrorKind::UnexpectedEof.into());
+            match conn.complete_io(&mut tcp) {
+                Ok((0, 0)) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(_) => {}
+                // rustls keeps what it hasn't sent or read yet, so the step goes on.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(Upstream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
     }
 
-    pub fn tcp(&self) -> &TcpStream {
+    /// Gives the next read or write `limit`: a plain one by the socket's timeouts, which bound
+    /// each read and write, one under TLS by its slice, which bounds all rustls makes of it.
+    pub fn limit(&self, limit: Duration) {
         match self {
-            Upstream::Plain(s) => s,
-            Upstream::Tls(s) => &s.sock,
+            Upstream::Plain(s) => {
+                let _ = s.set_read_timeout(Some(limit));
+                let _ = s.set_write_timeout(Some(limit));
+            }
+            Upstream::Tls(s) => s.sock.limit(limit),
         }
     }
 }

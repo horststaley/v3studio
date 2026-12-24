@@ -299,7 +299,7 @@ say dns "timeout 5 wget -q -T 3 -O /dev/null http://example.com/"
     for wanted in [
         format!("uid={me}"),
         "home=/home/box".into(),
-        format!("token={TOKEN}"),
+        format!("token={GH_PLACEHOLDER}"),
         "passed=unset".into(),
         format!("commit={}", bed.commit),
         format!("branch={BRANCH}"),

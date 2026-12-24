@@ -50,12 +50,12 @@
     },
     "github": {
       "upstream": "https://github.com",
-      "box_credential": true,
+      "session_credential": true,
       "local_names": ["github.localhost"]
     },
     "github-api": {
       "upstream": "https://api.github.com",
-      "box_credential": true,
+      "session_credential": true,
       "local_names": ["api.github.localhost"]
     },
     "npm": {

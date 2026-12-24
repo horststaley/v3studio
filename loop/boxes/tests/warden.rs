@@ -76,11 +76,9 @@ fn grant() -> String {
             "seq": 13,
             "credentials": {
                 "repo": "o/r",
-                "token": TOKEN,
-                "expires_at": "2026-12-14T13:00:00Z",
-                "permissions": {"contents": "write"},
                 "proxy_ticket": TICKET,
                 "proxy_ticket_expires_at": "2026-12-14T13:00:00Z",
+                "deadline": "2026-12-14T16:00:00Z",
             }
         })
     )
@@ -111,7 +109,14 @@ fn a_granted_step_runs_boxed_with_its_grant() {
 
     assert_eq!(
         request,
-        serde_json::json!({"op": "credentials", "run": RUN, "step": STEP, "repo": "o/r", "role": ROLE})
+        serde_json::json!({
+            "op": "credentials",
+            "run": RUN,
+            "step": STEP,
+            "repo": "o/r",
+            "role": ROLE,
+            "time_limit_secs": 14400,
+        })
     );
     let sudo = bed.recorded("sudo.args").unwrap();
     let mut wanted = vec!["-n".to_string(), "-u".into(), me(), "--".into()];
@@ -124,10 +129,13 @@ fn a_granted_step_runs_boxed_with_its_grant() {
     // sudo gets the grant in its environment and nothing else of the caller's.
     assert_eq!(
         bed.recorded_text("sudo.env").unwrap(),
-        "LOOP_BOX_GITHUB_TOKEN\nLOOP_BOX_PROXY_TICKET\nPATH\nT3CODE_THREAD_ID\n"
+        "LOOP_BOX_PROXY_TICKET\nPATH\nT3CODE_THREAD_ID\n"
     );
-    assert!(!sudo.iter().any(|a| a.contains(TOKEN) || a.contains(TICKET)));
-    assert_eq!(bed.provider_env("GH_TOKEN").as_deref(), Some(TOKEN));
+    assert!(!sudo.iter().any(|a| a.contains(TICKET)));
+    assert_eq!(
+        bed.provider_env("GH_TOKEN").as_deref(),
+        Some(GH_PLACEHOLDER)
+    );
     assert_eq!(
         bed.provider_env("T3CODE_THREAD_ID").as_deref(),
         Some(THREAD)

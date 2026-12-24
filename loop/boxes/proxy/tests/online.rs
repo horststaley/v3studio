@@ -14,6 +14,7 @@ use loop_proxy::config::{Config, ConfigFile};
 use loop_proxy::log::MemoryLog;
 use loop_proxy::net::RealNet;
 use loop_proxy::proxy::{Proxy, Session, now};
+use loop_proxy::secret::Secret;
 use loop_proxy::warden::MemorySpending;
 
 const IMAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../image");
@@ -40,13 +41,17 @@ fn serve() -> (String, Arc<MemoryLog>) {
         log: log.clone(),
         spending: Arc::new(MemorySpending::default()),
     });
-    let session = Arc::new(Session {
-        run: "run-online".into(),
-        step: "build".into(),
-        repo: "owner/repo".into(),
-        expires_at: now() + 1800,
-        allowlist: config.allowlist("owner/repo").unwrap(),
-    });
+    // The online routes take no GitHub token: git reaches public repos with none, and a token
+    // that isn't GitHub's is refused there, so the session's is empty.
+    let session = Arc::new(Session::new(
+        "run-online".into(),
+        "build".into(),
+        "owner/repo".into(),
+        config.allowlist("owner/repo").unwrap(),
+        now() + 1800,
+        now() + 1800,
+        Secret::new(Vec::new()),
+    ));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
