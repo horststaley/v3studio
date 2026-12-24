@@ -862,7 +862,8 @@ export const fillLogin = async (
  * document and scroll the tapped frame showed; otherwise nothing, and the answer says why.
  */
 export const placeLogin = async (cdp: CDPSession, place: LoginPlace): Promise<LoginPlaceResult> => {
-  if (place.seen === null) return { outcome: "moved" };
+  // A tap on no known picture types nothing, but a page off the site still clears the values.
+  if (place.seen === null) return (await leftSite(cdp, place.origin)) ?? { outcome: "moved" };
   const { origin, kind, value, x, y, seen } = place;
   const answer = await runLoginScript(
     cdp,

@@ -576,6 +576,8 @@ interface ServerTab {
    * navigation until its document first paints, since the old page's pixels can stay up. */
   mainDocument: string | null;
   paintedDocument: string | null;
+  /** Each viewer's call for a picture once a document paints: its paint's frame can come first. */
+  readonly onPainted: Set<() => void>;
 }
 
 interface ServerDownload {
@@ -1498,6 +1500,7 @@ const make = Effect.gen(function* () {
       capturing: 0,
       mainDocument: null,
       paintedDocument: null,
+      onPainted: new Set(),
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -1548,9 +1551,11 @@ const make = Effect.gen(function* () {
     cdp.on("Page.lifecycleEvent", ({ loaderId, name }) => {
       if (
         (name === "firstPaint" || name === "firstContentfulPaint") &&
-        loaderId === tab.mainDocument
+        loaderId === tab.mainDocument &&
+        tab.paintedDocument !== loaderId
       ) {
         tab.paintedDocument = loaderId;
+        for (const painted of tab.onPainted) painted();
       }
     });
     // Not awaited: a tab opens without waiting on them, and a tap before they answer is refused.
@@ -1563,6 +1568,7 @@ const make = Effect.gen(function* () {
         if (tab.mainDocument !== null) return;
         tab.mainDocument = frameTree.frame.loaderId;
         tab.paintedDocument = frameTree.frame.loaderId;
+        for (const painted of tab.onPainted) painted();
       })
       .catch(constVoid);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
@@ -3844,8 +3850,17 @@ const make = Effect.gen(function* () {
     let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
-    const isDuplicateFrame = (data: Buffer) =>
-      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
+    // What the last frame sent showed. A frame alike in its pixels still goes when it shows
+    // another document or scroll, as after a reload, so a sign-in tap on it is tied right.
+    let lastView: LoginFill.LoginFrameView | null = null;
+    const sameView = (view: LoginFill.LoginFrameView | null) =>
+      view === null ||
+      (lastView !== null &&
+        lastView.document === view.document &&
+        Math.abs(lastView.scrollX - view.scrollX) <= 1 &&
+        Math.abs(lastView.scrollY - view.scrollY) <= 1);
+    const isDuplicateFrame = (data: Buffer, view: LoginFill.LoginFrameView | null) =>
+      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData) && sameView(view);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
     let streamPaused = input.paused === true;
@@ -3877,12 +3892,15 @@ const make = Effect.gen(function* () {
       ack: Effect.Effect<void>,
       view: LoginFill.LoginFrameView | null,
     ) => {
-      if (isDuplicateFrame(data)) {
+      if (isDuplicateFrame(data, view)) {
         runFork(ack);
         return "duplicate" as const;
       }
       if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, view })) {
-        if (data.byteLength > 0) lastFrameData = data;
+        if (data.byteLength > 0) {
+          lastFrameData = data;
+          lastView = view;
+        }
         return "queued" as const;
       }
       runFork(ack);
@@ -4057,9 +4075,17 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
+    // A document's first paint can be heard after the frame that drew it went out with no view:
+    // a still then gives a sign-in tap a picture tied to it, on a page that won't paint again.
+    const onPainted = () => {
+      if (viewerClosed || streamPaused || lastView?.document === tab.paintedDocument) return;
+      void pushStill(true);
+    };
+    tab.onPainted.add(onPainted);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
+        tab.onPainted.delete(onPainted);
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = null;
       }),
@@ -4085,12 +4111,26 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      const arrivedAt = Date.now();
+      const document = tab.paintedDocument;
+      // When the frame was drawn, by the browser's clock; its arrival when that is missing or odd.
+      const drawnAt = (frame.metadata.timestamp ?? 0) * 1000;
+      const view =
+        document === null ||
+        !Number.isFinite(frame.metadata.scrollOffsetX) ||
+        !Number.isFinite(frame.metadata.scrollOffsetY)
+          ? null
+          : {
+              document,
+              scrollX: frame.metadata.scrollOffsetX,
+              scrollY: frame.metadata.scrollOffsetY,
+              at: drawnAt <= arrivedAt && drawnAt > arrivedAt - 5_000 ? drawnAt : arrivedAt,
+            };
+      if (isDuplicateFrame(data, view)) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
       }
-      const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
@@ -4107,18 +4147,6 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      const document = tab.paintedDocument;
-      // When the frame was drawn, by the browser's clock; its arrival when that is missing or odd.
-      const drawnAt = (frame.metadata.timestamp ?? 0) * 1000;
-      const view =
-        document === null
-          ? null
-          : {
-              document,
-              scrollX: frame.metadata.scrollOffsetX,
-              scrollY: frame.metadata.scrollOffsetY,
-              at: drawnAt <= arrivedAt && drawnAt > arrivedAt - 5_000 ? drawnAt : arrivedAt,
-            };
       if (pushFrame(data, ack, view) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });

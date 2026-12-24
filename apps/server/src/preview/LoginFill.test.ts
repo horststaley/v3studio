@@ -1075,9 +1075,13 @@ describe("sign-in fill", () => {
     await open(`${SITE}/second`, `<input name="user">`);
     expect(await place("username", USERNAME, spot, first)).toEqual({ outcome: "moved" });
     expect(await value("[name=user]")).toBe("");
-    // One on another site clears the values.
+    // One on another site clears the values, even for a tap on no known picture.
     await open(`${OTHER}/login`, `<input name="user">`);
     expect(await place("username", USERNAME, spot, await seen())).toEqual({
+      outcome: "siteChanged",
+      origin: OTHER,
+    });
+    expect(await place("username", USERNAME, spot, null)).toEqual({
       outcome: "siteChanged",
       origin: OTHER,
     });

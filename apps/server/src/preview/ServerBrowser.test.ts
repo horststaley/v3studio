@@ -1255,6 +1255,74 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("ties a viewer's frames to a document from its first paint, alike pixels or not", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      // The tab's own session is the one that hears its lifecycle.
+      const tabSession = contexts[0]!.sessions.find((each) =>
+        each.on.mock.calls.some(([name]) => name === "Page.lifecycleEvent"),
+      )!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      const navigate = (loaderId: string) =>
+        tabSession.emit("Page.frameNavigated", { frame: { id: "main", loaderId } });
+      const paint = (loaderId: string) =>
+        tabSession.emit("Page.lifecycleEvent", { frameId: "main", loaderId, name: "firstPaint" });
+      const pixels = Buffer.from("frame-A").toString("base64");
+      const frame = (sessionId: number, scrollY = 0) =>
+        session.emit("Page.screencastFrame", {
+          data: pixels,
+          sessionId,
+          metadata: { scrollOffsetX: 0, scrollOffsetY: scrollY },
+        });
+      const framesWaiting = Queue.clear(viewer.output).pipe(
+        Effect.map((items) => items.filter((item) => item._tag === "frame").length),
+      );
+      // Acked as a real stream acks, so no still comes to make up for a stall.
+      const nextFrame = Queue.take(viewer.output).pipe(
+        Effect.repeat({ until: (item) => item._tag === "frame" }),
+        Effect.flatMap((item) =>
+          item._tag === "frame"
+            ? Effect.as(item.ack, {
+                data: item.data.toString(),
+                document: item.view?.document ?? null,
+              })
+            : Effect.succeed(null),
+        ),
+      );
+
+      // A document's paint can draw its frame before the paint is heard: that frame has no view,
+      // and once the paint is heard a still goes out for a picture tied to the document.
+      navigate("doc-1");
+      frame(1);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: null });
+      paint("doc-1");
+      expect((yield* nextFrame)?.data).toBe("frame");
+      frame(2);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-1" });
+      // A reload paints alike before its paint is heard: nothing new to send until it is.
+      navigate("doc-2");
+      frame(3);
+      expect(yield* framesWaiting).toBe(0);
+      paint("doc-2");
+      expect((yield* nextFrame)?.data).toBe("frame");
+      frame(4);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-2" });
+      // Alike pixels at another scroll go too; alike at the same scroll don't.
+      frame(5, 40);
+      frame(6, 40);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-2" });
+      expect(yield* framesWaiting).toBe(0);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("sends a settle still when a duplicate frame overlaps an in-flight frame", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3284,6 +3352,8 @@ const realLoginPage = Effect.gen(function* () {
       yield* target.input(input);
       const items = yield* Queue.clear(target.output);
       sent.push(...items);
+      // A real stream acks each frame, so the browser sends no still to make up for a stall.
+      for (const item of items) if (item._tag === "frame") yield* item.ack;
       return items.flatMap((item) =>
         item._tag === "login" && item.requestId === input.requestId ? [item.result] : [],
       );
@@ -3297,9 +3367,9 @@ const realLoginPage = Effect.gen(function* () {
       for (;;) {
         const item = yield* Queue.take(target.output);
         sent.push(item);
-        if (item._tag === "frame" && item.view?.document === frameTree.frame.loaderId) {
-          return item.view;
-        }
+        if (item._tag !== "frame") continue;
+        yield* item.ack;
+        if (item.view?.document === frameTree.frame.loaderId) return item.view;
       }
     });
   const centre = (selector: string) =>
@@ -3334,7 +3404,7 @@ it.live(
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
         }
-        const { broker, tabId, viewer, open, request, value, sent, shownView, centre } =
+        const { broker, tabId, page, viewer, open, request, value, sent, shownView, centre } =
           yield* realLoginPage;
         yield* open(
           `${SIGN_IN_SITE}/login`,
@@ -3402,6 +3472,12 @@ it.live(
         );
         expect(yield* place("stale", shown)).toEqual([{ outcome: "moved" }]);
         expect(yield* value("[name=secret]")).toBe("");
+        // A reload paints the same pixels, which still come with a view of the new document.
+        yield* Effect.promise(() => page.reload());
+        const reloaded = yield* shownView(viewer);
+        expect(yield* place("reloaded", reloaded)).toEqual([
+          { outcome: "placed", kind: "password", field: "password" },
+        ]);
         const seen = JSON.stringify({ sent, logged, snapshot, tapped });
         // Searched for as written and as JSON writes it, since the password's quote and
         // backslash are escaped in `seen`.
