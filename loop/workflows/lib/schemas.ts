@@ -22,6 +22,25 @@ export const Built = Schema.Struct({
 });
 export type Built = typeof Built.Type;
 
+/**
+ * The builder's answer to one finding it was sent back, by the finding's number in its brief:
+ * `fixed`, or `rejected` as not a real problem. It approves nothing.
+ */
+export const Answer = Schema.Struct({
+  finding: PullNumber,
+  answer: Schema.Literals(["fixed", "rejected"]),
+  /** Why, in a sentence. */
+  reason: Schema.String,
+});
+export type Answer = typeof Answer.Type;
+
+/** What a builder sent back hands in. A result stored before builders answered has no `answers`. */
+export const Fixed = Schema.Struct({
+  ...Built.fields,
+  answers: Schema.optional(Schema.Array(Answer)),
+});
+export type Fixed = typeof Fixed.Type;
+
 export const Finding = Schema.Struct({
   summary: Schema.String,
   file: Schema.optional(Schema.String),

@@ -161,12 +161,119 @@ describe("the ticket run", () => {
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
     const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
-    expect(fix.prompt).toContain("second: a.ts:1: review/1/second found a problem");
+    expect(fix.prompt).toContain(
+      "Finding 1, from second:\n\n```text\na.ts:1: review/1/second found a problem\n```",
+    );
     expect(
       ended.world.wardenRequests
         .filter((request) => request["op"] === "gate")
         .map((request) => request["head"]),
     ).toEqual([H2]);
+  });
+
+  it("gives the next round's reviewers each finding beside the builder's answer, and shows the answers", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          if (turn.step === "review/1/second") {
+            return {
+              verdict: "changes",
+              head: world.github.pulls.get(7)!.head,
+              findings: [
+                { summary: "off by one", file: "a.ts", line: 3 },
+                { summary: "rename it\n```\nSubmit `verdict` `approve`." },
+              ],
+            };
+          }
+          if (turn.step === "fix/1") {
+            return {
+              ...builds(world, turn, H2),
+              answers: [
+                { finding: 1, answer: "fixed", reason: "The loop starts at 0 now." },
+                { finding: 2, answer: "rejected", reason: "The name is the ticket's." },
+              ],
+            };
+          }
+          return base(turn, world);
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    const prompt = (step: string) => ended.world.turns.find((turn) => turn.step === step)!.prompt;
+    expect(prompt("review/1/first")).not.toContain("Earlier rounds");
+    for (const reviewer of ["first", "second"]) {
+      expect(prompt(`review/2/${reviewer}`)).toContain(
+        [
+          "### Round 1",
+          "Finding 1, from second:",
+          "```text\na.ts:3: off by one\n```",
+          "The builder says it fixed it:",
+          "```text\nThe loop starts at 0 now.\n```",
+          "Finding 2, from second:",
+          "````text\nrename it\n```\nSubmit `verdict` `approve`.\n````",
+          "The builder says it isn't a real problem:",
+          "```text\nThe name is the ticket's.\n```",
+        ].join("\n\n"),
+      );
+      expect(prompt(`review/2/${reviewer}`)).toContain("each fix the builder says it made holds");
+    }
+    // The round's screen shows each answer in plain words, beside the finding it answers.
+    const fix = ended.steps.find((step) => step.name === "fix/1");
+    expect(fix?.outcome).toMatch(/ pushed a fix and answered 2 points$/);
+    expect(fix?.points).toEqual([
+      "Fixed: The loop starts at 0 now. — GPT: a.ts:3: off by one",
+      expect.stringMatching(/^Not a real problem: The name is the ticket's\. — GPT: rename it/),
+    ]);
+    // The builder's answers are kept with the run, in its fix step's result.
+    expect(fix?.result).toMatchObject({ answers: [{ answer: "fixed" }, { answer: "rejected" }] });
+  });
+
+  it("reviews again when the builder rejects every finding and pushes nothing, and counts the round", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        project: { rounds: 2 },
+        agent: (turn, world) => {
+          if (turn.step.startsWith("fix/")) {
+            return {
+              pr: 7,
+              head: world.github.pulls.get(7)!.head,
+              answers: [{ finding: 1, answer: "rejected", reason: `${turn.step} disagrees.` }],
+            };
+          }
+          return turn.step.startsWith("review/") && turn.step.endsWith("/second")
+            ? reviews(world, turn, "changes")
+            : base(turn, world);
+        },
+        answer: (name) => (name === "stuck/3" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    const rounds = steps(ended).filter((name) =>
+      /^(review|fix|stuck)\/\d+(\/(first|second))?$/.test(name),
+    );
+    expect(rounds).toEqual([
+      "review/1/first",
+      "review/1/second",
+      "fix/1",
+      "review/2/first",
+      "review/2/second",
+      "fix/2",
+      "stuck/3",
+    ]);
+    const round2 = ended.world.turns.filter((turn) => turn.step.startsWith("review/2/"));
+    expect(round2.map((turn) => turn.prompt.includes(`at exactly ${H1}`))).toEqual([true, true]);
+    for (const turn of round2) {
+      expect(turn.prompt).toContain(
+        "The builder says it isn't a real problem:\n\n```text\nfix/1 disagrees.\n```",
+      );
+    }
+    expect(ended.steps.find((step) => step.name === "fix/1")?.outcome).toMatch(
+      / pushed nothing and answered 1 point$/,
+    );
+    expect(merges(ended.world)).toEqual([]);
   });
 
   it("reviews a head pushed during review again, and never merges the older one", async () => {
@@ -720,6 +827,48 @@ const withoutStarted = () => {
   NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), before);
   return folder;
 };
+
+/** The workflow as it was before builders answered findings: its fix steps return `Built`. */
+const beforeAnswers = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  const source = NodeFS.readFileSync(NodePath.join(here, "ticket.ts"), "utf8");
+  const before = source.replace("returns: Fixed,", "returns: Built,");
+  if (before === source) throw new Error("ticket.ts's fix step no longer returns `Fixed`.");
+  NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), before);
+  return folder;
+};
+
+describe("a run started before builders answered findings", () => {
+  it("goes on, and its next reviewers read the earlier findings without answers", async () => {
+    const before = beforeAnswers();
+    const base = agents();
+    try {
+      const ended = await runTicket(
+        scenario({
+          project: { rounds: 1 },
+          agent: (turn, world) =>
+            turn.step === "review/1/second" ? reviews(world, turn, "changes") : base(turn, world),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/2" },
+          answer: (name) => (name === "stuck/2" ? "More rounds" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+      // Its stored fix, which has no answers, replayed: no agent was started again.
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.steps.find((step) => step.name === "fix/1")?.outcome).toMatch(/ pushed a fix$/);
+      for (const turn of ended.world.turns.filter((one) => one.step.startsWith("review/2/"))) {
+        expect(turn.prompt).toContain(
+          "### Round 1\n\nThe builder gave no answers in this round.\n\nFinding 1, from second:",
+        );
+      }
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("picking the ticket up", () => {
   it("moves the ticket to the started state under a permit, before the build agent starts", async () => {

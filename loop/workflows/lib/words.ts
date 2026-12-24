@@ -1,7 +1,7 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
-import type { SendBack } from "./briefs.ts";
-import type { Ci, Finding, Gate, Landed, Pull, Verdict } from "./schemas.ts";
+import { answersTo, point, type SendBack } from "./briefs.ts";
+import type { Answer, Ci, Fixed, Gate, Landed, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -51,11 +51,6 @@ export const round = (number: number) => `Round ${number}`;
 const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
-const point = (finding: Finding) =>
-  finding.file === undefined
-    ? finding.summary
-    : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}: ${finding.summary}`;
-
 /**
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.
@@ -98,6 +93,31 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
           text: `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
           points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
         };
+
+const answerWords = (answer: Answer | undefined) =>
+  answer === undefined
+    ? "No answer"
+    : `${answer.answer === "fixed" ? "Fixed" : "Not a real problem"}: ${answer.reason}`;
+
+/**
+ * What a builder sent back did, from `before`, the head it was sent back from: for findings,
+ * the builder's answer to each, then the finding, so a point cut short loses the finding's words
+ * first, which the step's task shows too.
+ */
+export const fixOutcome =
+  (builder: string, why: SendBack, before: string, who: (reviewer: string) => string) =>
+  (fixed: Fixed) => {
+    const pushed = fixed.head === before ? `${builder} pushed nothing` : `${builder} pushed a fix`;
+    if (why.kind !== "review" || fixed.answers === undefined) return pushed;
+    const answers = answersTo(why.findings, fixed.answers);
+    return {
+      text: `${pushed} and answered ${count(answers.filter((answer) => answer !== undefined).length, "point", "points")}`,
+      points: why.findings.map(
+        (finding, index) =>
+          `${answerWords(answers[index])} — ${who(finding.reviewer)}: ${point(finding)}`,
+      ),
+    };
+  };
 
 /** What a builder sent back does while it works. */
 export const fixTitle = (who: string, why: SendBack) =>
