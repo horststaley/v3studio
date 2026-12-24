@@ -18,7 +18,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { m } from "../../i18n/messages";
-import { useAppForeground } from "../../lib/appState";
+import { isAppForeground, useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
@@ -93,6 +93,7 @@ function BrowserPreviewScreen({
   const { themeVariables } = useAppearancePreferences();
   const prepared = usePreparedConnection(environmentId);
   const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const navigation = useNavigation();
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const [selectedTabId, setSelectedTabId] = useState(initialTabId);
@@ -155,12 +156,17 @@ function BrowserPreviewScreen({
         if (current?.requestId !== requestId) return current;
         return origin === null ? null : { ...current, origin };
       });
-      if (origin !== null) return;
+      // Leaving the screen while it was asked drops the request, alert and all.
+      if (origin !== null || !navigation.isFocused() || !isAppForeground()) return;
       Dialog.alert(
         m(msg("Can't sign in here")),
         result.outcome === "site"
           ? m(msg("This page has no http or https address, so there's nowhere to sign in."))
-          : m(msg("The browser didn't answer. Take control of the tab and try again.")),
+          : result.outcome === "notInControl"
+            ? m(msg("Take control of the tab to fill."))
+            : result.outcome === "notSent"
+              ? m(msg("The browser isn't connected, so nothing was sent."))
+              : m(msg("The browser didn't answer. Take control of the tab and try again.")),
       );
     });
   };

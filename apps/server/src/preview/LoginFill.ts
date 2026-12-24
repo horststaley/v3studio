@@ -80,11 +80,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     }
   };
   collect(document);
+  // closest() stops at a shadow root and at a frame's document, so this climbs through each
+  // shadow host and same-site frame element as well.
+  const hiddenAbove = (node) => {
+    for (let at = node; at; ) {
+      if (at.closest('[aria-hidden="true"], [inert]')) return true;
+      const root = at.getRootNode();
+      at = root.host || (root.defaultView && root.defaultView.frameElement) || null;
+    }
+    return false;
+  };
   const usable = (input) =>
     !input.matches(":disabled") &&
     !input.readOnly &&
     input.tabIndex >= 0 &&
-    !input.closest('[aria-hidden="true"], [inert]') &&
+    !hiddenAbove(input) &&
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
@@ -96,15 +106,16 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const codeHint = /one.?time|\\botp\\b|totp|2fa|two.?factor|mfa|verification|passcode|security.?code|auth(entication)?.?code|sms.?code/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
-  const named = (input) => tokens(input).includes("one-time-code");
-  // A hint names a code field only when nothing marks it as a username or email field.
+  const named = (input) => textual(input) && tokens(input).includes("one-time-code");
+  // A hint names a code field only when nothing marks or names it as a username or email field.
   const isCode = (input) =>
-    textual(input) &&
-    (named(input) ||
-      (input.type !== "email" &&
-        !tokens(input).includes("username") &&
-        !tokens(input).includes("email") &&
-        codeHint.test(hint(input))));
+    named(input) ||
+    (textual(input) &&
+      input.type !== "email" &&
+      !tokens(input).includes("username") &&
+      !tokens(input).includes("email") &&
+      !/e-?mail|user.?name/.test(hint(input)) &&
+      codeHint.test(hint(input)));
   const passwords = candidates.filter(
     (input) => input.type === "password" && !tokens(input).includes("new-password"),
   );
@@ -130,8 +141,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
         other.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
   // Outside a form, the field just before the password is its username, not any email field.
+  // Without a password, a field named for an account beats one that only takes an email.
   const username = !password
-    ? usernames.find((input) => tokens(input).includes("username")) || usernames[0] || null
+    ? usernames.find((input) => tokens(input).includes("username")) ||
+      usernames.find((input) => /user|login|identifier|account/.test(hint(input))) ||
+      usernames[0] ||
+      null
     : password.form
       ? usernames.find((input) => input.form === password.form) ||
         before(password).filter((input) => input.form === password.form).at(-1) ||
@@ -146,15 +161,25 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     (kind === "password"
       ? input.type === "password"
       : textual(input) && (kind !== "username" || input.type !== "number"));
+  // Weakly held, so a field the page drops takes its value with it.
   const marks = (globalThis[MARKS] ??= new Set());
+  const setterOf = (input) =>
+    Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView.HTMLInputElement.prototype, "value")
+      .set;
   const setValue = (input, value, kind) => {
     const view = input.ownerDocument.defaultView;
-    const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value").set;
+    const setter = setterOf(input);
     input.focus();
     if (!fits(input, kind)) return false;
+    const previous = input.value;
     setter.call(input, value);
+    // A number field drops what isn't a number; that value wasn't typed.
+    if (input.value !== value) {
+      setter.call(input, previous);
+      return false;
+    }
     // The agent's snapshot reads this world's marks and hides what was filled.
-    marks.add(input);
+    marks.add(new WeakRef(input));
     input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new view.Event("change", { bubbles: true }));
     return true;
@@ -164,22 +189,41 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const setCode = (input, value) => {
     if (input.maxLength !== 1 || value.length < 2) return setValue(input, value, "oneTimeCode");
     const size = input.getBoundingClientRect();
-    const boxes = [];
-    for (const other of candidates.slice(candidates.indexOf(input))) {
+    const alike = (other) => {
       const rect = other.getBoundingClientRect();
-      const alike =
+      return (
         other.maxLength === 1 &&
         textual(other) &&
         other.form === input.form &&
+        Math.abs(rect.top - size.top) <= 1 &&
         Math.abs(rect.width - size.width) <= 1 &&
-        Math.abs(rect.height - size.height) <= 1;
-      if (!alike) break;
+        Math.abs(rect.height - size.height) <= 1
+      );
+    };
+    // The run reaches back too: the box marked for the code needn't be the first.
+    let first = candidates.indexOf(input);
+    while (first > 0 && alike(candidates[first - 1])) first -= 1;
+    const boxes = [];
+    for (const other of candidates.slice(first)) {
+      if (!alike(other)) break;
       boxes.push(other);
     }
-    if (boxes.length !== [...value].length) return false;
-    return [...value].every((character, index) =>
-      setValue(boxes[index], character, "oneTimeCode"),
-    );
+    const characters = [...value];
+    if (boxes.length !== characters.length) return false;
+    const typed = [];
+    for (const [index, character] of characters.entries()) {
+      if (setValue(boxes[index], character, "oneTimeCode")) {
+        typed.push(boxes[index]);
+        continue;
+      }
+      // A box the page took away midway leaves no part of the code behind.
+      for (const box of typed) {
+        setterOf(box).call(box, "");
+        box.dispatchEvent(new box.ownerDocument.defaultView.Event("input", { bubbles: true, composed: true }));
+      }
+      return false;
+    }
+    return true;
   };
   const filled = [];
   for (const kind of ["username", "password", "oneTimeCode"]) {

@@ -175,6 +175,42 @@ describe("sign-in fill", () => {
     for (const trap of ["loginTrap", "hiddenUser", "offUser", "trapPass"]) {
       expect(await value(`[name=${trap}]`), trap).toBe("");
     }
+
+    // Hidden from above a shadow root counts too.
+    await open(
+      `${SITE}/shadow-trap`,
+      `<div inert><span id="host"></span></div><input name="user" autocomplete="username">
+        <script>
+          document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+            '<input name="shadowUser" autocomplete="username">';
+        </script>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+    });
+    expect(await value("[name=user]")).toBe(USERNAME);
+    expect(await value("[name=shadowUser]")).toBe("");
+
+    // And from above a same-site frame.
+    pages.set(`${SITE}/hidden-frame`, page(`<input name="framePass" type="password">`));
+    await open(
+      `${SITE}/frame-trap`,
+      `<div aria-hidden="true"><iframe src="${SITE}/hidden-frame" style="width:400px;height:200px"></iframe></div>
+        <input name="pass" type="password">`,
+    );
+    await tab.frame({ url: `${SITE}/hidden-frame` })!.waitForLoadState();
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: ["password"],
+    });
+    expect(await value("[name=pass]")).toBe(PASSWORD);
+    expect(
+      await tab
+        .frame({ url: `${SITE}/hidden-frame` })!
+        .locator("input")
+        .inputValue(),
+    ).toBe("");
   });
 
   it("takes a field marked as email for the username, even when its name says verification", async () => {
@@ -187,6 +223,19 @@ describe("sign-in fill", () => {
     expect(
       await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
     ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"] });
+    expect(await value("[name=verificationEmail]")).toBe(USERNAME);
+    expect(await value("[name=otp]")).toBe(CODE);
+
+    // Named for an email without saying so in its type, it still isn't the code field.
+    await open(
+      `${SITE}/verify-text`,
+      `<form><input name="verificationEmail" aria-label="Email">
+        <input name="otp" autocomplete="one-time-code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME, oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["username", "oneTimeCode"],
+    });
     expect(await value("[name=verificationEmail]")).toBe(USERNAME);
     expect(await value("[name=otp]")).toBe(CODE);
   });
@@ -202,6 +251,19 @@ describe("sign-in fill", () => {
       filled: ["username", "password"],
     });
     expect(await value("[name=loginId]")).toBe(USERNAME);
+    expect(await value("[name=newsletter]")).toBe("");
+
+    // With no password yet, a field named for the account beats a newsletter's email field.
+    await open(
+      `${SITE}/identifier-first`,
+      `<header><input name="newsletter" type="email" placeholder="Email"></header>
+        <form><input name="identifier"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { username: USERNAME })).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+    });
+    expect(await value("[name=identifier]")).toBe(USERNAME);
     expect(await value("[name=newsletter]")).toBe("");
   });
 
@@ -250,6 +312,66 @@ describe("sign-in fill", () => {
     for (const name of ["e0", "e1", "e4", "initial"]) {
       expect(await value(`[name=${name}]`), name).toBe("");
     }
+
+    // The box marked for the code needn't be the first of the run.
+    await open(
+      `${SITE}/marked-second`,
+      [...CODE]
+        .map(
+          (_, index) =>
+            `<input name="m${index}" maxlength="1"${index === 1 ? ' autocomplete="one-time-code"' : ""}>`,
+        )
+        .join(""),
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+    });
+    const marked = await Promise.all([...CODE].map((_, index) => value(`[name=m${index}]`)));
+    expect(marked.join("")).toBe(CODE);
+
+    // Two rows of boxes are two groups, not one code.
+    const row = (from: number) =>
+      [from, from + 1, from + 2]
+        .map((index) => `<input name="r${index}" maxlength="1" autocomplete="one-time-code">`)
+        .join("");
+    await open(`${SITE}/rows`, `<form><div>${row(0)}</div><div>${row(3)}</div></form>`);
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    expect(await value("[name=r0]")).toBe("");
+
+    // A box the page takes away midway leaves none of the code behind.
+    await open(
+      `${SITE}/vanishing`,
+      [...CODE]
+        .map(
+          (_, index) =>
+            `<input name="v${index}" maxlength="1" autocomplete="one-time-code"${index === 3 ? ' onfocus="this.remove()"' : ""}>`,
+        )
+        .join(""),
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    for (const name of ["v0", "v1", "v2"]) {
+      expect(await value(`[name=${name}]`), name).toBe("");
+    }
+  });
+
+  it("finds the code field past a password field marked for a code, and checks what it took", async () => {
+    await open(
+      `${SITE}/pin-then-code`,
+      `<form><input name="pin" type="password" autocomplete="one-time-code">
+        <input name="otp" autocomplete="one-time-code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({
+      outcome: "filled",
+      filled: ["oneTimeCode"],
+    });
+    expect(await value("[name=otp]")).toBe(CODE);
+    expect(await value("[name=pin]")).toBe("");
+
+    // A number field drops letters, so a code with letters isn't reported as typed.
+    await open(`${SITE}/numeric`, `<input name="otp" type="number" autocomplete="one-time-code">`);
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: "AB12CD" })).toEqual({ outcome: "noField" });
+    expect(await value("[name=otp]")).toBe("");
   });
 
   it("types nothing once the page has moved to another site", async () => {

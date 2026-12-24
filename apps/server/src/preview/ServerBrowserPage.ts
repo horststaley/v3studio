@@ -282,7 +282,10 @@ const DOTTED_SCRIPT = `(() => {
   visit(document);
   const marks = globalThis[${JSON.stringify(SIGNED_IN_FIELDS)}];
   if (marks instanceof Set) {
-    for (const field of marks) if (typeof field.value === "string") push(field.value);
+    for (const mark of marks) {
+      const field = mark instanceof WeakRef ? mark.deref() : undefined;
+      if (field && typeof field.value === "string") push(field.value);
+    }
   }
   return [...new Set(values.filter((value) => value.trim()))];
 })()`;

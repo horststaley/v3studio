@@ -173,6 +173,26 @@ function HeadlessBrowserDownloadButton(props: {
 
 const MAX_REFUSALS = 3;
 
+// The server bounds its own sign-in work well within this; a server too old to know sign-in
+// never answers at all.
+const LOGIN_ANSWER_MS = 20_000;
+
+/**
+ * Answers a sign-in request that got none in time. Built outside the component, so the timer
+ * holds the request's id and no value it carried.
+ */
+function expireLogin(
+  pending: Map<string, (result: PreviewStreamViewerLoginResult) => void>,
+  requestId: string,
+  resolve: (result: PreviewStreamViewerLoginResult) => void,
+) {
+  setTimeout(() => {
+    if (pending.get(requestId) !== resolve) return;
+    pending.delete(requestId);
+    resolve({ outcome: "failed" });
+  }, LOGIN_ANSWER_MS);
+}
+
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
     Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
@@ -361,6 +381,7 @@ function PreviewStreamDocumentView({
         return;
       }
       pendingLogins.current.set(request.requestId, resolve);
+      expireLogin(pendingLogins.current, request.requestId, resolve);
       view.injectJavaScript(`window.T3PreviewStream?.login(${scriptLiteral(request)}); true;`);
     });
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts

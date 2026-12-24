@@ -1,3 +1,4 @@
+import type { PreviewStreamLoginFieldKind } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Platform, View, type TextInputInstance } from "react-native";
@@ -7,6 +8,7 @@ import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetScrollView } from "../../components/ui/SheetScrollView";
+import type { PreviewStreamViewerLoginResult } from "./preview-stream-document";
 import type { PreviewStreamRef } from "./PreviewStreamWebView";
 import {
   afterSignIn,
@@ -21,6 +23,39 @@ import {
   type SignInNotice,
   type SignInValues,
 } from "./signIn";
+
+interface FillingSheet {
+  readonly setBusy: (busy: boolean) => void;
+  readonly setValues: (update: (current: SignInValues) => SignInValues) => void;
+  readonly setNotice: (notice: SignInNotice | null) => void;
+  readonly setSiteLost: (lost: boolean) => void;
+  readonly setNextPage: (next: boolean) => void;
+  readonly nextPageRef: { current: boolean };
+  readonly onClose: () => void;
+}
+
+/**
+ * What the sheet does with a fill's answer. Built outside the component, so a pending answer
+ * holds the sheet's setters and the kinds sent, but no render's values: closing the sheet while
+ * a fill is on its way lets go of them.
+ */
+function answerFill(sheet: FillingSheet, sent: ReadonlyArray<PreviewStreamLoginFieldKind>) {
+  return (result: PreviewStreamViewerLoginResult) => {
+    sheet.setBusy(false);
+    const step = afterSignIn(sent, result);
+    // The fields are locked while a fill is on its way, so what was sent is what they hold.
+    sheet.setValues((current) =>
+      step.next === "done" ? NO_SIGN_IN_VALUES : keptSignInValues(current, result),
+    );
+    sheet.setNotice(step.notice);
+    if (step.next === "siteLost") sheet.setSiteLost(true);
+    if (step.next === "done") sheet.onClose();
+    if (step.next === "nextPage") {
+      sheet.nextPageRef.current = true;
+      sheet.setNextPage(true);
+    }
+  };
+}
 
 /**
  * A native form a password manager can fill, typed into the streamed page's own sign-in fields.
@@ -55,21 +90,19 @@ export function SignInSheet(props: {
     if (!canFill) return;
     setBusy(true);
     setNotice(null);
-    // The answer remembers only which kinds went, so closing the sheet lets go of every value.
-    const sent = signInKinds(values);
-    void props.login(signInRequest(signInRequestId(), site.origin, values)).then((result) => {
-      setBusy(false);
-      const step = afterSignIn(sent, result);
-      // Edits made while the fill was in flight stay, but what was filled goes.
-      setValues((current) => keptSignInValues(current, result));
-      setNotice(step.notice);
-      if (step.next === "siteLost") setSiteLost(true);
-      if (step.next === "done") close();
-      if (step.next === "nextPage") {
-        nextPageRef.current = true;
-        setNextPage(true);
-      }
-    });
+    const answer = answerFill(
+      {
+        setBusy,
+        setValues,
+        setNotice,
+        setSiteLost,
+        setNextPage,
+        nextPageRef,
+        onClose: props.onClose,
+      },
+      signInKinds(values),
+    );
+    void props.login(signInRequest(signInRequestId(), site.origin, values)).then(answer);
   };
   const noticeText = notice ? signInNoticeText(gt, notice) : null;
 
@@ -135,7 +168,7 @@ export function SignInSheet(props: {
           placeholder={gt`Username`}
           value={values.username}
           onChangeText={(username) => setValues((current) => ({ ...current, username }))}
-          editable={!siteLost}
+          editable={!siteLost && !busy}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
@@ -150,7 +183,7 @@ export function SignInSheet(props: {
           placeholder={gt`Password`}
           value={values.password}
           onChangeText={(password) => setValues((current) => ({ ...current, password }))}
-          editable={!siteLost}
+          editable={!siteLost && !busy}
           {...signInFieldProps("password", Platform.OS)}
           autoCapitalize="none"
           autoCorrect={false}
@@ -165,7 +198,7 @@ export function SignInSheet(props: {
           placeholder={gt`One-time code`}
           value={values.oneTimeCode}
           onChangeText={(oneTimeCode) => setValues((current) => ({ ...current, oneTimeCode }))}
-          editable={!siteLost}
+          editable={!siteLost && !busy}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}

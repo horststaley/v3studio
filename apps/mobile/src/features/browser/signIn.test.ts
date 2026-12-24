@@ -59,7 +59,7 @@ describe("sign-in sheet", () => {
     const all = { outcome: "filled", filled: ["username", "password", "oneTimeCode"] } as const;
     expect(keptSignInValues(values, all)).toEqual(NO_SIGN_IN_VALUES);
     expect(afterSignIn(signInKinds(values), all)).toEqual({ notice: null, next: "done" });
-    // Only what was sent counts: a value typed while the fill was on its way stays for later.
+    // Only the kinds sent decide whether the sheet is done.
     expect(afterSignIn(["username"], filled)).toEqual({ notice: null, next: "done" });
   });
 
