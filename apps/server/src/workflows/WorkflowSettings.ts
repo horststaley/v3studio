@@ -3,6 +3,7 @@
 // whole before it is kept, so a failed one leaves the last good version in force.
 import {
   ProjectId,
+  type VcsRemote,
   type WorkflowSettingsChoices,
   type WorkflowSettingsChoicesInput,
   WorkflowSettingsError,
@@ -16,9 +17,11 @@ import {
   WorkflowSettingsValues as WorkflowSettingsValuesSchema,
   type WorkflowSettingsVersion,
 } from "@t3tools/contracts";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -33,7 +36,6 @@ import {
   type SettingsSource,
   type Stored,
   undone,
-  withConfirmed,
 } from "./settings.ts";
 
 /** A version as the table keeps it. */
@@ -241,6 +243,12 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
   const service = (deps: {
     readonly runsUnderWay: (file: string) => Effect.Effect<number>;
     readonly changed: (file: string) => Effect.Effect<void>;
+    /** Why `file` would not load with `values` as `name`'s settings; undefined when it would. */
+    readonly verify: (
+      file: string,
+      name: string,
+      values: WorkflowSettingsValues,
+    ) => Effect.Effect<string | undefined>;
   }) => {
     const group = Effect.fn("WorkflowSettings.group")(function* (
       file: string,
@@ -294,43 +302,55 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
       }
       const values = filled(declaration, given);
-      // Until the app can ask for the owner's confirmation at the warden, these come from the files.
-      const confirmed =
-        seed === undefined ? values : withConfirmed(declaration, values, seed.values);
+      // Until the app can ask for the owner's confirmation at the warden, a confirm field stays as
+      // the files give it, or where they give nothing, as it is now (which `now` reads with the
+      // files' values over the saved ones). An entry added or removed counts too: it sets or drops
+      // what its confirm fields hold.
+      const current = { shared: now.shared, entries: now.entries };
+      const fromFiles = (entry: string) => seed?.values.entries[entry] ?? current.entries[entry];
       const unconfirmed = [
         ...declaration.shared
           .filter(
-            (field) =>
-              field.confirm && !same(values.shared[field.key], confirmed.shared[field.key]),
+            (field) => field.confirm && !same(values.shared[field.key], current.shared[field.key]),
           )
           .map((field) => ({ entry: null, field: field.key })),
-        ...Object.entries(values.entries).flatMap(([entry, { values: fields }]) =>
-          declaration.fields
-            .filter(
-              (field) =>
-                field.confirm &&
-                !same(fields[field.key], confirmed.entries[entry]?.values[field.key]),
-            )
-            .map((field) => ({ entry, field: field.key })),
-        ),
+        ...[...new Set([...Object.keys(values.entries), ...Object.keys(current.entries)])]
+          .toSorted()
+          .flatMap((entry) =>
+            declaration.fields
+              .filter(
+                (field) =>
+                  field.confirm &&
+                  !same(
+                    values.entries[entry]?.values[field.key],
+                    fromFiles(entry)?.values[field.key],
+                  ),
+              )
+              .map((field) => ({ entry, field: field.key })),
+          ),
       ].map((place) => ({
         ...place,
         message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
       }));
-      const found = [...unconfirmed, ...problems(at.declared, confirmed)];
+      const found = [...unconfirmed, ...problems(at.declared, values)];
       if (found.length > 0) {
         return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
       }
-      if (same(confirmed, { shared: now.shared, entries: now.entries })) {
-        return { version: now.version };
+      if (same(values, current)) return { version: now.version };
+      const unloadable = yield* deps.verify(at.file, name, values);
+      if (unloadable !== undefined) {
+        return yield* refusal(
+          `Nothing was saved: ${at.file} would not load with these settings: ${unloadable}`,
+          [{ entry: null, field: null, message: unloadable }],
+        );
       }
-      const version = yield* store.insert(name, baseVersion, confirmed, by, note);
+      const version = yield* store.insert(name, baseVersion, values, by, note);
       if (version === "stale") {
         return yield* refusal(
           "These settings were changed on another device since you opened them. Look at them again, then save.",
         );
       }
-      live.set(name, { version, values: confirmed });
+      live.set(name, { version, values });
       yield* deps.changed(at.file);
       return { version };
     });
@@ -420,13 +440,68 @@ export const memoryStore = (): SettingsStore => {
   };
 };
 
+const GITHUB_HOSTS = new Set(["github.com", "ssh.github.com", "www.github.com"]);
+
+/**
+ * The GitHub repositories `remotes` name, as `owner/name` in lower case, the primary remote's
+ * first. A remote on another host, or through an SSH alias, names none.
+ */
+export const githubRepos = (remotes: ReadonlyArray<VcsRemote>): ReadonlyArray<string> => [
+  ...new Set(
+    remotes
+      .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+      .flatMap((remote) => {
+        const repository = parseGitRemoteRepository(remote.url);
+        if (repository === null || !GITHUB_HOSTS.has(repository.host)) return [];
+        return repository.path.split("/").length === 2 ? [repository.path] : [];
+      }),
+  ),
+];
+
+/** The repositories a project's git remotes name on GitHub, read from its checkout. */
+export const projectRepos = Effect.fn("WorkflowSettings.projectRepos")(function* <E1, E2>(
+  deps: {
+    readonly workspaceRoot: (projectId: ProjectId) => Effect.Effect<Option.Option<string>, E1>;
+    readonly remotes: (cwd: string) => Effect.Effect<ReadonlyArray<VcsRemote>, E2>;
+  },
+  project: string,
+): Effect.fn.Return<WorkflowSettingsChoices> {
+  const root = yield* deps
+    .workspaceRoot(ProjectId.make(project))
+    .pipe(Effect.orElseSucceed(() => Option.none<string>()));
+  if (Option.isNone(root)) {
+    return {
+      choices: [],
+      problem: "The project isn't on this server, so its remotes can't be read.",
+    };
+  }
+  return yield* deps.remotes(root.value).pipe(
+    Effect.map((remotes) => {
+      const repos = githubRepos(remotes);
+      return repos.length === 0
+        ? {
+            choices: [],
+            problem: "The project's checkout has no GitHub remote, so type the repository.",
+            typed: true,
+          }
+        : { choices: repos.map((repo) => ({ value: repo, label: repo })), problem: null };
+    }),
+    Effect.catch((error) =>
+      Effect.succeed({
+        choices: [],
+        problem: `The project's remotes could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+    ),
+  );
+});
+
 /**
  * The labels or states a project's tracker offers. Labels are the tracker's own; states are read
  * from one of the project's tickets, since a tracker gives them only with a ticket.
  */
 export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(function* (
   issues: IssueService["Service"],
-  input: WorkflowSettingsChoicesInput,
+  input: WorkflowSettingsChoicesInput & { readonly from: "tracker-labels" | "tracker-states" },
 ): Effect.fn.Return<WorkflowSettingsChoices> {
   const projectId = ProjectId.make(input.project);
   const why = (error: unknown) => ({

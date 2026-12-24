@@ -276,9 +276,11 @@ export const LOOP = {
       group: PROJECT,
     },
     repo: {
-      kind: "text",
+      kind: "choice",
+      from: "repos",
+      project: "project",
       title: "Repository",
-      help: "owner/name on GitHub, in lowercase, as the warden's policies name it",
+      help: "The GitHub repository the project's checkout pushes to, as the warden's policies name it",
       group: PROJECT,
     },
     base: {

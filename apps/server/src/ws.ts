@@ -1984,6 +1984,7 @@ export const layerWsRpc = (
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
+      const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -3116,7 +3117,22 @@ export const layerWsRpc = (
         [WS_METHODS.workflowSettingsUndo]: (input) =>
           Effect.flatMap(signedInAs, (by) => workflowSettings.undo(input, by)),
         [WS_METHODS.workflowSettingsChoices]: (input) =>
-          WorkflowSettings.trackerChoices(issues, input),
+          input.from === "repos"
+            ? WorkflowSettings.projectRepos(
+                {
+                  workspaceRoot: (projectId) =>
+                    projectService
+                      .getById(projectId)
+                      .pipe(Effect.map(Option.map((project) => project.workspaceRoot))),
+                  remotes: (cwd) =>
+                    vcsRegistry.resolve({ cwd }).pipe(
+                      Effect.flatMap((handle) => handle.driver.listRemotes(cwd)),
+                      Effect.map((listed) => listed.remotes),
+                    ),
+                },
+                input.project,
+              )
+            : WorkflowSettings.trackerChoices(issues, { project: input.project, from: input.from }),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

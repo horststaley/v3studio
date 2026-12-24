@@ -21,6 +21,8 @@ export type WorkflowSettingsFieldKind = typeof WorkflowSettingsFieldKind.Type;
 /** Where a choice's values come from when the declaration does not list them. */
 export const WorkflowSettingsSource = Schema.Literals([
   "projects",
+  /** The GitHub repositories a project's git remotes name, as `owner/name` in lower case. */
+  "repos",
   "branches",
   "tracker-labels",
   "tracker-states",
@@ -141,9 +143,9 @@ export type WorkflowSettingsUndoInput = typeof WorkflowSettingsUndoInput.Type;
 export const WorkflowSettingsSaveResult = Schema.Struct({ version: Schema.Number });
 export type WorkflowSettingsSaveResult = typeof WorkflowSettingsSaveResult.Type;
 
-/** The values a tracker offers for a project, which only the server can read. */
+/** The values a project's remotes or tracker offer, which only the server can read. */
 export const WorkflowSettingsChoicesInput = Schema.Struct({
-  from: Schema.Literals(["tracker-labels", "tracker-states"]),
+  from: Schema.Literals(["repos", "tracker-labels", "tracker-states"]),
   project: Schema.String,
 });
 export type WorkflowSettingsChoicesInput = typeof WorkflowSettingsChoicesInput.Type;
@@ -152,6 +154,8 @@ export const WorkflowSettingsChoices = Schema.Struct({
   choices: Schema.Array(WorkflowSettingsOption),
   /** Why the list could not be read; the field keeps its saved value. */
   problem: Schema.NullOr(Schema.String),
+  /** The list was read and has nothing in it, so the value is typed instead. */
+  typed: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkflowSettingsChoices = typeof WorkflowSettingsChoices.Type;
 

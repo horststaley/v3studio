@@ -4,7 +4,9 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { declare, type SettingsInput, type SettingsSource } from "./settings.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
@@ -52,10 +54,14 @@ const seeded =
 
 const app = { label: "Phone", sessionId: "session-1" };
 
-/** A registry over `store` that has taken one file declaring `input`, as a load would. */
+/**
+ * A registry over `store` that has taken one file declaring `input`, as a load would. Its file
+ * fails to load with values `breaks` names, as one whose triggers refuse them would.
+ */
 const loaded = Effect.fn("loaded")(function* (
   input: SettingsInput,
   store: WorkflowSettings.SettingsStore = WorkflowSettings.memoryStore(),
+  breaks: (values: WorkflowSettingsValues) => string | undefined = () => undefined,
 ) {
   const registry = yield* WorkflowSettings.makeRegistry(store);
   const reloads: Array<string> = [];
@@ -67,6 +73,15 @@ const loaded = Effect.fn("loaded")(function* (
   const service = registry.service({
     runsUnderWay: () => Effect.succeed(2),
     changed: (file) => Effect.sync(() => reloads.push(file)),
+    verify: (_file, name, values) =>
+      Effect.sync(() => {
+        try {
+          declare(name, input, { get: () => ({ version: 99, values }) });
+          return breaks(values);
+        } catch (error) {
+          return String(error);
+        }
+      }),
   });
   return { registry, store, made, service, reloads, load };
 });
@@ -327,7 +342,12 @@ it.effect("undo sets back what one version changed, over what came after it", ()
 
 it.effect("undo refuses a version that changed an entry no longer there", () =>
   Effect.gen(function* () {
-    const { service } = yield* loaded(loop(seeded()));
+    // Reviewers changeable here, so entries can come and go.
+    const input = loop(seeded());
+    const { service } = yield* loaded({
+      ...input,
+      fields: { ...input.fields, reviewers: { ...input.fields!["reviewers"]!, confirm: false } },
+    });
     const first = valuesOf((yield* service.list).groups[0]!);
     const extra = {
       on: true,
@@ -408,4 +428,185 @@ it.effect("the database keeps each version, and a second save over one version i
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") })));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a save that would stop the file loading keeps nothing", () =>
+  Effect.gen(function* () {
+    const { service, reloads } = yield* loaded(loop(seeded()), undefined, (values) =>
+      values.shared["sweep"] === "30 seconds" ? "every: run at most once a minute" : undefined,
+    );
+    const values = valuesOf((yield* service.list).groups[0]!);
+    const refused = yield* service
+      .save(
+        { name: "loop", baseVersion: 1, values: { ...values, shared: { sweep: "30 seconds" } } },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.include(refused.message, "loop.ts would not load with these settings");
+    assert.include(refused.message, "at most once a minute");
+    assert.strictEqual((yield* service.list).groups[0]?.version, 1);
+    assert.deepStrictEqual(reloads, []);
+  }),
+);
+
+it.effect("adding or removing an entry can't set or drop its confirm fields", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded(loop(seeded()));
+    const values = valuesOf((yield* service.list).groups[0]!);
+    const removed = yield* service
+      .save({ name: "loop", baseVersion: 1, values: { ...values, entries: {} } }, app)
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(
+      removed.problems.map((problem) => [problem.entry, problem.field]),
+      [["app", "reviewers"]],
+    );
+    const added = yield* service
+      .save(
+        {
+          name: "loop",
+          baseVersion: 1,
+          values: {
+            ...values,
+            entries: {
+              ...values.entries,
+              web: { on: true, values: { ...values.entries["app"]!.values, project: "p2" } },
+            },
+          },
+        },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.deepStrictEqual(
+      added.problems.map((problem) => [problem.entry, problem.field]),
+      [["web", "reviewers"]],
+    );
+    // An entry with nothing in its confirm fields comes and goes freely.
+    const bare = {
+      on: true,
+      values: Object.fromEntries(
+        Object.entries(values.entries["app"]!.values).filter(([key]) => key !== "reviewers"),
+      ),
+    };
+    const noReviewers = yield* service
+      .save(
+        {
+          name: "loop",
+          baseVersion: 1,
+          values: { ...values, entries: { ...values.entries, web: bare } },
+        },
+        app,
+      )
+      .pipe(Effect.flip);
+    // Refused only for lacking the reviewers the field needs, not as a confirm change.
+    assert.deepStrictEqual(noReviewers.problems, [
+      { entry: "web", field: "reviewers", message: "Reviewers needs a value." },
+    ]);
+  }),
+);
+
+it("once values are saved, the workflow's rules still hold for the confirm fields the files give", () => {
+  const saved = declare("loop", loop(seeded())).handle.now();
+  const source: SettingsSource = {
+    get: () => ({ version: 2, values: { shared: saved.shared, entries: saved.entries } }),
+  };
+  const twice: SettingsInput = {
+    ...loop(() => ({
+      from: "projects.json",
+      values: {
+        entries: {
+          app: {
+            values: {
+              project: "p1",
+              base: "main",
+              reviewers: [
+                { name: "a", model: model("gpt") },
+                { name: "b", model: model("gpt") },
+              ],
+            },
+          },
+        },
+      },
+    })),
+    check: (values) =>
+      Object.entries(values.entries).flatMap(([entry, { values: fields }]) => {
+        const models = (fields["reviewers"] as ReadonlyArray<{ model: { model: string } }>).map(
+          (slot) => slot.model.model,
+        );
+        return [
+          ...(new Set(models).size === models.length
+            ? []
+            : [{ entry, field: "reviewers", message: "each reviewer needs a model of its own" }]),
+          // A rule on a field the files no longer give doesn't stop the file loading.
+          { entry, field: "base", message: "not looked at once saved" },
+        ];
+      }),
+  };
+  assert.throws(() => declare("loop", twice, source), "each reviewer needs a model of its own");
+  assert.doesNotThrow(() =>
+    declare("loop", { ...twice, check: (values) => twice.check!(values).slice(1) }, source),
+  );
+});
+
+class NotARepository extends Schema.TaggedError<NotARepository>()("NotARepository", {
+  message: Schema.String,
+}) {}
+
+const remote = (name: string, url: string, isPrimary = false) => ({
+  name,
+  url,
+  pushUrl: Option.none(),
+  isPrimary,
+});
+
+it("a project's repositories are the GitHub repos its remotes name, the primary's first", () => {
+  assert.deepStrictEqual(
+    WorkflowSettings.githubRepos([
+      remote("upstream", "https://github.com/Someone/Tool.git"),
+      remote("origin", "git@github.com:Me/Tool.git", true),
+      remote("mirror", "https://gitlab.com/me/tool.git"),
+      remote("alias", "work:me/tool"),
+      remote("again", "ssh://git@ssh.github.com:443/me/tool.git"),
+    ]),
+    ["me/tool", "someone/tool"],
+  );
+});
+
+it.effect("a project with no GitHub remote is typed, and one that can't be read says why", () =>
+  Effect.gen(function* () {
+    const root = (found: boolean) => () =>
+      Effect.succeed(found ? Option.some("/code/tool") : Option.none<string>());
+    const remotes = (listed: ReadonlyArray<ReturnType<typeof remote>>) => () =>
+      Effect.succeed(listed);
+    assert.deepStrictEqual(
+      yield* WorkflowSettings.projectRepos(
+        {
+          workspaceRoot: root(true),
+          remotes: remotes([remote("origin", "git@github.com:me/tool", true)]),
+        },
+        "p1",
+      ),
+      { choices: [{ value: "me/tool", label: "me/tool" }], problem: null },
+    );
+    const none = yield* WorkflowSettings.projectRepos(
+      { workspaceRoot: root(true), remotes: remotes([]) },
+      "p1",
+    );
+    assert.isTrue(none.typed);
+    assert.include(none.problem ?? "", "no GitHub remote");
+    const gone = yield* WorkflowSettings.projectRepos(
+      { workspaceRoot: root(false), remotes: remotes([]) },
+      "p1",
+    );
+    assert.isUndefined(gone.typed);
+    assert.include(gone.problem ?? "", "isn't on this server");
+    const broken = yield* WorkflowSettings.projectRepos(
+      {
+        workspaceRoot: root(true),
+        remotes: () => Effect.fail(new NotARepository({ message: "not a git repository" })),
+      },
+      "p1",
+    );
+    assert.isUndefined(broken.typed);
+    assert.include(broken.problem ?? "", "not a git repository");
+  }),
 );

@@ -118,7 +118,7 @@ const FIELD_OPTIONS = [
   "spans",
 ];
 const SOURCES: Readonly<Record<string, ReadonlyArray<WorkflowSettingsSource>>> = {
-  choice: ["projects", "branches", "tracker-states"],
+  choice: ["projects", "repos", "branches", "tracker-states"],
   choices: ["tracker-labels"],
 };
 const KINDS: ReadonlyArray<WorkflowSettingsFieldKind> = [
@@ -314,13 +314,7 @@ const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
   if (!isRecord(fields)) throw new Error(`${where} is each field by its name.`);
   const made = Object.entries(fields).map(([key, input]) => fieldOf(where, key, input));
   for (const field of made) {
-    if (
-      field.from !== "branches" &&
-      field.from !== "tracker-labels" &&
-      field.from !== "tracker-states"
-    ) {
-      continue;
-    }
+    if (field.from === undefined || field.from === "projects") continue;
     const project = made.find((other) => other.key === field.project);
     if (project === undefined || project.from !== "projects") {
       throw new Error(
@@ -614,11 +608,24 @@ export const declare = (
       ? undefined
       : { from: String(given.from), values: filled(declaration, seedValues(given)) };
   if (seed !== undefined) {
-    // Once values are saved, the seed gives only the confirm fields, so only they must be right.
-    const saved = source.get(name) !== undefined;
-    const wrong = saved
-      ? problems({ declaration: confirmOnly(declaration), check: undefined }, seed.values)
-      : problems({ declaration, check: input.check }, seed.values);
+    // Once values are saved, the seed gives only the confirm fields, so only they must be right:
+    // each on its own, and under the workflow's rules beside the saved values they join.
+    const stored = source.get(name);
+    const confirmKeys = new Set(
+      [...declaration.shared, ...declaration.fields]
+        .filter((field) => field.confirm)
+        .map((field) => field.key),
+    );
+    const wrong =
+      stored === undefined
+        ? problems({ declaration, check: input.check }, seed.values)
+        : [
+            ...problems({ declaration: confirmOnly(declaration), check: undefined }, seed.values),
+            ...problems(
+              { declaration: { ...declaration, shared: [], fields: [] }, check: input.check },
+              withConfirmed(declaration, stored.values, seed.values),
+            ).filter((problem) => problem.field !== null && confirmKeys.has(problem.field)),
+          ];
     if (wrong.length > 0) {
       throw new Error(
         `${where}: what ${seed.from} holds is not right: ${wrong.map(problemText).join("; ")}`,

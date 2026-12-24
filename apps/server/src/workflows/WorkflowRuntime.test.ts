@@ -467,8 +467,14 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 
 const tuned = (title: string) => `const tuned = T3.settings("tuned", {
   title: ${JSON.stringify(title)},
-  shared: { word: { kind: "text", title: "Word", default: "hello" } },
+  shared: {
+    word: { kind: "text", title: "Word", default: "hello" },
+    every: { kind: "span", title: "Every", default: "1 hour" },
+  },
 });
+T3.workflow("ticking", { version: 1, payload: T3.Tick, triggers: [T3.every(tuned.now().shared.every)] }, () =>
+  Effect.void,
+);
 T3.workflow("tuned", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
   Effect.sync(() => String(tuned.now().shared.word)),
 );
@@ -497,7 +503,10 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
 
       const [group] = (yield* settings.list).groups;
       assert.strictEqual(group?.declaration.title, "Tuned");
-      assert.deepStrictEqual(group?.values, { shared: { word: "hello" }, entries: {} });
+      assert.deepStrictEqual(group?.values, {
+        shared: { word: "hello", every: "1 hour" },
+        entries: {},
+      });
       assert.strictEqual(yield* run("a"), "hello");
 
       // Another file may not declare the same settings.
@@ -517,9 +526,26 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
         Option.flatMap((snapshot) => Option.fromNullishOr(snapshot.definition?.revision)),
         Option.getOrElse(() => 0),
       );
+      // A value the file's own trigger refuses is never kept, so the file keeps loading.
+      const tooOften = yield* settings
+        .save(
+          {
+            name: "tuned",
+            baseVersion: 0,
+            values: { shared: { word: "howdy", every: "30 seconds" }, entries: {} },
+          },
+          { label: "Laptop", sessionId: "s" },
+        )
+        .pipe(Effect.flip);
+      assert.include(tooOften.message, "tuned.ts would not load with these settings");
+      assert.include(tooOften.message, "shorter than the shortest, one minute");
       assert.deepStrictEqual(
         yield* settings.save(
-          { name: "tuned", baseVersion: 0, values: { shared: { word: "howdy" }, entries: {} } },
+          {
+            name: "tuned",
+            baseVersion: 0,
+            values: { shared: { word: "howdy", every: "1 hour" }, entries: {} },
+          },
           { label: "Laptop", sessionId: "s" },
         ),
         { version: 1 },

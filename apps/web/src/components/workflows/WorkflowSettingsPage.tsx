@@ -542,6 +542,18 @@ function FieldControl({
           />
         );
       }
+      if (field.from === "repos") {
+        return (
+          <RepoChoice
+            environmentId={environmentId}
+            field={field}
+            value={value}
+            project={project}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
       if (field.from === "branches") {
         return (
           <BranchChoice
@@ -831,6 +843,49 @@ function ProjectChoice({ environmentId, field, value, disabled, onChange }: Sour
       value={value}
       options={projects.map((project) => ({ value: project.id, label: project.title }))}
       disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+/** A repository the project's git remotes name; typed only when its checkout has none on GitHub. */
+function RepoChoice({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const choices = useEnvironmentQuery(
+    project == null
+      ? null
+      : serverEnvironment.workflowSettingsChoices({
+          environmentId,
+          input: { from: "repos", project },
+        }),
+    useMessages(),
+  );
+  const problem =
+    project == null
+      ? gt`Pick the project first.`
+      : (choices.error ?? choices.data?.problem ?? null);
+  if (choices.data?.typed === true) {
+    return (
+      <div className="space-y-1">
+        <Input
+          size="sm"
+          value={typeof value === "string" ? value : ""}
+          disabled={disabled}
+          aria-label={field.title}
+          placeholder="owner/name"
+          onChange={(event) => onChange(event.target.value)}
+        />
+        {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
+      </div>
+    );
+  }
+  return (
+    <OptionSelect
+      field={field}
+      value={value}
+      options={choices.data?.choices ?? []}
+      disabled={disabled}
+      problem={problem}
       onChange={onChange}
     />
   );

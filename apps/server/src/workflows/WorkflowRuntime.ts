@@ -502,10 +502,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         ),
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
-  const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
+  const load = Effect.fn("WorkflowRuntime.load")(function* (
+    from: string,
+    name: string,
+    source: SettingsSource = registry.source,
+  ) {
     const load = ++loads;
     const imports = new Set<string>();
-    const settings: SettingsScope = { source: registry.source, declared: [] };
+    const settings: SettingsScope = { source, declared: [] };
     const definitions = yield* loadDefinitions(from, load, imports, undefined, settings).pipe(
       Effect.provideContext(services),
       Effect.result,
@@ -876,6 +880,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         const names = new Set((good.get(file) ?? []).map((definition) => definition.name));
         return runs.filter((run) => names.has(run.workflow)).length;
       }),
+    // Loaded with them first, as a saved file is, so values its triggers refuse are never kept.
+    verify: (file, name, values) =>
+      load(path.join(directory, file), file, {
+        get: (wanted) =>
+          wanted === name
+            ? { version: (registry.source.get(name)?.version ?? 0) + 1, values }
+            : registry.source.get(wanted),
+      }).pipe(Effect.map((loaded) => ("problem" in loaded ? loaded.problem.message : undefined))),
     // Loaded again, so the triggers it makes from its settings follow them.
     changed: (file) =>
       Effect.sync(() => seen.delete(file)).pipe(
