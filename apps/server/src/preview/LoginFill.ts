@@ -104,16 +104,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     }
     return false;
   };
-  // A percentage indent is of the nearest block container; one the page computes some other way
-  // (calc) can't be judged, so it counts as pushed out.
+  // An indent in pixels is judged against the field's width; one in percent or computed some
+  // other way (calc) depends on a containing block the page can move, so it counts as pushed out.
   const indentOf = (input) => {
     const indent = getComputedStyle(input).textIndent;
     if (/^-?[\\d.]+px$/.test(indent)) return parseFloat(indent);
-    if (!/^-?[\\d.]+%$/.test(indent)) return Infinity;
-    let block = input.parentElement;
-    while (block && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
-    const width = block ? block.clientWidth : innerWidth;
-    return (parseFloat(indent) / 100) * Math.max(width, input.getBoundingClientRect().width);
+    return /^-?0+(\\.0+)?%$/.test(indent) ? 0 : Infinity;
   };
   const usable = (input) =>
     !input.matches(":disabled") &&
@@ -156,7 +152,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const purposes = (input) =>
     tokens(input).filter((token) => !qualifiers.includes(token) && !token.startsWith("section-"));
   const markedOnlyFor = (input, allowed) =>
-    purposes(input).every((token) => allowed.some((each) => token === each || token.startsWith(each + "-")));
+    purposes(input).every((token) => allowed.includes(token));
   // What names the field: its own name and id first, then the whole of its captions (aria-label,
   // <label>s and aria-labelledby) and placeholder, read as shown: icons and hidden text left out,
   // and each element's text a word apart, so "Code<br>client" reads "code client".
@@ -195,7 +191,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // "phoneCode" and "account_pin" all say code. In prose, a code word is a whole word.
   const codeWords = /code|otp|pin(?![a-z])/;
   const codeHint =
-    /one.?time|otp|2fa|two.?factor|mfa|verif|passcode/;
+    /one.?time|otp|2fa|two.?factor|mfa|v[eé]rif|passcode/;
   const proseCode = new RegExp("\\\\b(codes?|otp|pin|passcode)\\\\b|" + codeHint.source);
   const userHint = /user|login|e-?mail|account|identifier|phone|mobile|cell/;
   // Codes that aren't for signing in, and some logins name the account itself a code: an
@@ -222,12 +218,14 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // says nothing of an account, a caption says code and nothing of an account. Anything about
   // it that says another kind of code or field rules it out.
   const isCode = (input) => {
-    if (!textual(input)) return false;
-    if (tokens(input).includes("one-time-code")) return true;
-    if (input.type === "email" || purposes(input).length > 0) return false;
+    // A field the page says two contrary things of (marked for a code, but typed email or named
+    // for another kind of code) is neither.
+    if (!textual(input) || input.type === "email") return false;
     const all = everything(input);
     if (otherCodes.test(all) || otherField.test(all)) return false;
     const name = own(input);
+    if (tokens(input).includes("one-time-code")) return !userHint.test(name) || namesCode(name);
+    if (purposes(input).length > 0) return false;
     if (namesCode(name) || (codeHint.test(name) && !userHint.test(name))) return true;
     const caption = captioned(input);
     return !userHint.test(name) && !accountWords(caption) && proseCode.test(caption);
@@ -238,11 +236,14 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     textual(input) &&
     input.type !== "number" &&
     !isCode(input) &&
-    markedOnlyFor(input, ["username", "email", "tel"]) &&
+    markedOnlyFor(input, ["username", "email", "tel", "tel-national"]) &&
     (tokens(input).includes("username") ||
       tokens(input).includes("email") ||
       input.type === "email" ||
-      userHint.test(own(input)) ||
+      // A name that says code is no username's, unless the code names the account.
+      (userHint.test(own(input)) &&
+        (!codeWords.test(own(input)) || accountCodes.test(own(input))) &&
+        !codeHint.test(own(input))) ||
       (userHint.test(captioned(input)) &&
         !proseCode.test(captioned(input)) &&
         !otherField.test(everything(input))));

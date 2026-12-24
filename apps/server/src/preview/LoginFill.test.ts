@@ -131,6 +131,13 @@ describe("sign-in fill", () => {
     await open(`${SITE}/only-password`, `<form><input name="pin" type="password"></form>`);
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
     expect(await value("[name=pin]")).toBe("");
+    // A field marked for a code but typed email says two contrary things: it gets nothing.
+    await open(
+      `${SITE}/email-code`,
+      `<form><input name="c" type="email" autocomplete="one-time-code"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    expect(await value("[name=c]")).toBe("");
     // A masked field named or captioned for a code isn't the account's password field either.
     for (const field of [
       `<input name="code" type="password">`,
@@ -191,6 +198,8 @@ describe("sign-in fill", () => {
           style="text-indent:50%;width:100px"></label>
         <input name="calcPass" type="password" autocomplete="current-password"
           style="text-indent:calc(100% + 10px)">
+        <div style="width:100px"><input name="absolutePass" type="password" autocomplete="current-password"
+          style="position:absolute;width:100px;text-indent:20%"></div>
         <div aria-hidden="true"><input name="hiddenUser" autocomplete="username"></div>
         <fieldset disabled><input name="offUser" autocomplete="username"></fieldset>
         <input name="trapPass" type="password"
@@ -213,6 +222,7 @@ describe("sign-in fill", () => {
       "minusPass",
       "inlinePass",
       "calcPass",
+      "absolutePass",
       "hiddenUser",
       "offUser",
       "trapPass",
@@ -568,6 +578,11 @@ describe("sign-in fill", () => {
       `<input name="f" autocomplete="postal-code">`,
       `<input name="code" autocomplete="postal-code">`,
       `<input name="securityCode" autocomplete="cc-csc">`,
+      `<input name="postalCode" autocomplete="one-time-code">`,
+      `<input name="cvv" autocomplete="one-time-code">`,
+      `<input name="username" autocomplete="one-time-code">`,
+      `<input name="phone_code" autocomplete="tel-country-code">`,
+      `<input name="phone_code" type="tel" autocomplete="tel" placeholder="Enter verification code">`,
       `<input name="f" placeholder="Search">`,
     ]) {
       await open(`${SITE}/named-other`, `<form>${field}<input name="x2" type="password"></form>`);
@@ -609,7 +624,7 @@ describe("sign-in fill", () => {
       `<form><label for="c">Best&auml;tigungscode</label><input id="c" name="token"></form>`,
     );
     expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
-    for (const caption of ["C&oacute;digo de verificaci&oacute;n", "Code de v&eacute;rification"]) {
+    for (const caption of ["C&oacute;digo de verificaci&oacute;n", "V&eacute;rification"]) {
       await open(
         `${SITE}/foreign-code`,
         `<form><label for="c">${caption}</label><input id="c" name="token"></form>`,
