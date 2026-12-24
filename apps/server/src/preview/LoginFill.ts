@@ -277,7 +277,8 @@ const LOGIN_PRELUDE = `
     const first = list.indexOf(input);
     if (input.maxLength !== 1 || first < 0) return [input];
     const size = input.getBoundingClientRect();
-    const slack = Math.max(1, Math.min(size.width, size.height) / 4);
+    const across = Math.max(1, size.width / 4);
+    const down = Math.max(1, size.height / 4);
     const alike = (other) => {
       const rect = other.getBoundingClientRect();
       return (
@@ -287,9 +288,9 @@ const LOGIN_PRELUDE = `
         TEXT_TYPES.includes(other.type) &&
         other.form === input.form &&
         other.ownerDocument === input.ownerDocument &&
-        Math.abs(rect.top - size.top) <= slack &&
-        Math.abs(rect.width - size.width) <= slack &&
-        Math.abs(rect.height - size.height) <= slack
+        Math.abs(rect.top - size.top) <= down &&
+        Math.abs(rect.width - size.width) <= across &&
+        Math.abs(rect.height - size.height) <= down
       );
     };
     // The gap between two boxes either way round, so a run laid out right to left is measured too.
@@ -459,7 +460,8 @@ const PLACE_LOGIN_SCRIPT = `function (expected, kind, value, x, y, seenX, seenY,
   const scrolled = () =>
     !scrolls ||
     scrolls.at > seenAt + ${SCROLL_SLACK_MS} ||
-    scrolls.stepped >= seenAt ||
+    // The page's clock counts whole milliseconds and a picture's time can fall within one.
+    scrolls.stepped >= Math.floor(seenAt) ||
     Math.abs(scrollX - seenX) > 1 ||
     Math.abs(scrollY - seenY) > 1;
   if (scrolled()) return finish({ outcome: "moved" });

@@ -3815,7 +3815,8 @@ const make = Effect.gen(function* () {
         if (place === null || tab.dialog) return { outcome: "failed" };
         // A picture drawn before the viewers' size last changed is one the tap was mapped wrongly
         // onto, even if it reached the phone later.
-        const stale = place.seen !== null && place.seen.at <= tab.viewportChangedAt;
+        // Date.now() counts whole milliseconds; a frame's time can fall within the same one.
+        const stale = place.seen !== null && Math.floor(place.seen.at) <= tab.viewportChangedAt;
         const result = await LoginFill.placeLogin(
           tab.cdp,
           stale ? { ...place, seen: null } : place,

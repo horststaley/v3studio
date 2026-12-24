@@ -18,6 +18,7 @@ import {
   type LoginFieldKind,
   type LoginFrameView,
 } from "./LoginFill.ts";
+import { SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
 // Made-up values only; these pages are served from memory and never reach a network.
 const USERNAME = "fixture-user@example.test";
@@ -379,7 +380,7 @@ describe("sign-in fill", () => {
   it("fills and places a split code whose focused box grows or moves", async () => {
     const focus = [
       "input { width: 40px; height: 48px }",
-      "input:focus { transform: scale(1.1) translateY(-3px); border-width: 3px }",
+      "input:focus { transform: scale(1.2) translateY(-3px); border-width: 3px }",
     ].join(" ");
     const boxes = [0, 1, 2, 3, 4, 5]
       .map(
@@ -1064,7 +1065,22 @@ describe("sign-in fill", () => {
     await tab.evaluate(
       `history.pushState({}, "", "/app/code"); view.innerHTML = '<input name="otp">'`,
     );
-    expect(await place("username", USERNAME, appSpot, app)).toEqual({ outcome: "moved" });
+    // A picture's time can fall within the millisecond the step is noted in.
+    const { frameTree } = await cdp.send("Page.getFrameTree");
+    const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+      frameId: frameTree.frame.id,
+      worldName: SNAPSHOT_WORLD,
+    });
+    const { result } = await cdp.send("Runtime.evaluate", {
+      expression: "globalThis.__t3PreviewScrolls.stepped",
+      contextId: executionContextId,
+      returnByValue: true,
+    });
+    const stepped = result.value as number;
+    expect(stepped).toBeGreaterThanOrEqual(app.at);
+    expect(await place("username", USERNAME, appSpot, { ...app, at: stepped + 0.6 })).toEqual({
+      outcome: "moved",
+    });
     expect(await value("[name=otp]")).toBe("");
     // So does one in a same-site frame.
     pages.set(
