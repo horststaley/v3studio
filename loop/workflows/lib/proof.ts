@@ -22,14 +22,14 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
     /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)/g,
   ],
   ["a GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g],
-  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/g],
+  ["a GitLab token", /\bgl(pat|dt|rt|ptt|cbt|ft|imt|agent|soat|oas)-[A-Za-z0-9_-]{20,}/g],
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["an OpenAI key", /\bsk-(?!ant-)(proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g],
   ["an AWS key", /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
   ["a Slack token", /\b(xox[abcdeposr]|xapp)-[A-Za-z0-9%-]{10,}/g],
-  ["a Google key", /\bAIza[0-9A-Za-z_-]{35}/g],
+  ["a Google key", /\b(AIza[0-9A-Za-z_-]{35}|GOCSPX-[0-9A-Za-z_-]{20,})/g],
   ["an Aristotle key", /\barstl_[A-Za-z0-9_-]{8,}/g],
-  ["a Stripe key", /\b[rs]k_live_[0-9A-Za-z]{16,}/g],
+  ["a Stripe key", /\b([rs]k_live_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{24,})/g],
   ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g],
 ];
 

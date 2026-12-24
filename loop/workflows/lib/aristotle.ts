@@ -459,7 +459,8 @@ export const holds = (
         [
           "download",
           project,
-          ...files.flatMap((file) => ["--artifact", file.path]),
+          // Joined, so a path that starts with "-" can't read as an option.
+          ...files.map((file) => `--artifact=${file.path}`),
           "--destination",
           into,
           "--json",

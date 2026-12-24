@@ -114,6 +114,8 @@ describe("what goes to Aristotle", () => {
           "glpat-AbCdEfGhIjKlMnOpQrSt",
           "xoxe-1-AbCdEfGhIjKl",
           "xapp-1-A0123456789-1234567890123-abcdef",
+          "glrt-AbCdEfGhIjKlMnOpQrSt",
+          "GOCSPX-AbCdEfGhIjKlMnOpQrSt",
           `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"s".repeat(30)}`,
         ].join("\n"),
       ),
@@ -123,10 +125,19 @@ describe("what goes to Aristotle", () => {
       "an Anthropic key",
       "an AWS key",
       "a Slack token",
+      "a Google key",
       "an Aristotle key",
       "a JSON web token",
     ]);
     expect(secretsIn("int ring_push(struct ring *r, int v);")).toEqual([]);
+    // Each pattern on its own, where one kind would hide another.
+    for (const [text, kind] of [
+      ["xoxd-AbCd%2FEfGh%2BIjKl%3D", "a Slack token"],
+      ["glrt-AbCdEfGhIjKlMnOpQrSt", "a GitLab token"],
+      ["whsec_AbCdEfGhIjKlMnOpQrStUvWx", "a Stripe key"],
+    ] as const) {
+      expect(secretsIn(text)).toEqual([kind]);
+    }
     // A NUL inside a token hides it until the NUL is dropped, as it is before an answer goes.
     const split = `ghp_${"x".repeat(15)}\u0000${"x".repeat(21)}`;
     expect(secretsIn(split)).toEqual([]);
