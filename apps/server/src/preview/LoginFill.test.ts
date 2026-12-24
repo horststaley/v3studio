@@ -321,6 +321,43 @@ describe("sign-in fill", () => {
       expect(await value("input:not([type=password])"), field).toBe(USERNAME);
     }
 
+    // A caption pointed to with aria-labelledby, or a placeholder, says it's no password field.
+    for (const form of [
+      `<label id="u">Username</label><input aria-labelledby="u" name="user">
+        <span id="sv">Verification</span><span id="sc">code</span>
+        <input aria-labelledby="sv sc" type="password" name="challenge">`,
+      `<input name="user" autocomplete="username">
+        <input name="challenge" type="password" placeholder="Verification code">`,
+    ]) {
+      await open(`${SITE}/captioned`, `<form>${form}</form>`);
+      expect(await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD }), form).toEqual({
+        outcome: "filled",
+        filled: ["username"],
+      });
+      expect(await value("[name=challenge]"), form).toBe("");
+    }
+
+    // A caption that promises a code doesn't make the username field the code field.
+    await open(
+      `${SITE}/promising-label`,
+      `<form><label for="identifier">Email or username (we'll send you a one-time code)</label>
+        <input id="identifier" name="identifier" type="text"><input name="password" type="password"></form>`,
+    );
+    expect(
+      await fillLogin(cdp, SITE, { username: USERNAME, password: PASSWORD, oneTimeCode: CODE }),
+    ).toEqual({ outcome: "filled", filled: ["username", "password"] });
+    expect(await value("[name=identifier]")).toBe(USERNAME);
+
+    // Postal and country codes, in either word order, are no sign-in codes.
+    await open(
+      `${SITE}/addresses`,
+      `<form><label for="cp">Code postal</label><input id="cp" name="cp">
+        <label for="cc">Country/Region code</label><input id="cc" name="cc" type="tel"></form>`,
+    );
+    expect(await fillLogin(cdp, SITE, { oneTimeCode: CODE })).toEqual({ outcome: "noField" });
+    expect(await value("[name=cp]")).toBe("");
+    expect(await value("[name=cc]")).toBe("");
+
     // A visible <label> names a field too.
     await open(
       `${SITE}/labelled`,

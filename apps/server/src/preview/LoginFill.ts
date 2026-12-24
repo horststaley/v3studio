@@ -100,16 +100,21 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     parseFloat(getComputedStyle(input).textIndent) > -500 &&
     visible(input);
   const tokens = (input) => (input.getAttribute("autocomplete") || "").toLowerCase().split(/\\s+/);
-  // What names the field: its name, id, aria-label and the text of its <label>s.
-  const label = (input) =>
-    [
-      input.name,
-      input.id,
-      input.getAttribute("aria-label"),
+  // What names the field: its own name, id and aria-label, then the captions it points to or
+  // sits in, which may also carry helper text ("we'll send you a code").
+  const own = (input) =>
+    [input.name, input.id, input.getAttribute("aria-label")].join(" ").toLowerCase();
+  const caption = (input) => {
+    const ids = (input.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
+    const root = input.getRootNode();
+    return [
       ...[...(input.labels || [])].map((each) => each.textContent),
+      ...ids.map((id) => (root.getElementById ? root.getElementById(id) : null)?.textContent),
     ]
       .join(" ")
       .toLowerCase();
+  };
+  const label = (input) => own(input) + " " + caption(input);
   const hint = (input) => (label(input) + " " + input.placeholder).toLowerCase();
   const textual = (input) => ["text", "email", "tel", "number"].includes(input.type);
   // Names join words with "_" or camel case, so words count inside one: "email_otp",
@@ -117,8 +122,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   const codeWords = /code|otp|pin(?![a-z])/;
   // Some logins name the account itself a code: an employee or customer code is the username.
   const otherCodes =
-    /(zip|post(al)?|country|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|code.?(client|agent|employ|adh[eé]rent)/;
-  const saysCode = (input) => codeWords.test(label(input)) && !otherCodes.test(label(input));
+    /(zip|post(al)?|area|promo|coupon|discount|gift|bar|invite|referral|customer|client|dealer|agent|employee|staff|student|member|partner|vendor|company|branch|corporate).?code|(country|region).{0,12}code|code.?(postal|client|agent|employ|adh[eé]rent)/;
+  const namesCode = (text) => codeWords.test(text) && !otherCodes.test(text);
+  // The field's own name decides first. A caption says code only when nothing names the field
+  // for an email or username, whose captions often promise a code.
+  const saysCode = (input) =>
+    namesCode(own(input)) ||
+    (namesCode(caption(input)) && !/e-?mail|user.?name|identifier/.test(label(input)));
   const codeHint = /one.?time|otp|2fa|two.?factor|mfa|verification|passcode/;
   const userHint = /user|login|e-?mail|account|identifier|phone/;
   const candidates = inputs.filter(usable);
@@ -139,7 +149,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
       input.type === "password" &&
       !tokens(input).includes("new-password") &&
       !tokens(input).includes("one-time-code") &&
-      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(label(input)),
+      !/otp|one.?time|verification|2fa|two.?factor|mfa/.test(hint(input)),
   );
   const password =
     passwords.find((input) => tokens(input).includes("current-password")) || passwords[0] || null;
