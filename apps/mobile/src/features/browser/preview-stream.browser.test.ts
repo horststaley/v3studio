@@ -394,6 +394,18 @@ describe("preview stream viewer", () => {
       pointer(viewer, "pointerdown", 100, 200);
       pointer(viewer, "pointerup", 100, 200);
       expect(placeTaps(viewer.posted)[3]).toEqual(expect.objectContaining({ frame: 3 }));
+
+      // A frame still decoding as the size changes was drawn for the old one.
+      viewer.socket().message(new ArrayBuffer(1));
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 700, height: 390 }));
+      await vi.advanceTimersByTimeAsync(0);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[4]).toEqual(expect.objectContaining({ frame: 0 }));
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[5]).toEqual(expect.objectContaining({ frame: 5 }));
     });
 
     it("names no frame for a tap on one shown before the connection changed", async () => {

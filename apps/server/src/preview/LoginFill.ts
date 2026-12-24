@@ -103,6 +103,11 @@ const SCROLL_WATCH_SCRIPT = `(() => {
     scrolls.documents.add(watched);
     const view = watched.defaultView;
     view.addEventListener("scroll", mark, { capture: true, passive: true });
+    // A history step within the document, as an app moves between its pages, can redraw the page
+    // without scrolling it; so can one in a frame.
+    view.navigation?.addEventListener("currententrychange", mark);
+    view.addEventListener("popstate", mark);
+    view.addEventListener("hashchange", mark);
     // A frame's load reaches its document, not the window.
     watched.addEventListener(
       "load",
@@ -118,11 +123,6 @@ const SCROLL_WATCH_SCRIPT = `(() => {
     for (const element of watched.querySelectorAll("iframe, frame")) frame(element);
   };
   scrolls.watch(document);
-  // A history step within the document, as an app moves between its pages, can redraw the page
-  // without scrolling it.
-  globalThis.navigation?.addEventListener("currententrychange", mark);
-  addEventListener("popstate", mark);
-  addEventListener("hashchange", mark);
 })()`;
 
 /** Starts the scroll watch in each main document the tab loads from now on, and in this one. */

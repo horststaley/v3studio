@@ -1125,6 +1125,26 @@ describe("sign-in fill", () => {
     );
     expect(await place("username", USERNAME, appSpot, app)).toEqual({ outcome: "moved" });
     expect(await value("[name=otp]")).toBe("");
+    // So does one in a same-site frame.
+    pages.set(
+      `${SITE}/app-frame`,
+      page(`<div id="view"><input name="user" style="margin:0"></div>`),
+    );
+    await open(
+      `${SITE}/framed-app`,
+      `<iframe src="${SITE}/app-frame" style="width:400px;height:200px;border:0"></iframe>`,
+    );
+    const appFrame = tab.frame({ url: `${SITE}/app-frame` })!;
+    await appFrame.waitForLoadState();
+    await tab.evaluate("new Promise((done) => setTimeout(done, 150))");
+    const framedApp = await seen();
+    const framedSpot = await centre("[name=user]", `${SITE}/app-frame`);
+    await tab.evaluate("new Promise((done) => setTimeout(done, 150))");
+    await appFrame.evaluate(
+      `history.pushState({}, "", "/app-frame/code"); view.innerHTML = '<input name="otp" style="margin:0">'`,
+    );
+    expect(await place("username", USERNAME, framedSpot, framedApp)).toEqual({ outcome: "moved" });
+    expect(await appFrame.locator("[name=otp]").inputValue()).toBe("");
 
     await open(
       `${SITE}/boxed`,

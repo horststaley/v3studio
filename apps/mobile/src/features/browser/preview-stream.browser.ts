@@ -158,6 +158,9 @@ export function start(configuration: PreviewStreamConfiguration) {
   let placePress = false;
   let connection = 0;
   let shown: { readonly connection: number; readonly frame: number } | null = null;
+  // Counts the viewport sizes heard, so a frame that came under an older one, painted late,
+  // names no frame.
+  let sizes = 0;
   let lastTap: {
     time: number;
     x: number;
@@ -173,8 +176,9 @@ export function start(configuration: PreviewStreamConfiguration) {
   const painter = createPreviewFramePainter<{
     readonly connection: number;
     readonly frame: number;
+    readonly size: number;
   }>(canvas, (tag) => {
-    if (tag) shown = tag;
+    if (tag) shown = tag.size === sizes ? tag : null;
     if (canvas.width !== frame.width || canvas.height !== frame.height) layoutFrame();
     if (!streaming && !stopped) reportStatus("streaming");
     sendPictureInPictureFrame();
@@ -222,7 +226,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         interactive,
       },
       {
-        onFrame: (jpeg, frame) => painter.paint(jpeg, { connection, frame }),
+        onFrame: (jpeg, frame) => painter.paint(jpeg, { connection, frame, size: sizes }),
         onPointer: showAgentCursor,
         onClipboard: (text) => post({ type: "clipboard", text }),
         onDownload: (download) => post({ type: "download", ...download }),
@@ -235,6 +239,7 @@ export function start(configuration: PreviewStreamConfiguration) {
           // The picture shown was drawn for the old size, which a tap on it no longer maps by,
           // even at the same shape: it names no frame until the next one paints.
           shown = null;
+          sizes += 1;
           post({ type: "viewport", width: page.width, height: page.height });
         },
         onProbe: (result) => {
