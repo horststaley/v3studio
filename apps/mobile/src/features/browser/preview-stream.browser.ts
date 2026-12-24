@@ -232,6 +232,9 @@ export function start(configuration: PreviewStreamConfiguration) {
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;
+          // The picture shown was drawn for the old size, which a tap on it no longer maps by,
+          // even at the same shape: it names no frame until the next one paints.
+          shown = null;
           post({ type: "viewport", width: page.width, height: page.height });
         },
         onProbe: (result) => {

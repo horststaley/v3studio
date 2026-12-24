@@ -223,6 +223,13 @@ describe("sign-in fill", () => {
     );
     expect(await fill()).toEqual({ outcome: "filled", filled: ["username", "password"] });
     expect(await value("[name=e]")).toBe(USERNAME);
+    // Not one the page marks for something else.
+    await open(
+      `${SITE}/email-code`,
+      `<form><input name="e" type="email" autocomplete="one-time-code"><input name="p" type="password"></form>`,
+    );
+    expect(await fill()).toEqual({ outcome: "filled", filled: ["password"] });
+    expect(await value("[name=e]")).toBe("");
     // Two email fields there, or one outside the form, or one with no password: none of them.
     for (const body of [
       `<form><input name="e" type="email"><input name="e2" type="email"><input name="p" type="password"></form>`,
@@ -293,6 +300,22 @@ describe("sign-in fill", () => {
       `<form><input name="pass" type="password" onfocus="this.remove()"></form>`,
     );
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
+  });
+
+  it("skips a field CSS clips out of sight for the one shown", async () => {
+    for (const hide of ["clip-path:inset(100%)", "position:absolute;clip:rect(0 0 0 0)"]) {
+      await open(
+        `${SITE}/clipped`,
+        `<form><input name="trap" type="password" autocomplete="current-password" style="${hide}">
+          <input name="real" type="password"></form>`,
+      );
+      expect(await fillLogin(cdp, SITE, { password: PASSWORD }), hide).toEqual({
+        outcome: "filled",
+        filled: ["password"],
+      });
+      expect(await value("[name=real]")).toBe(PASSWORD);
+      expect(await value("[name=trap]")).toBe("");
+    }
   });
 
   it("skips honeypot and hidden fields for the real ones", async () => {
@@ -966,7 +989,7 @@ describe("sign-in fill", () => {
     expect(await value("[name=otp]")).toBe("");
   });
 
-  it("takes no tap on an invisible field laid over the one shown", async () => {
+  it("takes no tap on an invisible field, or one in an invisible frame, laid over the one shown", async () => {
     await open(
       `${SITE}/overlay`,
       `<div style="position:relative">
@@ -978,6 +1001,25 @@ describe("sign-in fill", () => {
       outcome: "notField",
     });
     expect(await value("[name=cover]")).toBe("");
+    expect(await value("[name=shown]")).toBe("");
+
+    pages.set(
+      `${SITE}/cover-frame`,
+      page(`<input name="cover" style="width:200px;height:30px;margin:0">`),
+    );
+    await open(
+      `${SITE}/frame-overlay`,
+      `<div style="position:relative">
+        <input name="shown" style="width:200px;height:30px;margin:0">
+        <iframe src="${SITE}/cover-frame" style="position:absolute;left:0;top:0;width:220px;height:50px;border:0;opacity:0"></iframe>
+      </div>`,
+    );
+    const cover = tab.frame({ url: `${SITE}/cover-frame` })!;
+    await cover.waitForLoadState();
+    expect(await place("username", USERNAME, await centre("[name=shown]"))).toEqual({
+      outcome: "notField",
+    });
+    expect(await cover.locator("input").inputValue()).toBe("");
     expect(await value("[name=shown]")).toBe("");
   });
 
@@ -1049,7 +1091,17 @@ describe("sign-in fill", () => {
     expect(await value("[name=user]")).toBe("");
   });
 
-  it("types nothing when a box in the page, or a frame in it, scrolled since the frame tapped", async () => {
+  it("types nothing when a box in the page, or a frame in it, scrolled, or the app moved on, since the frame tapped", async () => {
+    // An app moving to its next page within the document redraws it without a scroll.
+    await open(`${SITE}/app`, `<div id="view"><input name="user"></div>`);
+    const app = earlier(await seen());
+    const appSpot = await centre("[name=user]");
+    await tab.evaluate(
+      `history.pushState({}, "", "/app/code"); view.innerHTML = '<input name="otp">'`,
+    );
+    expect(await place("username", USERNAME, appSpot, app)).toEqual({ outcome: "moved" });
+    expect(await value("[name=otp]")).toBe("");
+
     await open(
       `${SITE}/boxed`,
       `<div id="box" style="height:200px;overflow:auto"><input name="first">

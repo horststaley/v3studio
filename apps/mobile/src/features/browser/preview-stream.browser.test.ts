@@ -370,7 +370,7 @@ describe("preview stream viewer", () => {
       expect(pageInput(viewer)).toEqual([]);
     });
 
-    it("names no frame for a tap on a picture of another shape than the page now is", async () => {
+    it("names no frame for a tap on a picture drawn for another size than the page now is", async () => {
       const viewer = await shown();
       // The phone turned: the server's new viewport arrives before a frame of it.
       viewer.socket().message(JSON.stringify({ type: "viewport", width: 700, height: 390 }));
@@ -384,6 +384,16 @@ describe("preview stream viewer", () => {
       pointer(viewer, "pointerdown", 100, 200);
       pointer(viewer, "pointerup", 100, 200);
       expect(placeTaps(viewer.posted)[1]).toEqual(expect.objectContaining({ frame: 2 }));
+
+      // A zoom keeps the shape but not the size the old picture maps by.
+      viewer.socket().message(JSON.stringify({ type: "viewport", width: 350, height: 195 }));
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[2]).toEqual(expect.objectContaining({ frame: 0 }));
+      await viewer.paint(1400, 780);
+      pointer(viewer, "pointerdown", 100, 200);
+      pointer(viewer, "pointerup", 100, 200);
+      expect(placeTaps(viewer.posted)[3]).toEqual(expect.objectContaining({ frame: 3 }));
     });
 
     it("names no frame for a tap on one shown before the connection changed", async () => {

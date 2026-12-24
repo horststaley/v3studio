@@ -81,8 +81,8 @@ const SCROLLS = "__t3PreviewScrolls";
 const SCROLL_SLACK_MS = 100;
 
 /**
- * Notes when anything in the page scrolls: a box within it, the page, or a same-site frame, so a
- * tap on a picture older than that scroll types nothing. It runs in the snapshot's world of each
+ * Notes when anything in the page scrolls (a box within it, the page, or a same-site frame) or
+ * the page steps through its history without loading, so a tap on an older picture types nothing. It runs in the snapshot's world of each
  * new main document; a frame's document is watched once it loads, which counts as a change.
  */
 const SCROLL_WATCH_SCRIPT = `(() => {
@@ -118,6 +118,11 @@ const SCROLL_WATCH_SCRIPT = `(() => {
     for (const element of watched.querySelectorAll("iframe, frame")) frame(element);
   };
   scrolls.watch(document);
+  // A history step within the document, as an app moves between its pages, can redraw the page
+  // without scrolling it.
+  globalThis.navigation?.addEventListener("currententrychange", mark);
+  addEventListener("popstate", mark);
+  addEventListener("hashchange", mark);
 })()`;
 
 /** Starts the scroll watch in each main document the tab loads from now on, and in this one. */
@@ -201,6 +206,10 @@ const LOGIN_PRELUDE = `
       }
       const frame = view.frameElement;
       if (!frame) break;
+      // A frame hidden or see-through hides the field in it, however the field itself is styled.
+      if (frame.checkVisibility && !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+        return false;
+      }
       const box = frame.getBoundingClientRect();
       const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
       const dx = box.left + frame.clientLeft + parseFloat(style.paddingLeft);
@@ -285,8 +294,10 @@ const LOGIN_PRELUDE = `
   // A field marked for one purpose and also another ("cc-csc one-time-code") isn't clearly marked
   // for either; section and address-kind words name no purpose.
   const qualifiers = ["", "on", "off", "shipping", "billing", "home", "work", "mobile", "fax", "pager", "webauthn"];
+  const purposesOf = (input) =>
+    tokens(input).filter((token) => !qualifiers.includes(token) && !token.startsWith("section-"));
   const markedFor = (input, purpose, also = []) => {
-    const purposes = tokens(input).filter((token) => !qualifiers.includes(token) && !token.startsWith("section-"));
+    const purposes = purposesOf(input);
     return purposes.includes(purpose) && purposes.every((token) => token === purpose || also.includes(token));
   };
   // The run of alike single-character boxes a box belongs to, by where they sit alone, reaching
@@ -360,7 +371,19 @@ const LOGIN_PRELUDE = `
 /** Types the values the page clearly marks a field for, and leaves the rest untyped. */
 const FILL_LOGIN_SCRIPT = `function (expected, values) {
   ${LOGIN_PRELUDE}
-  let candidates = recollect();
+  // A field clipped by CSS, or held in something clipped, may show nothing of itself, which is
+  // how a honeypot hides. A tap needs no such check: it lands only on what shows.
+  const clipped = (input) => {
+    for (let at = input; at; ) {
+      const style = at.ownerDocument.defaultView.getComputedStyle(at);
+      if (style.clipPath !== "none" || (style.clip !== "auto" && style.clip !== "")) return true;
+      const root = at.getRootNode();
+      at = at.parentElement || root.host || (root.defaultView && root.defaultView.frameElement) || null;
+    }
+    return false;
+  };
+  const shown = () => recollect().filter((input) => !clipped(input));
+  let candidates = shown();
   // The marked fields: one each, or none. Two marked for one value leave it to a tap.
   const choose = () => {
     // A password field marked for something else, like a card's security code, is none of these.
@@ -384,7 +407,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     );
     const emails =
       password && password.form
-        ? candidates.filter((input) => input.type === "email" && input.form === password.form)
+        ? candidates.filter(
+            (input) =>
+              input.type === "email" &&
+              input.form === password.form &&
+              // An email field the page marks for something else isn't the username's.
+              purposesOf(input).every((token) => token === "email"),
+          )
         : [];
     const username =
       named.length === 1 ? named[0] : named.length === 0 && emails.length === 1 ? emails[0] : null;
@@ -404,7 +433,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
   // down to the same run of boxes.
   const fits = (input, kind, run) => {
     if (!input.isConnected || leaving !== null) return false;
-    candidates = recollect();
+    candidates = shown();
     const now = choose();
     if (!now[kind]) return false;
     return run ? sameRun(now.codeRun, run) && run.includes(input) : now[kind] === input;
