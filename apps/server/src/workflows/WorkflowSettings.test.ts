@@ -141,6 +141,21 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
     { title: "Loop", shared: { a: { kind: "switch", title: "A", colour: "red" } as never } },
     "colour",
   );
+  const shared = (field: Readonly<Record<string, unknown>>, key = "a") =>
+    ({ title: "Loop", shared: { [key]: { title: "A", ...field } } }) as unknown as SettingsInput;
+  wrong(shared({ kind: "choice" }), "lists its `options` or names where they come `from`");
+  wrong(shared({ kind: "switch", help: 3 }), `field "a"'s help is text`);
+  wrong(shared({ kind: "number", min: "1" }), `field "a"'s min is a number`);
+  wrong(shared({ kind: "choice", options: "a,b" }), `field "a"'s options are a list`);
+  wrong(
+    shared({ kind: "choice", options: [{ value: 1, label: "One" }] }),
+    "options are names, or { value, label } with both as text",
+  );
+  // A span list is checked whether or not the field has a default.
+  wrong(shared({ kind: "span", spans: ["soon"] }), `field "a"'s spans: A is a length of time`);
+  wrong(shared({ kind: "span", spans: "1 hour" }), `field "a"'s spans are a list`);
+  wrong(shared({ kind: "switch" }, "constructor"), "name a field with letters");
+  wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
 });
 
@@ -384,6 +399,37 @@ it.effect("undo refuses a version that changed an entry no longer there", () =>
       .undo({ name: "loop", baseVersion: 4, version: 3 }, app)
       .pipe(Effect.flip);
     assert.include(gone.message, "Version 3 changed web, which is no longer there.");
+  }),
+);
+
+it.effect("undo takes out an entry a version added, and puts back one a version removed", () =>
+  Effect.gen(function* () {
+    const input = loop(seeded());
+    const { service } = yield* loaded({
+      ...input,
+      fields: { ...input.fields, reviewers: { ...input.fields!["reviewers"]!, confirm: false } },
+    });
+    const first = valuesOf((yield* service.list).groups[0]!);
+    const web = { on: true, values: { ...first.entries["app"]!.values, project: "p2", rounds: 6 } };
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: { ...first, entries: { ...first.entries, web } } },
+      app,
+    );
+    const second = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      { name: "loop", baseVersion: 2, values: withEntry(second, "app", { rounds: 5 }) },
+      app,
+    );
+
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 2 }, app);
+    const without = valuesOf((yield* service.list).groups[0]!);
+    assert.deepStrictEqual(Object.keys(without.entries), ["app"]);
+    assert.strictEqual(without.entries["app"]?.values["rounds"], 5, "version 3's change stands");
+
+    yield* service.undo({ name: "loop", baseVersion: 4, version: 4 }, app);
+    const back = valuesOf((yield* service.list).groups[0]!);
+    assert.deepStrictEqual(back.entries["web"], web);
+    assert.strictEqual(back.entries["app"]?.values["rounds"], 5);
   }),
 );
 

@@ -589,6 +589,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         continue;
       }
       if (loaded.definitions === undefined) {
+        // Still clashing: not marked seen, so a later reload tries it again once the other file
+        // lets the settings go.
+        if ("clashed" in loaded) seen.delete(name);
         broken.set(name, loaded.problem);
         pending.delete(name);
         yield* Effect.logWarning("A workflow definitions file was not loaded", loaded.problem);

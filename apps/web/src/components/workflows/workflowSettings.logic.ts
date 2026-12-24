@@ -5,7 +5,7 @@ import type {
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
 
-export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds"] as const;
+export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds", "millis"] as const;
 export type SpanUnit = (typeof SPAN_UNITS)[number];
 
 /** A span such as "4 hours" as a number and a unit, or null for text that is no span. */
@@ -13,14 +13,14 @@ export const spanParts = (
   text: unknown,
 ): { readonly amount: number; readonly unit: SpanUnit } | null => {
   if (typeof text !== "string") return null;
-  const match = /^(\d+) (second|minute|hour|day|week)s?$/.exec(text);
+  const match = /^(\d+) (?:(millis)|(second|minute|hour|day|week)s?)$/.exec(text);
   if (match === null) return null;
-  return { amount: Number(match[1]), unit: `${match[2]}s` as SpanUnit };
+  return { amount: Number(match[1]), unit: (match[2] ?? `${match[3]}s`) as SpanUnit };
 };
 
-/** A number and a unit as the server writes a span: "1 hour", "4 hours". */
+/** A number and a unit as the server writes a span: "1 hour", "4 hours", "500 millis". */
 export const spanText = (amount: number, unit: SpanUnit) =>
-  `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
+  `${amount} ${amount === 1 && unit !== "millis" ? unit.slice(0, -1) : unit}`;
 
 /** The fields in the order they are declared, under their groups in the order each first shows. */
 export const fieldGroups = (fields: ReadonlyArray<WorkflowSettingsField>) => {

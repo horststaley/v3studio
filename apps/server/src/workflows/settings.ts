@@ -258,7 +258,7 @@ const valueProblem = (field: WorkflowSettingsField, value: unknown): string | un
 
 const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSettingsField => {
   const at = `${where} field "${key}"`;
-  if (!KEY.test(key)) {
+  if (!KEY.test(key) || Object.hasOwn(Object.prototype, key)) {
     throw new Error(`${at}: name a field with letters, digits and underscores.`);
   }
   if (!isRecord(input)) throw new Error(`${at} is an object, as in { kind: "number", title: … }.`);
@@ -286,9 +286,32 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (input.spans !== undefined && input.kind !== "span") {
     throw new Error(`${at}: only a span field takes \`spans\`.`);
   }
-  const options = input.options?.map((option) =>
-    typeof option === "string" ? { value: option, label: option } : option,
-  );
+  if (sources.length > 0 && input.options === undefined && input.from === undefined) {
+    throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
+  }
+  for (const text of ["help", "group", "project"] as const) {
+    if (input[text] !== undefined && typeof input[text] !== "string") {
+      throw new Error(`${at}'s ${text} is text.`);
+    }
+  }
+  for (const bound of ["min", "max"] as const) {
+    if (input[bound] !== undefined && !Number.isFinite(input[bound])) {
+      throw new Error(`${at}'s ${bound} is a number.`);
+    }
+  }
+  if (input.options !== undefined && !Array.isArray(input.options)) {
+    throw new Error(`${at}'s options are a list.`);
+  }
+  if (input.spans !== undefined && !Array.isArray(input.spans)) {
+    throw new Error(`${at}'s spans are a list, as in ["5 minutes", "1 hour"].`);
+  }
+  const options = input.options?.map((option) => {
+    const made = typeof option === "string" ? { value: option, label: option } : option;
+    if (!isRecord(made) || typeof made.value !== "string" || typeof made.label !== "string") {
+      throw new Error(`${at}'s options are names, or { value, label } with both as text.`);
+    }
+    return { value: made.value, label: made.label };
+  });
   const field: WorkflowSettingsField = {
     key,
     kind: input.kind,
@@ -304,13 +327,13 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.project === undefined ? {} : { project: input.project }),
     ...(input.kind === "span" ? { spans: input.spans ?? DEFAULT_SPANS } : {}),
   };
+  for (const span of field.spans ?? []) {
+    const bad = valueProblem(field, span);
+    if (bad !== undefined) throw new Error(`${at}'s spans: ${bad}`);
+  }
   if (input.default !== undefined) {
     const wrong = valueProblem(field, input.default);
     if (wrong !== undefined) throw new Error(`${at}'s default: ${wrong}`);
-    for (const span of field.spans ?? []) {
-      const bad = valueProblem(field, span);
-      if (bad !== undefined) throw new Error(`${at}'s spans: ${bad}`);
-    }
     return { ...field, default: input.default as Schema.Json };
   }
   return field;
@@ -458,7 +481,8 @@ export const changes = (
 
 /**
  * `current` with each field the change from `before` to `after` made set back to how it was
- * before, or the entries it named that are no longer there.
+ * before, an entry it added taken out and one it removed put back, or the entries it changed
+ * that are no longer there.
  */
 export const undone = (
   declaration: WorkflowSettingsDeclaration,
@@ -483,8 +507,19 @@ export const undone = (
       continue;
     }
     const was = entryOf(before, change.entry);
+    const made = entryOf(after, change.entry);
     const now = entryOf({ shared, entries }, change.entry);
-    if (was === undefined || now === undefined) {
+    // The version added the entry: undone, it goes, if it is still there.
+    if (was === undefined) {
+      delete entries[change.entry];
+      continue;
+    }
+    // The version removed it: undone, it comes back as it was, unless it was added again since.
+    if (made === undefined) {
+      if (entryOf(current, change.entry) === undefined) entries[change.entry] = was;
+      continue;
+    }
+    if (now === undefined) {
       missing.add(change.entry);
       continue;
     }
@@ -590,6 +625,9 @@ export const declare = (
     throw new Error(
       `${where} has fields for each entry but no entries: name what one is, as in entries: "project".`,
     );
+  }
+  if (input.description !== undefined && typeof input.description !== "string") {
+    throw new Error(`${where}'s description is text.`);
   }
   if (input.check !== undefined && typeof input.check !== "function") {
     throw new Error(`${where}'s check is a function of the values that returns their problems.`);

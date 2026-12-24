@@ -593,6 +593,21 @@ function FieldControl({
         />
       );
     case "choices":
+      if (field.from !== "tracker-labels") {
+        return (
+          <MultiChoice
+            field={field}
+            value={value}
+            known={field.options ?? []}
+            problem={null}
+            search={gt`Search`}
+            empty={<T>No matches</T>}
+            gone={<T>A saved choice this field no longer offers stays until you take it off.</T>}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
       return (
         <TrackerLabels
           environmentId={environmentId}
@@ -749,6 +764,7 @@ function SpanControl({
   const parts = spanParts(saved) ?? { amount: 1, unit: "hours" as SpanUnit };
   const unitLabel = (unit: SpanUnit) =>
     ({
+      millis: gt`milliseconds`,
       seconds: gt`seconds`,
       minutes: gt`minutes`,
       hours: gt`hours`,
@@ -925,7 +941,6 @@ function TrackerChoice({ environmentId, field, value, project, disabled, onChang
 
 function TrackerLabels({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
   const choices = useEnvironmentQuery(
     project == null
       ? null
@@ -935,16 +950,58 @@ function TrackerLabels({ environmentId, field, value, project, disabled, onChang
         }),
     useMessages(),
   );
+  return (
+    <MultiChoice
+      field={field}
+      value={value}
+      known={choices.data?.choices ?? null}
+      problem={
+        project == null
+          ? gt`Pick the project first.`
+          : (choices.error ?? choices.data?.problem ?? null)
+      }
+      search={gt`Search labels`}
+      empty={<T>No labels</T>}
+      gone={<T>A saved label the tracker no longer lists stays until you take it off.</T>}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Several of a list, searchable; `known` is null while the list is still coming. */
+function MultiChoice({
+  field,
+  value,
+  known,
+  problem,
+  search,
+  empty,
+  gone,
+  disabled,
+  onChange,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly known: ReadonlyArray<{ readonly value: string; readonly label: string }> | null;
+  readonly problem: string | null;
+  readonly search: string;
+  readonly empty: ReactNode;
+  readonly gone: ReactNode;
+  readonly disabled: boolean;
+  readonly onChange: (value: Json | undefined) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
   const saved = Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-  const known = choices.data?.choices.map((choice) => choice.value) ?? [];
-  // Saved labels stay whether or not the tracker lists them now.
-  const items = [...new Set([...saved, ...known])];
-  const shown = items.filter((item) => item.toLowerCase().includes(query.trim().toLowerCase()));
-  const missing = choices.data === null ? [] : saved.filter((item) => !known.includes(item));
-  const problem =
-    project == null
-      ? gt`Pick the project first.`
-      : (choices.error ?? choices.data?.problem ?? null);
+  const listed = known?.map((choice) => choice.value) ?? [];
+  const label = (item: string) => known?.find((choice) => choice.value === item)?.label ?? item;
+  // Saved values stay whether or not the list has them now.
+  const items = [...new Set([...saved, ...listed])];
+  const shown = items.filter((item) =>
+    label(item).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const missing = known === null ? [] : saved.filter((item) => !listed.includes(item));
   return (
     <div className="space-y-1">
       <Combobox
@@ -962,14 +1019,14 @@ function TrackerLabels({ environmentId, field, value, project, disabled, onChang
           className="w-full justify-between"
           aria-label={field.title}
         >
-          <span className="truncate">{saved.length === 0 ? gt`None` : saved.join(", ")}</span>
+          <span className="truncate">
+            {saved.length === 0 ? gt`None` : saved.map(label).join(", ")}
+          </span>
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
         </ComboboxTrigger>
         <ComboboxPopup align="start" className="w-72">
-          <ComboboxSearchInput placeholder={gt`Search labels`} />
-          <ComboboxEmpty>
-            <T>No labels</T>
-          </ComboboxEmpty>
+          <ComboboxSearchInput placeholder={search} />
+          <ComboboxEmpty>{empty}</ComboboxEmpty>
           <ComboboxList>
             {(item: string) => (
               <ComboboxItem key={item} value={item}>
@@ -978,7 +1035,7 @@ function TrackerLabels({ environmentId, field, value, project, disabled, onChang
                     <Var>{item}</Var> (not found)
                   </T>
                 ) : (
-                  item
+                  label(item)
                 )}
               </ComboboxItem>
             )}
@@ -986,11 +1043,7 @@ function TrackerLabels({ environmentId, field, value, project, disabled, onChang
         </ComboboxPopup>
       </Combobox>
       {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
-      {missing.length > 0 ? (
-        <p className="text-xs text-warning-foreground">
-          <T>A saved label the tracker no longer lists stays until you take it off.</T>
-        </p>
-      ) : null}
+      {missing.length > 0 ? <p className="text-xs text-warning-foreground">{gone}</p> : null}
     </div>
   );
 }

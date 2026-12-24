@@ -32,6 +32,10 @@ describe("spans", () => {
     expect(spanParts(4)).toBeNull();
     expect(spanText(1, "days")).toBe("1 day");
     expect(spanText(7, "days")).toBe("7 days");
+    // The server takes "500 millis" too, so a saved one reads back as it was written.
+    expect(spanParts("500 millis")).toEqual({ amount: 500, unit: "millis" });
+    expect(spanText(1, "millis")).toBe("1 millis");
+    expect(spanText(500, "millis")).toBe("500 millis");
   });
 });
 

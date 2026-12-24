@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import type { WorkflowSettingsValues } from "@t3tools/contracts";
 import { afterEach } from "vite-plus/test";
 
 import "./globals.ts";
@@ -83,6 +84,33 @@ describe("the loop's settings", () => {
       reviewers: reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[0]?.model })),
     });
     expect(declared).toThrow("example: each reviewer needs a model of its own");
+  });
+  it("refuses a reviewer name a run's steps can't carry, in a save as in the file", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const example = saved.entries["example"]!;
+    const reviewers = example.values["reviewers"] as ReadonlyArray<
+      WorkflowSettingsValues["shared"]
+    >;
+    const renamed = {
+      ...saved,
+      entries: {
+        example: {
+          ...example,
+          values: {
+            ...example.values,
+            reviewers: reviewers.map((reviewer, at) =>
+              at === 0 ? { ...reviewer, name: "two words" } : reviewer,
+            ),
+          },
+        },
+      },
+    };
+    expect(LOOP.check?.(renamed)).toContainEqual({
+      entry: "example",
+      field: "reviewers",
+      message: 'name each reviewer with letters, digits, dashes and underscores, not "two words"',
+    });
   });
 });
 

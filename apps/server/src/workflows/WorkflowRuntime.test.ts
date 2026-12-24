@@ -585,6 +585,42 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
         JSON.stringify(failed),
         "T3.settings was called after its file finished loading",
       );
+
+      // A file turned away because another declares its settings loads once that file goes,
+      // though the file itself did not change.
+      yield* fileSystem.writeFileString(
+        at("again.ts"),
+        tuned("Again")
+          .replace(/T3\.workflow\("ticking"[\s\S]*$/, "")
+          .concat(
+            'T3.workflow("again", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>\n  Effect.sync(() => String(tuned.now().shared.word)),\n);\n',
+          ),
+      );
+      yield* Queue.offer(changed, { _tag: "Create", path: at("again.ts") });
+      const turnedAway = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            (files.find((file) => file.name === "again.ts")?.problems.length ?? 0) > 0,
+        }),
+      );
+      assert.include(
+        turnedAway.files.find((file) => file.name === "again.ts")?.problems[0]?.message ?? "",
+        'settings("tuned") are declared in renamed.ts',
+      );
+      yield* fileSystem.remove(at("renamed.ts"));
+      yield* Queue.offer(changed, { _tag: "Remove", path: at("renamed.ts") });
+      const freed = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            files.some((file) => file.name === "again.ts" && file.workflows.length > 0),
+        }),
+      );
+      assert.deepStrictEqual(freed.files.find((file) => file.name === "again.ts")?.problems, []);
+      const [again] = (yield* settings.list).groups;
+      assert.strictEqual(again?.declaration.title, "Again");
+      assert.strictEqual(again?.version, 1);
     }).pipe(
       Effect.provide(runtime),
       Effect.scoped,

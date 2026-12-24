@@ -25,9 +25,10 @@ const Span = Schema.String.check(
 /** A span the settings hold, which `Span` checked when they were read. */
 export const span = (text: string) => text as Duration.Input;
 const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+const REVIEWER_NAME = /^[A-Za-z0-9_-]+$/;
 const Reviewers = Schema.Array(
   Schema.Struct({
-    name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/)),
+    name: Schema.String.check(Schema.isPattern(REVIEWER_NAME)),
     model: Model,
   }),
 ).check(Schema.isMinLength(2));
@@ -228,6 +229,14 @@ const problems = (values: WorkflowSettingsValues) => {
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
       if (new Set(models).size !== models.length) {
         found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      }
+      // A run's `Project` and its step names take only these.
+      const badNames = fields.reviewers.filter((reviewer) => !REVIEWER_NAME.test(reviewer.name));
+      if (badNames.length > 0) {
+        found.push({
+          field: "reviewers",
+          message: `name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
+        });
       }
       if (fields.started === fields.done) {
         found.push({
