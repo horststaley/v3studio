@@ -101,10 +101,13 @@ const end = (s, task) => {
         event_type: 19,
         declaration_id: held.declaration_id,
       });
-    } else if (held.outcome !== set.outcome || held.evidence_message !== set.evidence_message) {
+    } else {
+      // Status changed, or touched and left reading as it did (modified).
+      const moved =
+        held.outcome !== set.outcome || held.evidence_message !== (set.evidence_message ?? "");
       task.events.push({
         agent_task_id: task.id,
-        event_type: 21,
+        event_type: moved ? 21 : 20,
         declaration_id: held.declaration_id,
       });
     }
@@ -113,12 +116,18 @@ const end = (s, task) => {
       status: STATUS[set.outcome] ?? 0,
       evidence: set.outcome === "refuted" ? 1 : null,
       evidence_message: set.evidence_message ?? "",
+      // A declaration's alone: `show` leaves it out.
+      failure_message: set.outcome === "unresolved" ? "unknown identifier 'ring'" : null,
     });
   }
 };
 
 const [command] = args;
 if (command === "submit" && args.includes("--dry-run")) {
+  if (state.dryRunRefused === true) {
+    print({ error: "no code to verify in the folder" });
+    process.exit(2);
+  }
   print({ paths: Object.keys(filesOf(option("--project-dir"))) });
   process.exit(0);
 }
@@ -274,7 +283,7 @@ if (command === "show") {
       project: { project_id: task.project },
       task: taskJson(shown, result.status),
       web_url: `https://aristotle.test/${task.project}`,
-      properties: project.properties ?? [],
+      properties: (project.properties ?? []).map(({ failure_message: _, ...shown }) => shown),
     });
     process.exit(result.status === "COMPLETE" ? 0 : 1);
   }

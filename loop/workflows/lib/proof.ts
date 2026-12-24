@@ -16,7 +16,11 @@ const CREDENTIAL_NAMES =
 
 /** Text shaped like a secret, by kind: the kind is said, the text never. */
 const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
-  ["a private key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/g],
+  // The whole block, to its end line or the text's end, so `scrub` leaves none of the key.
+  [
+    "a private key",
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)/g,
+  ],
   ["a GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g],
   ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/g],
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
@@ -136,11 +140,23 @@ const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
 const count = (number: number, one: string, many: string) =>
   `${number} ${number === 1 ? one : many}`;
 
-/** The properties Aristotle refuted, as points for the builder, like a reviewer's. */
-export const refutedPoints = (result: Result) =>
-  ofOutcome(result, "refuted").map((property) => ({
-    summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`,
-  }));
+/** The properties Aristotle refuted, as points for the builder, like a reviewer's: as many as the comment lists. */
+export const refutedPoints = (result: Result) => {
+  const refuted = ofOutcome(result, "refuted");
+  const more = refuted.length - LISTED.properties;
+  return [
+    ...refuted.slice(0, LISTED.properties).map((property) => ({
+      summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`,
+    })),
+    ...(more > 0
+      ? [
+          {
+            summary: `Aristotle refuted ${count(more, "more property", "more properties")}, on Aristotle`,
+          },
+        ]
+      : []),
+  ];
+};
 
 /**
  * A run's result, split for a continued project, whose properties are the whole project's:

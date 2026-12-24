@@ -118,6 +118,10 @@ describe("what goes to Aristotle", () => {
 
   it("scrubs secret-shaped text from what the CLI says", () => {
     expect(scrub(`bad key arstl_${"k".repeat(20)} refused`)).toBe("bad key [removed] refused");
+    expect(scrub("a\n-----BEGIN PRIVATE KEY-----\nMIIEvQ\n-----END PRIVATE KEY-----\nb")).toBe(
+      "a\n[removed]\nb",
+    );
+    expect(scrub("a -----BEGIN RSA PRIVATE KEY-----\nMIIEvQ")).toBe("a [removed]");
   });
 
   it("asks for the properties at the exact commit, and says why", () => {
@@ -224,5 +228,14 @@ describe("how a result reads", () => {
     expect(refutedPoints(result)).toEqual([
       { summary: "The property no_overflow doesn't hold: n = 2^31 - 1 overflows" },
     ]);
+    // As many as the comment lists, and how many more.
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      ...result.properties[1]!,
+      id: `${n}`,
+      name: `p${n}`,
+    }));
+    const points = refutedPoints({ ...result, properties: many });
+    expect(points).toHaveLength(26);
+    expect(points.at(-1)).toEqual({ summary: "Aristotle refuted 5 more properties, on Aristotle" });
   });
 });

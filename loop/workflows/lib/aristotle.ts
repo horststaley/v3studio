@@ -195,10 +195,9 @@ const marked = (declaration: unknown) => ({
     field(declaration, "status"),
     field(declaration, "failure_reason"),
     field(declaration, "evidence"),
+    // Only what `show` gives as well: `failure_message` is a declaration's alone.
     NodeCrypto.createHash("sha256")
-      .update(
-        `${text(field(declaration, "evidence_message"))}\n${text(field(declaration, "failure_message"))}`,
-      )
+      .update(text(field(declaration, "evidence_message")))
       .digest("hex")
       .slice(0, 16),
   ]
@@ -238,16 +237,23 @@ const withPrompt = async <A>(folder: string, prompt: string, use: (file: string)
   return use(file);
 };
 
-/** The paths the CLI would upload from `folder`, sending nothing. */
+/**
+ * The paths the CLI would upload from `folder`, sending nothing, or why it would send nothing
+ * (exit 2, as when no file it takes for code would go up).
+ */
 export const wouldUpload = (config: AristotleConfig, folder: string) =>
-  attempt(async (signal) => {
+  attempt(async (signal): Promise<ReadonlyArray<string> | { readonly refused: string }> => {
     const exit = await exec(
       config,
       ["submit", "--dry-run", "--json", "--project-dir", folder, "Dry run"],
       CALL_MS,
       signal,
     );
-    const listed = field(json(exit), "paths");
+    const reply = json(exit);
+    if (exit.code === 2) {
+      return { refused: cut(scrub(text(field(reply, "error"))), 300) || "it would send nothing" };
+    }
+    const listed = field(reply, "paths");
     if (exit.code !== 0 || !Array.isArray(listed)) throw failure("dry run", exit);
     return listed.filter((path): path is string => typeof path === "string");
   });

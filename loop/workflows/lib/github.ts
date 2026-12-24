@@ -254,6 +254,15 @@ export const changedFiles = (config: GitHubConfig, repo: string, number: number,
     return pull.head === head ? { moved: false, changed, cut } : { moved: true, changed: [], cut };
   });
 
+/** `bytes` as UTF-8 text, or undefined when they aren't: a file may hold U+FFFD itself. */
+const utf8 = (bytes: Uint8Array) => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
 /** GitHub's refusal of a file over 1 MB, which its contents API gives only raw. */
 const tooLarge = (body: unknown) => {
   const errors = (body as { readonly errors?: unknown } | null)?.errors;
@@ -298,8 +307,8 @@ export const filesAt = (
         continue;
       }
       const bytes = Buffer.from(file.content, "base64");
-      const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-      if (content.includes("\uFFFD") || bytes.includes(0)) {
+      const content = utf8(bytes);
+      if (content === undefined || bytes.includes(0)) {
         problems.push(`${path}: not text`);
         continue;
       }

@@ -43,6 +43,28 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("marks a property alike from `properties` and from `show`", () =>
+    Effect.gen(function* () {
+      const run = yield* started([
+        {
+          result: {
+            status: "COMPLETE",
+            summary: "",
+            properties: [
+              { name: "p", outcome: "proved" },
+              { name: "q", outcome: "unresolved" },
+            ],
+          },
+        },
+      ]);
+      const watched = yield* aristotle.watch(run.config, run.project, run.task, 5000);
+      if (watched.state !== "ended") return yield* Effect.die(`Not ended: ${watched.state}`);
+      // `properties` gives q's failure message too, which `show` leaves out.
+      const before = yield* aristotle.propertiesOf(run.config, run.project);
+      expect(before).toEqual(watched.result.properties.map(({ id, mark }) => ({ id, mark })));
+    }),
+  );
+
   it.live("reads a run Aristotle doesn't list yet as still going", () =>
     Effect.gen(function* () {
       const run = yield* started([{ ...proved, unlistedFor: 1 }]);

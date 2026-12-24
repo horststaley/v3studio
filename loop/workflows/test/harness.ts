@@ -195,6 +195,8 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
+    /** The CLI's dry run finds nothing it would send (exit 2). */
+    readonly dryRunRefused?: boolean;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
     /** ...or shows its last run at every watch, its time never moving. */

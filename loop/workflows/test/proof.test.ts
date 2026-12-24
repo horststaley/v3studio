@@ -25,7 +25,8 @@ const H2 = sha("second push");
 const RING = "int ring_push(struct ring *r, int v) { r->data[r->head++] = v; return 0; }\n";
 const FIXED =
   "int ring_push(struct ring *r, int v) { if (r->head >= 8) return -1; r->data[r->head++] = v; return 0; }\n";
-const HEADER = "struct ring { int head; int data[8]; };\n";
+// U+FFFD itself in a comment is still text.
+const HEADER = "struct ring { int head; int data[8]; }; /* \uFFFD */\n";
 
 const OFFER = {
   worth: true,
@@ -483,7 +484,17 @@ describe("proving a PR with Aristotle", () => {
               ],
             },
           },
-          proved("ring_pop_in_bounds"),
+          {
+            result: {
+              status: "COMPLETE",
+              summary: "",
+              // ring_init_zeroes reads as before: the run records it modified, not re-checked.
+              properties: [
+                { name: "ring_pop_in_bounds", outcome: "proved" },
+                { name: "ring_init_zeroes", outcome: "proved" },
+              ],
+            },
+          },
         ],
         agent: fixing,
         answer: (name) =>
@@ -545,6 +556,29 @@ describe("proving a PR with Aristotle", () => {
     expect(comments).toHaveLength(2);
     expect(comments[1]).toContain(`at ${H2}. Aristotle proved 1, refuted 0`);
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("goes on with no proof when Aristotle's CLI would send none of the files", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [proved()], dryRunRefused: true },
+        answer: (name) =>
+          name === "proof/1/ask" ? "Prove it" : name === `merge/${H1}` ? "Merge" : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(commands(ended.world)).toEqual([]);
+    expect(asked(ended.world, `merge/${H1}`).title).toContain(
+      "No proof: Aristotle's CLI refused the files: no code to verify in the folder.",
+    );
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
 
   it("asks the builder when GitHub's list of changed files is cut short", async () => {

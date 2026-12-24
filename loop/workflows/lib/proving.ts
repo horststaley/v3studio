@@ -357,7 +357,14 @@ const send = Effect.fn("send")(function* (
   return yield* inFolder(gathered.read, (folder) =>
     Effect.gen(function* () {
       // The CLI picks the files of a folder by its own rules: it must pick exactly these.
-      const listed = (yield* aristotle.wouldUpload(ctx.config, folder))
+      const would = yield* aristotle.wouldUpload(ctx.config, folder);
+      if ("refused" in would) {
+        return {
+          state: "refused" as const,
+          why: `Aristotle's CLI refused the files: ${would.refused}`,
+        };
+      }
+      const listed = would
         .map((path) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path))
         .toSorted();
       const meant = gathered.read.map((file) => file.path).toSorted();
