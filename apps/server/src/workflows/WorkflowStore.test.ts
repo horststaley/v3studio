@@ -379,6 +379,12 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r8", "build", "failed", `${"x".repeat(200)} first`);
       yield* store.runPaused("r8", `build: ${"x".repeat(200)} later`);
       assert.isUndefined((yield* store.progress(["r8"])).get("r8")?.failedStep);
+      // A reason of emoji, which the cut counts in UTF-16 units: still the step's.
+      yield* start("r9");
+      yield* store.stepStarted("r9", "build", "agent");
+      yield* store.stepEnded("r9", "build", "failed", "😀".repeat(2500));
+      yield* store.runPaused("r9", `build: ${"😀".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r9"])).get("r9")?.failedStep?.name, "build");
 
       // Agents at work at once: the current step is the one the run says it waits for, which
       // the step started last need not be.

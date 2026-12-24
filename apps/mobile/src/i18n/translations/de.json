@@ -13587,8 +13587,6 @@
   "574f4b324660d781": "Eine neue Ausführung startet sofort.",
   "75cb64fdfbce23da": ["Ausführung auf ", ["environment"], " starten"],
   "c85769280573010d": [["name"], " starten"],
-  "9fed22034d69bb6c": [["step"], " fehlgeschlagen"],
-  "1d00367e8b660b4d": [["step"], " fehlgeschlagen: ", ["reason"]],
   "0f3534de486ff59c": "Sie kann weiterlaufen, sobald die Version ihres Workflows wieder registriert ist.",
   "67fb3b48416b6878": "Fortsetzen führt den fehlgeschlagenen Schritt erneut aus; was davor fertig wurde, bleibt erhalten.",
   "b3f775c8a0905f75": "Sie versucht den fehlgeschlagenen Schritt von selbst erneut, oder Fortsetzen versucht es jetzt.",
@@ -13607,5 +13605,7 @@
   "7ba94d3765078e6a": "Auftrag",
   "1e93ad8292ff962d": "Fortsetzen startet den Lauf dort neu, wo er angehalten hat; was fertig wurde, bleibt erhalten.",
   "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
-  "b7422276b454996f": "Alle Schritte anzeigen"
+  "b7422276b454996f": "Alle Schritte anzeigen",
+  "c037a1ccf18eab47": [["step"], " · fehlgeschlagen"],
+  "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]]
 }

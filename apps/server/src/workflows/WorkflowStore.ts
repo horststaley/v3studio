@@ -9,6 +9,8 @@ import {
   WorkflowRunStatus,
   type WorkflowRunSubject,
   WorkflowStep,
+  WORKFLOW_DETAIL_KEPT,
+  workflowPausedBy,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { plainLine } from "@t3tools/shared/String";
@@ -228,10 +230,8 @@ const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
-const DETAIL_KEPT = 2_000;
+const DETAIL_KEPT = WORKFLOW_DETAIL_KEPT;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
-// A run's detail this long that the start of a step's reason is had been cut, so is that reason.
-const REASON_CUT_AT = DETAIL_KEPT / 2;
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
@@ -1834,14 +1834,11 @@ export const make = Effect.gen(function* () {
         started_at: string;
         done: number;
         failed: number;
-        failed_name: string | null;
-        failed_title: string | null;
       }>`
         SELECT latest_step.run_id, latest_step.name, latest_step.kind, latest_step.status,
           latest_step.started_at, latest_step.done, latest_step.failed,
           (SELECT l.title FROM workflow_step_labels l
-           WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title,
-          failed_step.name AS failed_name, failed_label.title AS failed_title
+           WHERE l.run_id = latest_step.run_id AND l.name = latest_step.name) AS title
         FROM (
           SELECT s.run_id, s.name, s.kind, s.status, s.started_at,
             SUM(s.status = 'completed') OVER (PARTITION BY s.run_id) AS done,
@@ -1859,30 +1856,35 @@ export const make = Effect.gen(function* () {
           WHERE s.run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND s.kind != 'queue'
         ) AS latest_step
-        -- The failed step a paused run's reason is about: a step's failure pauses the run with
-        -- "<name>: <reason>", its own reason, so the detail names it even with steps failing at
-        -- once. A failure the workflow took as an answer is named by no later pause, nor by a
-        -- break of its own that starts with the step's name. Both are cut at 2,000 characters,
-        -- so a long reason's run detail ends sooner than the step's.
-        LEFT JOIN workflow_steps AS failed_step ON failed_step.rowid = (
-          SELECT f.rowid FROM workflow_steps AS f
-          JOIN workflow_runs AS r ON r.run_id = f.run_id
-          WHERE f.run_id = latest_step.run_id AND f.status = 'failed'
-            AND (
-              r.detail = f.name || ': ' || f.detail
-              -- The run's detail cut where the step's own reason goes on: still its start.
-              OR (
-                substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
-                AND length(r.detail) - length(f.name) - 2 >= ${REASON_CUT_AT}
-                AND substr(r.detail, length(f.name) + 3)
-                  = substr(f.detail, 1, length(r.detail) - length(f.name) - 2)
-              )
-            )
-        )
-        LEFT JOIN workflow_step_labels AS failed_label
-          ON failed_label.run_id = failed_step.run_id AND failed_label.name = failed_step.name
         WHERE latest_step.latest = 1
-      `.pipe(Effect.orDie);
+      `;
+      // The failed steps a paused run's reason may be about, by the name it starts with; which one
+      // it is about, if any, is the clients' own rule, `workflowPausedBy`.
+      const candidates = yield* sql<{
+        run_id: string;
+        name: string;
+        detail: string | null;
+        run_detail: string;
+        title: string | null;
+      }>`
+        SELECT f.run_id, f.name, f.detail, r.detail AS run_detail, l.title
+        FROM workflow_steps AS f
+        JOIN workflow_runs AS r ON r.run_id = f.run_id
+        LEFT JOIN workflow_step_labels AS l ON l.run_id = f.run_id AND l.name = f.name
+        WHERE f.run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
+          AND f.status = 'failed' AND r.detail IS NOT NULL
+          AND substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
+        ORDER BY f.rowid
+      `;
+      const failedSteps = new Map<string, { name: string; title?: string }>();
+      for (const row of candidates) {
+        if (failedSteps.has(row.run_id)) continue;
+        if (!workflowPausedBy(row.run_detail, row.name, row.detail)) continue;
+        failedSteps.set(row.run_id, {
+          name: row.name,
+          ...(row.title === null ? {} : { title: row.title }),
+        });
+      }
       return new Map(
         rows.map((row) => [
           row.run_id,
@@ -1896,18 +1898,11 @@ export const make = Effect.gen(function* () {
               status: row.status,
               startedAt: row.started_at,
             },
-            ...(row.failed_name === null
-              ? {}
-              : {
-                  failedStep: {
-                    name: row.failed_name,
-                    ...(row.failed_title === null ? {} : { title: row.failed_title }),
-                  },
-                }),
+            ...(failedSteps.has(row.run_id) ? { failedStep: failedSteps.get(row.run_id)! } : {}),
           },
         ]),
       );
-    }),
+    }, Effect.orDie),
     counts: sql<{ questions: number; paused: number; active: number; total: number }>`
       SELECT
         (SELECT COUNT(*) FROM workflow_waits

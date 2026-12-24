@@ -7,7 +7,7 @@ import {
   workflowShownResult,
   workflowStepText,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, readableWorkflowStepName } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
@@ -89,7 +89,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             : quickSteps.length > 0
               ? quickSteps.map(workflowStepText).join(" · ")
               : beat === undefined
-                ? route.params.step
+                ? readableWorkflowStepName(route.params.step)
                 : workflowBeatText(beat)
         }
         onClose={() => navigation.goBack()}

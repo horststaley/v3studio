@@ -23237,8 +23237,6 @@
   "574f4b324660d781": "En ny körning startar nu.",
   "285d2d0940e99f45": "Payload som JSON",
   "7f3774703c608668": "Starta",
-  "9fed22034d69bb6c": [["step"], " misslyckades"],
-  "1d00367e8b660b4d": [["step"], " misslyckades: ", ["reason"]],
   "0f3534de486ff59c": "Den kan fortsätta när dess arbetsflödesversion är registrerad igen.",
   "67fb3b48416b6878": "Återuppta kör det misslyckade steget igen; det som blev klart före det behålls.",
   "b3f775c8a0905f75": "Den försöker det misslyckade steget igen av sig själv, eller så försöker Återuppta nu.",
@@ -23256,5 +23254,7 @@
   "482d5f28f1a09e5f": [["count"], " steg samtidigt"],
   "7ba94d3765078e6a": "Ombedd att",
   "1e93ad8292ff962d": "Återuppta startar körningen igen där den stannade; det som blev klart behålls.",
-  "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu."
+  "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
+  "c037a1ccf18eab47": [["step"], " · misslyckades"],
+  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]]
 }

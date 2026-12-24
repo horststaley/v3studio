@@ -13598,8 +13598,6 @@
   "574f4b324660d781": "Une nouvelle exécution démarre maintenant.",
   "75cb64fdfbce23da": ["Démarrer une exécution sur ", ["environment"]],
   "c85769280573010d": ["Démarrer ", ["name"]],
-  "9fed22034d69bb6c": [["step"], " a échoué"],
-  "1d00367e8b660b4d": [["step"], " a échoué : ", ["reason"]],
   "0f3534de486ff59c": "Elle pourra reprendre une fois la version de son workflow de nouveau enregistrée.",
   "67fb3b48416b6878": "Reprendre relance l’étape en échec ; ce qui s’est terminé avant est conservé.",
   "b3f775c8a0905f75": "Elle réessaie l’étape en échec d’elle-même, ou Reprendre la réessaie maintenant.",
@@ -13618,5 +13616,7 @@
   "7ba94d3765078e6a": "Demande",
   "1e93ad8292ff962d": "Reprendre relance l’exécution là où elle s’est arrêtée ; ce qui s’est terminé est conservé.",
   "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant.",
-  "b7422276b454996f": "Afficher toutes les étapes"
+  "b7422276b454996f": "Afficher toutes les étapes",
+  "c037a1ccf18eab47": [["step"], " · échec"],
+  "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]]
 }

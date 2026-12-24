@@ -13341,8 +13341,6 @@
   "574f4b324660d781": "A new run of it starts now.",
   "75cb64fdfbce23da": ["Start a run on ", ["environment"]],
   "c85769280573010d": ["Start ", ["name"]],
-  "9fed22034d69bb6c": [["step"], " failed"],
-  "1d00367e8b660b4d": [["step"], " failed: ", ["reason"]],
   "0f3534de486ff59c": "It can go on once its workflow's version is registered again.",
   "67fb3b48416b6878": "Resume runs the failed step again; what finished before it is kept.",
   "b3f775c8a0905f75": "It tries the failed step again by itself, or Resume tries it now.",
@@ -13361,5 +13359,7 @@
   "7ba94d3765078e6a": "Asked to",
   "1e93ad8292ff962d": "Resume starts the run again from where it stopped; what finished is kept.",
   "42473bd332ae2a3b": "It tries again by itself, or Resume tries it now.",
-  "b7422276b454996f": "Show all steps"
+  "b7422276b454996f": "Show all steps",
+  "c037a1ccf18eab47": [["step"], " · failed"],
+  "73d9fb05b4ca49bd": [["step"], " · failed: ", ["reason"]]
 }

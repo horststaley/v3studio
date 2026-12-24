@@ -23396,8 +23396,6 @@
   "574f4b324660d781": "Se inicia una nueva ejecución ahora.",
   "285d2d0940e99f45": "Payload, en JSON",
   "7f3774703c608668": "Iniciar",
-  "9fed22034d69bb6c": [["step"], " falló"],
-  "1d00367e8b660b4d": [["step"], " falló: ", ["reason"]],
   "0f3534de486ff59c": "Puede continuar cuando la versión de su flujo de trabajo vuelva a estar registrada.",
   "67fb3b48416b6878": "Reanudar vuelve a ejecutar el paso fallido; lo que terminó antes se conserva.",
   "b3f775c8a0905f75": "Vuelve a intentar el paso fallido por sí misma, o Reanudar lo intenta ahora.",
@@ -23415,5 +23413,7 @@
   "482d5f28f1a09e5f": [["count"], " pasos a la vez"],
   "7ba94d3765078e6a": "Se le pidió",
   "1e93ad8292ff962d": "Reanudar vuelve a iniciar la ejecución donde se detuvo; lo que terminó se conserva.",
-  "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora."
+  "42473bd332ae2a3b": "Vuelve a intentarlo por sí misma, o Reanudar lo intenta ahora.",
+  "c037a1ccf18eab47": [["step"], " · falló"],
+  "73d9fb05b4ca49bd": [["step"], " · falló: ", ["reason"]]
 }

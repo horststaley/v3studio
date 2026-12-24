@@ -190,6 +190,30 @@ export const workflowStepShown = (
 ): boolean =>
   step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
 
+/** The most of a run's detail or a step's failure the server keeps, in UTF-16 code units. */
+export const WORKFLOW_DETAIL_KEPT = 2_000;
+// A cut stops at a character's boundary, so it can fall short of the limit by about one.
+const WORKFLOW_DETAIL_CUT_SLACK = 64;
+
+/**
+ * Whether a paused run's detail is the failure of step `name`, whose own recorded failure is
+ * `reason`: a step's failure pauses its run with "<name>: <reason>", so all of its reason
+ * follows, or, when the server cut the detail at its limit, as much as it kept. A break in the
+ * workflow's own code that starts with the name is not it.
+ */
+export const workflowPausedBy = (
+  detail: string | null,
+  name: string,
+  reason: string | null,
+): boolean => {
+  if (detail?.startsWith(`${name}: `) !== true || reason === null) return false;
+  const said = detail.slice(name.length + 2);
+  return (
+    said === reason ||
+    (detail.length >= WORKFLOW_DETAIL_KEPT - WORKFLOW_DETAIL_CUT_SLACK && reason.startsWith(said))
+  );
+};
+
 /**
  * A result too large to keep or list whole, which the server sent as a string of its JSON cut
  * short: data, not words, though it is a string. It starts as JSON does and ends with "…".

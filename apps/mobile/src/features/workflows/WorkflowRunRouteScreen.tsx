@@ -11,6 +11,7 @@ import {
   workflowPauseAction,
   workflowShownResult,
   workflowResultWords,
+  workflowResultBeyondWords,
   workflowPausedStepLabel,
   workflowRunNowMs,
   workflowRunOutcome,
@@ -437,8 +438,10 @@ function RunBody(props: {
             onOpenStep={openStep}
             openedAtMs={openedAtMs}
           />
-          {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
-          {(detail.data?.steps.length ?? 0) > 0 ? (
+          {/* Always there: besides bookkeeping, all steps show names and each result's fields, a
+              run's with no steps too. */}
+          {(detail.data?.steps.length ?? 0) > 0 ||
+          workflowResultBeyondWords(detail.data?.run.result ?? run.result) ? (
             <Button
               tone="text"
               label={all ? gt`Show fewer steps` : gt`Show all steps`}

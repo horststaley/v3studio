@@ -16,6 +16,7 @@ import {
   type WorkflowStep,
   type WorkflowSummary,
   readableWorkflowStepName,
+  workflowPausedBy,
   workflowResultCut,
   workflowStepShown,
 } from "@t3tools/contracts";
@@ -734,26 +735,6 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
   return null;
 }
 
-// The server cuts a run's detail and a step's reason at 2,000 characters, so a long reason's run
-// detail ends sooner: one at least this long that the reason starts with is that reason, cut.
-// Counted in code points, as the server's query counts.
-const REASON_CUT_AT = 1_000;
-const codePoints = (text: string) => {
-  let count = 0;
-  for (const _ of text) count += 1;
-  return count;
-};
-
-/**
- * A step's failure pauses its run with "<name>: <reason>", its own reason, so the run's detail is
- * that step's failure. A break in the workflow's own code that starts with the name is not.
- */
-const pausedBy = (detail: string | null, name: string, reason: string | null) => {
-  if (detail?.startsWith(`${name}: `) !== true || reason === null) return false;
-  const said = detail.slice(name.length + 2);
-  return said === reason || (codePoints(said) >= REASON_CUT_AT && reason.startsWith(said));
-};
-
 /**
  * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
  * which with steps in parallel need not be the latest one. A server that sends none names none.
@@ -796,8 +777,8 @@ export function workflowPauseLine(
   const label = failed?.label ?? workflowPausedStepLabel(run) ?? undefined;
   if (label === undefined) return reason === "" ? resolve(msg("A step failed")) : reason;
   return reason === ""
-    ? resolve(msg`${{ step: label }} failed`)
-    : resolve(msg`${{ step: label }} failed: ${{ reason }}`);
+    ? resolve(msg`${{ step: label }} · failed`)
+    : resolve(msg`${{ step: label }} · failed: ${{ reason }}`);
 }
 
 /** What a person can do about a paused run, in a line. */
@@ -919,6 +900,10 @@ export const workflowAgentCutResult = (
   all: boolean,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> =>
   all && workflowResultCut(result) ? workflowResultLines(result) : [];
+
+/** A result with more to it than words outside all steps: fields, items, or one cut short. */
+export const workflowResultBeyondWords = (result: WorkflowRun["result"]): boolean =>
+  result !== null && workflowResultWords(result) === null;
 
 /**
  * A result that is words, as one plain line; null for one with fields or items, whose names and
@@ -1280,7 +1265,7 @@ export function workflowPausedBeat(
   const failed =
     detail === undefined
       ? failures.at(-1)
-      : failures.find((beat) => pausedBy(detail, beat.name, beat.detail));
+      : failures.find((beat) => workflowPausedBy(detail, beat.name, beat.detail));
   if (failed === undefined) return null;
   // The reason names it: that is where the run paused, whatever started beside it.
   if (detail !== undefined) return failed;

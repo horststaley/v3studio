@@ -77,6 +77,7 @@ import {
   workflowPausedStepLabel,
   workflowPausedBeat,
   workflowAgentCutResult,
+  workflowResultBeyondWords,
   workflowLatestReplyId,
   workflowResultLines,
   workflowRunNowMs,
@@ -728,7 +729,7 @@ export function WorkflowRunFeed({
               end={ended ? endWord : null}
               openedAtMs={openedAtMs}
               all={all}
-              steps={steps?.length ?? 0}
+              allReaches={(steps?.length ?? 0) > 0 || workflowResultBeyondWords(result)}
               onAll={() => {
                 setAll(!all);
                 setPicked(null);
@@ -1098,7 +1099,7 @@ function WorkflowTimeline({
   openedAtMs,
   current,
   all,
-  steps,
+  allReaches,
   onAll,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1120,8 +1121,11 @@ function WorkflowTimeline({
   readonly current: string | null;
   /** Every step shows, by its name. */
   readonly all: boolean;
-  /** How many steps the run has, shown or not: all steps reach them however many are hidden. */
-  readonly steps: number;
+  /**
+   * All steps reach something hidden: the run has steps, shown or not, or a result with more to
+   * it than words, such as a run with no steps that returned fields.
+   */
+  readonly allReaches: boolean;
   readonly onAll: () => void;
 }) {
   const gt = useGT();
@@ -1356,7 +1360,7 @@ function WorkflowTimeline({
         </div>
       ) : null}
       {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
-      {steps > 0 ? (
+      {allReaches ? (
         <button
           type="button"
           aria-pressed={all}
@@ -1829,7 +1833,15 @@ function WorkflowStepCard({
             }
           >{`${gt`withdrawn`} · ${length}`}</Note>
         );
-      if (answer === null) return <Note label={title}>{`${gt`nobody answered`} · ${length}`}</Note>;
+      if (answer === null) {
+        // An answer too large to keep whole reads as data, among all steps.
+        return (
+          <Note
+            label={title}
+            detail={<ResultLines lines={workflowAgentCutResult(beat.result, all)} />}
+          >{`${gt`nobody answered`} · ${length}`}</Note>
+        );
+      }
       // This client's own answer reads "You"; anyone else's, another device of yours too, its name.
       const who = isOwnWorkflowAnswer(answer, sessionId) ? null : answer.answeredBy;
       return (
@@ -2175,7 +2187,7 @@ function WorkflowPauseCard({
         name={
           label === null
             ? gt({ context: "a workflow run is paused" })`Paused`
-            : gt`${{ step: label }} failed`
+            : gt`${{ step: label }} · failed`
         }
         sub={
           <>

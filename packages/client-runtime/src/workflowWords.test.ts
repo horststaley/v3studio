@@ -20,6 +20,7 @@ import {
   workflowPauseDetail,
   workflowPausedBeat,
   workflowPausedStepLabel,
+  workflowResultBeyondWords,
   workflowResultWords,
   workflowShownResult,
   workflowRunOutcome,
@@ -351,14 +352,14 @@ describe("what a run is at, in its workflow's words", () => {
         failedStep: { name: "pr", title: "Reading the pull request" },
       },
     });
-    expect(workflowPauseLine(paused)).toBe("Reading the pull request failed: gh exited 1");
+    expect(workflowPauseLine(paused)).toBe("Reading the pull request · failed: gh exited 1");
     expect(
       workflowPauseLine({ ...paused, detail: "ci/1/1: gh exited 1" }, undefined, {
         label: "Checking CI",
         name: "ci/1/1",
         detail: null,
       }),
-    ).toBe("Checking CI failed: gh exited 1");
+    ).toBe("Checking CI · failed: gh exited 1");
     expect(workflowPauseLine(run({ status: "paused", detail: null }))).toBe("A step failed");
     expect(workflowPauseAction(paused)).toBe(
       "Resume runs the failed step again; what finished before it is kept.",
@@ -372,11 +373,11 @@ describe("what a run is at, in its workflow's words", () => {
         ...paused,
         detail: "pr: gh pr view 7: HTTP 502 Bad Gateway (https://x)",
       }),
-    ).toBe("Reading the pull request failed: GitHub had a problem (502)");
+    ).toBe("Reading the pull request · failed: GitHub had a problem (502)");
     // The server's detail names the step first; a person reads the step in its words instead.
     const named = { ...paused, detail: "pr: the warden said no" };
     expect(workflowPauseDetail(named)).toBe("the warden said no");
-    expect(workflowPauseLine(named)).toBe("Reading the pull request failed: the warden said no");
+    expect(workflowPauseLine(named)).toBe("Reading the pull request · failed: the warden said no");
     expect(workflowPauseDetail(named, { name: "pr", detail: "from the step" })).toBe(
       "from the step",
     );
@@ -400,8 +401,10 @@ describe("what a run is at, in its workflow's words", () => {
         failedStep: { name: "review/1/gpt", title: "GPT is reviewing" },
       },
     };
-    expect(workflowPauseLine(run(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
-    expect(workflowRunNow(node(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
+    expect(workflowPauseLine(run(sibling))).toBe(
+      "GPT is reviewing · failed: the turn was cut short",
+    );
+    expect(workflowRunNow(node(sibling))).toBe("GPT is reviewing · failed: the turn was cut short");
     // Two steps at once both failed: the one named is the one the run's reason is about.
     const both = {
       status: "paused" as const,
@@ -419,7 +422,7 @@ describe("what a run is at, in its workflow's words", () => {
         failedStep: { name: "review/1/a", title: "A is reviewing" },
       },
     };
-    expect(workflowPauseLine(run(both))).toBe("A is reviewing failed: the token expired");
+    expect(workflowPauseLine(run(both))).toBe("A is reviewing · failed: the token expired");
     const failedAtOnce = buildWorkflowFeed(
       buildWorkflowTimeline({
         run: run(both),
@@ -478,7 +481,8 @@ describe("what a run is at, in its workflow's words", () => {
     );
     expect(workflowPausedBeat(long, "paused", `build: ${"x".repeat(200)} later`)).toBeNull();
     expect(workflowPausedBeat(long, "paused", `cut: ${"y".repeat(1995)}`)?.name).toBe("cut");
-    // Counted as the server counts, in characters: 996 emoji are fewer than the 1,000 it takes.
+    // As the server cuts them, at 2,000 UTF-16 units: a reason of emoji the run's detail cut
+    // sooner is still the step's; a detail short of the limit must be all of the reason.
     const emoji = buildWorkflowFeed(
       buildWorkflowTimeline({
         run: run(),
@@ -489,8 +493,8 @@ describe("what a run is at, in its workflow's words", () => {
         nowMs: atMs(5),
       }),
     );
-    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(996)}`)).toBeNull();
-    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(1000)}`)?.name).toBe("build");
+    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(996)}`)?.name).toBe("build");
+    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(500)}`)).toBeNull();
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",
@@ -574,6 +578,11 @@ describe("lines outside all steps", () => {
     expect(workflowAgentCutResult(cut, true)).toEqual([{ label: null, value: cut }]);
     expect(workflowAgentCutResult(cut, false)).toEqual([]);
     expect(workflowAgentCutResult("Fixed it", true)).toEqual([]);
+    // What all steps reach beyond words, which a run with no steps offers them for too.
+    expect(workflowResultBeyondWords({ doubled: 2 })).toBe(true);
+    expect(workflowResultBeyondWords(cut)).toBe(true);
+    expect(workflowResultBeyondWords("Sent the digest")).toBe(false);
+    expect(workflowResultBeyondWords(null)).toBe(false);
     expect(workflowShownResult(cut, false)).toEqual([]);
     expect(workflowShownResult(cut, true)).toEqual([{ label: null, value: cut }]);
     expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null, facts: [] });
