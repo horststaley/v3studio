@@ -95,12 +95,14 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
-  it.live("reads a run Aristotle doesn't list yet as still going", () =>
+  it.live("reads a run Aristotle doesn't list yet as still going, even from a wait cut off", () =>
     Effect.gen(function* () {
-      const run = yield* started([{ ...proved, unlistedFor: 1 }]);
-      const watch = aristotle.watch(run.config, run.project, run.task, 5000);
-      expect(yield* watch).toEqual({ state: "running" });
-      expect((yield* watch).state).toBe("ended");
+      for (const unlistedExit of [0, 130]) {
+        const run = yield* started([{ ...proved, unlistedFor: 1, unlistedExit }]);
+        const watch = aristotle.watch(run.config, run.project, run.task, 5000);
+        expect(yield* watch).toEqual({ state: "running" });
+        expect((yield* watch).state).toBe("ended");
+      }
     }),
   );
 
@@ -112,12 +114,16 @@ describe("Aristotle's CLI, as the client reads it", () => {
         for (const [answers, said] of [
           ["lost", "unsure"],
           ["interrupted", "unsure"],
+          ["refusedByProxy", "unsent"],
           ["unsent", "unsent"],
           ["blocked", "unsent"],
         ] as const) {
           const run = yield* started([{ ...proved, questions: [question], answers }]);
           expect(yield* aristotle.answer(run.config, run.project, "q-1", "No.")).toBe(said);
         }
+        // Aristotle's own exit 4: the question takes no answer any more.
+        const closed = yield* started([{ ...proved, questions: [question], closed: true }]);
+        expect(yield* aristotle.answer(closed.config, closed.project, "q-1", "No.")).toBe("closed");
       }),
   );
 

@@ -143,10 +143,11 @@ describe("what goes to Aristotle", () => {
     ] as const) {
       expect(secretsIn(text)).toEqual([kind]);
     }
-    // A NUL inside a token hides it until the NUL is dropped, as it is before an answer goes.
+    // A NUL inside a token doesn't hide it, in a file, the prompt or an answer.
     const split = `ghp_${"x".repeat(15)}\u0000${"x".repeat(21)}`;
-    expect(secretsIn(split)).toEqual([]);
+    expect(secretsIn(split)).toEqual(["a GitHub token"]);
     expect(secretsIn(sendable(split))).toEqual(["a GitHub token"]);
+    expect(scrub(`a ${split} b`)).toBe("a [removed] b");
   });
 
   it("scrubs secret-shaped text from what the CLI says", () => {

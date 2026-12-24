@@ -39,13 +39,18 @@ const SECRETS: ReadonlyArray<readonly [string, RegExp]> = [
 /** An answer as it goes to Aristotle: one argument holds no NUL. Scan this, not the text typed. */
 export const sendable = (text: string) => text.replaceAll("\u0000", "");
 
-/** The kinds of secret `text` holds, each once. */
+/**
+ * The kinds of secret `text` holds, each once. NULs are dropped first, so none can split a token
+ * past the scan in a file, the prompt or an answer.
+ */
 export const secretsIn = (text: string) =>
-  SECRETS.flatMap(([kind, pattern]) => (new RegExp(pattern.source).test(text) ? [kind] : []));
+  SECRETS.flatMap(([kind, pattern]) =>
+    new RegExp(pattern.source).test(sendable(text)) ? [kind] : [],
+  );
 
-/** `text` with anything shaped like a secret taken out. */
+/** `text` with anything shaped like a secret taken out, and its NULs with them. */
 export const scrub = (text: string) =>
-  SECRETS.reduce((left, [, pattern]) => left.replace(pattern, "[removed]"), text);
+  SECRETS.reduce((left, [, pattern]) => left.replace(pattern, "[removed]"), sendable(text));
 
 /** The most a proof sends. */
 export const LIMITS = { files: 50, bytes: 5 * 1024 * 1024 } as const;

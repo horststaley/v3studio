@@ -268,7 +268,7 @@ if (command === "show") {
   } else if (task.watches <= (task.script.unlistedFor ?? 0)) {
     // Not listed yet: `show` prints no task.
     print({ project_id: task.project, task: null, properties: null });
-    process.exit(0);
+    process.exit(task.script.unlistedExit ?? 0);
   } else if (task.watches <= (task.script.unreadFor ?? 0)) {
     // Ended, but its properties couldn't be read: the CLI exits as for the error.
     print({
@@ -308,6 +308,11 @@ if (command === "questions") {
   if (task === undefined || task.script.closed === true) process.exit(4);
   if (task.script.answers === "lost") process.exit(7);
   if (task.script.answers === "interrupted") process.exit(130);
+  if (task.script.answers === "refusedByProxy") {
+    // The answer's own request refused on the way, with nothing on stdout.
+    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+    process.exit(4);
+  }
   if (task.script.answers === "unsent" || task.script.answers === "blocked") {
     // Its lookup failed before it sent anything: rate limited (6), or a proxy's refusal (4).
     print({ outcome: "not_processed", error: "the lookup failed" });

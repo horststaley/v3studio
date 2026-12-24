@@ -225,11 +225,13 @@ export interface FakeTask {
    * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
    * sent: rate limited, or blocked by a proxy.
    */
-  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted";
+  readonly answers?: "lost" | "unsent" | "blocked" | "interrupted" | "refusedByProxy";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
   /** How many watches show no task at first, as before Aristotle lists it. */
   readonly unlistedFor?: number;
+  /** How those watches exit: 130 is a wait cut off that printed its last state. */
+  readonly unlistedExit?: number;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;

@@ -537,8 +537,9 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
       return { state: "ended", result: resultOf(reply, listed) };
     }
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
-    // (`task` null, as after a submit that couldn't list it): look again later.
-    const unlisted = exit.code === 0 && field(reply, "task") === null;
+    // (`task` null, as after a submit that couldn't list it, even when the wait was cut off and
+    // printed that last): look again later.
+    const unlisted = [0, 130, null].includes(exit.code) && field(reply, "task") === null;
     if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5)
       return { state: "running" };
     throw failure("show", exit);
@@ -562,6 +563,11 @@ export const answer = (config: AristotleConfig, project: string, question: strin
     if (exit.code === 0) return "answered" as const;
     // Its lookup failed before it sent anything: exit 3, 6, or 4 where a proxy refused it.
     if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
+    // A refusal that isn't Aristotle's, as the CLI words a proxy's or an unknown source's: nothing
+    // reached Aristotle, so it can go again. Any other exit 4 is Aristotle's: the question closed.
+    if (exit.code === 4 && /request (blocked by a proxy|refused) \(/.test(exit.stderr)) {
+      return "unsent" as const;
+    }
     if (exit.code === 4) return "closed" as const;
     // Lost after it may have gone in (7), or cut off by the timer or a signal before it said.
     if (exit.code === 7 || exit.code === 130 || exit.code === null) return "unsure" as const;
