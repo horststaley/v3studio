@@ -4954,6 +4954,9 @@ it("a step's or a workflow's words that a file got wrong are refused, saying wha
   expect(labelled({ together: 2 })).toThrow(/`together` must be a string/);
   expect(labelled({ task: 3 })).toThrow(/`task` must be a string, or \{ text, points \}/);
   expect(labelled({ task: { text: "Fix", points: [1] } })).toThrow(/`task` must be a string/);
+  expect(labelled({ task: { text: "Fix", point: ["a.ts:1: off"] } })).toThrow(
+    /label `task` does not take `point`/,
+  );
   expect(labelled({ task: { text: "Fix", points: ["a.ts:1: off"] } })).not.toThrow();
   expect(() =>
     workflow(

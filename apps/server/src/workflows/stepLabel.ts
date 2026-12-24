@@ -68,6 +68,9 @@ export const checkLabel = (what: string, label: unknown) => {
     }
   }
   if (task !== undefined && typeof task !== "string") {
+    if (typeof task === "object" && task !== null) {
+      checkOptions(`${what}'s label \`task\``, task, ["text", "points"]);
+    }
     const { text, points } = (typeof task === "object" && task !== null ? task : {}) as Record<
       string,
       unknown

@@ -76,6 +76,7 @@ import {
   workflowPausedBeat,
   workflowResultLines,
   workflowRunNow,
+  workflowRunOutcome,
   workflowRunState,
   workflowWithdrawal,
   workflowAnswerInput,
@@ -87,8 +88,7 @@ import {
   workflowSaidStart,
   workflowShortCommit,
   workflowStepCommits,
-  workflowStepLabel,
-  workflowStepOutcome,
+  workflowStepText,
   workflowStepReferences,
   workflowStepTime,
   workflowStepTitle,
@@ -434,6 +434,9 @@ export function WorkflowRunFeed({
   // among all steps; otherwise only a result that is words, and only when the run gave no outcome.
   const result = detail.data?.run.result ?? run.result;
   const outcome = run.detail?.trim() ?? "";
+  // A completed run's detail is the workflow's words, so kept to a plain line; any other end's is
+  // the reason it ended, as the server wrote it.
+  const endDetail = run.status === "completed" ? workflowRunOutcome(run) : run.detail;
   const resultLines =
     all || (typeof result === "string" && outcome === "") ? workflowResultLines(result) : [];
   const pausedApart = run.status === "paused" && pausedAt === null;
@@ -692,7 +695,6 @@ export function WorkflowRunFeed({
               end={ended ? endWord : null}
               openedAtMs={openedAtMs}
               all={all}
-              hidden={timeline?.hidden ?? 0}
               onAll={() => {
                 setAll(!all);
                 setPicked(null);
@@ -736,8 +738,8 @@ export function WorkflowRunFeed({
                     sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
                   />
                   {/* A completed run's detail is what it came to, in its workflow's words. */}
-                  {run.detail ? (
-                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
+                  {endDetail ? (
+                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{endDetail}</p>
                   ) : null}
                   <ResultLines lines={resultLines} />
                 </FeedCard>
@@ -1062,7 +1064,6 @@ function WorkflowTimeline({
   openedAtMs,
   current,
   all,
-  hidden,
   onAll,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1084,8 +1085,6 @@ function WorkflowTimeline({
   readonly current: string | null;
   /** Every step shows, by its name. */
   readonly all: boolean;
-  /** How many bookkeeping steps are left out. */
-  readonly hidden: number;
   readonly onAll: () => void;
 }) {
   const gt = useGT();
@@ -1130,7 +1129,7 @@ function WorkflowTimeline({
       const key = `quick:${row.steps[0]?.name}`;
       // Keyed by its first step, as that step's own row was, so regrouping does not remount it.
       const itemKey = row.steps[0]?.name ?? key;
-      const names = row.steps.map((step) => workflowStepOutcome(step) ?? workflowStepLabel(step));
+      const names = row.steps.map(workflowStepText);
       items.push({
         key: itemKey,
         body: (
@@ -1319,7 +1318,8 @@ function WorkflowTimeline({
           />
         </div>
       ) : null}
-      {hidden > 0 || all ? (
+      {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
+      {rows.length > 0 ? (
         <button
           type="button"
           aria-pressed={all}
@@ -1639,9 +1639,7 @@ function WorkflowQuickStepsCard({
       <ul className="space-y-1.5 text-sm">
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
-            <span className="font-semibold">
-              {all ? step.name : (workflowStepOutcome(step) ?? workflowStepLabel(step))}
-            </span>
+            <span className="font-semibold">{all ? step.name : workflowStepText(step)}</span>
             {all ? <ResultLines lines={workflowResultLines(step.result)} /> : null}
           </li>
         ))}

@@ -157,6 +157,32 @@ export function readableWorkflowStepName(name: string, sentenceStart = true): st
   return sentenceStart ? `${line.charAt(0).toUpperCase()}${line.slice(1)}` : line;
 }
 
+// Bookkeeping still under way after this long is stuck, and shows. A sleep is stuck once it is
+// this long past when it was to wake.
+const WORKFLOW_STUCK_MS = 2 * 60_000;
+
+/** Whether a step still under way at `nowMs` has gone on so long that it must show. */
+const workflowStepStuck = (
+  step: Pick<WorkflowStep, "kind" | "status" | "detail" | "startedAt">,
+  nowMs: number,
+): boolean => {
+  if (step.status !== "running") return false;
+  const wakes = step.kind === "sleep" && step.detail !== null ? Date.parse(step.detail) : NaN;
+  return Number.isFinite(wakes)
+    ? nowMs - wakes >= WORKFLOW_STUCK_MS
+    : nowMs - Date.parse(step.startedAt) >= WORKFLOW_STUCK_MS;
+};
+
+/**
+ * Whether a step shows where a run is read without all its steps: bookkeeping does only once it
+ * fails or is stuck.
+ */
+export const workflowStepShown = (
+  step: Pick<WorkflowStep, "kind" | "status" | "detail" | "startedAt" | "bookkeeping">,
+  nowMs: number,
+): boolean =>
+  step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
+
 /**
  * What a step reads as in a line, in its workflow's words: what it came to once completed, else
  * its title, else its name made readable.

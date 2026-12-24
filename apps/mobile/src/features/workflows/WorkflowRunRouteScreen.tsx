@@ -9,6 +9,7 @@ import {
   workflowLabel,
   workflowFailureCause,
   workflowPauseAction,
+  workflowPauseDetail,
   workflowPauseLine,
   workflowResultLines,
   workflowRunState,
@@ -38,14 +39,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  Card,
-  Facts,
-  plain,
-  reportFailure,
-  useWorkflowThreadOpener,
-  workflowRunFeedOf,
-} from "./WorkflowStepCard";
+import { Card, Facts, plain, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { WorkflowTimeline } from "./WorkflowTimeline";
@@ -299,6 +294,7 @@ function RunBody(props: {
     );
   };
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+  const pauseDetail = workflowPauseDetail(run, pausedAt);
   const pause = (
     <Card tone="failed">
       <Text className="font-t3-medium text-sm text-danger-foreground">
@@ -306,8 +302,8 @@ function RunBody(props: {
       </Text>
       <Text className="text-sm text-foreground">{workflowPauseLine(run, m, pausedAt)}</Text>
       {/* A known kind of failure leads in words; what the step said goes under it. */}
-      {run.detail === null || workflowFailureCause(run.detail, m) === null ? null : (
-        <Text className="text-xs text-foreground-muted">{run.detail}</Text>
+      {pauseDetail === null || workflowFailureCause(pauseDetail, m) === null ? null : (
+        <Text className="text-xs text-foreground-muted">{pauseDetail}</Text>
       )}
       <Text className="text-xs text-foreground-muted">{workflowPauseAction(run, m)}</Text>
       <Button
@@ -321,7 +317,11 @@ function RunBody(props: {
   );
   const ended = run.endedAt !== null;
   // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
+  const result = detail.data?.run.result ?? run.result;
+  const resultLines = workflowResultLines(result);
+  // Its fields show among all steps; otherwise only a result that is words, when the run gave no
+  // outcome, as on the web.
+  const resultShown = all || (typeof result === "string" && (run.detail?.trim() ?? "") === "");
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -401,7 +401,8 @@ function RunBody(props: {
             onOpenStep={openStep}
             openedAtMs={openedAtMs}
           />
-          {(read?.hidden ?? 0) > 0 || all ? (
+          {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
+          {(detail.data?.steps.length ?? 0) > 0 ? (
             <Button
               tone="text"
               label={
@@ -413,7 +414,7 @@ function RunBody(props: {
             />
           ) : null}
           {/* A result's fields are the workflow's code: they show only among all steps. */}
-          {ended && run.status === "completed" && resultSaysMore && all ? (
+          {ended && run.status === "completed" && resultSaysMore && resultShown ? (
             <View className="gap-2 border-t border-border pt-3">
               <Facts
                 facts={resultLines.flatMap((line) =>

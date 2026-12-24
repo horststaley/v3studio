@@ -2,8 +2,10 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   withWorkflowRun,
+  workflowBeatText,
   workflowResultLines,
-  workflowStepLabel,
+  workflowResultWords,
+  workflowStepText,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -17,13 +19,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
-import {
-  BeatCard,
-  Card,
-  Facts,
-  useWorkflowThreadOpener,
-  workflowRunFeedOf,
-} from "./WorkflowStepCard";
+import { BeatCard, Card, Facts, workflowRunFeedOf } from "./WorkflowStepCard";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 export type WorkflowStepParams = {
   readonly environmentId: string;
@@ -80,9 +77,11 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             ? quickSteps.length > 1
               ? quickSteps.map((step) => step.name).join(" · ")
               : route.params.step
-            : quickSteps.length > 1
-              ? quickSteps.map(workflowStepLabel).join(" · ")
-              : (beat?.label ?? quickSteps[0]?.title ?? route.params.step)
+            : quickSteps.length > 0
+              ? quickSteps.map(workflowStepText).join(" · ")
+              : beat === undefined
+                ? route.params.step
+                : workflowBeatText(beat)
         }
         onClose={() => navigation.goBack()}
       />
@@ -97,26 +96,27 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           {quickSteps.length > 0 ? (
             <Card>
               {quickSteps.map((step) => {
-                const lines = workflowResultLines(step.result);
+                // A result's fields and JSON show among all steps; otherwise only words do.
+                const lines = all ? workflowResultLines(step.result) : [];
+                const words = all ? null : workflowResultWords(step.result);
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">
-                      {all ? step.name : workflowStepLabel(step)}
+                      {all ? step.name : workflowStepText(step)}
                     </Text>
-                    {all ? (
-                      <Facts
-                        facts={lines.flatMap((line) =>
-                          line.label === null ? [] : [{ label: line.label, value: line.value }],
-                        )}
-                      />
-                    ) : null}
-                    {lines
-                      .filter((line) => line.label === null)
-                      .map((line) => (
-                        <Text key={line.value} className="text-sm text-foreground-secondary">
-                          {line.value}
-                        </Text>
-                      ))}
+                    <Facts
+                      facts={lines.flatMap((line) =>
+                        line.label === null ? [] : [{ label: line.label, value: line.value }],
+                      )}
+                    />
+                    {[
+                      ...lines.filter((line) => line.label === null).map((line) => line.value),
+                      ...(words === null ? [] : [words]),
+                    ].map((value) => (
+                      <Text key={value} className="text-sm text-foreground-secondary">
+                        {value}
+                      </Text>
+                    ))}
                   </View>
                 );
               })}

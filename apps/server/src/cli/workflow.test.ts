@@ -183,6 +183,15 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
     });
     const steps = [
       step("project", { bookkeeping: true }),
+      // Bookkeeping under way and not yet stuck stays out too, as the apps leave it out.
+      step("ci/0/wait", {
+        kind: "sleep",
+        status: "running",
+        endedAt: null,
+        title: "Waiting for CI",
+        bookkeeping: true,
+        detail: "2099-01-01T00:00:00.000Z",
+      }),
       step("review/1/kimi", {
         kind: "agent",
         title: "Kimi is reviewing",
@@ -212,12 +221,13 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       "  running    agent  Fix 1  [fix/1]",
       "             asked to: Fix what the reviewers found (1 point)",
       "             - Kimi: a.ts:3: cut the title short",
-      "  (1 bookkeeping step not shown: pass --all)",
+      "  (2 bookkeeping steps not shown: pass --all)",
     ]);
     const before = (yield* TestConsole.logLines).length;
     yield* runCli(["show", "run-1", "--all"], answer);
     assert.deepStrictEqual(shown((yield* TestConsole.logLines).slice(before)), [
       "  completed  step   Project  [project]",
+      "  running    sleep  Waiting for CI  [ci/0/wait]  2099-01-01T00:00:00.000Z",
       "  Round 1",
       "  completed  agent  Kimi asked for 1 change  [review/1/kimi]",
       "             - a.ts:3: cut the title short",

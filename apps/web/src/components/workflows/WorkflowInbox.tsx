@@ -13,9 +13,9 @@ import {
   listedWorkflowRuns,
   workflowAnswerInput,
   workflowLabel,
-  workflowResultLines,
-  workflowStepLabel,
+  workflowResultWords,
   workflowStepOutcome,
+  workflowStepText,
   workflowStepTitle,
   workflowRunInvolves,
   workflowRunLists,
@@ -31,6 +31,7 @@ import {
   type WorkflowRunSubject,
   WorkflowRequestError,
   type WorkflowStep,
+  workflowStepShown,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
 import {
@@ -2082,10 +2083,9 @@ function LinkedViewer({
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
 function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
-  // Bookkeeping is left out, as the run's own timeline leaves it, unless it went wrong.
-  const steps = all.filter(
-    (step) => step.kind !== "ask" && (step.bookkeeping !== true || step.status === "failed"),
-  );
+  // Bookkeeping is left out, as the run's own timeline leaves it, unless it went wrong or is stuck.
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const steps = all.filter((step) => step.kind !== "ask" && workflowStepShown(step, nowMs));
   if (steps.length === 0) return null;
   return (
     <section className="mt-4 border-t pt-3">
@@ -2104,18 +2104,13 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
                   step.status === "failed" && "text-destructive-foreground",
                 )}
               >
-                {outcome ?? workflowStepLabel(step)}
+                {workflowStepText(step)}
               </span>
               {outcome !== null ? null : (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {/* A result's fields are names, which only the run's all steps show. */}
                   {(step.said ??
-                    (workflowStepTitle(step) === null
-                      ? workflowResultLines(step.result)
-                          .map((line) =>
-                            line.label === null ? line.value : `${line.label}: ${line.value}`,
-                          )
-                          .join(", ")
-                      : "")) ||
+                    (workflowStepTitle(step) === null ? workflowResultWords(step.result) : null)) ||
                     step.status}
                 </span>
               )}

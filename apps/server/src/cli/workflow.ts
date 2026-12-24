@@ -1,5 +1,11 @@
-import { WorkflowHook, WorkflowRunStatus, workflowStepWords } from "@t3tools/contracts";
+import {
+  WorkflowHook,
+  WorkflowRunStatus,
+  workflowStepShown,
+  workflowStepWords,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -53,10 +59,9 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
 ) {
   if (json) return yield* printJson(result);
   yield* Console.log(runLine(result.run));
-  // As the apps show a run: bookkeeping only when asked for, or when it went wrong.
-  const shown = result.steps.filter(
-    (step) => all || step.bookkeeping !== true || step.status !== "completed",
-  );
+  // As the apps show a run: bookkeeping only when asked for, or when it failed or is stuck.
+  const nowMs = yield* Clock.currentTimeMillis;
+  const shown = result.steps.filter((step) => all || workflowStepShown(step, nowMs));
   let group: string | undefined;
   for (const step of shown) {
     if (step.group !== undefined && step.group !== group) yield* Console.log(`  ${step.group}`);

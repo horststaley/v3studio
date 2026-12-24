@@ -8,7 +8,7 @@ import type { EnvironmentId, WorkflowRunSubject } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useWorkflowThreadOpener } from "./WorkflowStepCard";
+import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 /** What a subject is called in one line: its label, then its title when that says more. */
 export function workflowSubjectLine(subject: WorkflowRunSubject): string {

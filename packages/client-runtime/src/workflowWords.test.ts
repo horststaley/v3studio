@@ -13,6 +13,10 @@ import {
   workflowBeatText,
   workflowCommitUrl,
   workflowFailureCause,
+  workflowPauseDetail,
+  workflowResultWords,
+  workflowRunOutcome,
+  workflowStepText,
   workflowFeedHeadings,
   workflowLabel,
   workflowPauseAction,
@@ -331,9 +335,9 @@ describe("what a run is at, in its workflow's words", () => {
       },
     });
     expect(workflowPauseLine(paused)).toBe("Reading the pull request failed: gh exited 1");
-    expect(workflowPauseLine(paused, undefined, { label: "Checking CI" })).toBe(
-      "Checking CI failed: gh exited 1",
-    );
+    expect(
+      workflowPauseLine(paused, undefined, { label: "Checking CI", name: "ci/1/1", detail: null }),
+    ).toBe("Checking CI failed: gh exited 1");
     expect(workflowPauseLine(run({ status: "paused", detail: null }))).toBe("A step failed");
     expect(workflowPauseAction(paused)).toBe(
       "Resume runs the failed step again; what finished before it is kept.",
@@ -345,6 +349,16 @@ describe("what a run is at, in its workflow's words", () => {
     expect(
       workflowPauseLine({ ...paused, detail: "gh pr view 7: HTTP 502 Bad Gateway (https://x)" }),
     ).toBe("Reading the pull request failed: GitHub had a problem (502)");
+    // The server's detail names the step first; a person reads the step in its words instead.
+    const named = { ...paused, detail: "pr: the warden said no" };
+    expect(workflowPauseDetail(named)).toBe("the warden said no");
+    expect(workflowPauseLine(named)).toBe("Reading the pull request failed: the warden said no");
+    expect(workflowPauseDetail(named, { name: "pr", detail: "from the step" })).toBe(
+      "from the step",
+    );
+    expect(workflowPauseDetail({ ...named, detail: "other: kept as it is" })).toBe(
+      "other: kept as it is",
+    );
   });
 
   it("names a known kind of failure in words, and leaves any other as it is", () => {
@@ -368,6 +382,41 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowFailureCause("HTTP 502 from somewhere else")).toBeNull();
     expect(workflowFailureCause("The agent returned no head")).toBeNull();
     expect(workflowFailureCause(null)).toBeNull();
+  });
+});
+
+describe("lines outside all steps", () => {
+  it("reads a completed step by what it came to, else by its title or name", () => {
+    expect(
+      workflowStepText(
+        step("pr", "step", at(0), at(0, 0.2), {
+          title: "Reading the pull request",
+          outcome: "Opened pull request #7",
+        }),
+      ),
+    ).toBe("Opened pull request #7");
+    expect(
+      workflowStepText(
+        step("pr", "step", at(0), null, {
+          title: "Reading the pull request",
+          outcome: "Opened pull request #7",
+        }),
+      ),
+    ).toBe("Reading the pull request");
+    expect(workflowStepText(step("ci/1/1", "step", at(0), at(1)))).toBe("Ci 1 1");
+  });
+
+  it("shows a result only when it is words, and a run's outcome as one plain line", () => {
+    expect(workflowResultWords("Sent the digest")).toBe("Sent the digest");
+    expect(workflowResultWords(7)).toBe("7");
+    expect(workflowResultWords({ number: 7 })).toBeNull();
+    expect(workflowResultWords(["a", "b"])).toBeNull();
+    expect(workflowRunOutcome(run({ status: "completed", detail: "Merged\u2029#7\u202e" }))).toBe(
+      "Merged #7",
+    );
+    expect(
+      workflowRunOutcome(run({ status: "stopped", detail: "the owner said stop" })),
+    ).toBeNull();
   });
 });
 
@@ -399,6 +448,31 @@ describe("tasks and steps at once", () => {
     expect(workflowTogetherName(beats("2 reviews", "2 reviews"))).toBe("2 reviews");
     expect(workflowTogetherName(beats("2 reviews", null))).toBe("2 steps at once");
     expect(workflowTogetherName(beats(null, null, null))).toBe("3 steps at once");
+  });
+
+  it("puts steps at once in one row only when they sit under the same heading", () => {
+    const feed = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(),
+        steps: [
+          step("review/1/a", "agent", at(1), at(5), { title: "A is reviewing", group: "Round 1" }),
+          step("review/1/b", "agent", at(1), at(6), { title: "B is reviewing", group: "Round 1" }),
+          step("docs", "agent", at(2), at(7), { title: "Writing the docs", group: "Docs" }),
+        ],
+        children: [],
+        nowMs: atMs(8),
+      }),
+    );
+    expect(
+      feed.map((row) =>
+        row.kind === "together"
+          ? row.beats.map((beat) => beat.name)
+          : row.kind === "quick"
+            ? []
+            : row.name,
+      ),
+    ).toEqual([["review/1/a", "review/1/b"], "docs"]);
+    expect([...workflowFeedHeadings(feed).values()]).toEqual(["Round 1", "Docs"]);
   });
 });
 

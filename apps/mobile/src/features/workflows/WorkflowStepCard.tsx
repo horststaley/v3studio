@@ -15,12 +15,8 @@ import {
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import { plainLine } from "@t3tools/shared/String";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
   EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
   type WorkflowRunDetail,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
@@ -41,10 +37,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useEnvironments } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import { threadEnvironment } from "../../state/threads";
-import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -86,39 +79,6 @@ export function Facts(props: {
       ))}
     </View>
   );
-}
-
-/**
- * How this device opens a step's thread from a run on `environmentId`: directly where it is paired,
- * else read-only through the run's environment when that links to it. Null where it can do neither.
- */
-export function useWorkflowThreadOpener(
-  environmentId: EnvironmentId,
-  openDirect: (thread: ScopedThreadRef) => void,
-  options?: { readonly replace?: boolean },
-) {
-  const { presentationById } = useEnvironments();
-  const linkedEnvironments = useLinkedEnvironments(environmentId);
-  const openLinkedRead = useOpenLinkedThreadRead();
-  return (thread: NonNullable<WorkflowBeat["thread"]>): (() => void) | null => {
-    const ref = scopeThreadRef(
-      thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
-      ThreadId.make(thread.threadId),
-    );
-    const own = presentationById.get(ref.environmentId);
-    const label = linkedEnvironments.get(ref.environmentId);
-    const open = resolveLinkedThreadOpen({
-      environmentId: ref.environmentId,
-      viaEnvironmentId: environmentId,
-      own: own && { connected: own.connection.phase === "connected" },
-      linked: label !== undefined,
-    });
-    if (open === "unavailable") return null;
-    if (open === "linked" && label !== undefined) {
-      return () => openLinkedRead(ref, { viaEnvironmentId: environmentId, label }, null, options);
-    }
-    return () => openDirect(ref);
-  };
 }
 
 // What an agent said last, as its sheet shows it while it works: a few lines of plain text.
@@ -226,7 +186,8 @@ export function BeatCard(props: {
               : gt({ context: "workflow step status" })`Done`}
         </Text>
       </View>
-      {beat.outcome === null ? null : (
+      {/* The sheet's title is the outcome, but among all steps it is the step's name. */}
+      {beat.outcome === null || !props.all ? null : (
         <Text className="font-t3-medium text-base text-foreground">{beat.outcome}</Text>
       )}
       {beat.points.length === 0 ? null : (

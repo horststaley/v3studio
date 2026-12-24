@@ -9,7 +9,7 @@ import {
   workflowRunNow,
   workflowBeatText,
   workflowFeedHeadings,
-  workflowStepLabel,
+  workflowStepText,
   workflowStepTime,
   workflowTogetherName,
   type WorkflowBeat,
@@ -423,7 +423,7 @@ export function WorkflowTimeline(props: {
     <TimelineRow
       tone={toneOf(beat)}
       palette={palette}
-      name={props.all ? (beat.childRun?.title ?? beat.name) : workflowBeatText(beat)}
+      name={props.all ? beat.name : workflowBeatText(beat)}
       aside={asideOf(beat)}
       asideFailed={beat.status === "failed"}
       verb={verbOf(beat)}
@@ -457,7 +457,10 @@ export function WorkflowTimeline(props: {
     readonly branch?: boolean;
     readonly body: ReactNode;
   }> = [];
-  const headings = workflowFeedHeadings(props.rows);
+  // Among all steps a step goes by its name, and headings would only split them up.
+  const headings = props.all
+    ? new Map<WorkflowFeedRow, string>()
+    : workflowFeedHeadings(props.rows);
   for (const row of props.rows) {
     const heading = headings.get(row);
     if (heading !== undefined) {
@@ -470,7 +473,7 @@ export function WorkflowTimeline(props: {
     }
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
-      const labels = row.steps.map(workflowStepLabel);
+      const labels = row.steps.map((step) => (props.all ? step.name : workflowStepText(step)));
       items.push({
         key: names[0] ?? "quick",
         startMs: row.startMs,
