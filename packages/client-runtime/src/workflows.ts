@@ -1265,7 +1265,8 @@ export function workflowPausedBeat(
   const failed =
     detail === undefined
       ? failures.at(-1)
-      : failures.find((beat) => workflowPausedBy(detail, beat.name, beat.detail));
+      : // The one started last, should two names read alike, as the server picks.
+        failures.findLast((beat) => workflowPausedBy(detail, beat.name, beat.detail));
   if (failed === undefined) return null;
   // The reason names it: that is where the run paused, whatever started beside it.
   if (detail !== undefined) return failed;

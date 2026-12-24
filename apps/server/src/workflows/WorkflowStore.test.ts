@@ -367,8 +367,8 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.runPaused("r5", "build: the state is invalid");
       assert.isUndefined((yield* store.progress(["r5"])).get("r5")?.failedStep);
 
-      // A long reason the run's detail cut sooner than the step's is still that step's failure;
-      // one that goes on otherwise after a long shared start is not.
+      // A long reason, kept cut as the run's detail is, is still that step's failure; one that
+      // goes on otherwise after a long shared start is not.
       yield* start("r7");
       yield* store.stepStarted("r7", "build", "agent");
       yield* store.stepEnded("r7", "build", "failed", "y".repeat(2500));
@@ -399,6 +399,41 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r11", "build", "failed", `${"x".repeat(1950)}tail`);
       yield* store.runPaused("r11", `build: ${"x".repeat(1950)}`);
       assert.isUndefined((yield* store.progress(["r11"])).get("r11")?.failedStep);
+      // Whatever falls at the limit, the step's failure is kept cut as the run's detail is: line
+      // ends, marks that join the character before or after, Hangul and Thai.
+      const edges = ["\r\n", "\u0600x", "\u1100\u1100", "\u1160", "\u0e33", "\u0915\u094d\u0937"];
+      for (const [index, edge] of edges.entries()) {
+        for (const shift of [0, 1, 2, 3]) {
+          const id = `edge-${index}-${shift}`;
+          const reason = `${"x".repeat(1990 + shift)}${edge.repeat(6)}`;
+          yield* start(id);
+          yield* store.stepStarted(id, "build", "agent");
+          yield* store.stepEnded(id, "build", "failed", reason);
+          yield* store.runPaused(id, `build: ${reason}`);
+          assert.strictEqual((yield* store.progress([id])).get(id)?.failedStep?.name, "build", id);
+        }
+      }
+      // Of steps whose names are alike, the latest to fail with that reason is where it paused.
+      yield* start("alike-1");
+      yield* store.stepStarted("alike-1", "pr", "agent");
+      yield* store.stepEnded("alike-1", "pr", "failed", "comments: x");
+      yield* store.stepStarted("alike-1", "pr: comments", "agent");
+      yield* store.stepEnded("alike-1", "pr: comments", "failed", "x");
+      yield* store.runPaused("alike-1", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-1"])).get("alike-1")?.failedStep?.name,
+        "pr: comments",
+      );
+      yield* start("alike-2");
+      yield* store.stepStarted("alike-2", "pr: comments", "agent");
+      yield* store.stepEnded("alike-2", "pr: comments", "failed", "x");
+      yield* store.stepStarted("alike-2", "pr", "agent");
+      yield* store.stepEnded("alike-2", "pr", "failed", "comments: x");
+      yield* store.runPaused("alike-2", "pr: comments: x");
+      assert.strictEqual(
+        (yield* store.progress(["alike-2"])).get("alike-2")?.failedStep?.name,
+        "pr",
+      );
 
       // Agents at work at once: the current step is the one the run says it waits for, which
       // the step started last need not be.

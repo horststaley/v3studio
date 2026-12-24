@@ -190,56 +190,17 @@ export const workflowStepShown = (
 ): boolean =>
   step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
 
-/** The most of a run's detail or a step's failure the server keeps, in UTF-16 code units. */
-export const WORKFLOW_DETAIL_KEPT = 2_000;
-
-// What carries on the character before it: marks, joiners, variation selectors, skin tones, tags,
-// and the vowels and finals of a Hangul syllable.
-const WORKFLOW_CLUSTER_GOES_ON =
-  /^[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u1160-\u11FF\uD7B0-\uD7FF]$/u;
-const WORKFLOW_PICTOGRAPH = /^\p{Extended_Pictographic}$/u;
-const WORKFLOW_REGIONAL = /^\p{Regional_Indicator}$/u;
-
-/**
- * Whether the server, cutting `full` at its limit, stops at `at`: it keeps whole characters, so it
- * stops where the one holding the limit starts, which is `at` when all that comes after it up to
- * the limit carries that character on.
- */
-const workflowCutAt = (full: string, at: number): boolean => {
-  if (full.length <= WORKFLOW_DETAIL_KEPT || at > WORKFLOW_DETAIL_KEPT) return false;
-  let index = at;
-  let previous = "";
-  while (index <= WORKFLOW_DETAIL_KEPT) {
-    const point = String.fromCodePoint(full.codePointAt(index)!);
-    const goesOn =
-      index === at ||
-      WORKFLOW_CLUSTER_GOES_ON.test(point) ||
-      (previous === "\u200D" && WORKFLOW_PICTOGRAPH.test(point)) ||
-      (WORKFLOW_REGIONAL.test(previous) && WORKFLOW_REGIONAL.test(point) && index === at + 2);
-    if (!goesOn) return false;
-    previous = point;
-    index += point.length;
-  }
-  return true;
-};
-
 /**
  * Whether a paused run's detail is the failure of step `name`, whose own recorded failure is
- * `reason`: a step's failure pauses its run with "<name>: <reason>", so all of its reason
- * follows, or, where that was longer than the server keeps, as much as its cut kept. A break in
- * the workflow's own code that starts with the name is not it.
+ * `reason`: a step's failure pauses its run with "<name>: <reason>", and the server keeps the
+ * step's reason cut as the run's detail is, so the two are the same text. A break in the
+ * workflow's own code that starts with the name is not it.
  */
 export const workflowPausedBy = (
   detail: string | null,
   name: string,
   reason: string | null,
-): boolean => {
-  if (detail?.startsWith(`${name}: `) !== true || reason === null) return false;
-  const said = detail.slice(name.length + 2);
-  if (said === reason) return true;
-  const full = `${name}: ${reason}`;
-  return full.startsWith(detail) && workflowCutAt(full, detail.length);
-};
+): boolean => detail !== null && reason !== null && detail === `${name}: ${reason}`;
 
 /**
  * A result too large to keep or list whole, which the server sent as a string of its JSON cut

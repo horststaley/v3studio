@@ -9,7 +9,6 @@ import {
   WorkflowRunStatus,
   type WorkflowRunSubject,
   WorkflowStep,
-  WORKFLOW_DETAIL_KEPT,
   workflowPausedBy,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -230,8 +229,14 @@ const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
-const DETAIL_KEPT = WORKFLOW_DETAIL_KEPT;
+const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
+/**
+ * A step's failure as it is kept: cut as its run's detail "<name>: <reason>" is when the failure
+ * pauses the run, so the two read as the same text and the run's names the step.
+ */
+const failureCut = (name: string, reason: string) =>
+  detailCut(`${name}: ${reason}`).slice(name.length + 2);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
@@ -1354,7 +1359,9 @@ export const make = Effect.gen(function* () {
           Effect.andThen(
             sql`
               UPDATE workflow_steps
-              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
+              SET status = ${status},
+                detail = ${detail === null ? null : status === "failed" ? failureCut(name, detail) : detailCut(detail)},
+                ended_at = ${at}
               WHERE run_id = ${runId} AND name = ${name}
             `,
             // A step that finished is progress: the next pause is the first in a row again.
@@ -1859,7 +1866,9 @@ export const make = Effect.gen(function* () {
         WHERE latest_step.latest = 1
       `;
       // The failed steps a paused run's reason may be about, by the name it starts with; which one
-      // it is about, if any, is the clients' own rule, `workflowPausedBy`.
+      // it is about, if any, is the clients' own rule, `workflowPausedBy`. Should two names read
+      // alike (`build` failing with "x: boom", `build: x` with "boom"), the one started last, as
+      // the clients pick it from the steps in the order they started.
       const candidates = yield* sql<{
         run_id: string;
         name: string;
@@ -1874,7 +1883,7 @@ export const make = Effect.gen(function* () {
         WHERE f.run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
           AND f.status = 'failed' AND r.detail IS NOT NULL
           AND substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
-        ORDER BY f.rowid
+        ORDER BY f.started_at DESC, f.rowid DESC
       `;
       const failedSteps = new Map<string, { name: string; title?: string }>();
       for (const row of candidates) {

@@ -1384,6 +1384,7 @@ export function WorkflowInbox({
               reason={reasons.get(ask.key) ?? ""}
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
+              stepsRun={detail.data?.run ?? null}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
@@ -1605,6 +1606,7 @@ function InboxPreview({
   reason,
   reasonRef,
   steps,
+  stepsRun,
   links,
   isShown,
   onOpenLink,
@@ -1633,6 +1635,8 @@ function InboxPreview({
   readonly reason: string;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly steps: ReadonlyArray<WorkflowStep>;
+  /** The run the steps are of: the question's own, which may be a child of the row's run. */
+  readonly stepsRun: Pick<WorkflowRun, "endedAt"> | null;
   readonly links: WorkflowInboxLinks;
   readonly isShown: (reference: WorkflowRunSubject) => boolean;
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
@@ -1754,7 +1758,7 @@ function InboxPreview({
             {view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
-            <Evidence steps={steps} run={run} />
+            <Evidence steps={steps} run={stepsRun} />
           </div>
         </ScrollArea>
         {runDetail}

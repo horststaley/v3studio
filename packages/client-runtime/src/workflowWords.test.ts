@@ -463,8 +463,8 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPausedStepLabel(run(brokeNamed))).toBeNull();
     expect(workflowPauseLine(run(brokeNamed))).toBe("review/1/b: the state is invalid");
     expect(workflowRunNow(node(brokeNamed))).toBe("review/1/b: the state is invalid");
-    // The whole reason is compared, not a start they share; a reason the server cut short in the
-    // run's detail, sooner than in the step's, is still the step's own.
+    // The whole reason is compared, not a start they share. The server keeps a step's failure cut
+    // as the run's detail is, so a long reason is the same text in both.
     const long = buildWorkflowFeed(
       buildWorkflowTimeline({
         run: run(),
@@ -473,7 +473,7 @@ describe("what a run is at, in its workflow's words", () => {
             status: "failed",
             detail: `${"x".repeat(200)} first`,
           }),
-          step("cut", "agent", at(1), at(2), { status: "failed", detail: "y".repeat(2000) }),
+          step("cut", "agent", at(1), at(2), { status: "failed", detail: "y".repeat(1995) }),
         ],
         children: [],
         nowMs: atMs(5),
@@ -481,35 +481,21 @@ describe("what a run is at, in its workflow's words", () => {
     );
     expect(workflowPausedBeat(long, "paused", `build: ${"x".repeat(200)} later`)).toBeNull();
     expect(workflowPausedBeat(long, "paused", `cut: ${"y".repeat(1995)}`)?.name).toBe("cut");
-    // As the server cuts them, at 2,000 UTF-16 units: a reason of emoji the run's detail cut
-    // sooner is still the step's; a detail short of the limit must be all of the reason.
-    const emoji = buildWorkflowFeed(
+    // A detail that is only a start of the reason is not the step's.
+    expect(workflowPausedBeat(long, "paused", `cut: ${"y".repeat(1000)}`)).toBeNull();
+    // Of steps whose names are alike, the latest to fail with that reason is where it paused.
+    const alike = buildWorkflowFeed(
       buildWorkflowTimeline({
         run: run(),
         steps: [
-          step("build", "agent", at(1), at(2), { status: "failed", detail: "😀".repeat(1000) }),
+          step("pr", "agent", at(1), at(2), { status: "failed", detail: "comments: x" }),
+          step("pr: comments", "agent", at(3), at(4), { status: "failed", detail: "x" }),
         ],
         children: [],
         nowMs: atMs(5),
       }),
     );
-    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(996)}`)?.name).toBe("build");
-    expect(workflowPausedBeat(emoji, "paused", `build: ${"😀".repeat(500)}`)).toBeNull();
-    // A detail near the limit but whole is all of a reason, or not the step's.
-    const near = buildWorkflowFeed(
-      buildWorkflowTimeline({
-        run: run(),
-        steps: [
-          step("build", "agent", at(1), at(2), {
-            status: "failed",
-            detail: `${"x".repeat(1950)}tail`,
-          }),
-        ],
-        children: [],
-        nowMs: atMs(5),
-      }),
-    );
-    expect(workflowPausedBeat(near, "paused", `build: ${"x".repeat(1950)}`)).toBeNull();
+    expect(workflowPausedBeat(alike, "paused", "pr: comments: x")?.name).toBe("pr: comments");
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",

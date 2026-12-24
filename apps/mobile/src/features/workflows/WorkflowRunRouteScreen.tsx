@@ -317,7 +317,14 @@ function RunBody(props: {
       <Text className="font-t3-medium text-sm text-danger-foreground">
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
-      <Text className="text-sm text-foreground">{workflowPauseLine(run, m, pausedAt)}</Text>
+      <Text className="text-sm text-foreground">
+        {workflowPauseLine(
+          run,
+          m,
+          // Among all steps a step goes by its name, as the web's pause card names it.
+          pausedAt === null || !all ? pausedAt : { ...pausedAt, label: pausedAt.name },
+        )}
+      </Text>
       {/* A known kind of failure leads in words, and the line above holds only the first of
           several: what the step said goes under it in full. */}
       {pauseDetail === null ||
