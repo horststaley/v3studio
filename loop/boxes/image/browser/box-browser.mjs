@@ -309,10 +309,12 @@ async function serve() {
     stopping = true;
     // Once every command waiting has its answer, or after a while if one won't take it.
     const closed = new Promise((done) => server.close(done));
-    // A browser still starting isn't waited for long: it goes with this process.
-    await within(ready ?? Promise.reject(new Error("not started")), 5000)
-      .then(({ browser }) => browser.close())
-      .catch(() => {});
+    // A browser still starting, or one that won't close, isn't waited for long: it goes with this
+    // process.
+    await within(
+      (ready ?? Promise.reject(new Error("not started"))).then(({ browser }) => browser.close()),
+      5000,
+    ).catch(() => {});
     await within(closed, 2000).catch(() => {});
     process.exit(code);
   }
