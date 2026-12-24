@@ -261,14 +261,20 @@ export const make = Effect.gen(function* () {
       }
       if (!ownPushed) {
         return yield* taken(
-          `${pushed.remoteRefName} has commits no earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+          `${pushed.remoteRefName} has commits that no push from this clone shows an earlier try of step "${input.origin.step}" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
         );
       }
     }
     const start = pushed?.commitSha ?? input.start;
     const startsFrom =
       pushed === null ? "the base" : `what the last try pushed to ${pushed.remoteRefName}`;
-    const ahead = yield* count(`${commit(start)}..${ref}`);
+    // The branch is deleted only if it still ends here, so nothing committed since goes with it.
+    const tip = (yield* read(cwd, "tip", [
+      "rev-parse",
+      "--verify",
+      `${ref}^{commit}`,
+    ])).stdout.trim();
+    const ahead = yield* count(`${commit(start)}..${tip}`);
     const changed = new Set<string>();
     for (const worktree of checkouts) {
       if (yield* holdsChanges(worktree.path)) changed.add(worktree.real);
@@ -389,7 +395,14 @@ export const make = Effect.gen(function* () {
           ? (yield* git.renameBranch({ cwd, oldBranch: branch, newBranch: `${branch}-kept` }))
               .branch
           : null;
-      if (kept === null) yield* git.deleteLocalBranch({ cwd, refName: branch, force: true });
+      if (
+        kept === null &&
+        (yield* probe("delete", ["update-ref", "-d", ref, tip])).exitCode !== 0
+      ) {
+        return yield* taken(
+          `it moved while the step cleared it, so it was left as it is. The step did not start: rename or delete the branch to run it again.`,
+        );
+      }
 
       // The earlier tries whose checkout stayed follow it to the kept branch.
       if (kept !== null) {

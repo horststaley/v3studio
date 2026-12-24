@@ -27,6 +27,8 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A dispatch hook writes outside the Effect runtime.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A dispatch hook commits outside the Effect runtime.
+import * as NodeChildProcess from "node:child_process";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -913,6 +915,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
     readonly stops?: string;
     readonly before?: LaunchFixtureOptions["before"];
     readonly after?: LaunchFixtureOptions["after"];
+    readonly refuse?: LaunchFixtureOptions["refuse"];
     readonly leave?: (ctx: {
       readonly worktree: string;
       readonly run: RunGit;
@@ -956,6 +959,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
             : Effect.succeed({ status: "no-script" as const }),
         ...(options.before === undefined ? {} : { before: options.before }),
         ...(options.after === undefined ? {} : { after: options.after }),
+        ...(options.refuse === undefined ? {} : { refuse: options.refuse }),
       });
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -1113,6 +1117,43 @@ it.live("a step stops when its last try takes its checkout back as the step clea
       Effect.gen(function* () {
         assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
         assert.equal(first.thread.worktreePath, firstWorktree);
+      }),
+  ),
+);
+
+it.live("a commit made as the step clears its last try's branch keeps the branch", () =>
+  stepRetried(
+    "launch-step-late-commit-",
+    {
+      stops: `it moved while the step cleared it, so it was left as it is. The step did not start: rename or delete the branch to run it again.`,
+      // A commit lands in the first try's checkout just as that try lets go of it.
+      refuse: (command) => {
+        if (
+          command.type === "thread.metadata.update" &&
+          command.threadId === "thread:try-1" &&
+          command.worktreePath === null &&
+          typeof command.expectedWorktreePath === "string"
+        ) {
+          NodeChildProcess.execFileSync("git", [
+            "-C",
+            command.expectedWorktreePath,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "late commit",
+          ]);
+        }
+        return false;
+      },
+    },
+    ({ repo, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(repo, ["log", "-1", "--format=%s", stepBranch]), "late commit");
       }),
   ),
 );
@@ -1291,7 +1332,7 @@ it.live("a step stops on a pushed branch when its leftover has moved off what it
     "launch-step-moved-off-",
     {
       withOrigin: true,
-      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
       leave: ({ worktree, run }) =>
         Effect.gen(function* () {
           // The try pushes a commit, then its branch goes back to before it.
@@ -1371,7 +1412,7 @@ it.live("a step stops on a pushed branch the leftover holds when no try here pus
     "launch-step-pushed-copy-",
     {
       withOrigin: true,
-      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
       leave: ({ worktree, run }) =>
         Effect.gen(function* () {
           yield* run(worktree, ["commit", "--allow-empty", "-m", "unpushed work"]);
@@ -1451,7 +1492,7 @@ it.live("a step stops on a pushed branch built on a base its leftover caught up 
     "launch-step-caught-up-",
     {
       withOrigin: true,
-      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      stops: `origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
       leave: ({ worktree, run }) =>
         Effect.gen(function* () {
           const { root, other, commit } = yield* elsewhere(worktree, run);
@@ -1531,7 +1572,7 @@ it.live("a step stops on a pushed branch of its name that no earlier try made", 
         const secondSettled = yield* preparationSettled(second.threadId);
         assert.equal(secondSettled.runs[0]?.status, "failed");
         assert.deepEqual(failureOf(secondSettled), [
-          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+          `Workspace preparation failed during provision worktree: Branch "${stepBranch}" already exists, and origin/${stepBranch} has commits that no push from this clone shows an earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
         ]);
         assert.equal(yield* run(["-C", firstWorktree!, "branch", "--show-current"]), stepBranch);
       }).pipe(Effect.provide(fixture.layer));
