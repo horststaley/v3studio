@@ -16,6 +16,7 @@ import {
   type WorkflowStep,
   type WorkflowSummary,
   readableWorkflowStepName,
+  workflowResultCut,
   workflowStepShown,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -733,17 +734,19 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
   return null;
 }
 
-// How much of a failure's reason is compared: the server keeps the step's and the run's cut long.
-const REASON_COMPARED = 200;
+// The server cuts a run's detail and a step's reason at 2,000 characters, so a long reason's run
+// detail ends sooner: one at least this long that the reason starts with is that reason, cut.
+const REASON_CUT_AT = 1_000;
 
 /**
  * A step's failure pauses its run with "<name>: <reason>", its own reason, so the run's detail is
  * that step's failure. A break in the workflow's own code that starts with the name is not.
  */
-const pausedBy = (detail: string | null, name: string, reason: string | null) =>
-  detail?.startsWith(`${name}: `) === true &&
-  detail.slice(name.length + 2, name.length + 2 + REASON_COMPARED) ===
-    (reason ?? "").slice(0, REASON_COMPARED);
+const pausedBy = (detail: string | null, name: string, reason: string | null) => {
+  if (detail?.startsWith(`${name}: `) !== true || reason === null) return false;
+  const said = detail.slice(name.length + 2);
+  return said === reason || (said.length >= REASON_CUT_AT && reason.startsWith(said));
+};
 
 /**
  * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
@@ -906,7 +909,7 @@ export function workflowResultLines(
  * JSON only all steps show.
  */
 export const workflowResultWords = (result: WorkflowRun["result"]): string | null =>
-  result === null || typeof result === "object"
+  result === null || typeof result === "object" || workflowResultCut(result)
     ? null
     : workflowText(String(result), OUTCOME_SHOWN);
 
@@ -1407,7 +1410,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
 } {
   const { result } = beat;
   const kept = beat.said?.trim() ?? "";
-  if (typeof result === "string") {
+  if (typeof result === "string" && !workflowResultCut(result)) {
     return { said: kept !== "" ? kept : result.trim() === "" ? null : result.trim(), facts: [] };
   }
   if (result === null || typeof result !== "object" || Array.isArray(result)) {

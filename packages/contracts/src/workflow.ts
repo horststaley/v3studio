@@ -191,6 +191,13 @@ export const workflowStepShown = (
   step.bookkeeping !== true || step.status === "failed" || workflowStepStuck(step, nowMs);
 
 /**
+ * A result too large to keep or list whole, which the server sent as a string of its JSON cut
+ * short: data, not words, though it is a string. It starts as JSON does and ends with "…".
+ */
+export const workflowResultCut = (result: unknown): boolean =>
+  typeof result === "string" && /^[[{"]/.test(result) && result.endsWith("…");
+
+/**
  * What a step reads as in a line, in its workflow's words: what it came to once it ended, else its
  * title, else its name made readable. A failed step has an outcome only when its workflow took the
  * failure as an answer (`agent.try`) and its label said what that came to.

@@ -12,6 +12,7 @@ import {
   buildWorkflowTimeline,
   workflowBeatText,
   workflowCommitUrl,
+  workflowAgentSummary,
   workflowFailureCause,
   workflowLatestReplyId,
   workflowRunNowMs,
@@ -458,6 +459,24 @@ describe("what a run is at, in its workflow's words", () => {
     expect(workflowPausedStepLabel(run(brokeNamed))).toBeNull();
     expect(workflowPauseLine(run(brokeNamed))).toBe("review/1/b: the state is invalid");
     expect(workflowRunNow(node(brokeNamed))).toBe("review/1/b: the state is invalid");
+    // The whole reason is compared, not a start they share; a reason the server cut short in the
+    // run's detail, sooner than in the step's, is still the step's own.
+    const long = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(),
+        steps: [
+          step("build", "agent", at(1), at(2), {
+            status: "failed",
+            detail: `${"x".repeat(200)} first`,
+          }),
+          step("cut", "agent", at(1), at(2), { status: "failed", detail: "y".repeat(2000) }),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }),
+    );
+    expect(workflowPausedBeat(long, "paused", `build: ${"x".repeat(200)} later`)).toBeNull();
+    expect(workflowPausedBeat(long, "paused", `cut: ${"y".repeat(1995)}`)?.name).toBe("cut");
     // No step failed, so Resume says what it does for the run.
     expect(workflowPauseAction(run(broke), undefined, false)).toBe(
       "Resume starts the run again from where it stopped; what finished is kept.",
@@ -533,6 +552,20 @@ describe("lines outside all steps", () => {
     expect(workflowResultWords(["a", "b"])).toBeNull();
     expect(workflowShownResult({ number: 7 }, false)).toEqual([]);
     expect(workflowShownResult(7, false)).toEqual([{ label: null, value: "7" }]);
+    // A result the server cut short into a string of its JSON is data, not words.
+    const cut = `{"payload":"${"x".repeat(50)}…`;
+    expect(workflowResultWords(cut)).toBeNull();
+    expect(workflowResultWords("[0,1,2,3…")).toBeNull();
+    expect(workflowShownResult(cut, false)).toEqual([]);
+    expect(workflowShownResult(cut, true)).toEqual([{ label: null, value: cut }]);
+    expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null, facts: [] });
+    expect(
+      workflowRunNow({
+        run: run({ status: "completed", result: cut }),
+        children: [],
+        questions: [],
+      }),
+    ).toBe("Finished");
     expect(workflowShownResult("Sent\nit", false)).toEqual([{ label: null, value: "Sent it" }]);
     expect(workflowShownResult({ number: 7 }, true)).toEqual([{ label: "number", value: "7" }]);
     expect(workflowRunOutcome(run({ status: "completed", detail: "Merged\u2029#7\u202e" }))).toBe(

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { workflowResultCut } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -147,6 +148,16 @@ it.effect("a step started again holds no result from its last attempt", () =>
       yield* store.stepResult("r1", "review/1/glm", { verdict: "approve" }, "looks fine");
       yield* store.stepEnded("r1", "review/1/glm", "completed", null);
       assert.equal((yield* step)?.result_json, '{"verdict":"approve"}');
+      // Too large to keep whole: words stay words cut short; data becomes its JSON cut short,
+      // which the clients read as data rather than words.
+      yield* store.stepResult("r1", "review/1/glm", "w".repeat(9000));
+      const words = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(words.startsWith("www") && words.endsWith("…"));
+      assert.isFalse(workflowResultCut(words));
+      yield* store.stepResult("r1", "review/1/glm", { payload: "x".repeat(9000) });
+      const data = JSON.parse((yield* step)?.result_json ?? "null") as string;
+      assert.isTrue(data.startsWith('{"payload":"xxx'));
+      assert.isTrue(workflowResultCut(data));
       yield* store.stepStarted("r1", "review/1/glm", "agent");
       const again = yield* step;
       assert.deepStrictEqual(
@@ -351,6 +362,19 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepEnded("r5", "build", "failed", "exit 1");
       yield* store.runPaused("r5", "build: the state is invalid");
       assert.isUndefined((yield* store.progress(["r5"])).get("r5")?.failedStep);
+
+      // A long reason the run's detail cut sooner than the step's is still that step's failure;
+      // one that goes on otherwise after a long shared start is not.
+      yield* start("r7");
+      yield* store.stepStarted("r7", "build", "agent");
+      yield* store.stepEnded("r7", "build", "failed", "y".repeat(2500));
+      yield* store.runPaused("r7", `build: ${"y".repeat(2500)}`);
+      assert.strictEqual((yield* store.progress(["r7"])).get("r7")?.failedStep?.name, "build");
+      yield* start("r8");
+      yield* store.stepStarted("r8", "build", "agent");
+      yield* store.stepEnded("r8", "build", "failed", `${"x".repeat(200)} first`);
+      yield* store.runPaused("r8", `build: ${"x".repeat(200)} later`);
+      assert.isUndefined((yield* store.progress(["r8"])).get("r8")?.failedStep);
 
       // Agents at work at once: the current step is the one the run says it waits for, which
       // the step started last need not be.
@@ -1293,3 +1317,27 @@ it("cuts a long detail between grapheme clusters", () => {
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });
+
+it.effect("a list sends a large result as data, never a field name in words", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const listed = Effect.gen(function* () {
+        const rows = yield* store.runs(undefined, "preview");
+        return rows.map((row) => JSON.parse(row.result_json ?? "null") as Schema.Json);
+      });
+      yield* store.runStarted({
+        runId: "big",
+        workflow: "fix",
+        version: 1,
+        engineTag: "fix@1",
+        idempotencyKey: "big",
+        input: {},
+      });
+      yield* store.runEnded("big", "completed", null, { ["k".repeat(400)]: "x".repeat(3000) });
+      const [preview] = yield* listed;
+      assert.isTrue(typeof preview === "string" && preview.startsWith('{"kkk'));
+      assert.isTrue(workflowResultCut(preview));
+    }),
+  ),
+);

@@ -66,8 +66,10 @@ function QuestionCard(props: {
   readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
   /** Under its step in the timeline, which already says that it asks. */
   readonly inline?: boolean;
-  /** Its step's title, which can say where the run stands; its row says it when inline. */
+  /** Its step's title, which can say where the run stands. */
   readonly stepTitle?: string | null;
+  /** Under its step's own row, which already says the step in its words. */
+  readonly stepNamed?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
@@ -114,7 +116,9 @@ function QuestionCard(props: {
         </View>
       )}
       <Text className="font-t3-medium text-base text-foreground">{view.title}</Text>
-      {props.inline === true || props.stepTitle == null || props.stepTitle === view.title ? null : (
+      {props.stepNamed === true ||
+      props.stepTitle == null ||
+      props.stepTitle === view.title ? null : (
         <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
       )}
       {view.body === null ? null : (
@@ -287,12 +291,13 @@ function RunBody(props: {
     const step = detail.data?.steps.find((candidate) => candidate.name === name);
     return step === undefined ? null : workflowStepTitle(step);
   };
-  const question = (asked: WorkflowQuestion, inline = false) => {
+  const question = (asked: WorkflowQuestion, inline = false, stepNamed = inline) => {
     // A step asked again is a new question, so what was typed for the last one does not follow.
     const reasonKey = `${asked.name}:${asked.askedAt}`;
     return (
       <QuestionCard
         inline={inline}
+        stepNamed={stepNamed}
         key={`question:${asked.name}`}
         environmentId={environmentId}
         question={asked}
@@ -426,7 +431,7 @@ function RunBody(props: {
             sessionId={sessionId}
             question={questionOf}
             loose={loose}
-            renderQuestion={(asked) => question(asked, true)}
+            renderQuestion={(asked, stepNamed) => question(asked, true, stepNamed)}
             pausedAt={pausedAt}
             pause={pause}
             onOpenStep={openStep}

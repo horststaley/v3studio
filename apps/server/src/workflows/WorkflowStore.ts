@@ -182,10 +182,11 @@ const shortenResult = (result: Schema.Json): Schema.Json => {
   if (first === undefined) return result;
   const [label, value] = first;
   const text = typeof value === "string" ? value : jsonText(value);
-  // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
+  // A list reads it as `label: value`; with a label too long for that line, it is sent as its
+  // JSON cut short, which the clients read as data, as they do an array's.
   const room = LISTED_LINE_KEPT - label.length - 2;
   return /[\r\n]/.test(label) || room <= 0
-    ? listedLine(`${label}: ${text}`)
+    ? listedLine(jsonText(result))
     : { [label]: listedLine(text, room) };
 };
 
@@ -229,6 +230,8 @@ const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
+// A run's detail this long that the start of a step's reason is had been cut, so is that reason.
+const REASON_CUT_AT = DETAIL_KEPT / 2;
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
@@ -1859,13 +1862,22 @@ export const make = Effect.gen(function* () {
         -- The failed step a paused run's reason is about: a step's failure pauses the run with
         -- "<name>: <reason>", its own reason, so the detail names it even with steps failing at
         -- once. A failure the workflow took as an answer is named by no later pause, nor by a
-        -- break of its own that starts with the step's name. Both are cut long, so the starts.
+        -- break of its own that starts with the step's name. Both are cut at 2,000 characters,
+        -- so a long reason's run detail ends sooner than the step's.
         LEFT JOIN workflow_steps AS failed_step ON failed_step.rowid = (
           SELECT f.rowid FROM workflow_steps AS f
           JOIN workflow_runs AS r ON r.run_id = f.run_id
           WHERE f.run_id = latest_step.run_id AND f.status = 'failed'
-            AND substr(coalesce(r.detail, ''), 1, length(f.name) + 2) = f.name || ': '
-            AND substr(r.detail, length(f.name) + 3, 200) = substr(coalesce(f.detail, ''), 1, 200)
+            AND (
+              r.detail = f.name || ': ' || f.detail
+              -- The run's detail cut where the step's own reason goes on: still its start.
+              OR (
+                substr(r.detail, 1, length(f.name) + 2) = f.name || ': '
+                AND length(r.detail) - length(f.name) - 2 >= ${REASON_CUT_AT}
+                AND substr(r.detail, length(f.name) + 3)
+                  = substr(f.detail, 1, length(r.detail) - length(f.name) - 2)
+              )
+            )
         )
         LEFT JOIN workflow_step_labels AS failed_label
           ON failed_label.run_id = failed_step.run_id AND failed_label.name = failed_step.name
@@ -1913,7 +1925,12 @@ export const make = Effect.gen(function* () {
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
       const full = jsonText(value);
-      const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
+      // Cut short, words stay words; anything else becomes its JSON cut short, which the clients
+      // read as data.
+      const kept =
+        full.length <= STEP_RESULT_KEPT
+          ? full
+          : jsonText(stepResultCut(typeof value === "string" ? value : full));
       const words = said?.trim() ?? "";
       const keptSaid =
         words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);

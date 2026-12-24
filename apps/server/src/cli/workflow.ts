@@ -1,6 +1,7 @@
 import {
   WorkflowHook,
   WorkflowRunStatus,
+  workflowResultCut,
   workflowStepShown,
   workflowStepWords,
 } from "@t3tools/contracts";
@@ -101,7 +102,10 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
   const value = result.run.result;
   if (value === null) return;
   if (all) return yield* printJson(value);
-  const words = typeof value === "object" ? "" : plainLine(String(value), RESULT_SHOWN);
+  const words =
+    typeof value === "object" || workflowResultCut(value)
+      ? ""
+      : plainLine(String(value), RESULT_SHOWN);
   if (words !== "" && (result.run.detail ?? "") === "") yield* Console.log(words);
 });
 
