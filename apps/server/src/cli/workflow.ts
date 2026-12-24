@@ -5,6 +5,7 @@ import {
   workflowStepWords,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { plainLine } from "@t3tools/shared/String";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,9 @@ const jsonArgument = (text: string, what: string) =>
 const runLine = (run: WorkflowRun) =>
   [run.runId, run.status.padEnd(9), run.workflow, run.title, run.detail ?? ""].join("  ").trimEnd();
 
+// A result that is words, as the apps show it outside all steps.
+const RESULT_SHOWN = 200;
+
 const printRun = Effect.fn("cli.workflow.printRun")(function* (
   result: typeof RunResult.Type,
   json: boolean,
@@ -90,13 +94,13 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
     );
   }
   // A result's fields and JSON show with --all, as the apps show them among all steps; otherwise
-  // only a result that is words, when the run's detail doesn't already say what it came to.
+  // only a result that is words, as one plain line, when the run's detail doesn't already say
+  // what it came to.
   const value = result.run.result;
   if (value === null) return;
   if (all) return yield* printJson(value);
-  if (typeof value !== "object" && (result.run.detail ?? "") === "") {
-    yield* Console.log(String(value));
-  }
+  const words = typeof value === "object" ? "" : plainLine(String(value), RESULT_SHOWN);
+  if (words !== "" && (result.run.detail ?? "") === "") yield* Console.log(words);
 });
 
 const runArgument = Argument.String("run").pipe(Argument.withDescription("Run id."));

@@ -14,7 +14,9 @@ import {
   workflowCommitUrl,
   workflowFailureCause,
   workflowPauseDetail,
+  workflowPausedBeat,
   workflowResultWords,
+  workflowShownResult,
   workflowRunOutcome,
   workflowStepText,
   workflowFeedHeadings,
@@ -382,6 +384,37 @@ describe("what a run is at, in its workflow's words", () => {
     };
     expect(workflowPauseLine(run(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
     expect(workflowRunNow(node(sibling))).toBe("GPT is reviewing failed: the turn was cut short");
+    // Two steps at once both failed: the one named is the one the run's reason is about.
+    const both = {
+      status: "paused" as const,
+      detail: "review/1/a: the token expired",
+      progress: {
+        done: 2,
+        failed: 2,
+        step: {
+          name: "review/1/b",
+          kind: "agent" as const,
+          status: "failed" as const,
+          startedAt: at(2),
+          title: "B is reviewing",
+        },
+        failedStep: { name: "review/1/a", title: "A is reviewing" },
+      },
+    };
+    expect(workflowPauseLine(run(both))).toBe("A is reviewing failed: the token expired");
+    const failedAtOnce = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run(both),
+        steps: [
+          step("review/1/a", "agent", at(1), at(3), { status: "failed", detail: "expired" }),
+          step("review/1/b", "agent", at(2), at(3), { status: "failed", detail: "full" }),
+        ],
+        children: [],
+        nowMs: atMs(5),
+      }),
+    );
+    expect(workflowPausedBeat(failedAtOnce, "paused", both.detail)?.name).toBe("review/1/a");
+    expect(workflowPausedBeat(failedAtOnce, "paused")?.name).toBe("review/1/b");
   });
 
   it("names a known kind of failure in words, and leaves any other as it is", () => {
@@ -434,6 +467,10 @@ describe("lines outside all steps", () => {
     expect(workflowResultWords(7)).toBe("7");
     expect(workflowResultWords({ number: 7 })).toBeNull();
     expect(workflowResultWords(["a", "b"])).toBeNull();
+    expect(workflowShownResult({ number: 7 }, false)).toEqual([]);
+    expect(workflowShownResult(7, false)).toEqual([{ label: null, value: "7" }]);
+    expect(workflowShownResult("Sent\nit", false)).toEqual([{ label: null, value: "Sent it" }]);
+    expect(workflowShownResult({ number: 7 }, true)).toEqual([{ label: "number", value: "7" }]);
     expect(workflowRunOutcome(run({ status: "completed", detail: "Merged\u2029#7\u202e" }))).toBe(
       "Merged #7",
     );

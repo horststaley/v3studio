@@ -49,7 +49,8 @@ const CORRECTIONS = 2;
 // A script is plain JavaScript, so its role is checked before a thread is made with it.
 const isRole = Schema.is(WorkflowAgentRole);
 
-export interface AgentOptions<A, I> extends AgentLaunch {
+/** `V` is the value the label's functions are given: the agent's, or for `agent.try` its attempt. */
+export interface AgentOptions<A, I, V = A> extends AgentLaunch {
   readonly brief: string;
   /** Which T3 tools the new thread's agent may call. Unset is every tool, as for any thread. */
   readonly role?: WorkflowAgentRole;
@@ -74,8 +75,8 @@ export interface AgentOptions<A, I> extends AgentLaunch {
    * that ends without the result is asked at once.
    */
   readonly quiet?: Duration.Input;
-  /** How the step reads to a person; its outcome is given the agent's value once it is done. */
-  readonly label?: StepLabel<A>;
+  /** How the step reads to a person; its outcome is given the step's value once it is done. */
+  readonly label?: StepLabel<V>;
 }
 
 type Attempt<A> =
@@ -211,7 +212,7 @@ const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   name: string,
-  options: AgentOptions<A, I>,
+  options: AgentOptions<A, I, never>,
   /** What a failure does: pause the run at this step, or come back as the step's answer. */
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
@@ -387,7 +388,9 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       );
     }
   });
-  const done = (round: number, produced: Schema.Json, value: A, said?: string) =>
+  // The label's functions are given what the workflow is: the value, or with `try` the attempt.
+  const label = options.label as StepLabel<unknown> | undefined;
+  const done = (round: number, produced: Schema.Json, tried: Attempt<A>, said?: string) =>
     journaled(
       run,
       name,
@@ -398,7 +401,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           // The result first, so the step never reads as completed with another attempt's.
           run.store.stepResult(run.runId, name, produced, said),
           run.store.stepEnded(run.runId, name, "completed", null),
-          labelled(run, name, options.label, value),
+          labelled(
+            run,
+            name,
+            label,
+            onFailure === "return" ? tried : tried.outcome === "done" ? tried.value : undefined,
+          ),
           run.store.runResumed(run.runId),
         ],
         { discard: true },
@@ -430,16 +438,26 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         break;
       }
       if (decodeOutput === undefined) {
-        yield* done(round, result.reply, result.reply as A);
-        return { outcome: "done", value: result.reply as A, thread: threadOf(turn, result) };
+        const tried: Attempt<A> = {
+          outcome: "done",
+          value: result.reply as A,
+          thread: threadOf(turn, result),
+        };
+        yield* done(round, result.reply, tried);
+        return tried;
       }
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
       if (result.output !== undefined) {
         const decoded = yield* Effect.result(decodeOutput(result.output));
         if (Result.isSuccess(decoded)) {
-          yield* done(round, result.output, decoded.success, result.reply);
-          return { outcome: "done", value: decoded.success, thread: threadOf(turn, result) };
+          const tried: Attempt<A> = {
+            outcome: "done",
+            value: decoded.success,
+            thread: threadOf(turn, result),
+          };
+          yield* done(round, result.output, tried, result.reply);
+          return tried;
         }
         misfit = text(decoded.failure);
       }
@@ -495,21 +513,27 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // started, or one that did its work and would not give its result, which may have acted.
     if (round % 2 === 0 && died && !lingers) continue;
     if (onFailure === "return") {
+      const tried: Attempt<A> = {
+        outcome: "failed",
+        reason: problem,
+        ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
+      };
       yield* journaled(
         run,
         name,
         `agent/${name}/${round}/failed`,
         Schema.Void,
-        Effect.andThen(
-          run.store.stepEnded(run.runId, name, "failed", problem),
-          run.store.runResumed(run.runId),
+        Effect.all(
+          [
+            run.store.stepEnded(run.runId, name, "failed", problem),
+            // The workflow is given the failure, so its label decides on it as on a value.
+            labelled(run, name, label, tried),
+            run.store.runResumed(run.runId),
+          ],
+          { discard: true },
         ),
       );
-      return {
-        outcome: "failed",
-        reason: problem,
-        ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
-      };
+      return tried;
     }
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it
     // again, and the next round starts.
@@ -552,7 +576,7 @@ export const agent = Object.assign(orPause, {
    */
   try: <A = string, I = string>(
     name: string,
-    options: AgentOptions<A, I>,
+    options: AgentOptions<A, I, Attempt<A>>,
   ): Effect.Effect<Attempt<A>, never, InRun> => Effect.orDie(attempt(name, options, "return")),
 });
 

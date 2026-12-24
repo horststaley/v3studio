@@ -77,10 +77,10 @@ import {
   workflowPausedStepLabel,
   workflowPausedBeat,
   workflowResultLines,
-  workflowResultWords,
   workflowRunNow,
   workflowRunOutcome,
   workflowRunState,
+  workflowShownResult,
   workflowWithdrawal,
   workflowAnswerInput,
   workflowBeatText,
@@ -387,7 +387,7 @@ export function WorkflowRunFeed({
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
-  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status, run.detail);
   const pause = (label: string | null, attempts: number, reason: string | null) => (
     <WorkflowPauseCard
       run={run}
@@ -444,14 +444,9 @@ export function WorkflowRunFeed({
   // A completed run's detail is the workflow's words, so kept to a plain line; any other end's is
   // the reason it ended, as the server wrote it.
   const endDetail = run.status === "completed" ? workflowRunOutcome(run) : run.detail;
-  // Outside all steps a result that is words shows as one plain line, as everywhere else.
-  const resultWords =
-    typeof result === "string" && outcome === "" ? workflowResultWords(result) : null;
-  const resultLines = all
-    ? workflowResultLines(result)
-    : resultWords === null
-      ? []
-      : [{ label: null, value: resultWords }];
+  // Outside all steps a result that is words shows as one plain line, when the run's outcome
+  // doesn't already say what it came to.
+  const resultLines = workflowShownResult(all || outcome === "" ? result : null, all);
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -496,6 +491,7 @@ export function WorkflowRunFeed({
               status: run.status,
               ended,
               questions: node.questions.map((question) => question.name),
+              detail: run.detail,
             });
   const pick = (key: string) => {
     const asks =
@@ -673,6 +669,20 @@ export function WorkflowRunFeed({
                 <div className="max-w-2xl">
                   {pause(workflowPausedStepLabel(run), run.pauses, workflowPauseDetail(run))}
                 </div>
+                {/* Every step it has is bookkeeping, so all steps is the only way to them. */}
+                {feed !== null && (steps?.length ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    aria-pressed={all}
+                    className="mt-3 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                    onClick={() => {
+                      setAll(true);
+                      setPicked(null);
+                    }}
+                  >
+                    {gt`Show all steps`}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </>
@@ -1659,7 +1669,7 @@ function WorkflowQuickStepsCard({
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
             <span className="font-semibold">{all ? step.name : workflowStepText(step)}</span>
-            {all ? <ResultLines lines={workflowResultLines(step.result)} /> : null}
+            <ResultLines lines={workflowShownResult(step.result, all)} />
           </li>
         ))}
       </ul>
@@ -1926,6 +1936,8 @@ function WorkflowStepCard({
               </>
             }
           />
+          {/* What the run it started gave back, as the wait recorded it. */}
+          {all ? <ResultLines lines={workflowResultLines(beat.result)} /> : null}
         </FeedCard>
       );
     }
@@ -1941,7 +1953,7 @@ function WorkflowStepCard({
           </FeedCard>
         );
       }
-      const lines = all ? workflowResultLines(beat.result) : [];
+      const lines = workflowShownResult(beat.result, all);
       return (
         <Note label={title} detail={<ResultLines lines={lines} />}>
           {beat.status === "failed" ? `${gt`failed`} · ${length}` : length}

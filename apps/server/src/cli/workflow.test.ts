@@ -259,5 +259,15 @@ it.effect("show reads a run in its workflow's words, and --all and --json keep t
       yield* lines(["show", "run-1"], finished(null, "Sent the digest")),
       "Sent the digest",
     );
+    // Words from a workflow are one plain line, cut short, as the apps show them.
+    const long = yield* lines(
+      ["show", "run-1"],
+      finished(null, `Sent\u202e it\nand ${"more ".repeat(60)}`),
+    );
+    const said = long.find((line) => line.startsWith("Sent"));
+    assert.isDefined(said);
+    assert.isTrue(said!.startsWith("Sent it and more"));
+    assert.isAtMost(Array.from(said!).length, 200);
+    assert.notInclude(long.join("\n"), "\u202e");
   }),
 );

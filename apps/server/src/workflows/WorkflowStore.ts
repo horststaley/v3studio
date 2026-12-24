@@ -1851,11 +1851,15 @@ export const make = Effect.gen(function* () {
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND kind != 'queue'
         ) AS latest_step
-        -- The step that failed last, which a paused run's reason is about.
+        -- The failed step a paused run's reason is about: its detail names that step first, which
+        -- with steps failing at once need not be the last started. Else the last to fail.
         LEFT JOIN workflow_steps AS failed_step ON failed_step.rowid = (
           SELECT f.rowid FROM workflow_steps AS f
+          JOIN workflow_runs AS r ON r.run_id = f.run_id
           WHERE f.run_id = latest_step.run_id AND f.status = 'failed'
-          ORDER BY f.started_at DESC, f.rowid DESC LIMIT 1
+          ORDER BY substr(coalesce(r.detail, ''), 1, length(f.name) + 2) = f.name || ': ' DESC,
+            f.started_at DESC, f.rowid DESC
+          LIMIT 1
         )
         LEFT JOIN workflow_step_labels AS failed_label
           ON failed_label.run_id = failed_step.run_id AND failed_label.name = failed_step.name

@@ -711,12 +711,12 @@ export function workflowFailureCause(detail: string | null, resolve: M = mFallba
 }
 
 /**
- * The step a paused run stopped at, by its progress: the one under way when that failed, else
- * the one that failed last, since with steps in parallel another can still be under way.
+ * The step a paused run stopped at, by its progress: the failed step the run's reason is about,
+ * which with steps in parallel need not be the latest one; else the latest, when it failed.
  */
 const pausedStepOf = (run: Pick<WorkflowRun, "progress">) => {
   const step = run.progress?.step;
-  return step?.status === "failed" ? step : (run.progress?.failedStep ?? null);
+  return run.progress?.failedStep ?? (step?.status === "failed" ? step : null);
 };
 
 /** The step a paused run stopped at, in its workflow's words; null when its progress names none. */
@@ -870,6 +870,19 @@ export const workflowResultWords = (result: WorkflowRun["result"]): string | nul
   result === null || typeof result === "object"
     ? null
     : workflowText(String(result), OUTCOME_SHOWN);
+
+/**
+ * A result as the lines a person reads: its fields among all steps; otherwise only a result that
+ * is words, as one plain line.
+ */
+export function workflowShownResult(
+  result: WorkflowRun["result"],
+  all: boolean,
+): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
+  if (all) return workflowResultLines(result);
+  const words = workflowResultWords(result);
+  return words === null ? [] : [{ label: null, value: words }];
+}
 
 // A step this short is bookkeeping between the parts of a run that take time.
 const QUICK_STEP_MS = 1_000;
@@ -1193,9 +1206,13 @@ const beatsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
 export function workflowPausedBeat(
   rows: ReadonlyArray<WorkflowFeedRow>,
   status: WorkflowRun["status"],
+  /** The run's reason, which names the step it is about first when steps failed at once. */
+  detail: string | null = null,
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
-  const failed = beatsOf(rows).findLast((beat) => beat.status === "failed");
+  const failures = beatsOf(rows).filter((beat) => beat.status === "failed");
+  const failed =
+    failures.find((beat) => detail?.startsWith(`${beat.name}: `) === true) ?? failures.at(-1);
   if (failed === undefined) return null;
   const wentOn = rows.some((row) =>
     row.kind === "together"
@@ -1215,6 +1232,8 @@ export function workflowFlowFocus(input: {
   readonly ended: boolean;
   /** The names of the questions that wait on a person. */
   readonly questions: ReadonlyArray<string>;
+  /** The run's own detail: a paused run's reason, which names its step. */
+  readonly detail?: string | null;
 }): string | null {
   const beats = beatsOf(input.rows);
   const asked = input.questions[0];
@@ -1226,7 +1245,7 @@ export function workflowFlowFocus(input: {
     return at === undefined ? `question:${asked}` : `step:${at.name}`;
   }
   if (input.status === "paused") {
-    const failed = workflowPausedBeat(input.rows, input.status);
+    const failed = workflowPausedBeat(input.rows, input.status, input.detail ?? null);
     return failed === null ? "pause" : `step:${failed.name}`;
   }
   if (input.ended) return "end";

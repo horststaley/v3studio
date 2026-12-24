@@ -2109,9 +2109,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
               {outcome !== null ? null : (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">
                   {/* A result's fields are names, which only the run's all steps show. */}
-                  {(step.said ??
-                    (workflowStepTitle(step) === null ? workflowResultWords(step.result) : null)) ||
-                    step.status}
+                  {(step.said ?? workflowResultWords(step.result)) || step.status}
                 </span>
               )}
             </li>

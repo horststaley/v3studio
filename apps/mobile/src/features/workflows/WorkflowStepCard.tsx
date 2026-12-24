@@ -7,6 +7,7 @@ import {
   workflowAnswer,
   workflowCommitUrl,
   workflowFailureCause,
+  workflowShownResult,
   workflowShortCommit,
   workflowStepCommits,
   workflowStepReferences,
@@ -147,6 +148,11 @@ export function BeatCard(props: {
   const thread = opener === null ? null : beat.thread;
   const child = beat.childRun;
   const summary = workflowAgentSummary(beat);
+  // An agent's result is what it said, with a few facts; any other step's is the workflow's own
+  // value: one plain line when it is words, and its fields only among all steps.
+  const ownResult = beat.kind !== "agent" && beat.kind !== "ask";
+  const resultLines = ownResult ? workflowShownResult(beat.result, props.all) : [];
+  const said = ownResult ? null : summary.said;
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
   const running = beat.status === "running";
@@ -273,13 +279,27 @@ export function BeatCard(props: {
           {child.title}
         </Text>
       )}
-      {summary.said === null ? null : (
-        <Text className="text-sm text-foreground">{plain(summary.said)}</Text>
-      )}
+      {said === null ? null : <Text className="text-sm text-foreground">{plain(said)}</Text>}
       {beat.status === "failed" && beat.detail !== null ? (
         <FailureText detail={beat.detail} />
       ) : null}
-      {answer === null && props.all ? <Facts facts={summary.facts} /> : null}
+      {answer === null && props.all && !ownResult ? <Facts facts={summary.facts} /> : null}
+      {resultLines.length === 0 ? null : (
+        <>
+          <Facts
+            facts={resultLines.flatMap((line) =>
+              line.label === null ? [] : [{ label: line.label, value: line.value }],
+            )}
+          />
+          {resultLines
+            .filter((line) => line.label === null)
+            .map((line) => (
+              <Text key={line.value} className="text-sm text-foreground-secondary">
+                {line.value}
+              </Text>
+            ))}
+        </>
+      )}
       {thread === null && child === null && touched.length === 0 && commits.length === 0 ? null : (
         <View className="flex-row flex-wrap gap-2 pt-1">
           {touched.map((reference) => {
@@ -326,19 +346,20 @@ export function BeatCard(props: {
 }
 
 /**
- * A run's steps in the order they are read, and how many bookkeeping steps that leaves out. The
- * clock is this render's, so bookkeeping that has hung shows once the page draws again.
+ * A run's steps in the order they are read, and how many bookkeeping steps that leaves out, at
+ * `nowMs`: a screen passes a clock that ticks, so bookkeeping that has hung shows by itself.
  */
 export const workflowRunFeedOf = (
   node: WorkflowRunNode,
   detail: Pick<WorkflowRunDetail, "steps" | "children">,
-  all = false,
+  all: boolean,
+  nowMs: number,
 ) => {
   const timeline = buildWorkflowTimeline({
     run: node.run,
     steps: detail.steps,
     children: workflowRunChildren(node, detail),
-    nowMs: Date.now(),
+    nowMs,
     all,
   });
   return { rows: buildWorkflowFeed(timeline), hidden: timeline.hidden };

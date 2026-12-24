@@ -9,11 +9,10 @@ import {
   workflowLabel,
   workflowFailureCause,
   workflowPauseAction,
-  workflowResultWords,
+  workflowShownResult,
   workflowRunOutcome,
   workflowPauseDetail,
   workflowPauseLine,
-  workflowResultLines,
   workflowRunState,
   workflowStepTitle,
   type WorkflowBeat,
@@ -35,6 +34,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
@@ -210,6 +210,8 @@ function RunBody(props: {
   const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
+  // Ticks while the run goes on, so a bookkeeping step that hangs shows without a new snapshot.
+  const nowMs = Math.max(useNowMinuteMs(node.run.endedAt === null), openedAtMs);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   const act = async (work: () => Promise<void>) => {
@@ -262,7 +264,7 @@ function RunBody(props: {
     );
 
   const state = workflowRunState(node, m);
-  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all);
+  const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs);
   const feed = read?.rows ?? null;
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
@@ -295,7 +297,7 @@ function RunBody(props: {
       />
     );
   };
-  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+  const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status, run.detail);
   const pauseDetail = workflowPauseDetail(run, pausedAt);
   const pause = (
     <Card tone="failed">
@@ -303,8 +305,11 @@ function RunBody(props: {
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
       <Text className="text-sm text-foreground">{workflowPauseLine(run, m, pausedAt)}</Text>
-      {/* A known kind of failure leads in words; what the step said goes under it. */}
-      {pauseDetail === null || workflowFailureCause(pauseDetail, m) === null ? null : (
+      {/* A known kind of failure leads in words, and the line above holds only the first of
+          several: what the step said goes under it in full. */}
+      {pauseDetail === null ||
+      (workflowFailureCause(pauseDetail, m) === null &&
+        !pauseDetail.trim().includes("\n")) ? null : (
         <Text className="text-xs text-foreground-muted">{pauseDetail}</Text>
       )}
       <Text className="text-xs text-foreground-muted">{workflowPauseAction(run, m)}</Text>
@@ -324,15 +329,10 @@ function RunBody(props: {
   const outcome = workflowRunOutcome(run);
   // Its fields show among all steps; otherwise only a result that is words, as one plain line,
   // when the run gave no outcome, as on the web.
-  const resultWords =
-    typeof result === "string" && (run.detail?.trim() ?? "") === ""
-      ? workflowResultWords(result)
-      : null;
-  const resultLines = all
-    ? workflowResultLines(result)
-    : resultWords === null
-      ? []
-      : [{ label: null, value: resultWords }];
+  const resultLines = workflowShownResult(
+    all || (run.detail?.trim() ?? "") === "" ? result : null,
+    all,
+  );
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -395,8 +395,18 @@ function RunBody(props: {
           {node.questions.map((asked) => question(asked))}
         </>
       ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
-        // Paused before any step: the pause is all there is to say.
-        pause
+        // Paused before any step shown: the pause is all there is to say, and all steps reach
+        // any bookkeeping it has.
+        <View className="gap-4">
+          {pause}
+          {(detail.data?.steps.length ?? 0) > 0 ? (
+            <Button
+              tone="text"
+              label={gt`Show all ${{ count: detail.data?.steps.length ?? 0 }} steps`}
+              onPress={() => setAll(true)}
+            />
+          ) : null}
+        </View>
       ) : (
         <View className="gap-4">
           <WorkflowTimeline

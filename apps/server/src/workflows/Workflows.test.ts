@@ -483,12 +483,23 @@ const control = [
           project: payload.project,
           returns: output,
           ...(payload.timeout === undefined ? {} : { timeout: payload.timeout }),
+          // A label on `try` is given the attempt, a failure as much as a value.
+          label: {
+            outcome: (tried) =>
+              tried.outcome === "done" ? `Fixed it at ${tried.value.head}` : "Gave up",
+            bookkeeping: (tried) => tried.outcome === "failed",
+          },
         });
         if (first.outcome === "done") return first.value.head;
         const second = yield* agent.try("second", {
           brief: "Fix it.",
           project: "p1",
           returns: output,
+          label: {
+            outcome: (tried) =>
+              tried.outcome === "done" ? `Fixed it at ${tried.value.head}` : "Gave up",
+            bookkeeping: (tried) => tried.outcome === "failed",
+          },
         });
         if (second.outcome === "failed") return yield* stop(second.reason);
         const where = payload.thread === true ? ` in ${first.thread?.threadId ?? "no thread"}` : "";
@@ -4231,10 +4242,10 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
         );
         const { steps } = yield* workflows.get(died.runId);
         assert.deepStrictEqual(
-          steps.map((step) => [step.name, step.status]),
+          steps.map((step) => [step.name, step.status, step.outcome, step.bookkeeping === true]),
           [
-            ["first", "failed"],
-            ["second", "completed"],
+            ["first", "failed", "Gave up", true],
+            ["second", "completed", "Fixed it at abc", false],
           ],
         );
 

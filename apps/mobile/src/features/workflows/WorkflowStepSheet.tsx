@@ -3,8 +3,7 @@ import {
   groupWorkflowRuns,
   withWorkflowRun,
   workflowBeatText,
-  workflowResultLines,
-  workflowResultWords,
+  workflowShownResult,
   workflowStepText,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -15,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useNowMinuteMs } from "../../lib/clock";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -49,10 +49,12 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
         ).find((candidate) => candidate.run.runId === route.params.runId);
   const all = route.params.all === true;
+  // Ticks while the run goes on, as its run screen does, so both leave out the same steps.
+  const nowMs = useNowMinuteMs(node !== undefined && node.run.endedAt === null);
   const feed =
     node === undefined || detail.data === null
       ? []
-      : workflowRunFeedOf(node, detail.data, all).rows;
+      : workflowRunFeedOf(node, detail.data, all, nowMs).rows;
   const beat = feed
     .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
     .find((candidate) => candidate.name === route.params.step);
@@ -97,8 +99,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             <Card>
               {quickSteps.map((step) => {
                 // A result's fields and JSON show among all steps; otherwise only words do.
-                const lines = all ? workflowResultLines(step.result) : [];
-                const words = all ? null : workflowResultWords(step.result);
+                const lines = workflowShownResult(step.result, all);
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">
@@ -109,14 +110,13 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
                         line.label === null ? [] : [{ label: line.label, value: line.value }],
                       )}
                     />
-                    {[
-                      ...lines.filter((line) => line.label === null).map((line) => line.value),
-                      ...(words === null ? [] : [words]),
-                    ].map((value) => (
-                      <Text key={value} className="text-sm text-foreground-secondary">
-                        {value}
-                      </Text>
-                    ))}
+                    {lines
+                      .filter((line) => line.label === null)
+                      .map((line) => (
+                        <Text key={line.value} className="text-sm text-foreground-secondary">
+                          {line.value}
+                        </Text>
+                      ))}
                   </View>
                 );
               })}

@@ -329,6 +329,23 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       const parallel = (yield* store.progress(["r2"])).get("r2");
       assert.strictEqual(parallel?.step?.name, "review");
       assert.strictEqual(parallel?.done, 2);
+
+      // Two steps at once both fail: the failed step named is the one the run's reason is about,
+      // not the one started last.
+      yield* store.stepStarted("r2", "tags/a", "step");
+      yield* store.stepStarted("r2", "tags/b", "step");
+      yield* store.stepEnded("r2", "tags/b", "failed", "the disk is full");
+      yield* store.stepEnded("r2", "tags/a", "failed", "the token expired");
+      yield* store.runPaused("r2", "tags/a: the token expired");
+      assert.strictEqual((yield* store.progress(["r2"])).get("r2")?.failedStep?.name, "tags/a");
+      // A reason that names no step: the one that failed last.
+      yield* start("r4");
+      yield* store.stepStarted("r4", "tags/a", "step");
+      yield* store.stepStarted("r4", "tags/b", "step");
+      yield* store.stepEnded("r4", "tags/a", "failed", "the token expired");
+      yield* store.stepEnded("r4", "tags/b", "failed", "the disk is full");
+      yield* store.runPaused("r4", "the body broke");
+      assert.strictEqual((yield* store.progress(["r4"])).get("r4")?.failedStep?.name, "tags/b");
     }),
   ),
 );
