@@ -12,16 +12,30 @@ import {
   resultLine,
   scrub,
   secretsIn,
+  since,
 } from "../lib/proof.ts";
 
 const result = {
   status: "COMPLETE",
+  updated: null,
   summary: "Assumes n < 8.",
   url: "https://aristotle.test/p-1",
   properties: [
-    { name: "in_bounds", outcome: "proved" as const, why: "" },
-    { name: "no_overflow", outcome: "refuted" as const, why: "n = 2^31 - 1 overflows" },
-    { name: "terminates", outcome: "unresolved" as const, why: "OUT_OF_BUDGET" },
+    { id: "1", mark: "3", name: "in_bounds", outcome: "proved" as const, why: "" },
+    {
+      id: "2",
+      mark: "2",
+      name: "no_overflow",
+      outcome: "refuted" as const,
+      why: "n = 2^31 - 1 overflows",
+    },
+    {
+      id: "3",
+      mark: "6",
+      name: "terminates",
+      outcome: "unresolved" as const,
+      why: "OUT_OF_BUDGET",
+    },
   ],
 };
 
@@ -143,6 +157,8 @@ describe("how a result reads", () => {
 
   it("keeps the comment well under GitHub's limit, however many properties the run has", () => {
     const many = Array.from({ length: 400 }, (_, n) => ({
+      id: String(n),
+      mark: "2",
       name: `p${n}_${"n".repeat(190)}`,
       outcome: "refuted" as const,
       why: "w".repeat(1000),
@@ -153,6 +169,33 @@ describe("how a result reads", () => {
     );
     expect(comment.length).toBeLessThan(60_000);
     expect(comment).toContain("- and 375 more, on Aristotle");
+  });
+
+  it("tells a continued project's results apart from those that read as before it", () => {
+    // in_bounds reads as before; no_overflow is new; terminates reads as before, but the run's
+    // events say it changed it.
+    const view = since(
+      result,
+      [
+        { id: "1", mark: "3" },
+        { id: "3", mark: "6" },
+      ],
+      ["3"],
+    );
+    expect(view.properties.map((property) => property.name)).toEqual(["no_overflow", "terminates"]);
+    expect(view.earlier?.map((property) => property.name)).toEqual(["in_bounds"]);
+    expect(resultLine(view)).toBe(
+      "Aristotle proved 0, refuted 1 and left 1 unresolved of 2 properties. 1 proved maybe on an earlier version of the code.",
+    );
+    const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, view);
+    expect(comment).toContain("This proof continued the Aristotle project of an earlier one");
+    expect(comment).toContain(
+      "**Maybe on an earlier version of the code**: these read as they did before this proof, so Aristotle may not have checked them again at this commit:\n- in_bounds: proved",
+    );
+    // A refutation that reads as before isn't sent back as newly found.
+    const stale = since(result, [{ id: "2", mark: "2" }], []);
+    expect(refutedPoints(stale)).toEqual([]);
+    expect(resultLine(stale)).toContain("1 refuted maybe on an earlier version of the code.");
   });
 
   it("sends each refuted property back as a point", () => {

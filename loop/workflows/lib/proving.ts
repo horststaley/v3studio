@@ -19,7 +19,8 @@ import {
   ProofReply,
   ProofStarted,
   ProofWatched,
-  type ProofResult,
+  ProofBefore,
+  Pull,
 } from "./schemas.ts";
 
 const { step, agent, sleep, store } = T3;
@@ -122,6 +123,8 @@ interface Sent {
   readonly project: string;
   readonly task: string | null;
   readonly paths: ReadonlyArray<string>;
+  /** When its task last changed, as its result read: a conversation project keeps its task id. */
+  readonly updated: string | null;
 }
 
 /**
@@ -137,8 +140,11 @@ type Plan =
       readonly kind: "continue";
       readonly why: string;
       readonly earlier: Sent;
-      /** The project's tasks before this proof, which a lost reply's lookup compares with. */
-      readonly tasks: ReadonlyArray<string>;
+      /**
+       * The project before this proof: its tasks, which a lost reply's lookup compares with, and
+       * its properties, which tell this proof's results from those an earlier one left.
+       */
+      readonly before: NonNullable<typeof ProofBefore.Type>;
     };
 
 /** How a head's proof went. Only `ended` with refuted properties sends work back. */
@@ -151,7 +157,13 @@ type Proven =
   | { readonly kind: "lost"; readonly why: string }
   | { readonly kind: "older"; readonly why: string }
   | { readonly kind: "left"; readonly sent: Sent }
-  | { readonly kind: "ended"; readonly sent: Sent; readonly result: typeof ProofResult.Type };
+  | {
+      readonly kind: "ended";
+      readonly sent: Sent;
+      readonly result: proof.View;
+      /** The PR moved on, or closed, while Aristotle refuted something at this head. */
+      readonly moved?: boolean;
+    };
 
 /** What the merge question says of a head's proof; nothing when none was asked for. */
 const provenLine = (proven: Proven) => {
@@ -167,7 +179,7 @@ const provenLine = (proven: Proven) => {
     case "lost":
       return `No proof: ${proven.why}.`;
     case "older":
-      return `No proof of this head: Aristotle ran on its project's older files (${proven.why}), which may have used credits.`;
+      return "No proof of this head: Aristotle ran on its project's older files, which may have used credits.";
     case "left":
       return "Aristotle's proof was still running when the run went on.";
     case "ended":
@@ -186,6 +198,7 @@ const gather = Effect.fn("gather")(function* (
   head: string,
   offer: proof.Offered,
   changed: ReadonlyArray<string>,
+  continued = false,
 ) {
   const named = proof.pathProblems(offer.files, offer.context, changed);
   if (named.length > 0) return { state: "refused" as const, problems: named };
@@ -197,6 +210,7 @@ const gather = Effect.fn("gather")(function* (
   const prompt = proof.proofPrompt(
     { repo: ctx.p.repo, pr: ctx.number, head, ticket: ctx.ticket.displayKey },
     offer,
+    continued,
   );
   const all = [
     ...problems,
@@ -221,10 +235,16 @@ const inFolder = <A, E, R>(
       try: async () => {
         const top = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "loop-proof-"));
         const folder = NodePath.join(top, "upload");
-        for (const file of read) {
-          const path = NodePath.join(folder, file.path);
-          await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-          await NodeFSP.writeFile(path, file.content, { mode: 0o600 });
+        try {
+          for (const file of read) {
+            const path = NodePath.join(folder, file.path);
+            await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+            await NodeFSP.writeFile(path, file.content, { mode: 0o600 });
+          }
+        } catch (error) {
+          // The release runs only once this succeeds, so a half-written folder goes here.
+          await NodeFSP.rm(top, { recursive: true, force: true });
+          throw error;
         }
         return folder;
       },
@@ -248,7 +268,7 @@ const lookFor = Effect.fn("lookFor")(function* (ctx: Proving, name: string, plan
     return yield* aristotle.findByName(ctx.config, projectName(ctx, name));
   }
   const ids = yield* aristotle.taskIds(ctx.config, plan.earlier.project);
-  const task = ids?.find((id) => !plan.tasks.includes(id));
+  const task = ids?.find((id) => !plan.before.tasks.includes(id));
   return task === undefined
     ? ({ state: "unknown" } as const)
     : ({
@@ -284,25 +304,29 @@ const planFor = Effect.fn("planFor")(function* (
       why: `It starts a new Aristotle project: the last one holds ${gone.join(", ")}, which this proof doesn't send, and Aristotle never deletes a file.`,
     } satisfies Plan;
   }
-  const tasks = yield* step(
+  const before = yield* step(
     stepName,
     {
-      returns: Schema.NullOr(Schema.Array(Schema.String)),
+      returns: ProofBefore,
       label: { title: "Reading the last proof's project on Aristotle", group, ...kept },
     },
-    aristotle.taskIds(ctx.config, last.project),
+    Effect.gen(function* () {
+      const tasks = yield* aristotle.taskIds(ctx.config, last.project);
+      const properties = yield* aristotle.propertiesOf(ctx.config, last.project);
+      return tasks === null || properties === null ? null : { tasks, properties };
+    }),
   );
-  if (tasks === null) {
+  if (before === null) {
     return {
       kind: "fresh",
-      why: "It starts a new Aristotle project: Aristotle didn't list the last one's tasks.",
+      why: "It starts a new Aristotle project: Aristotle didn't list the last one's tasks and properties.",
     } satisfies Plan;
   }
   return {
     kind: "continue",
-    why: "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less.",
+    why: "It continues the last proof's Aristotle project, which holds these files already, so it usually costs less. The project keeps the earlier proof's properties: the result says which may be from an earlier version of the code.",
     earlier: last,
-    tasks,
+    before,
   } satisfies Plan;
 });
 
@@ -322,7 +346,7 @@ const send = Effect.fn("send")(function* (
   const found = () => lookFor(ctx, name, plan);
   const before = Option.getOrElse(yield* noted.get, (): ReadonlyArray<string> => []);
   if (before.includes(name)) return yield* found();
-  const gathered = yield* gather(ctx, head, offer, changed);
+  const gathered = yield* gather(ctx, head, offer, changed, plan.kind === "continue");
   if (gathered.state === "refused") {
     return { state: "refused" as const, why: gathered.problems.join("; ") };
   }
@@ -559,7 +583,10 @@ const prove = Effect.fn("prove")(function* (
     );
   }
   if (missing !== null) return yield* older(ctx, name("older"), head, offer, missing, group);
-  const sent: Sent = { project: started.project, task: started.task, paths };
+  const sent: Sent = { project: started.project, task: started.task, paths, updated: null };
+  // A conversation project's one task keeps its id from run to run.
+  const reused =
+    plan.kind === "continue" && sent.task !== null && plan.before.tasks.includes(sent.task);
 
   const waitMs = Duration.toMillis(span(ctx.wait));
   const handled = new Set<string>();
@@ -587,8 +614,51 @@ const prove = Effect.fn("prove")(function* (
       yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
       waited += quietMs;
     }
-    if (watched.state === "ended")
-      return yield* ended(ctx, name("result"), head, offer, sent, watched.result, group);
+    if (
+      watched.state === "ended" &&
+      reused &&
+      plan.kind === "continue" &&
+      !newer(watched.result.updated, plan.earlier.updated)
+    ) {
+      // Still the last run's result: this one hasn't shown yet.
+      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
+      waited += quietMs;
+      continue;
+    }
+    if (watched.state === "ended") {
+      const changed =
+        plan.kind === "continue" && !reused && sent.task !== null
+          ? yield* step(
+              name("events"),
+              {
+                returns: Schema.NullOr(Schema.Array(Schema.String)),
+                label: { title: "Reading what Aristotle's run changed", group, ...kept },
+              },
+              aristotle.changedBy(ctx.config, sent.project, sent.task),
+            )
+          : null;
+      const view =
+        plan.kind === "continue"
+          ? proof.since(watched.result, plan.before.properties, changed ?? [])
+          : watched.result;
+      const done = yield* ended(
+        ctx,
+        name("result"),
+        head,
+        offer,
+        { ...sent, updated: watched.result.updated },
+        view,
+        group,
+      );
+      if (proof.refutedPoints(view).length === 0) return done;
+      // A proof can take hours: send its refutations back only if the PR still stands at `head`.
+      const now = yield* step(
+        name("after"),
+        { returns: Pull, label: { title: "Reading the pull request again", group, ...kept } },
+        github.readPull(p.github, p.repo, ctx.number),
+      );
+      return now.state === "open" && now.head === head ? done : { ...done, moved: true };
+    }
     if (watched.state === "asked") {
       const fresh = watched.questions.filter((open) => !handled.has(open.id));
       if (fresh.length === 0) {
@@ -685,7 +755,10 @@ const older = Effect.fn("older")(function* (
       label: {
         title: "Telling the pull request it's no proof of this head",
         group,
-        outcome: () => ({ text: "Aristotle ran on its project's older files", points: [why] }),
+        outcome: () => ({
+          text: "Aristotle ran on its project's older files, which may have used credits",
+          points: [why],
+        }),
       },
     },
     github.comment(
@@ -699,6 +772,10 @@ const older = Effect.fn("older")(function* (
   return { kind: "older", why } satisfies Proven;
 });
 
+/** Whether `updated` is later than `than`; when either is missing, it can't tell, and says so. */
+const newer = (updated: string | null, than: string | null) =>
+  updated === null || than === null || updated > than;
+
 /** Puts the result on the PR, once however often the step runs. */
 const ended = Effect.fn("ended")(function* (
   ctx: Proving,
@@ -706,7 +783,7 @@ const ended = Effect.fn("ended")(function* (
   head: string,
   offer: proof.Offered,
   sent: Sent,
-  result: typeof ProofResult.Type,
+  result: proof.View,
   group: string,
 ) {
   yield* step(
@@ -740,6 +817,8 @@ export interface Proofs {
   skipped: boolean;
   /** What the run's last proof left, for where the next one goes. */
   last: Last;
+  /** The heads the run has proved, or tried or declined to. */
+  readonly proved: Set<string>;
   /** What the merge question says for the head whose proof ended last. */
   said: { readonly head: string; readonly line: string } | undefined;
 }
@@ -764,6 +843,7 @@ export const proofsOf = (
         },
         skipped: false,
         last: undefined,
+        proved: new Set(),
         said: undefined,
       };
 
@@ -777,15 +857,24 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   head: string,
   group: string,
 ) {
-  if (proofs.skipped) return { kind: "gate" } as const;
+  // A head the run proved already, as one the builder answered without pushing, keeps that proof.
+  if (proofs.skipped || proofs.proved.has(head)) return { kind: "gate" } as const;
   const proven = yield* prove(proofs.ctx, round, head, group, proofs.last);
+  if (proven.kind !== "moved") proofs.proved.add(head);
   if (proven.kind === "skipped") proofs.skipped = true;
   // A later proof continues this one's project only if the run knows what it holds.
-  if (proven.kind === "ended") proofs.last = proven.sent;
+  if (proven.kind === "ended") {
+    proofs.last =
+      proven.result.status === "PAUSED"
+        ? "the last proof's run is paused on Aristotle"
+        : proven.sent;
+  }
   if (proven.kind === "left") proofs.last = "the last proof may still be running";
   if (proven.kind === "older") proofs.last = "the last proof ran on its project's older files";
   if (proven.kind === "lost") proofs.last = "the run can't tell whether the last proof reached it";
-  if (proven.kind === "moved") return { kind: "moved" } as const;
+  if (proven.kind === "moved" || (proven.kind === "ended" && "moved" in proven)) {
+    return { kind: "moved" } as const;
+  }
   const line = provenLine(proven);
   if (line !== undefined) proofs.said = { head, line };
   const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result) : [];

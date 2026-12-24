@@ -195,6 +195,8 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
+    /** A conversation project's first watch after a continue still shows its last run. */
+    readonly staleFirstWatch?: boolean;
   };
 }
 
@@ -207,8 +209,11 @@ export interface FakeTask {
   }>;
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
-  /** Answers to its questions are lost after they may have gone in, or surely aren't sent. */
-  readonly answers?: "lost" | "unsent";
+  /**
+   * Answers to its questions are lost after they may have gone in, or surely aren't sent: rate
+   * limited, or blocked by a proxy.
+   */
+  readonly answers?: "lost" | "unsent" | "blocked";
   /** Its first this many watches find it ended, but can't read its properties. */
   readonly unreadFor?: number;
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
@@ -235,6 +240,12 @@ export interface FakeAristotle {
     readonly id: string;
     readonly name: string;
     readonly conversation: boolean;
+    /** The project's properties as they stand, every run's. */
+    readonly properties?: ReadonlyArray<{
+      readonly declaration_id: string;
+      readonly name: string;
+      readonly outcome: string;
+    }>;
     /** The project's files as they stand. */
     readonly files: Readonly<Record<string, string>>;
     readonly tasks: ReadonlyArray<{

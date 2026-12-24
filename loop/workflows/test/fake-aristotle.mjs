@@ -44,10 +44,16 @@ state.envs.push(Object.keys(process.env).toSorted());
 state.authed.push(key === state.key);
 write(state);
 
+// Each change to the fake's state is one second later, so `last_updated_at` orders them.
+const now = () => {
+  state.clock = (state.clock ?? 0) + 1;
+  return new Date(Date.UTC(2026, 11, 24, 0, 0, state.clock)).toISOString().replace("Z", "+00:00");
+};
 const taskJson = (task, status) => ({
   agent_task_id: task.id,
   project_id: task.project,
   status,
+  last_updated_at: task.updated,
   output_summary:
     status === "IN_PROGRESS" || status === "QUEUED" ? "" : (task.script.result?.summary ?? ""),
 });
@@ -67,9 +73,48 @@ const newTask = (s, project, prompt) => {
     },
     answers: {},
     watches: 0,
+    updated: now(),
+    events: [],
+    ended: false,
   };
   project.tasks.push(task);
   return task;
+};
+const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6 };
+/**
+ * A run that ends sets its script's properties in its project, which holds every run's, as
+ * Aristotle's does: by name, a new one getting an id. Each change is an event of the run.
+ */
+const end = (s, task) => {
+  if (task.ended) return;
+  task.ended = true;
+  task.updated = now();
+  const project = s.projects.find((each) => each.id === task.project);
+  project.properties ??= [];
+  for (const set of task.script.result.properties) {
+    let held = project.properties.find((each) => each.name === set.name);
+    if (held === undefined) {
+      held = { declaration_id: `d-${(s.declared = (s.declared ?? 0) + 1)}`, name: set.name };
+      project.properties.push(held);
+      task.events.push({
+        agent_task_id: task.id,
+        event_type: 19,
+        declaration_id: held.declaration_id,
+      });
+    } else if (held.outcome !== set.outcome || held.evidence_message !== set.evidence_message) {
+      task.events.push({
+        agent_task_id: task.id,
+        event_type: 21,
+        declaration_id: held.declaration_id,
+      });
+    }
+    Object.assign(held, {
+      outcome: set.outcome,
+      status: STATUS[set.outcome] ?? 0,
+      evidence: set.outcome === "refuted" ? 1 : null,
+      evidence_message: set.evidence_message ?? "",
+    });
+  }
 };
 
 const [command] = args;
@@ -154,6 +199,23 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   });
   process.exit(0);
 }
+if (command === "show" && !args.includes("--non-interactive")) {
+  // A look at a task, waiting for nothing: with `--limit`, its latest events.
+  const task = taskById(state, option("--task"));
+  const project = state.projects.find((each) => each.id === task.project);
+  print({
+    project_id: project.id,
+    task: taskJson(task, task.ended ? task.script.result.status : "IN_PROGRESS"),
+    events: option("--limit") === undefined ? [] : task.events.slice(-Number(option("--limit"))),
+    properties: project.properties ?? [],
+  });
+  process.exit(0);
+}
+if (command === "properties") {
+  const project = state.projects.find((each) => each.id === args[1]);
+  print({ project_id: project.id, declarations: project.properties ?? [], pagination_key: null });
+  process.exit(0);
+}
 if (command === "show") {
   const task = taskById(state, option("--task"));
   task.watches++;
@@ -191,13 +253,22 @@ if (command === "show") {
     });
     process.exit(3);
   } else {
-    const result = task.script.result;
+    // A conversation project's one task may still show its last run at first.
+    const earlier = state.projects
+      .find((each) => each.id === task.project)
+      .tasks.filter((each) => each.id === task.id && each !== task)
+      .at(-1);
+    const shown = state.staleFirstWatch === true && task.watches === 1 && earlier ? earlier : task;
+    if (shown === task) end(state, task);
+    write(state);
+    const project = state.projects.find((each) => each.id === task.project);
+    const result = shown.script.result;
     print({
       project_id: task.project,
       project: { project_id: task.project },
-      task: taskJson(task, result.status),
+      task: taskJson(shown, result.status),
       web_url: `https://aristotle.test/${task.project}`,
-      properties: result.properties,
+      properties: project.properties ?? [],
     });
     process.exit(result.status === "COMPLETE" ? 0 : 1);
   }
@@ -209,9 +280,10 @@ if (command === "questions") {
   );
   if (task === undefined || task.script.closed === true) process.exit(4);
   if (task.script.answers === "lost") process.exit(7);
-  if (task.script.answers === "unsent") {
-    print({ outcome: "not_processed", error: "rate limited" });
-    process.exit(6);
+  if (task.script.answers === "unsent" || task.script.answers === "blocked") {
+    // Its lookup failed before it sent anything: rate limited (6), or a proxy's refusal (4).
+    print({ outcome: "not_processed", error: "the lookup failed" });
+    process.exit(task.script.answers === "unsent" ? 6 : 4);
   }
   task.answers[id] = rest.join("=");
   write(state);

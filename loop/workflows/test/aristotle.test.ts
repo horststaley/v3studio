@@ -51,6 +51,7 @@ describe("Aristotle's CLI, as the client reads it", () => {
         for (const [answers, said] of [
           ["lost", "unsure"],
           ["unsent", "unsent"],
+          ["blocked", "unsent"],
         ] as const) {
           const run = yield* started([{ ...proved, questions: [question], answers }]);
           expect(yield* aristotle.answer(run.config, run.project, "q-1", "No.")).toBe(said);

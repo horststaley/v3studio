@@ -763,12 +763,14 @@ export const ticket = workflow(
           last = proven.findings
             .map((finding) => `${finding.reviewer}: ${finding.summary}`)
             .join("\n");
-          yield* sendBack(
+          const fixed = yield* sendBack(
             `fix/${round}`,
             { kind: "review", findings: proven.findings },
             words.round(round),
+            head,
           );
-          pending = "fix";
+          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
+          pending = fixed.head === head ? undefined : "fix";
           continue;
         }
       }

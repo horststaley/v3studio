@@ -3,6 +3,7 @@
 // with an environment built from nothing, so the key never reaches an argument, a step's result or
 // an error. Used only inside steps.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -25,6 +26,10 @@ export interface Question {
 
 /** One property as a run left it. */
 export interface Property {
+  /** Its declaration's id, which stays the same across a project's runs. */
+  readonly id: string;
+  /** What a re-check would change: its status, failure reason, evidence and message. */
+  readonly mark: string;
   readonly name: string;
   readonly outcome: "proved" | "refuted" | "in_progress" | "unresolved" | "unknown";
   /** Why it was refuted, or why it stayed unresolved, in Aristotle's words. */
@@ -34,6 +39,8 @@ export interface Property {
 /** How a run ended: its status, its summary (with its assumptions), its page and properties. */
 export interface Result {
   readonly status: string;
+  /** The task's `last_updated_at`, which tells a conversation project's runs apart. */
+  readonly updated: string | null;
   readonly summary: string;
   readonly url: string | null;
   readonly properties: ReadonlyArray<Property>;
@@ -77,6 +84,10 @@ const ENDED = new Set([
 const CALL_MS = 15 * 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
 const SUMMARY_MAX = 6000;
+const TASK_PAGES = 20;
+const EVENTS = 1000;
+/** PROPERTY_ADDED, PROPERTY_MODIFIED and PROPERTY_STATUS_CHANGED, as `aristotlelib.EventType` numbers them. */
+const PROPERTY_EVENTS = new Set([19, 20, 21]);
 
 interface Exit {
   readonly code: number | null;
@@ -176,14 +187,32 @@ const taskOf = (reply: Record<string, unknown>) =>
 
 const OUTCOMES = new Set(["proved", "refuted", "in_progress", "unresolved"]);
 
+/** A property's id, and what a re-check of it would change, as `show` and `properties` give it. */
+const marked = (declaration: unknown) => ({
+  id: String(field(declaration, "declaration_id") ?? ""),
+  mark: [
+    field(declaration, "status"),
+    field(declaration, "failure_reason"),
+    field(declaration, "evidence"),
+    NodeCrypto.createHash("sha256")
+      .update(text(field(declaration, "evidence_message")))
+      .digest("hex")
+      .slice(0, 16),
+  ]
+    .map((part) => String(part ?? ""))
+    .join("|"),
+});
+
 const resultOf = (reply: Record<string, unknown>, listed: ReadonlyArray<unknown>): Result => {
   return {
     status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
+    updated: text(field(field(reply, "task"), "last_updated_at")) || null,
     summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
-    url: text(field(reply, "web_url")) || null,
+    url: cut(scrub(text(field(reply, "web_url"))), 500) || null,
     properties: listed.map((each): Property => {
       const outcome = text(field(each, "outcome"));
       return {
+        ...marked(each),
         name: cut(scrub(text(field(each, "name"))), 200),
         outcome: OUTCOMES.has(outcome) ? (outcome as Property["outcome"]) : "unknown",
         why: cut(
@@ -333,7 +362,8 @@ export const findByName = (config: AristotleConfig, name: string) =>
     const reply = json(exit);
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
-    return { state: "started", project, task: taskOf(reply), files: { kind: "sent" } };
+    // Found, but nothing in the lookup says the files went up with it.
+    return { state: "started", project, task: taskOf(reply), files: { kind: "unsure" } };
   });
 
 /**
@@ -342,10 +372,62 @@ export const findByName = (config: AristotleConfig, name: string) =>
  */
 export const taskIds = (config: AristotleConfig, project: string) =>
   attempt(async (signal) => {
-    const exit = await exec(config, ["tasks", project, "--json"], CALL_MS, signal);
-    const tasks = field(json(exit), "tasks");
-    if (exit.code !== 0 || !Array.isArray(tasks)) return null;
-    return tasks.map((task) => text(field(task, "agent_task_id"))).filter((id) => id !== "");
+    const ids: Array<string> = [];
+    let page: string | null = null;
+    for (let read = 0; read < TASK_PAGES; read++) {
+      const exit = await exec(
+        config,
+        ["tasks", project, "--json", ...(page === null ? [] : ["--pagination-key", page])],
+        CALL_MS,
+        signal,
+      );
+      const reply = json(exit);
+      const tasks = field(reply, "tasks");
+      if (exit.code !== 0 || !Array.isArray(tasks)) return null;
+      ids.push(
+        ...tasks.map((task) => text(field(task, "agent_task_id"))).filter((id) => id !== ""),
+      );
+      page = text(field(reply, "pagination_key")) || null;
+      if (page === null) return ids;
+    }
+    // More pages than it reads: it can't tell every task apart.
+    return null;
+  });
+
+/**
+ * The project's properties as they stand, each with what a re-check would change; null when the
+ * CLI doesn't list them. `properties` reads every page itself.
+ */
+export const propertiesOf = (config: AristotleConfig, project: string) =>
+  attempt(async (signal) => {
+    const exit = await exec(config, ["properties", project, "--json"], CALL_MS, signal);
+    const listed = field(json(exit), "declarations");
+    if (exit.code !== 0 || !Array.isArray(listed)) return null;
+    return listed.map(marked);
+  });
+
+/**
+ * The properties `task` changed, by the events it recorded (added, modified, status changed);
+ * null when the CLI doesn't give them. It reads the task's latest `EVENTS` events.
+ */
+export const changedBy = (config: AristotleConfig, project: string, task: string) =>
+  attempt(async (signal) => {
+    const exit = await exec(
+      config,
+      ["show", project, "--task", task, "--json", "--limit", String(EVENTS)],
+      CALL_MS,
+      signal,
+    );
+    const events = field(json(exit), "events");
+    if (exit.code !== 0 || !Array.isArray(events)) return null;
+    return events
+      .filter(
+        (event) =>
+          text(field(event, "agent_task_id")) === task &&
+          PROPERTY_EVENTS.has(Number(field(event, "event_type"))),
+      )
+      .map((event) => String(field(event, "declaration_id") ?? ""))
+      .filter((id) => id !== "");
   });
 
 /**
@@ -405,7 +487,9 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     );
     const reply = json(exit);
     // A server or network error (3), a rate limit (6) or the wait's end (130): look again later.
-    if (reply === undefined && (exit.code === 3 || exit.code === 6 || exit.code === 130)) {
+    // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
+    // handler (130) or before it (a signal): look again later.
+    if (reply === undefined && [3, 4, 6, 130, null].includes(exit.code)) {
       return { state: "running" };
     }
     if (reply === undefined) throw failure("show", exit);
@@ -455,8 +539,9 @@ export const answer = (config: AristotleConfig, project: string, question: strin
       signal,
     );
     if (exit.code === 0) return "answered" as const;
+    // Its lookup failed before it sent anything: exit 3, 6, or 4 where a proxy refused it.
+    if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
     if (exit.code === 4) return "closed" as const;
     if (exit.code === 7) return "unsure" as const;
-    if (text(field(json(exit), "outcome")) === "not_processed") return "unsent" as const;
     throw failure("questions --answer", exit);
   });

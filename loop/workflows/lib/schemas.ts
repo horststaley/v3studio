@@ -137,6 +137,8 @@ export const ProofReply = Schema.Struct({
 export type ProofReply = typeof ProofReply.Type;
 
 const Property = Schema.Struct({
+  id: Schema.String,
+  mark: Schema.String,
   name: Schema.String,
   outcome: Schema.Literals(["proved", "refuted", "in_progress", "unresolved", "unknown"]),
   why: Schema.String,
@@ -145,10 +147,19 @@ const Property = Schema.Struct({
 /** How an Aristotle run ended, as the run keeps it. */
 export const ProofResult = Schema.Struct({
   status: Schema.String,
+  updated: Schema.NullOr(Schema.String),
   summary: Schema.String,
   url: Schema.NullOr(Schema.String),
   properties: Schema.Array(Property),
 });
+
+/** A continued project before the send: its tasks, and its properties as they stood. */
+export const ProofBefore = Schema.NullOr(
+  Schema.Struct({
+    tasks: Schema.Array(Schema.String),
+    properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+  }),
+);
 
 /** A proof's start: its project and task, or why it didn't start, or that the CLI can't say. */
 export const ProofStarted = Schema.Union([

@@ -106,8 +106,15 @@ export const proofPrompt = (
     readonly ticket: string;
   },
   offered: Offered,
+  continued = false,
 ) =>
   [
+    ...(continued
+      ? [
+          "This continues the project's earlier proof, with the files changed since. Check every property the project already holds against these files again: update or withdraw each one that no longer holds as stated.",
+          "",
+        ]
+      : []),
     `Prove these properties of ${offered.files.join(", ")}, as they are at commit ${at.head} of ${at.repo} (pull request #${at.pr}, for ${at.ticket}).`,
     offered.context.length === 0
       ? ""
@@ -134,16 +141,63 @@ export const refutedPoints = (result: Result) =>
     summary: `The property ${property.name} doesn't hold${property.why === "" ? "" : `: ${property.why}`}`,
   }));
 
+/**
+ * A run's result, split for a continued project, whose properties are the whole project's:
+ * `properties`, this proof's, and `earlier`, those that read as before it, which may be results
+ * on an earlier version of the code that Aristotle didn't check again.
+ */
+export interface View extends Result {
+  readonly earlier?: ReadonlyArray<Property>;
+}
+
+/**
+ * Splits a continued project's result by its properties as they stood before the send: one that
+ * is new, reads otherwise, or that the run's events say it changed, is this proof's.
+ */
+export const since = (
+  result: Result,
+  before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  changed: ReadonlyArray<string>,
+): View => {
+  const marks = new Map(before.map((property) => [property.id, property.mark]));
+  const fresh = (property: Property) =>
+    property.id === "" || marks.get(property.id) !== property.mark || changed.includes(property.id);
+  return {
+    ...result,
+    properties: result.properties.filter(fresh),
+    earlier: result.properties.filter((property) => !fresh(property)),
+  };
+};
+
+/** "3 proved, 1 refuted and 1 unresolved", leaving out what's none. */
+const tally = (properties: ReadonlyArray<Property>) => {
+  const proved = properties.filter((property) => property.outcome === "proved").length;
+  const refuted = properties.filter((property) => property.outcome === "refuted").length;
+  const parts = [
+    ...(proved > 0 ? [`${proved} proved`] : []),
+    ...(refuted > 0 ? [`${refuted} refuted`] : []),
+    ...(properties.length - proved - refuted > 0
+      ? [`${properties.length - proved - refuted} unresolved`]
+      : []),
+  ];
+  return parts.length <= 1
+    ? parts.join("")
+    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+};
+
 /** How a run ended, in a line: what the merge question and the step's outcome say. */
-export const resultLine = (result: Result) => {
+export const resultLine = (result: View) => {
   const proved = ofOutcome(result, "proved").length;
   const refuted = ofOutcome(result, "refuted").length;
   const open = result.properties.length - proved - refuted;
+  const earlier = result.earlier ?? [];
+  const before =
+    earlier.length === 0 ? "" : ` ${tally(earlier)} maybe on an earlier version of the code.`;
   const ended =
     result.status === "COMPLETE"
       ? ""
       : ` The run ended ${result.status.toLowerCase().replaceAll("_", " ")}.`;
-  return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${ended}`;
+  return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${before}${ended}`;
 };
 
 /** Each list on the PR's comment keeps to this many properties, and each why to this long. */
@@ -166,51 +220,89 @@ const listed = (properties: ReadonlyArray<Property>, withWhy: boolean) => {
   return [...shown, ...(more > 0 ? [`- and ${more} more, on Aristotle`] : [])].join("\n");
 };
 
+/** A list of properties with what each came to, kept to the same size as `listed`. */
+const listedWith = (properties: ReadonlyArray<Property>) => {
+  const shown = properties
+    .slice(0, LISTED.properties)
+    .map((property) => `- ${property.name}: ${property.outcome.replace("_", " ")}`);
+  const more = properties.length - shown.length;
+  return [...shown, ...(more > 0 ? [`- and ${more} more, on Aristotle`] : [])].join("\n");
+};
+
 const fenced = (text: string) => {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
   const fence = "`".repeat(longest + 1);
   return `${fence}text\n${text}\n${fence}`;
 };
 
+/** GitHub takes a comment of at most 65,536 characters, its marker included. */
+const COMMENT_MAX = 60_000;
+const capped = (body: string) =>
+  body.length <= COMMENT_MAX
+    ? body
+    : `${body.slice(0, COMMENT_MAX - 80)}\n\n(Cut here: GitHub takes no longer comment.)`;
+
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */
 export const resultComment = (
   at: { readonly head: string; readonly files: ReadonlyArray<string> },
-  result: Result,
+  result: View,
 ) =>
-  [
-    `Aristotle checked ${at.files.join(", ")} at ${at.head}. ${resultLine(result)}`,
-    "",
-    "**Proved**, under the assumptions in Aristotle's summary below:",
-    listed(ofOutcome(result, "proved"), false),
-    "",
-    "**Refuted**:",
-    listed(ofOutcome(result, "refuted"), true),
-    "",
-    "**Unresolved**, so not verified:",
-    listed(
-      result.properties.filter(
-        (property) => property.outcome !== "proved" && property.outcome !== "refuted",
+  capped(
+    [
+      `Aristotle checked ${at.files.join(", ")} at ${at.head}. ${resultLine(result)}`,
+      ...(result.earlier === undefined
+        ? []
+        : [
+            "",
+            "This proof continued the Aristotle project of an earlier one, whose properties stay in it. The lists below hold only those that are new or read otherwise since this proof was sent.",
+          ]),
+      "",
+      "**Proved**, under the assumptions in Aristotle's summary below:",
+      listed(ofOutcome(result, "proved"), false),
+      "",
+      "**Refuted**:",
+      listed(ofOutcome(result, "refuted"), true),
+      "",
+      "**Unresolved**, so not verified:",
+      listed(
+        result.properties.filter(
+          (property) => property.outcome !== "proved" && property.outcome !== "refuted",
+        ),
+        true,
       ),
-      true,
-    ),
-    "",
-    "Nothing beyond these properties was verified. A proof isn't a merge requirement.",
-    ...(result.url === null ? [] : ["", `The run on Aristotle: ${result.url}`]),
-    ...(result.summary === ""
-      ? []
-      : ["", "Aristotle's summary, with its assumptions and limits:", "", fenced(result.summary)]),
-  ].join("\n");
+      "",
+      ...((result.earlier ?? []).length === 0
+        ? []
+        : [
+            "**Maybe on an earlier version of the code**: these read as they did before this proof, so Aristotle may not have checked them again at this commit:",
+            listedWith(result.earlier ?? []),
+            "",
+          ]),
+      "Nothing beyond these properties was verified. A proof isn't a merge requirement.",
+      ...(result.url === null ? [] : ["", `The run on Aristotle: ${result.url}`]),
+      ...(result.summary === ""
+        ? []
+        : [
+            "",
+            "Aristotle's summary, with its assumptions and limits:",
+            "",
+            fenced(result.summary),
+          ]),
+    ].join("\n"),
+  );
 
 /** The PR's comment on a run Aristotle may have started without the head's files. */
 export const olderComment = (
   at: { readonly head: string; readonly files: ReadonlyArray<string>; readonly ticket: string },
   why: string,
 ) =>
-  [
-    `${at.ticket}'s proof didn't reach ${at.files.join(", ")} at ${at.head}: ${why}.`,
-    "",
-    "Aristotle may have run on its project's older files instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.",
-  ].join("\n");
+  capped(
+    [
+      `${at.ticket}'s proof didn't reach ${at.files.join(", ")} at ${at.head}: ${why}.`,
+      "",
+      "Aristotle may have run on its project's older files instead, which uses credits, but nothing it finds there is a proof of this head, and the merge question doesn't count it as one. The loop leaves that run as it is, and sends nothing more without a new yes.",
+    ].join("\n"),
+  );
 
 // How the proof steps read in the apps, as `words.ts` has the rest.
 
