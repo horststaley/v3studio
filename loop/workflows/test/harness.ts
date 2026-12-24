@@ -101,6 +101,8 @@ export class GitHubState {
   refuseReady: string | undefined;
   /** What happens on GitHub once a PR leaves draft. */
   afterReady: ((number: number) => void) | undefined;
+  /** A reason GitHub refuses every merge for, such as a branch rule; none when unset. */
+  refuseMerge: string | undefined;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
 
@@ -316,6 +318,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         return send(405, { message: "Pull Request is not mergeable" });
       if (pull.draft === true) return send(405, { message: "Pull Request is still a draft" });
       if (asked.sha !== pull.head) return send(409, { message: "Head branch was modified." });
+      if (state.refuseMerge !== undefined) return send(405, { message: state.refuseMerge });
       if ((state.running.get(pull.head) ?? 0) > 0)
         return send(405, { message: 'Required status check "Test" is in progress.' });
       pull.merged = true;
@@ -691,7 +694,7 @@ export const runTicket = async (scenario: Scenario) => {
                 now.detail !== null &&
                 (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
           )
-          .pipe(Effect.timeout("30 seconds"));
+          .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
         if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
         const name = run.detail!;

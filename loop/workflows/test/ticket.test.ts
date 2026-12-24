@@ -326,10 +326,10 @@ describe("the ticket run", () => {
         agent: drafts(agents()),
         warden: {
           afterGate: (request, world) => {
-            world.github.afterReady = () => void world.github.running.set(request.head, 2);
+            world.github.afterReady = () => void world.github.running.set(request.head, 1);
           },
         },
-        project: { ci: { poll: "1 second", polls: 5 } },
+        project: { ci: { poll: "100 millis", polls: 5 } },
       }),
     );
     expect(ended.run.status).toBe("completed");
@@ -350,6 +350,57 @@ describe("the ticket run", () => {
     expect(ended.steps.find((step) => step.name === "land/1/1")?.outcome).toBe(
       "GitHub is waiting for checks on the commit",
     );
+  });
+
+  it("sends checks that fail once it left draft back to the builder in the same round", async () => {
+    const drafted = drafts(agents());
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          // The fix's push leaves the failed checks behind.
+          if (turn.step === "fix/1") world.github.refuseMerge = undefined;
+          return drafted(turn, world);
+        },
+        warden: {
+          afterGate: (request, world) => {
+            world.github.afterReady = () => {
+              world.github.refuseMerge = 'Required status check "Lint" has failed.';
+              world.github.checks.set(request.head, [
+                { name: "Lint", status: "completed", conclusion: "failure" },
+              ]);
+            };
+          },
+        },
+        project: { ci: { poll: "100 millis", polls: 5 }, rounds: 2 },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(ended.world.turns.find((turn) => turn.step === "fix/1")?.prompt).toContain("Lint");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("asks the owner with GitHub's reason when checks still run after the wait", async () => {
+    const ended = await runTicket(
+      scenario({
+        agent: drafts(agents()),
+        warden: {
+          afterGate: (request, world) => {
+            world.github.afterReady = () => void world.github.running.set(request.head, 100);
+          },
+        },
+        project: { ci: { poll: "100 millis", polls: 1 } },
+        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.answered[0]?.request).toMatchObject({
+      kind: "refused",
+      data: {
+        body: 'GitHub answered PUT /pulls/7/merge with HTTP 405: Required status check "Test" is in progress. CI on the head was still running after the wait.',
+      },
+    });
   });
 
   it("asks the owner, in plain words, when GitHub won't take the PR out of draft", async () => {

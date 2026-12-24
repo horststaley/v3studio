@@ -489,8 +489,8 @@ export const ticket = workflow(
     const waitedHeads = new Set<string>();
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head), `failing` (CI failed on it after all), or `conflict` (the builder updates the
-     * branch), or stops.
+     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
+     * stops.
      */
     const gateAndLand = Effect.fn(function* (round: number, head: string) {
       for (let attempt = 1; ; attempt++) {
@@ -548,13 +548,13 @@ export const ticket = workflow(
             const ci = yield* ciOf(`checks/${round}/${attempt}`, round);
             if (ci.state === "closed") return yield* stop(`${pr} was closed`);
             if (ci.head !== head) return "moved" as const;
-            if (ci.state === "failing") return "failing" as const;
-            if (ci.state === "pending") {
-              return yield* stopWith("CI didn't finish in time", `checks/${round}/${attempt}`);
-            }
-            continue;
+            if (ci.state === "failing") return { failing: ci.failing };
+            if (ci.state === "passing") continue;
+            // Still running after the wait: the owner hears GitHub's reason.
+            why = `${landed.why} CI on the head was still running after the wait.`;
+          } else {
+            why = landed.why;
           }
-          why = landed.why;
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
         // round's to take up, and no answer or gate again can pass it.
@@ -719,8 +719,16 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
-      // CI that failed on the head is the next round's to send back.
-      if (landed === "failing") continue;
+      if (typeof landed === "object") {
+        last = `CI failed: ${landed.failing.join("; ")}`;
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: landed.failing },
+          words.round(round),
+        );
+        pending = "fix";
+        continue;
+      }
       if (landed === "conflict") {
         last = `${pr} conflicts with ${p.base}`;
         yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, words.round(round));

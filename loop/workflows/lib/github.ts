@@ -388,7 +388,8 @@ export const land = Effect.fn("land")(function* (
   let last = yield* read();
   const moved = unready(last, gated, pr);
   if (moved !== undefined) return moved;
-  if (last.draft === true) {
+  const draft = last.draft === true;
+  if (draft) {
     // A draft can't be merged. Only now, every check passed, does it leave draft; run again after
     // a crash, the step finds it ready already and goes on.
     const refusal = yield* attempt(() => markReady(config, token, last));
@@ -427,13 +428,14 @@ export const land = Effect.fn("land")(function* (
     ) satisfies Landed;
   }
   if (answer.status === 405 || answer.status === 422) {
-    // Conflicts with the base are the builder's to fix, and checks still running on the head,
-    // such as those leaving draft started, are waited for; any other reason is the owner's.
+    // Conflicts with the base are the builder's to fix. Required checks GitHub names, or checks
+    // still running on a head this step just took out of draft, are waited for; any other reason
+    // is the owner's.
     const now = yield* read();
     if (now.mergeable_state === "dirty") return { outcome: "conflict" } satisfies Landed;
     const why = failed("PUT", path, answer).message;
-    const ci = yield* attempt(() => ciAt(call, gated.head));
-    if (ci.state === "pending" || WAITING_ON_CHECKS.test(why)) {
+    if (WAITING_ON_CHECKS.test(why)) return { outcome: "checks", why } satisfies Landed;
+    if (draft && (yield* attempt(() => ciAt(call, gated.head))).state === "pending") {
       return { outcome: "checks", why } satisfies Landed;
     }
     return { outcome: "refused", why } satisfies Landed;

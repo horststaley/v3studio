@@ -271,6 +271,30 @@ describe("land, on a draft", () => {
   );
 });
 
+describe("land, refused while checks run", () => {
+  it.live("waits on a draft it took out of draft, whatever GitHub's reason", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.draft = true;
+      github.state.refuseMerge = "Pull Request is not mergeable";
+      github.state.afterReady = () => void github.state.running.set(HEAD, 5);
+      expect((yield* landed(github)).outcome).toBe("checks");
+    }),
+  );
+
+  it.live("hands a ready PR refused for another reason to the owner at once", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.running.set(HEAD, 5);
+      github.state.refuseMerge = "Pull Request is not mergeable";
+      expect(yield* landed(github)).toEqual({
+        outcome: "refused",
+        why: "GitHub answered PUT /pulls/7/merge with HTTP 405: Pull Request is not mergeable",
+      });
+    }),
+  );
+});
+
 describe("comment", () => {
   it.live("posts once, however often its step runs", () =>
     Effect.gen(function* () {

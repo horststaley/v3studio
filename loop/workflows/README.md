@@ -58,9 +58,10 @@ head the warden gated.
    step then reads the holds and the PR again before the merge: a new head, a changed base or
    a hold still stops it, and the PR stays out of draft. A step run again after a crash finds the
    PR ready already and goes on. If GitHub won't take it out of draft, the owner is asked whether
-   to gate again, with GitHub's reason and what to do about it. If GitHub refuses the merge while
-   checks on the head still run, as leaving draft can start, the run waits for CI on that head
-   once, as each round does, then gates again; CI that fails goes back to the builder. The
+   to gate again, with GitHub's reason and what to do about it. If GitHub refuses the merge
+   naming a required check, or while checks run on a head the step just took out of draft, the
+   run waits for CI on that head once, then gates again. Checks that fail go back to the builder
+   in that round, and checks still running after the wait go to the owner with GitHub's reason. The
    builder never marks its PR ready.
 
 8. The ticket moves to the project's done state. When the run ends, however it ends, its
