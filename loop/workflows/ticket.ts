@@ -460,10 +460,11 @@ export const ticket = workflow(
       );
     });
 
-    const ciOf = Effect.fn(function* (round: number) {
+    /** Polls CI on the PR's head, in steps `<name>/<poll>`, until it's no longer pending. */
+    const ciOf = Effect.fn(function* (name: string, round: number) {
       for (let poll = 1; ; poll++) {
         const ci = yield* step(
-          `ci/${round}/${poll}`,
+          `${name}/${poll}`,
           {
             returns: Ci,
             label: {
@@ -476,7 +477,7 @@ export const ticket = workflow(
           github.ciOn(p.github, p.repo, number),
         );
         if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
-        yield* sleep(`ci/${round}/${poll}/wait`, span(p.ci.poll), {
+        yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll), {
           label: { title: "Waiting for CI", group: words.round(round), ...kept },
         });
       }
@@ -484,9 +485,12 @@ export const ticket = workflow(
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
+    // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
+    const waitedHeads = new Set<string>();
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head) or `conflict` (the builder updates the branch), or stops.
+     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
+     * stops.
      */
     const gateAndLand = Effect.fn(function* (round: number, head: string) {
       for (let attempt = 1; ; attempt++) {
@@ -535,7 +539,22 @@ export const ticket = workflow(
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;
           if (landed.outcome === "closed") return yield* stop(`${pr} was closed`);
-          why = landed.why;
+          if (landed.outcome === "checks" && !waitedHeads.has(head)) {
+            // Checks still run on the head, as leaving draft can start: wait for them, not the owner.
+            waitedHeads.add(head);
+            yield* sleep(`checks/${round}/${attempt}/wait`, span(p.ci.poll), {
+              label: { title: "Waiting for checks before the merge", group: words.round(round) },
+            });
+            const ci = yield* ciOf(`checks/${round}/${attempt}`, round);
+            if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+            if (ci.head !== head) return "moved" as const;
+            if (ci.state === "failing") return { failing: ci.failing };
+            if (ci.state === "passing") continue;
+            // Still running after the wait: the owner hears GitHub's reason.
+            why = `${landed.why} CI on the head was still running after the wait.`;
+          } else {
+            why = landed.why;
+          }
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
         // round's to take up, and no answer or gate again can pass it.
@@ -612,7 +631,7 @@ export const ticket = workflow(
         if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
         budget += p.rounds;
       }
-      const ci = yield* ciOf(round);
+      const ci = yield* ciOf(`ci/${round}`, round);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
       if (ci.state === "pending") return yield* stopWith("CI didn't finish in time", `ci/${round}`);
       if (ci.state === "failing") {
@@ -698,6 +717,16 @@ export const ticket = workflow(
       const landed = yield* gateAndLand(round, head);
       if (landed === "moved") {
         pending = "moved";
+        continue;
+      }
+      if (typeof landed === "object") {
+        last = `CI failed: ${landed.failing.join("; ")}`;
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: landed.failing },
+          words.round(round),
+        );
+        pending = "fix";
         continue;
       }
       if (landed === "conflict") {

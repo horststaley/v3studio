@@ -1,4 +1,5 @@
-// GitHub as the loop's own GitHub App: read PRs and CI, comment, and merge at an exact head.
+// GitHub as the loop's own GitHub App: read PRs and CI, comment, take a PR out of draft and
+// merge it at an exact head.
 // Each call mints a token for the one repo and keeps it in memory for that call alone, so no
 // token reaches a step's journaled result. Used only inside steps.
 import * as NodeCrypto from "node:crypto";
@@ -28,7 +29,8 @@ export interface GitHubConfig {
 }
 
 const CALL_MS = 30_000;
-// What the run asks GitHub to do and read, and nothing more.
+// What the run asks GitHub to do and read, and nothing more. Taking a PR out of draft is a
+// write to the pull request.
 const PERMISSIONS = {
   contents: "write",
   pull_requests: "write",
@@ -57,14 +59,17 @@ const checkApi = (api: string) => {
   return api.replace(/\/+$/, "");
 };
 
-const send = async (
-  config: GitHubConfig,
+/** GitHub's GraphQL endpoint: `/graphql` beside GitHub.com's API, `/api/graphql` on a server. */
+const graphqlApi = (api: string) => `${checkApi(api).replace(/\/api\/v3$/, "/api")}/graphql`;
+
+const fetchJson = async (
+  url: string,
   authorization: string,
   method: string,
   path: string,
   body?: object,
 ): Promise<{ readonly status: number; readonly json: unknown }> => {
-  const response = await fetch(`${checkApi(config.api)}${path}`, {
+  const response = await fetch(url, {
     method,
     headers: {
       accept: "application/vnd.github+json",
@@ -85,6 +90,14 @@ const send = async (
   }
   return { status: response.status, json };
 };
+
+const send = (
+  config: GitHubConfig,
+  authorization: string,
+  method: string,
+  path: string,
+  body?: object,
+) => fetchJson(`${checkApi(config.api)}${path}`, authorization, method, path, body);
 
 const failed = (method: string, path: string, answer: { status: number; json: unknown }) => {
   const message = (answer.json as { message?: unknown } | null)?.message;
@@ -143,7 +156,10 @@ const ok = async (
 
 interface PullJson {
   readonly number: number;
+  /** The PR's GraphQL id. */
+  readonly node_id?: string;
   readonly state: string;
+  readonly draft?: boolean;
   readonly merged?: boolean;
   readonly merged_at?: string | null;
   readonly merge_commit_sha?: string | null;
@@ -186,29 +202,33 @@ export const ciOn = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call): Promise<Ci> => {
     const pull = pullOf(await readPullWith(call, number));
     if (pull.state !== "open") return { head: pull.head, state: "closed", failing: [] };
-    const runs = (await ok(
-      call,
-      `/commits/${pull.head}/check-runs?filter=latest&per_page=100`,
-    )) as {
-      readonly total_count: number;
-      readonly check_runs: ReadonlyArray<CheckRun>;
-    };
-    const combined = (await ok(call, `/commits/${pull.head}/status?per_page=100`)) as {
-      readonly total_count: number;
-      readonly statuses: ReadonlyArray<CommitStatus>;
-    };
-    if (
-      runs.total_count > runs.check_runs.length ||
-      combined.total_count > combined.statuses.length
-    ) {
-      return {
-        head: pull.head,
-        state: "failing",
-        failing: ["more checks than one page of 100 holds"],
-      };
-    }
-    return ciOf(pull.head, runs.check_runs, combined.statuses);
+    return ciAt(call, pull.head);
   });
+
+const ciAt = async (
+  call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
+  head: string,
+): Promise<Ci> => {
+  const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
+    readonly total_count: number;
+    readonly check_runs: ReadonlyArray<CheckRun>;
+  };
+  const combined = (await ok(call, `/commits/${head}/status?per_page=100`)) as {
+    readonly total_count: number;
+    readonly statuses: ReadonlyArray<CommitStatus>;
+  };
+  if (
+    runs.total_count > runs.check_runs.length ||
+    combined.total_count > combined.statuses.length
+  ) {
+    return {
+      head,
+      state: "failing",
+      failing: ["more checks than one page of 100 holds"],
+    };
+  }
+  return ciOf(head, runs.check_runs, combined.statuses);
+};
 
 /**
  * Posts `body` on the PR once: a comment carrying `marker` already there is the same step's,
@@ -267,11 +287,56 @@ const attempt = <A>(use: () => Promise<A>) =>
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
+const MARK_READY = `mutation ($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`;
+
+/**
+ * Takes the PR out of draft with GraphQL's `markPullRequestReadyForReview`, as REST has no call
+ * for it. Undefined once GitHub took it out; GitHub's reason when it refused.
+ */
+const markReady = async (config: GitHubConfig, token: string, json: PullJson) => {
+  if (json.node_id === undefined) return "GitHub's answer for the PR had no id to name it by";
+  const answer = await fetchJson(graphqlApi(config.api), `Bearer ${token}`, "POST", "/graphql", {
+    query: MARK_READY,
+    variables: { id: json.node_id },
+  });
+  const reply = answer.json as {
+    readonly data?: {
+      readonly markPullRequestReadyForReview?: {
+        readonly pullRequest?: { readonly isDraft?: boolean } | null;
+      } | null;
+    } | null;
+    readonly errors?: ReadonlyArray<{ readonly message?: unknown }>;
+    readonly message?: unknown;
+  } | null;
+  const errors = (reply?.errors ?? []).flatMap((error) =>
+    typeof error.message === "string" ? [error.message] : [],
+  );
+  if (answer.status === 200 && (reply?.errors ?? []).length === 0) {
+    if (reply?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft === false) return;
+    return "GitHub answered without taking it out of draft";
+  }
+  if (answer.status === 200 || (answer.status >= 400 && answer.status < 500)) {
+    const message =
+      errors.length > 0
+        ? errors.join("; ")
+        : typeof reply?.message === "string"
+          ? reply.message
+          : `HTTP ${answer.status}`;
+    return message.slice(0, 200).replace(/[.\s]+$/, "");
+  }
+  throw failed("POST", "/graphql", answer);
+};
+
+/** GitHub's word, on a refused merge, that the head's required checks haven't all passed yet. */
+const WAITING_ON_CHECKS = /required status checks?\b/i;
+
 /**
  * Merges the PR at exactly the head the warden gated in this run, and only while that still
  * holds: open at that head on that base, the head's newest `loop/gate` this run's naming this PR,
- * and no hold. The holds and the PR are read last, just before the merge, which names the head.
- * A merge already done at that head, by this step run before, is reported merged again.
+ * and no hold. A draft leaves draft only after those checks, which then read the holds and the
+ * PR again. A merge already done at that head, by this step run before, is reported merged again.
  */
 export const land = Effect.fn("land")(function* (
   config: GitHubConfig,
@@ -290,7 +355,14 @@ export const land = Effect.fn("land")(function* (
   const token = yield* attempt(() => repoToken(config, gated.repo));
   const call = (method: string, path: string, body?: object) =>
     send(config, `Bearer ${token}`, method, `/repos/${gated.repo}${path}`, body);
-  const first = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
+  const read = () => attempt(() => readPullWith(call, gated.number));
+  const notHeld = Effect.fn("notHeld")(function* () {
+    const held = yield* holds(pr);
+    return held > 0
+      ? ({ outcome: "refused", why: `${pr} has ${held} of the owner's holds on it` } as const)
+      : undefined;
+  });
+  const first = unready(yield* read(), gated, pr);
   if (first !== undefined) return first;
   const statuses = (yield* attempt(() =>
     ok(call, `/commits/${gated.head}/statuses?per_page=100`),
@@ -310,16 +382,34 @@ export const land = Effect.fn("land")(function* (
     { seq: gated.seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
   );
   if (problem !== undefined) return { outcome: "refused", why: problem } satisfies Landed;
-  const held = yield* holds(pr);
-  if (held > 0) {
-    return {
-      outcome: "refused",
-      why: `${pr} has ${held} of the owner's holds on it`,
-    } satisfies Landed;
-  }
+  const held = yield* notHeld();
+  if (held !== undefined) return held;
   // GitHub's merge names the head but not the base: read the base once more, as late as it can be.
-  const last = unready(yield* attempt(() => readPullWith(call, gated.number)), gated, pr);
-  if (last !== undefined) return last;
+  let last = yield* read();
+  const moved = unready(last, gated, pr);
+  if (moved !== undefined) return moved;
+  const draft = last.draft === true;
+  if (draft) {
+    // A draft can't be merged. Only now, every check passed, does it leave draft; run again after
+    // a crash, the step finds it ready already and goes on.
+    const refusal = yield* attempt(() => markReady(config, token, last));
+    if (refusal !== undefined) {
+      const now = yield* read();
+      const changed = unready(now, gated, pr);
+      if (changed !== undefined) return changed;
+      if (now.draft === true) {
+        return {
+          outcome: "refused",
+          why: `GitHub wouldn't take ${pr} out of draft, so it can't be merged: ${refusal}. Mark it ready for review on GitHub, or give the loop's GitHub App write access to pull requests, then gate again.`,
+        } satisfies Landed;
+      }
+    }
+    const stillHeld = yield* notHeld();
+    if (stillHeld !== undefined) return stillHeld;
+    last = yield* read();
+    const changed = unready(last, gated, pr);
+    if (changed !== undefined) return changed;
+  }
   const path = `/pulls/${gated.number}/merge`;
   const answer = yield* attempt(() =>
     call("PUT", path, { sha: gated.head, merge_method: gated.method }),
@@ -330,7 +420,7 @@ export const land = Effect.fn("land")(function* (
   }
   // GitHub's answer when the head is no longer `sha`.
   if (answer.status === 409) {
-    const now = pullOf(yield* attempt(() => readPullWith(call, gated.number)));
+    const now = pullOf(yield* read());
     return (
       now.head === gated.head
         ? { outcome: "refused", why: failed("PUT", path, answer).message }
@@ -338,10 +428,17 @@ export const land = Effect.fn("land")(function* (
     ) satisfies Landed;
   }
   if (answer.status === 405 || answer.status === 422) {
-    // Conflicts with the base are the builder's to fix; any other reason is the owner's.
-    const now = yield* attempt(() => readPullWith(call, gated.number));
+    // Conflicts with the base are the builder's to fix. Required checks GitHub names, or checks
+    // still running on a head this step just took out of draft, are waited for; any other reason
+    // is the owner's.
+    const now = yield* read();
     if (now.mergeable_state === "dirty") return { outcome: "conflict" } satisfies Landed;
-    return { outcome: "refused", why: failed("PUT", path, answer).message } satisfies Landed;
+    const why = failed("PUT", path, answer).message;
+    if (WAITING_ON_CHECKS.test(why)) return { outcome: "checks", why } satisfies Landed;
+    if (draft && (yield* attempt(() => ciAt(call, gated.head))).state === "pending") {
+      return { outcome: "checks", why } satisfies Landed;
+    }
+    return { outcome: "refused", why } satisfies Landed;
   }
   return yield* Effect.fail(failed("PUT", path, answer));
 });

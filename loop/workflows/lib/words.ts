@@ -129,6 +129,8 @@ export const landedOutcome = (number: number, base: string) => (landed: Landed) 
       return "The pull request was closed";
     case "conflict":
       return `The pull request conflicts with ${base}`;
+    case "checks":
+      return "GitHub is waiting for checks on the commit";
     case "refused":
       return `Not merged: ${landed.why}`;
   }

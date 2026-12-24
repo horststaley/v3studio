@@ -72,6 +72,7 @@ export interface PullState {
   base: string;
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
+  draft?: boolean;
 }
 
 interface StatusState {
@@ -94,6 +95,16 @@ export class GitHubState {
   readonly comments = new Map<number, Array<{ body: string }>>();
   readonly merges: Array<{ number: number; sha: string; method: string }> = [];
   readonly calls: Array<string> = [];
+  /** Each PR taken out of draft, in order. */
+  readonly readies: Array<number> = [];
+  /** GitHub's reason for refusing to take a PR out of draft; it doesn't refuse when unset. */
+  refuseReady: string | undefined;
+  /** What happens on GitHub once a PR leaves draft. */
+  afterReady: ((number: number) => void) | undefined;
+  /** A reason GitHub refuses every merge for, such as a branch rule; none when unset. */
+  refuseMerge: string | undefined;
+  /** For so many more reads, a commit's checks are still running, and block its merge. */
+  readonly running = new Map<string, number>();
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -257,6 +268,26 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       return send(201, { token: "ghs_test", expires_at: "2099-01-01T00:00:00Z" });
     }
     if (auth !== "Bearer ghs_test") return send(401, { message: "Bad credentials" });
+    if (route === "POST /graphql") {
+      const asked = JSON.parse(body) as { query: string; variables: { id: string } };
+      const pull = [...state.pulls.values()].find(
+        (each) => `PR_${each.number}` === asked.variables.id,
+      );
+      if (!asked.query.includes("markPullRequestReadyForReview") || pull === undefined)
+        return send(200, { data: null, errors: [{ type: "NOT_FOUND", message: "Not found" }] });
+      if (state.refuseReady !== undefined) {
+        return send(200, {
+          data: { markPullRequestReadyForReview: null },
+          errors: [{ type: "FORBIDDEN", message: state.refuseReady }],
+        });
+      }
+      pull.draft = false;
+      state.readies.push(pull.number);
+      state.afterReady?.(pull.number);
+      return send(200, {
+        data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
+      });
+    }
     const prefix = `/repos/${REPO}`;
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     const path = url.pathname.slice(prefix.length);
@@ -266,7 +297,9 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (pull === undefined) return send(404, { message: "Not Found" });
       return send(200, {
         number: pull.number,
+        node_id: `PR_${pull.number}`,
         state: pull.state,
+        draft: pull.draft === true,
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
@@ -283,7 +316,11 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (pull === undefined) return send(404, { message: "Not Found" });
       if (pull.merged || pull.state !== "open" || pull.conflicted === true)
         return send(405, { message: "Pull Request is not mergeable" });
+      if (pull.draft === true) return send(405, { message: "Pull Request is still a draft" });
       if (asked.sha !== pull.head) return send(409, { message: "Head branch was modified." });
+      if (state.refuseMerge !== undefined) return send(405, { message: state.refuseMerge });
+      if ((state.running.get(pull.head) ?? 0) > 0)
+        return send(405, { message: 'Required status check "Test" is in progress.' });
       pull.merged = true;
       pull.state = "closed";
       state.merges.push({ number: pull.number, sha: asked.sha, method: asked.merge_method });
@@ -291,9 +328,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(path);
     if (match !== null) {
-      const runs = state.checks.get(match[1]!) ?? [
-        { name: "Test", status: "completed", conclusion: "success" },
-      ];
+      const running = state.running.get(match[1]!) ?? 0;
+      if (running > 0) state.running.set(match[1]!, running - 1);
+      const runs =
+        running > 0
+          ? [{ name: "Test", status: "in_progress", conclusion: null }]
+          : (state.checks.get(match[1]!) ?? [
+              { name: "Test", status: "completed", conclusion: "success" },
+            ]);
       return send(200, { total_count: runs.length, check_runs: runs });
     }
     match = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path);
@@ -652,7 +694,7 @@ export const runTicket = async (scenario: Scenario) => {
                 now.detail !== null &&
                 (now.detail === until || (QUESTION.test(now.detail) && !asked.has(now.detail)))),
           )
-          .pipe(Effect.timeout("30 seconds"));
+          .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
         if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
         const name = run.detail!;
