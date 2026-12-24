@@ -214,22 +214,23 @@ export const make = Effect.gen(function* () {
       Effect.map(read(cwd, "count", ["rev-list", "--count", range, "--"]), (result) =>
         Number(result.stdout.trim()),
       );
-    // The pushed branch is the last try's when it holds nothing past the leftover, or builds on
-    // a push made from here of a commit the leftover has and the base lacks: git logs each push
-    // against the remote's branch. A branch of that name anyone else pushed shows neither.
-    if (pushed !== null && (yield* count(`${ref}..${pushed.commitSha}`)) > 0) {
-      const probe = (operation: string, args: ReadonlyArray<string>) =>
-        driver.execute({
-          operation: `workflowStepBranch.${operation}`,
-          cwd,
-          args,
-          allowNonZeroExit: true,
-        });
-      const contains = (ancestor: string, descendant: string) =>
-        Effect.map(
-          probe("isAncestor", ["merge-base", "--is-ancestor", ancestor, descendant]),
-          (result) => result.exitCode === 0,
-        );
+    const probe = (operation: string, args: ReadonlyArray<string>) =>
+      driver.execute({
+        operation: `workflowStepBranch.${operation}`,
+        cwd,
+        args,
+        allowNonZeroExit: true,
+      });
+    const contains = (ancestor: string, descendant: string) =>
+      Effect.map(
+        probe("isAncestor", ["merge-base", "--is-ancestor", ancestor, descendant]),
+        (result) => result.exitCode === 0,
+      );
+    // A pushed branch holding nothing past the base is no one's work. One that holds more is the
+    // last try's only when it builds on a push made from here of a commit the leftover has and the
+    // base lacks: git logs each push against the remote's branch. A branch of that name anyone
+    // else pushed shows none, whether or not the leftover holds what it has.
+    if (pushed !== null && !(yield* contains(pushed.commitSha, commit(input.start)))) {
       const log = yield* probe("pushes", [
         "log",
         "--walk-reflogs",
@@ -349,12 +350,17 @@ export const make = Effect.gen(function* () {
       // checkout. Every earlier try is checked, those whose checkout stays among them, and so is
       // any thread that took up one of the checkouts since they were first looked at.
       const letGo = leaving.flatMap((entry) => entry.holders);
-      const known = new Set(others.map((thread) => thread.threadId));
+      // Who is bound to which checkout, so a thread that binds one since is seen, known or not.
+      const binding = (thread: { readonly threadId: ThreadId; readonly home: string | null }) =>
+        `${thread.threadId}\0${thread.home}`;
+      const bound = new Set(others.filter((thread) => thread.home !== null).map(binding));
       yield* Effect.gen(function* () {
         for (const thread of others) {
           if (yield* busy(thread)) return yield* stillRuns(thread);
         }
-        const late = (yield* lookUp).find((thread) => !known.has(thread.threadId));
+        const late = (yield* lookUp).find(
+          (thread) => thread.home !== null && !bound.has(binding(thread)),
+        );
         if (late !== undefined) {
           return yield* taken(
             `thread ${late.threadId} took up a checkout on it while the step cleared it. The step did not start.`,

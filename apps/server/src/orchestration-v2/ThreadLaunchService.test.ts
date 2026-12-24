@@ -84,6 +84,8 @@ interface LaunchFixtureOptions {
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   /** Commands the orchestrator turns away, as it does a workspace change a busy session vetoes. */
   readonly refuse?: (command: OrchestrationV2ServerCommand) => boolean;
+  /** A command dispatched just before the given one, as another client's that lands first. */
+  readonly before?: (command: OrchestrationV2ServerCommand) => OrchestrationV2ServerCommand | null;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -167,7 +169,13 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
                 cause: "The current session is still running background agents or commands.",
               }),
             )
-          : threads.dispatch(command),
+          : Effect.flatMap(
+              (() => {
+                const first = options.before?.(command) ?? null;
+                return first === null ? Effect.void : Effect.asVoid(threads.dispatch(first));
+              })(),
+              () => threads.dispatch(command),
+            ),
     })),
   ).pipe(
     Layer.provide(
@@ -900,6 +908,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
     readonly withOrigin?: boolean;
     /** The second try's failure, when it is to stop. */
     readonly stops?: string;
+    readonly before?: LaunchFixtureOptions["before"];
     readonly leave?: (ctx: {
       readonly worktree: string;
       readonly run: RunGit;
@@ -941,6 +950,7 @@ const stepRetried = <LeaveError = never, CheckError = never>(
                 }),
               )
             : Effect.succeed({ status: "no-script" as const }),
+        ...(options.before === undefined ? {} : { before: options.before }),
       });
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -1024,6 +1034,52 @@ it.live("a run whose later tries failed on the branch under the old code goes on
         assert.deepEqual(noticeOf(second), [
           `The last try of this step left branch ${stepBranch} with nothing the new start lacks, so it was replaced. This try starts from the base.`,
         ]);
+      }),
+  ),
+);
+
+it.live("a step stops when an earlier try's thread binds the checkout as the step clears it", () =>
+  stepRetried(
+    "launch-step-late-bind-",
+    {
+      stops: `thread thread:old-try took up a checkout on it while the step cleared it. The step did not start.`,
+      leave: () =>
+        Effect.flatMap(ThreadManagement.ThreadManagementService, (threads) =>
+          threads.dispatch({
+            type: "thread.create",
+            createdBy: "system",
+            creationSource: "server",
+            commandId: CommandId.make("command:old-try"),
+            threadId: ThreadId.make("thread:old-try"),
+            projectId,
+            title: "ticket: build",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: stepBranch,
+            worktreePath: null,
+            workflowRun: stepOf("run-1"),
+          }),
+        ),
+      // The earlier try with no checkout takes up the first try's just as that one lets go.
+      before: (command) =>
+        command.type === "thread.metadata.update" &&
+        command.threadId === "thread:try-1" &&
+        command.worktreePath === null &&
+        typeof command.expectedWorktreePath === "string"
+          ? {
+              type: "thread.metadata.update",
+              commandId: CommandId.make("command:old-try-binds"),
+              threadId: ThreadId.make("thread:old-try"),
+              worktreePath: command.expectedWorktreePath,
+            }
+          : null,
+    },
+    ({ first, firstWorktree, run }) =>
+      Effect.gen(function* () {
+        // The checkout and branch stay, and the first try has its checkout back.
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+        assert.equal(first.thread.worktreePath, firstWorktree);
       }),
   ),
 );
@@ -1259,6 +1315,28 @@ const elsewhere = (worktree: string, run: RunGit) =>
       ]);
     return { root, other, commit };
   });
+
+it.live("a step stops on a pushed branch the leftover holds when no try here pushed it", () =>
+  stepRetried(
+    "launch-step-pushed-copy-",
+    {
+      withOrigin: true,
+      stops: `origin/${stepBranch} has commits no earlier try of step "build" made, so whose they are can't be told. The step did not start: rename or delete the branch here to run it from the base.`,
+      leave: ({ worktree, run }) =>
+        Effect.gen(function* () {
+          yield* run(worktree, ["commit", "--allow-empty", "-m", "unpushed work"]);
+          // Another clone pushes the step's branch with what the leftover has, not this one.
+          const { root, other } = yield* elsewhere(worktree, run);
+          yield* run(other, ["fetch", "--quiet", root, `refs/heads/${stepBranch}`]);
+          yield* run(other, ["push", "--quiet", "origin", `FETCH_HEAD:refs/heads/${stepBranch}`]);
+        }),
+    },
+    ({ firstWorktree, run }) =>
+      Effect.gen(function* () {
+        assert.equal(yield* run(firstWorktree, ["branch", "--show-current"]), stepBranch);
+      }),
+  ),
+);
 
 it.live("a step's second try starts from its push when the remote has more on top", () =>
   stepRetried(
