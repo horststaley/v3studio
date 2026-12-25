@@ -2,11 +2,13 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   readWorkflowQuestion,
+  workflowRunTitle,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
@@ -21,6 +23,7 @@ export function WorkflowRunsAbout({
   readonly item: WorkflowRunsAboutInput;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const enabled = useWorkflowEnvironmentIds().includes(environmentId);
   const about = useEnvironmentQuery(
     enabled ? serverEnvironment.workflowRunsAbout({ environmentId, input: item }) : null,
@@ -41,7 +44,9 @@ export function WorkflowRunsAbout({
                 className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
               >
                 <WorkflowChip name={node.run.workflow} />
-                <span className="min-w-0 flex-1 truncate text-foreground">{node.run.title}</span>
+                <span className="min-w-0 flex-1 truncate text-foreground">
+                  {workflowRunTitle(node.run, undefined, locale)}
+                </span>
                 {question === undefined ? null : (
                   <span className="min-w-0 max-w-1/2 truncate text-muted-foreground">
                     {readWorkflowQuestion(question).title}

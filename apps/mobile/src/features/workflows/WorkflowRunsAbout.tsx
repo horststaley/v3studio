@@ -3,6 +3,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowRunState,
+  workflowRunTitle,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -11,6 +12,7 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -35,6 +37,7 @@ export function WorkflowRunsAbout(props: {
         })
       : null,
   );
+  const locale = useFormattingLocale();
   if (!about.data || about.data.runs.length === 0) return null;
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
   return (
@@ -42,12 +45,13 @@ export function WorkflowRunsAbout(props: {
       <PullRequestSectionHeading>{gt`Workflow runs`}</PullRequestSectionHeading>
       {nodes.map((node) => {
         const state = workflowRunState(node, m);
+        const title = workflowRunTitle(node.run, undefined, locale);
         const question = node.questions[0];
         return (
           <Pressable
             key={node.run.runId}
             accessibilityRole="button"
-            accessibilityLabel={`${node.run.title}, ${state.word}`}
+            accessibilityLabel={`${title}, ${state.word}`}
             onPress={() =>
               navigation.dispatch(
                 StackActions.push("WorkflowRun", {
@@ -61,7 +65,7 @@ export function WorkflowRunsAbout(props: {
             <WorkflowChip name={node.run.workflow} />
             <View className="min-w-0 flex-1">
               <Text className="text-sm" numberOfLines={2}>
-                {node.run.title}
+                {title}
               </Text>
               {question === undefined ? null : (
                 <Text className="text-2xs text-foreground-muted" numberOfLines={1}>

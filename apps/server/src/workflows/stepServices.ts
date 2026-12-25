@@ -17,7 +17,7 @@ import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
-import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
+import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
   type ReferenceInput,
@@ -104,7 +104,7 @@ export type StartRun = (
     readonly version?: number;
     readonly subject?: ReferenceInput;
   },
-) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+) => Effect.Effect<StartedRun, WorkflowError>;
 
 export type CancelRun = (runId: string, reason: string) => Effect.Effect<void, WorkflowError>;
 export type WithdrawQuestion = (

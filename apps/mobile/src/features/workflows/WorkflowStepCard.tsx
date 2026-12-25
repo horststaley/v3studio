@@ -8,7 +8,8 @@ import {
   workflowCommitUrl,
   workflowFailureCause,
   workflowShownResult,
-  workflowAgentCutResult,
+  workflowStepDetails,
+  workflowRunTitle,
   workflowLatestReplyId,
   workflowShortCommit,
   workflowStepCommits,
@@ -34,13 +35,14 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { T, Var, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
-import { View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentThreadDetails } from "../../state/threads";
@@ -84,6 +86,83 @@ export function Facts(props: {
           <Text className="shrink font-t3-medium text-xs text-foreground">{fact.value}</Text>
         </View>
       ))}
+    </View>
+  );
+}
+
+// A point past this many characters opens whole with a tap.
+const POINT_FOLDED = 280;
+
+/** Points under a line, such as findings and their answers: a long one opens whole with a tap. */
+export function Points(props: { readonly points: ReadonlyArray<string> }) {
+  if (props.points.length === 0) return null;
+  return (
+    <View className="gap-1">
+      {props.points.map((point, index) => (
+        // Points can repeat; their place keeps each its own.
+        // oxlint-disable-next-line react/no-array-index-key
+        <View key={index} className="flex-row gap-2">
+          <Text className="text-sm text-foreground-muted">•</Text>
+          <Point text={point} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Point(props: { readonly text: string }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  if (props.text.length <= POINT_FOLDED) {
+    return <Text className="min-w-0 flex-1 text-sm text-foreground">{props.text}</Text>;
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityHint={open ? gt`Shows less of it` : gt`Shows all of it`}
+      className="min-w-0 flex-1 gap-0.5"
+      onPress={() => setOpen(!open)}
+    >
+      <Text className="text-sm text-foreground" numberOfLines={open ? undefined : 2}>
+        {props.text}
+      </Text>
+      <Text className="text-xs text-primary">{open ? gt`Show less` : gt`Show all`}</Text>
+    </Pressable>
+  );
+}
+
+/** A step's or a run's raw facts, behind "Show details", one name and value to a line. */
+export function Details(props: {
+  readonly lines: ReadonlyArray<{ readonly label: string | null; readonly value: string }>;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  if (props.lines.length === 0) return null;
+  return (
+    <View className="gap-1.5">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="self-start py-1 active:opacity-60"
+        onPress={() => setOpen(!open)}
+      >
+        <Text className="text-xs text-foreground-muted underline">
+          {open ? gt`Hide details` : gt`Show details`}
+        </Text>
+      </Pressable>
+      {open
+        ? props.lines.map((line) => (
+            <View key={`${line.label}:${line.value}`} className="gap-0.5">
+              {line.label === null ? null : (
+                <Text className="text-xs text-foreground-muted">{line.label}</Text>
+              )}
+              <Text selectable className="text-sm text-foreground">
+                {line.value}
+              </Text>
+            </View>
+          ))
+        : null}
     </View>
   );
 }
@@ -140,15 +219,13 @@ export function FailureText({ detail }: { readonly detail: string }) {
 /**
  * All of one step, as its sheet shows it. While it runs: how long it has gone and what its agent
  * said last. Once done: what it came to, its points, and links to what it touched. Its result's
- * own fields show only among all steps.
+ * own fields show only behind "Show details".
  */
 export function BeatCard(props: {
   readonly beat: WorkflowBeat;
   readonly environmentId: EnvironmentId;
   /** What the run touched, for the step's links. */
   readonly references: ReadonlyArray<WorkflowRunReference>;
-  /** Opened from all the steps: the result's fields show too. */
-  readonly all: boolean;
   /** This device's session on the run's environment: an answer it gave reads as yours. */
   readonly sessionId: string | null;
   /** Null where this device cannot open the step's thread. */
@@ -160,13 +237,10 @@ export function BeatCard(props: {
   const thread = opener === null ? null : beat.thread;
   const child = beat.childRun;
   const summary = workflowAgentSummary(beat);
-  // An agent's result is what it said, with a few facts, and among all steps one cut short; any
-  // other step's is the workflow's own value: one plain line when it is words, and its fields
-  // only among all steps.
+  // An agent's result is what it said; any other step's is the workflow's own value: one plain
+  // line when it is words, and its fields only behind "Show details".
   const ownResult = beat.kind !== "agent" && beat.kind !== "ask";
-  const resultLines = ownResult
-    ? workflowShownResult(beat.result, props.all)
-    : workflowAgentCutResult(beat.result, props.all);
+  const resultLines = ownResult ? workflowShownResult(beat.result) : [];
   const said = ownResult ? null : summary.said;
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
@@ -181,6 +255,8 @@ export function BeatCard(props: {
         return url === null ? [] : [{ commit, url }];
       });
   const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Card>
       <View className="flex-row items-center gap-2">
@@ -207,36 +283,14 @@ export function BeatCard(props: {
               : gt({ context: "workflow step status" })`Done`}
         </Text>
       </View>
-      {/* The sheet's title is the outcome, but among all steps it is the step's name. */}
-      {beat.outcome === null || !props.all ? null : (
-        <Text className="font-t3-medium text-base text-foreground">{beat.outcome}</Text>
-      )}
-      {beat.points.length === 0 ? null : (
-        <View className="gap-1">
-          {beat.points.map((point, index) => (
-            // Points can repeat; their place keeps each its own.
-            // oxlint-disable-next-line react/no-array-index-key
-            <View key={index} className="flex-row gap-2">
-              <Text className="text-sm text-foreground-muted">•</Text>
-              <Text className="min-w-0 flex-1 text-sm text-foreground">{point}</Text>
-            </View>
-          ))}
-        </View>
-      )}
+      <Points points={beat.points} />
       {beat.task === null ? null : (
         <View className="gap-1">
           <Text className="text-xs text-foreground-muted">
             <T context="what a workflow asked one of its steps to do">Asked to</T>
           </Text>
           <Text className="text-sm text-foreground">{beat.task}</Text>
-          {beat.taskPoints.map((point, index) => (
-            // Points can repeat; their place keeps each its own.
-            // oxlint-disable-next-line react/no-array-index-key
-            <View key={index} className="flex-row gap-2">
-              <Text className="text-sm text-foreground-muted">•</Text>
-              <Text className="min-w-0 flex-1 text-sm text-foreground">{point}</Text>
-            </View>
-          ))}
+          <Points points={beat.taskPoints} />
         </View>
       )}
       {latest === null ? null : (
@@ -291,31 +345,20 @@ export function BeatCard(props: {
       )}
       {child === null ? null : (
         <Text className="text-sm text-foreground-secondary" numberOfLines={2}>
-          {child.title}
+          {workflowRunTitle(child, undefined, locale)}
         </Text>
       )}
       {said === null ? null : <Text className="text-sm text-foreground">{plain(said)}</Text>}
       {beat.status === "failed" && beat.detail !== null ? (
         <FailureText detail={beat.detail} />
       ) : null}
-      {answer === null && props.all && !ownResult ? <Facts facts={summary.facts} /> : null}
-      {resultLines.length === 0 ? null : (
-        <>
-          <Facts
-            facts={resultLines.flatMap((line) =>
-              line.label === null ? [] : [{ label: line.label, value: line.value }],
-            )}
-          />
-          {resultLines
-            .filter((line) => line.label === null)
-            .map((line) => (
-              <Text key={line.value} className="text-sm text-foreground-secondary">
-                {line.value}
-              </Text>
-            ))}
-        </>
-      )}
+      {resultLines.map((line) => (
+        <Text key={line.value} className="text-sm text-foreground-secondary">
+          {line.value}
+        </Text>
+      ))}
       <WorkflowStepPictures beat={beat} environmentId={props.environmentId} />
+      <Details lines={workflowStepDetails(beat, m)} />
       {thread === null && child === null && touched.length === 0 && commits.length === 0 ? null : (
         <View className="flex-row flex-wrap gap-2 pt-1">
           {touched.map((reference) => {

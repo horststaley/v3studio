@@ -244,7 +244,8 @@ const SUBJECT_TITLE_KEPT = 200;
 const LABEL_TITLE_KEPT = 120;
 const LABEL_GROUP_KEPT = 60;
 const LABEL_OUTCOME_KEPT = 200;
-const LABEL_POINT_KEPT = 300;
+// A point is a finding or an answer, which a person opens whole.
+const LABEL_POINT_KEPT = 2_000;
 const LABEL_POINTS_KEPT = 12;
 const labelLine = (text: string | null, kept: number) => {
   const line = text === null ? "" : plainLine(text, kept);

@@ -1623,10 +1623,10 @@ it.effect("a cancelled run ends, and two steps with one name pause their run", (
         assert.equal((yield* workflows.waitFor(older.runId, status("completed"))).result, 1);
         assert.equal((yield* workflows.waitFor(latest.runId, status("completed"))).result, 2);
         // A key is one run of the workflow, whichever version starts it again.
-        assert.deepStrictEqual(
-          yield* workflows.start("versioned", {}, { idempotencyKey: "v1" }),
-          older,
-        );
+        assert.deepStrictEqual(yield* workflows.start("versioned", {}, { idempotencyKey: "v1" }), {
+          runId: older.runId,
+          created: false,
+        });
         // A start cut off between its row and the engine is executed by the next start.
         const cut = yield* Effect.exit(
           workflows.start("versioned", {}, { idempotencyKey: "v3", version: 1 }),
@@ -2777,7 +2777,8 @@ it.effect("the list says what each workflow takes, so a person can start one by 
         const byHand = { idempotencyKey: "client:tap-1", title: "reading, started by hand" };
         const first = yield* workflows.start("reading", {}, byHand);
         const again = yield* workflows.start("reading", {}, byHand);
-        assert.deepStrictEqual(again, first);
+        assert.isTrue(first.created);
+        assert.deepStrictEqual(again, { runId: first.runId, created: false });
         // The run is named as the start asked, not by its key, until the workflow names it.
         assert.equal((yield* workflows.get(first.runId)).run.title, "reading, started by hand");
         const misfit = yield* workflows
@@ -3324,7 +3325,7 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
 
         assert.isTrue(Option.isNone(yield* deliver("hello", "d1", "not the token")));
         const first = Option.getOrThrow(yield* deliver("hello", "d1"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("hello", "d1")), first);
+        assert.equal(Option.getOrThrow(yield* deliver("hello", "d1")).runId, first.runId);
         const done = yield* workflows.waitFor(first.runId, status("completed"));
         assert.equal(done.result, "hello");
 
@@ -3341,7 +3342,7 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
         // With no key from the workflow, the id the sender keeps on its retry makes it one run.
         const github = { "x-github-delivery": "g1" };
         const sent = Option.getOrThrow(yield* send(github, "{}"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* send(github, "{}")), sent);
+        assert.equal(Option.getOrThrow(yield* send(github, "{}")).runId, sent.runId);
         // A key the workflow cannot read off the request turns the request down.
         const unreadable = yield* send({}, "not json").pipe(Effect.flip);
         assert.equal(unreadable._tag, "WorkflowInputError");
@@ -3378,7 +3379,7 @@ it.effect("a hook starts sixty runs a minute; a retry of one it started still an
         for (let sent = 1; sent < 60; sent++) yield* deliver(`d${sent}`);
         const refused = yield* deliver("d60").pipe(Effect.flip);
         assert.equal(refused._tag, "WorkflowHookBusyError");
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("d0")), first);
+        assert.equal(Option.getOrThrow(yield* deliver("d0")).runId, first.runId);
         yield* TestClock.adjust("1 minute");
         assert.isTrue(Option.isSome(yield* deliver("d60")));
         yield* clock.open;
@@ -4871,7 +4872,7 @@ const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
               group: "Round 1",
               outcome: (made: number) => ({
                 text: `Built ${made} ${words}`,
-                points: ["a.ts:1: the first", "", 7 as never, `a.ts:2: ${"x".repeat(400)}`],
+                points: ["a.ts:1: the first", "", 7 as never, `a.ts:2: ${"x".repeat(2_100)}`],
               }),
             },
           },
@@ -4941,8 +4942,8 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
         assert.deepStrictEqual(words("build"), {
           title: "Building it now",
           outcome: "Built 3 now",
-          // Cut to one plain line of at most 300 characters on the way in.
-          points: ["a.ts:1: the first", `a.ts:2: ${"x".repeat(291)}…`],
+          // Cut to one plain line of at most 2,000 characters on the way in.
+          points: ["a.ts:1: the first", `a.ts:2: ${"x".repeat(1_991)}…`],
           group: "Round 1",
           bookkeeping: undefined,
         });

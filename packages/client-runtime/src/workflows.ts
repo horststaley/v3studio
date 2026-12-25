@@ -28,6 +28,8 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { oldGateWords } from "./workflowGate.ts";
+
 export interface WorkflowQuestionChoice {
   readonly value: string;
   /** What picking it does. */
@@ -452,7 +454,7 @@ export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFall
 const TITLE_SHOWN = 120;
 const GROUP_SHOWN = 60;
 const OUTCOME_SHOWN = 200;
-const POINT_SHOWN = 300;
+const POINT_SHOWN = 2_000;
 const POINTS_SHOWN = 12;
 
 /** Text a workflow gave, as one plain line, or null when nothing is left of it. */
@@ -470,9 +472,52 @@ const workflowPoints = (points: ReadonlyArray<string> | undefined): ReadonlyArra
 const workflowTitleOf = (workflow: Pick<WorkflowSummary, "title"> | undefined) =>
   workflowText(workflow?.title, TITLE_SHOWN);
 
-/** What a person calls a workflow: its plain name, else its name. */
+/** A workflow's name made readable, for one that gives no plain name: `my-flow` reads "My flow". */
+const readableWorkflowName = (name: string) => {
+  const line = words(name).trim();
+  return line === "" ? name : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+};
+
+/** What a person calls a workflow: its plain name, else its name made readable. */
 export const workflowLabel = (workflow: Pick<WorkflowSummary, "name" | "title">) =>
-  workflowTitleOf(workflow) ?? workflow.name;
+  workflowTitleOf(workflow) ?? readableWorkflowName(workflow.name);
+
+/** What a person calls the workflow named `name`, by its summary among `workflows` if listed. */
+export const workflowNameLabel = (
+  name: string,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">> | undefined,
+) => workflowLabel(workflows?.find((workflow) => workflow.name === name) ?? { name });
+
+const runTimeFormats = new Map<string | undefined, Intl.DateTimeFormat>();
+
+/**
+ * What a run is called: the name it gave itself, or, for one that gave none, its workflow's name
+ * and when it started. A run with no name of its own is titled its workflow and its key, as a
+ * trigger's `trigger:<id>:<time>`, which no one should read.
+ */
+export function workflowRunTitle(
+  run: Pick<WorkflowRun, "workflow" | "title" | "startedAt">,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">> | undefined,
+  locale?: string,
+): string {
+  const key = run.title.startsWith(`${run.workflow} `)
+    ? run.title.slice(run.workflow.length + 1)
+    : null;
+  if (key === null || key === "" || /\s/.test(key)) return run.title;
+  let format = runTimeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    runTimeFormats.set(locale, format);
+  }
+  const started = Date.parse(run.startedAt);
+  const name = workflowNameLabel(run.workflow, workflows);
+  return Number.isFinite(started) ? `${name} · ${format.format(started)}` : name;
+}
 
 /**
  * The workflows a person can start, split as a start list shows them: those started by hand, and
@@ -942,51 +987,91 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
   }
 }
 
-/** A run's result as lines a person can read: a sentence, or the fields of an object. */
+// A result laid out as fields stops at this many and says how many it left out.
+const FIELDS_SHOWN = 200;
+
+/** A raw value as a field reads it: words for yes, no and nothing, else as it is. */
+const fieldValue = (label: string, value: Schema.Json, resolve: M): string =>
+  value === null
+    ? resolve(msg("none"))
+    : typeof value === "boolean"
+      ? resolve(value ? msg("yes") : msg("no"))
+      : typeof value === "string"
+        ? fieldText(label, value)
+        : String(value);
+
+/**
+ * A result as lines a person can read: a sentence, or a field for each value in it. A nested value
+ * is named by the path to it, as "reviewers 1 › name", so nothing reads as JSON.
+ */
 export function workflowResultLines(
   result: WorkflowRun["result"],
+  resolve: M = mFallback,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
   if (result === null) return [];
   if (typeof result !== "object") return [{ label: null, value: String(result) }];
-  if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
-  return Object.entries(result).map(([label, value]) => ({
-    label,
-    value: typeof value === "string" ? fieldText(label, value) : JSON.stringify(value),
-  }));
+  const lines: Array<{ label: string | null; value: string }> = [];
+  let left = 0;
+  const add = (label: string | null, value: Schema.Json) => {
+    if (typeof value === "object" && value !== null) {
+      // An item is named by its place after its list's name, a field by its key after a "›".
+      const entries: ReadonlyArray<readonly [string, Schema.Json]> = Array.isArray(value)
+        ? value.map((item, index) => [`${label ?? ""} ${index + 1}`.trim(), item] as const)
+        : Object.entries(value).map(
+            ([key, item]) => [label === null ? key : `${label} › ${key}`, item] as const,
+          );
+      if (entries.length === 0) {
+        if (label !== null) lines.push({ label, value: resolve(msg("none")) });
+        return;
+      }
+      for (const [name, item] of entries) add(name, item);
+      return;
+    }
+    if (lines.length >= FIELDS_SHOWN) left += 1;
+    else lines.push({ label, value: fieldValue(label ?? "", value, resolve) });
+  };
+  add(null, result);
+  if (left > 0) lines.push({ label: "…", value: resolve(msg`${{ count: left }} more`) });
+  return lines;
 }
 
 /**
- * What of an agent's result shows beside what it said and its facts: among all steps, a result the
- * server cut short, as its lines; nothing otherwise.
+ * A step's raw facts, as "Show details" lays them out: its name, kind, tries and what it failed
+ * with, then its result as fields.
  */
-export const workflowAgentCutResult = (
-  result: WorkflowRun["result"],
-  all: boolean,
-): ReadonlyArray<{ readonly label: string | null; readonly value: string }> =>
-  all && workflowResultCut(result) ? workflowResultLines(result) : [];
+export function workflowStepDetails(
+  step: Pick<WorkflowStep, "name" | "attempts" | "detail" | "result"> & { readonly kind: string },
+  resolve: M = mFallback,
+): ReadonlyArray<{ readonly label: string; readonly value: string }> {
+  return [
+    { label: resolve(msg("Step")), value: step.name },
+    { label: resolve(msg("Kind")), value: step.kind },
+    { label: resolve(msg("Tries")), value: String(step.attempts) },
+    ...(step.detail === null ? [] : [{ label: resolve(msg("Detail")), value: step.detail }]),
+    ...workflowResultLines(step.result, resolve).map((line) => ({
+      label: line.label ?? resolve(msg("Result")),
+      value: line.value,
+    })),
+  ];
+}
 
-/** A result with more to it than words outside all steps: fields, items, or one cut short. */
+/** A result with more to it than words: fields, items, or one cut short. */
 export const workflowResultBeyondWords = (result: WorkflowRun["result"]): boolean =>
   result !== null && workflowResultWords(result) === null;
 
 /**
- * A result that is words, as one plain line; null for one with fields or items, whose names and
- * JSON only all steps show.
+ * A result that is words, as one plain line; null for one with fields or items, which only
+ * "Show details" lays out.
  */
 export const workflowResultWords = (result: WorkflowRun["result"]): string | null =>
   result === null || typeof result === "object" || workflowResultCut(result)
     ? null
     : workflowText(String(result), OUTCOME_SHOWN);
 
-/**
- * A result as the lines a person reads: its fields among all steps; otherwise only a result that
- * is words, as one plain line.
- */
+/** A result as the lines a person reads before "Show details": only a result that is words. */
 export function workflowShownResult(
   result: WorkflowRun["result"],
-  all: boolean,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
-  if (all) return workflowResultLines(result);
   const words = workflowResultWords(result);
   return words === null ? [] : [{ label: null, value: words }];
 }
@@ -1130,7 +1215,8 @@ export function buildWorkflowTimeline(input: {
     }
     flush();
     // What it came to once ended: a failure the workflow took as an answer can say so too.
-    const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+    const old = step.status === "completed" ? oldGateWords(step, input.steps) : null;
+    const outcome = old?.outcome ?? (step.status === "running" ? null : workflowStepOutcome(step));
     const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
@@ -1138,7 +1224,7 @@ export function buildWorkflowTimeline(input: {
       label: title ?? childRun?.title ?? readableWorkflowStepName(step.name),
       titled: title !== null,
       outcome,
-      points: outcome === null ? [] : workflowPoints(step.points),
+      points: old?.points ?? (outcome === null ? [] : workflowPoints(step.points)),
       task,
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group: workflowText(step.group, GROUP_SHOWN),

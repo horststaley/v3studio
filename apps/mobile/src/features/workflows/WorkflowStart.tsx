@@ -116,7 +116,7 @@ function WorkflowStartForm({
     <FitSheet
       header={
         <SheetHeader
-          title={summary === undefined ? name : workflowLabel(summary)}
+          title={workflowLabel(summary ?? { name })}
           subtitle={gt`Start a run`}
           onCancel={() => navigation.goBack()}
           dismissDisabled={busy}

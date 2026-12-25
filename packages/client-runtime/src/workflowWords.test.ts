@@ -12,7 +12,6 @@ import {
   buildWorkflowTimeline,
   workflowBeatText,
   workflowCommitUrl,
-  workflowAgentCutResult,
   workflowAgentSummary,
   workflowFailureCause,
   workflowLatestReplyId,
@@ -569,23 +568,19 @@ describe("lines outside all steps", () => {
     expect(workflowResultWords(7)).toBe("7");
     expect(workflowResultWords({ number: 7 })).toBeNull();
     expect(workflowResultWords(["a", "b"])).toBeNull();
-    expect(workflowShownResult({ number: 7 }, false)).toEqual([]);
-    expect(workflowShownResult(7, false)).toEqual([{ label: null, value: "7" }]);
+    expect(workflowShownResult({ number: 7 })).toEqual([]);
+    expect(workflowShownResult(7)).toEqual([{ label: null, value: "7" }]);
     // A result the server cut short into a string of its JSON is data, not words.
     const cut = `{"payload":"${"x".repeat(50)}…`;
     expect(workflowResultWords(cut)).toBeNull();
     expect(workflowResultWords("[0,1,2,3…")).toBeNull();
     expect(workflowResultWords('\uFEFF\n  {"files": 1…')).toBeNull();
-    expect(workflowAgentCutResult(cut, true)).toEqual([{ label: null, value: cut }]);
-    expect(workflowAgentCutResult(cut, false)).toEqual([]);
-    expect(workflowAgentCutResult("Fixed it", true)).toEqual([]);
-    // What all steps reach beyond words, which a run with no steps offers them for too.
+    // What "Show details" lays out beyond words.
     expect(workflowResultBeyondWords({ doubled: 2 })).toBe(true);
     expect(workflowResultBeyondWords(cut)).toBe(true);
     expect(workflowResultBeyondWords("Sent the digest")).toBe(false);
     expect(workflowResultBeyondWords(null)).toBe(false);
-    expect(workflowShownResult(cut, false)).toEqual([]);
-    expect(workflowShownResult(cut, true)).toEqual([{ label: null, value: cut }]);
+    expect(workflowShownResult(cut)).toEqual([]);
     expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null, facts: [] });
     expect(
       workflowRunNow({
@@ -594,8 +589,7 @@ describe("lines outside all steps", () => {
         questions: [],
       }),
     ).toBe("Finished");
-    expect(workflowShownResult("Sent\nit", false)).toEqual([{ label: null, value: "Sent it" }]);
-    expect(workflowShownResult({ number: 7 }, true)).toEqual([{ label: "number", value: "7" }]);
+    expect(workflowShownResult("Sent\nit")).toEqual([{ label: null, value: "Sent it" }]);
     expect(workflowRunOutcome(run({ status: "completed", detail: "Merged\u2029#7\u202e" }))).toBe(
       "Merged #7",
     );
@@ -665,9 +659,9 @@ describe("lines outside all steps", () => {
         step("fix/1", "agent", at(0), at(1), {
           title: long(60),
           outcome: long(100),
-          points: [long(100)],
+          points: [long(500)],
           task: long(100),
-          taskPoints: Array.from({ length: 20 }, () => long(100)),
+          taskPoints: Array.from({ length: 20 }, () => long(500)),
           group: long(30),
           together: long(30),
         }),
@@ -686,7 +680,7 @@ describe("lines outside all steps", () => {
       length(beat.points[0] ?? null),
       length(beat.group),
       length(beat.together),
-    ]).toEqual([120, 200, 200, 12, 300, 300, 60, 60]);
+    ]).toEqual([120, 200, 200, 12, 2000, 2000, 60, 60]);
   });
 });
 
@@ -892,8 +886,9 @@ describe("the start list", () => {
       summary("loop-sweep", { title: "  ", triggers: ["every 6h"] }),
     ];
     const groups = workflowStartGroups(workflows);
-    expect(groups.byHand.map(workflowLabel)).toEqual(["Work on a ticket", "release"]);
-    expect(groups.automatic.map(workflowLabel)).toEqual(["Pick up new tickets", "loop-sweep"]);
+    // One that gives no plain name reads from its id, never as the id itself.
+    expect(groups.byHand.map(workflowLabel)).toEqual(["Work on a ticket", "Release"]);
+    expect(groups.automatic.map(workflowLabel)).toEqual(["Pick up new tickets", "Loop sweep"]);
   });
 });
 

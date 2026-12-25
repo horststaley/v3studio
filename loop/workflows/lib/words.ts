@@ -1,17 +1,7 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
 import { answersTo, inline, point, type SendBack } from "./briefs.ts";
-import type {
-  Answer,
-  Ci,
-  Finding,
-  Fixed,
-  Gate,
-  Landed,
-  PicturesCheck,
-  Pull,
-  Verdict,
-} from "./schemas.ts";
+import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -111,30 +101,15 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
 
 const answerWords = (answer: Answer | undefined) =>
   answer === undefined
-    ? "no answer."
-    : `${answer.answer === "fixed" ? "fixed" : "not a real problem"}. ${answer.reason}`;
+    ? "No answer."
+    : `${answer.answer === "fixed" ? "Fixed" : "Not a real problem"}. ${answer.reason}`;
 
-const BRIEFLY = 32;
 // The points the server keeps under a step's outcome.
 const POINTS_SHOWN = 12;
 
-/** A finding by its first few words, cut at a word's end: its step's task lists it in full. */
-const briefly = (finding: Finding) => {
-  const words = finding.summary.split(/\s+/).filter((word) => word !== "");
-  const first = words[0] ?? "";
-  let kept = first.slice(0, BRIEFLY);
-  let count = 1;
-  while (count < words.length && kept.length + 1 + words[count]!.length <= BRIEFLY) {
-    kept += ` ${words[count]}`;
-    count++;
-  }
-  const cut = count < words.length || first.length > BRIEFLY;
-  return cut ? `“${kept.replace(/[,;:.]+$/, "")}…”` : `“${kept}”`;
-};
-
 /**
  * What a builder sent back did, from `before`, the head it was sent back from: for findings, the
- * builder's answer to each, under a short name for the finding the step's task lists above.
+ * builder's answer to each, after the finding whole, which the apps open with a tap.
  */
 export const fixOutcome =
   (builder: string, why: SendBack, before: string, who: (reviewer: string) => string) =>
@@ -144,7 +119,7 @@ export const fixOutcome =
     const answers = answersTo(why.findings, fixed.answers);
     const points = why.findings.map(
       (finding, index) =>
-        `${who(finding.reviewer)}, ${briefly(finding)}: ${answerWords(answers[index])}`,
+        `${who(finding.reviewer)}: “${point(finding)}” ${answerWords(answers[index])}`,
     );
     const more = points.length - (POINTS_SHOWN - 1);
     return {
@@ -178,8 +153,103 @@ export const ciOutcome = (base: string) => (ci: Ci) =>
           ? `The pull request conflicts with ${base}`
           : "CI is still running";
 
-export const gateOutcome = (gated: Gate) =>
-  gated.allow ? "The gate passed" : { text: "The gate refused", points: gated.reasons };
+// What stops a merge, by the warden's condition, as a refusal reads in words.
+const CONDITIONS = {
+  head: "the pull request moved past this commit or closed",
+  checks: "its checks, a hold or the branch's rules stop it",
+  reviews: "not every reviewer approved this commit",
+  merge: "no rule lets it merge",
+} as const;
+type Condition = keyof typeof CONDITIONS;
+
+/**
+ * The warden's gate reply as its four lines, `<condition>: holds|refused, <why>`, or null when it
+ * gave something else, such as a read that failed before it could decide.
+ */
+const conditionsOf = (reasons: ReadonlyArray<string>) => {
+  const read = new Map<Condition, string | null>();
+  for (const reason of reasons) {
+    const line = /^(head|checks|reviews|merge): (holds|refused), ([\s\S]*)$/.exec(reason);
+    if (line === null) return null;
+    read.set(line[1] as Condition, line[2] === "holds" ? null : line[3]!);
+  }
+  return read.size === Object.keys(CONDITIONS).length ? read : null;
+};
+
+/** The reasons of the forbids a refused merge names, `forbid <policy>: <reason>`, each once. */
+const ruleReasons = (why: string) => [
+  ...new Set(
+    why.split("; ").flatMap((part) => {
+      const reason = /^forbid \S+: ([\s\S]+)$/.exec(part)?.[1]?.trim();
+      return reason === undefined || reason === "" ? [] : [`The rule says: ${reason}`];
+    }),
+  ),
+];
+
+/** A check as the warden names it, `<name> is <state>` or `<name> hasn't run`, in words. */
+const checkWords = (part: string) => {
+  const unrun = /^(.+) hasn't run(?: from app \d+)?$/.exec(part);
+  if (unrun !== null) return `the check “${unrun[1]}” hasn't run`;
+  const state = /^(.+) is (\S+)$/.exec(part);
+  if (state === null) return null;
+  const [status, conclusion] = state[2]!.split("/");
+  const how =
+    conclusion === undefined
+      ? status === "pending"
+        ? "is still running"
+        : "failed"
+      : status !== "completed"
+        ? "is still running"
+        : conclusion === "cancelled"
+          ? "was cancelled"
+          : conclusion === "skipped" || conclusion === "neutral" || conclusion === "stale"
+            ? "didn't pass"
+            : "failed";
+  return `the check “${state[1]}” ${how}`;
+};
+
+/** The checks a refusal names, each in words, or null when it names something else too. */
+const checksOf = (why: string) => {
+  const each = why.split("; ").map(checkWords);
+  return each.every((words) => words !== null) ? (each as ReadonlyArray<string>) : null;
+};
+
+const approvedBy = (reviewers: number) =>
+  reviewers === 1
+    ? "the reviewer approved"
+    : reviewers === 2
+      ? "both reviewers approved"
+      : `all ${reviewers} reviewers approved`;
+
+/**
+ * What the gate came to. `asked` is whether the owner was already asked to merge this commit:
+ * until then a refusal on the merge alone is the yes the run asks for next, not a problem.
+ */
+export const gateOutcome = (asked: boolean, reviewers: number) => (gated: Gate) => {
+  if (gated.allow) return "Cleared to merge";
+  const read = conditionsOf(gated.reasons);
+  if (read === null) return "Not merged: the warden couldn't check it";
+  const merge = read.get("merge") ?? null;
+  const rules = merge === null ? [] : ruleReasons(merge);
+  const refused = [...read].flatMap(([name, why]) => (why === null ? [] : [{ name, why }]));
+  if (refused.length === 1 && refused[0]!.name === "merge" && !asked) {
+    return {
+      text: "Needs your yes to merge",
+      points: [...rules, `Checks passed and ${approvedBy(reviewers)} this commit`],
+    };
+  }
+  const reads = refused.flatMap(({ name, why }) => {
+    if (name === "checks") return checksOf(why) ?? [CONDITIONS.checks];
+    if (name === "merge" && rules.length > 0) return ["a rule refuses the merge"];
+    return [CONDITIONS[name]];
+  });
+  return reads.length === 1
+    ? { text: `Not merged: ${reads[0]}`, points: rules }
+    : {
+        text: `Not merged: ${count(reads.length, "thing stops", "things stop")} it`,
+        points: [...reads.map(capitalized), ...rules],
+      };
+};
 
 /** Whether the head's screens were seen, with a line for each reviewer. */
 export const picturesOutcome = (checked: PicturesCheck) =>

@@ -378,7 +378,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           });
         }
         if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
-        return { runId: earlier.run_id };
+        return { runId: earlier.run_id, created: false };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
       // An ended run's journal may be pruned, so executing it again would start the work over.
@@ -438,7 +438,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           });
         }
       }
-      return { runId };
+      return { runId, created: earlier === undefined };
     },
   );
 

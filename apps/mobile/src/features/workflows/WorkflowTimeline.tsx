@@ -5,7 +5,6 @@ import {
   workflowWithdrawal,
   workflowFailureCause,
   workflowOneLine,
-  workflowResultLines,
   workflowRunNow,
   workflowBeatText,
   workflowFeedHeadings,
@@ -303,12 +302,10 @@ function GroupHeading(props: { readonly title: string }) {
 /**
  * The run as it went, one line per step that took time or involved someone, read top to bottom,
  * in its workflow's words. A tap opens the step. A question is answered right under the step that
- * asks it. With `all`, every step is listed under its own name.
+ * asks it.
  */
 export function WorkflowTimeline(props: {
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
-  /** Every step is listed under its own name, as the journal has it. */
-  readonly all: boolean;
   readonly node: WorkflowRunNode;
   /** This device's session on the run's environment: an answer it gave reads as yours. */
   readonly sessionId: string | null;
@@ -377,7 +374,7 @@ export function WorkflowTimeline(props: {
     switch (beat.kind) {
       case "agent": {
         // An outcome already says what came of it; what the agent said is a tap away.
-        if (beat.outcome !== null && !props.all) return null;
+        if (beat.outcome !== null) return null;
         const said = workflowAgentSummary(beat).said;
         return said === null ? null : workflowOneLine(said);
       }
@@ -400,16 +397,6 @@ export function WorkflowTimeline(props: {
         );
         return child === undefined ? null : workflowRunNow(child, m);
       }
-      case "step": {
-        // A result's fields are the workflow's code: they show only among all steps.
-        if (!props.all) return null;
-        const first = workflowResultLines(beat.result)[0];
-        return first === undefined
-          ? null
-          : first.label === null
-            ? first.value
-            : `${first.label}: ${first.value}`;
-      }
       default:
         return null;
     }
@@ -424,7 +411,7 @@ export function WorkflowTimeline(props: {
     <TimelineRow
       tone={toneOf(beat)}
       palette={palette}
-      name={props.all ? beat.name : workflowBeatText(beat)}
+      name={workflowBeatText(beat)}
       aside={asideOf(beat)}
       asideFailed={beat.status === "failed"}
       verb={verbOf(beat)}
@@ -445,7 +432,7 @@ export function WorkflowTimeline(props: {
     return (
       <>
         {asked === null ? null : (
-          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, !props.all)}</View>
+          <View className="mt-1 mb-2 ms-8">{props.renderQuestion(asked, true)}</View>
         )}
         {beat === props.pausedAt ? <View className="mt-1 mb-2 ms-8">{props.pause}</View> : null}
       </>
@@ -458,10 +445,7 @@ export function WorkflowTimeline(props: {
     readonly branch?: boolean;
     readonly body: ReactNode;
   }> = [];
-  // Among all steps a step goes by its name, and headings would only split them up.
-  const headings = props.all
-    ? new Map<WorkflowFeedRow, string>()
-    : workflowFeedHeadings(props.rows);
+  const headings = workflowFeedHeadings(props.rows);
   for (const row of props.rows) {
     const heading = headings.get(row);
     if (heading !== undefined) {
@@ -474,7 +458,7 @@ export function WorkflowTimeline(props: {
     }
     if (row.kind === "quick") {
       const names = row.steps.map((step) => step.name);
-      const labels = row.steps.map((step) => (props.all ? step.name : workflowStepText(step)));
+      const labels = row.steps.map(workflowStepText);
       items.push({
         key: names[0] ?? "quick",
         startMs: row.startMs,
@@ -581,7 +565,7 @@ export function WorkflowTimeline(props: {
           <TimelineRow
             tone="input"
             palette={palette}
-            name={props.all ? asked.name : readableWorkflowStepName(asked.name)}
+            name={readableWorkflowStepName(asked.name)}
             aside={null}
             verb={gt({ context: "workflow run status: it waits on a person" })`Needs you`}
             verbTone="input"
