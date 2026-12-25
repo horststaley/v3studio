@@ -24,7 +24,7 @@ import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtim
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -137,12 +137,15 @@ function UserInputForm(props: {
     seedUserInputDraftAnswers(input.questions, {}),
   );
   const [sending, setSending] = useState(false);
+  // Taken in the handler itself: a second tap can land before the sending state renders.
+  const sendingNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const answers = buildPendingUserInputAnswers(input.questions, drafts);
   const update = (id: string, next: PendingUserInputDraftAnswer) =>
     setDrafts((current) => ({ ...current, [id]: next }));
   const send = async () => {
-    if (answers === null || sending || !canRespond) return;
+    if (answers === null || sendingNow.current || !canRespond) return;
+    sendingNow.current = true;
     setSending(true);
     setError(null);
     const result = await respond({
@@ -153,6 +156,7 @@ function UserInputForm(props: {
       const failure = squashAtomCommandFailure(result);
       setError(failure instanceof Error ? failure.message : gt`Could not send the answer.`);
     }
+    sendingNow.current = false;
     setSending(false);
   };
   return (

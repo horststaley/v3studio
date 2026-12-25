@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -45,22 +45,26 @@ export function WorkflowQuestionCard(props: {
   const view = readWorkflowQuestion(question);
   const gt = useGT();
   const [busy, setBusy] = useState<string | null>(null);
+  // Taken in the handler itself: a second tap can land before the busy state renders.
+  const answering = useRef(false);
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
     reportFailure: false,
   });
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
-    if (busy !== null) return;
+    if (answering.current) return;
     const given = reason?.text.trim() ?? "";
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
       return;
     }
+    answering.current = true;
     setBusy(choice);
     const result = await answer({
       environmentId: props.environmentId,
       input: workflowAnswerInput(question, choice, given),
     });
+    answering.current = false;
     setBusy(null);
     reportFailure(gt`Could not send the answer`, result);
   };

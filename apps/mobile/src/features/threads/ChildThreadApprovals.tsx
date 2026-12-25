@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
@@ -21,6 +21,8 @@ export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
+  // Taken in the handler itself: a second tap can land before the responding state renders.
+  const respondingNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <View className="mx-3.5 my-2 gap-2">
@@ -34,7 +36,8 @@ export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || responding) return;
+          if (!canRespond || respondingNow.current) return;
+          respondingNow.current = true;
           setResponding(true);
           setError(null);
           const result = await respond({
@@ -47,6 +50,7 @@ export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
               failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
             );
           }
+          respondingNow.current = false;
           setResponding(false);
           return result;
         }}
