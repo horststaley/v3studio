@@ -23710,5 +23710,6 @@
     ["tracker"],
     " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
   ],
-  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"]
+  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"],
+  "284c4a2bdbe49ac0": "Verschieben"
 }

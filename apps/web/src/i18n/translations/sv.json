@@ -23475,5 +23475,6 @@
     ["tracker"],
     ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
   ],
-  "1ea5675594027106": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"]
+  "1ea5675594027106": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"],
+  "284c4a2bdbe49ac0": "Flytta"
 }

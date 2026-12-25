@@ -25299,5 +25299,6 @@
     ["tracker"],
     ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
   ],
-  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"]
+  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
+  "284c4a2bdbe49ac0": "Przenieś"
 }

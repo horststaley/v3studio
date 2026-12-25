@@ -23631,5 +23631,6 @@
     ["tracker"],
     ". El prefijo encabeza el número de cada ticket, como GEN-1000."
   ],
-  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"]
+  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"],
+  "284c4a2bdbe49ac0": "Mover"
 }

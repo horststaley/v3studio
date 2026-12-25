@@ -23736,5 +23736,6 @@
     ["tracker"],
     ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
   ],
-  "1ea5675594027106": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"]
+  "1ea5675594027106": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"],
+  "284c4a2bdbe49ac0": "Déplacer"
 }

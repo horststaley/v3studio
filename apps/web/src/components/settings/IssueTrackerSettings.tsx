@@ -20,6 +20,7 @@ import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react
 import { useState } from "react";
 import type {
   EnvironmentId,
+  IssueTrackerBindProjectInput,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   ProjectId,
@@ -323,15 +324,7 @@ function TrackerRow({
   );
 }
 
-/** One picker per project of this environment: which of the tracker's scopes it reads, if any. */
-function ProjectBindings({
-  environmentId,
-  tracker,
-  bindings,
-  accounts,
-  refreshing,
-  refreshFailed,
-}: {
+type ProjectBindingsProps = {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
@@ -339,15 +332,40 @@ function ProjectBindings({
   readonly accounts: ReadonlyArray<IssueTrackerConnection>;
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
+};
+
+/** One picker per project of this environment: which of the tracker's scopes it reads, if any. */
+function ProjectBindings(props: ProjectBindingsProps) {
+  const projects = useProjects().filter((project) => project.environmentId === props.environmentId);
+  const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
+    label: `bind project to ${props.tracker.displayName}`,
+  });
+  return <ProjectPickers {...props} projects={projects} bind={bind} />;
+}
+
+/** The pickers for `projects`, saving each change through `bind`. */
+export function ProjectPickers({
+  environmentId,
+  tracker,
+  bindings,
+  accounts,
+  refreshing,
+  refreshFailed,
+  projects,
+  bind,
+}: ProjectBindingsProps & {
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly bind: (value: {
+    readonly environmentId: EnvironmentId;
+    readonly input: IssueTrackerBindProjectInput;
+  }) => Promise<{ readonly _tag: string }>;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
-    label: `bind project to ${tracker.displayName}`,
-  });
   const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
   const [saving, setSaving] = useState(false);
+  // The project whose menu is open: a question closes it, so the menu can't sit over the dialog.
+  const [menuFor, setMenuFor] = useState<ProjectId | null>(null);
   const held = Object.values(picks).some((scopes) => scopes !== undefined);
   if (held && !saving && !refreshing && !refreshFailed) setPicks({});
   const busy = saving || (held && refreshing);
@@ -372,11 +390,13 @@ function ProjectBindings({
       resolve: messages,
     });
     if (next === null) return;
-    if (
-      next.ask !== null &&
-      !(await ensureLocalApi().dialogs.confirm(`${next.ask.title}\n\n${next.ask.message}`))
-    ) {
-      return;
+    if (next.ask !== null) {
+      setMenuFor(null);
+      const moved = await ensureLocalApi().dialogs.confirm(
+        `${next.ask.title}\n\n${next.ask.message}`,
+        { confirmLabel: gt({ context: "verb, moves a project to another issue tracker" })`Move` },
+      );
+      if (!moved) return;
     }
     const binding = next.binding;
     const before = picks[projectId];
@@ -415,6 +435,8 @@ function ProjectBindings({
             control={
               <Select
                 multiple
+                open={menuFor === project.id}
+                onOpenChange={(open) => setMenuFor(open ? project.id : null)}
                 value={value.length === 0 ? [NO_SCOPE] : [...value]}
                 disabled={busy}
                 onValueChange={(next) =>
