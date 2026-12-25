@@ -748,14 +748,44 @@ export const compared = (
         ([key]) => !fields.some((field) => field.key === key && field.confirm),
       ),
     );
+  // Each version's slots under the names the files give now, as the page shows them: a slot a
+  // version had no model for counts as on the files' model.
+  const files = declared.seed === undefined ? undefined : seedValues(declared.seed);
+  const slotted = (
+    fields: ReadonlyArray<WorkflowSettingsField>,
+    given: Record<string, Schema.Json>,
+    source: Record<string, Schema.Json> | undefined,
+  ) => {
+    const next = { ...given };
+    for (const field of fields) {
+      const value = source?.[field.key];
+      if (field.fixedNames === true && value !== undefined) {
+        next[field.key] = slotsOver(value, next[field.key]);
+      }
+    }
+    return next;
+  };
   const read = (values: WorkflowSettingsValues): WorkflowSettingsValues => {
     const full = filled(declaration, values);
     return {
-      shared: unconfirmed(declaration.shared, full.shared),
+      shared: unconfirmed(
+        declaration.shared,
+        slotted(declaration.shared, full.shared, files?.shared),
+      ),
       entries: Object.fromEntries(
         Object.entries(full.entries).map(([name, entry]) => [
           name,
-          { on: entry.on, values: unconfirmed(declaration.fields, entry.values) },
+          {
+            on: entry.on,
+            values: unconfirmed(
+              declaration.fields,
+              slotted(
+                declaration.fields,
+                entry.values,
+                files === undefined ? undefined : entryOf(files, name)?.values,
+              ),
+            ),
+          },
         ]),
       ),
     };

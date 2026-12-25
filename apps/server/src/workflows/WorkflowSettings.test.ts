@@ -1379,3 +1379,45 @@ it.effect("undo sets back only the reviewers that version changed", () =>
     assert.deepStrictEqual(slotsOf(group!.values), ["a:gpt", "b:glm"]);
   }),
 );
+
+it.effect("a reviewer the files renamed or added undoes to the files' model", () =>
+  Effect.gen(function* () {
+    let files = [
+      { name: "a", model: "gpt" },
+      { name: "b", model: "opus" },
+    ];
+    const { service, load } = yield* loaded(fixedLoop(() => files));
+    files = [
+      { name: "a", model: "gpt" },
+      { name: "c", model: "glm" },
+      { name: "d", model: "opus" },
+    ];
+    yield* load();
+    const now = (yield* service.list).groups[0]!;
+    assert.deepStrictEqual(slotsOf(now.values), ["a:gpt", "c:glm", "d:opus"]);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: now.version,
+        values: withSlots(now.values, [
+          ["a", "gpt"],
+          ["c", "kimi"],
+          ["d", "opus"],
+        ]),
+      },
+      app,
+    );
+    const [saved] = (yield* service.list).groups;
+    assert.deepStrictEqual(
+      saved!.history[0]?.changes.map((change) => [change.entry, change.field]),
+      [["app", "reviewers"]],
+    );
+    yield* service.undo(
+      { name: "loop", baseVersion: saved!.version, version: saved!.version },
+      app,
+    );
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, saved!.version + 1);
+    assert.deepStrictEqual(slotsOf(group!.values), ["a:gpt", "c:glm", "d:opus"]);
+  }),
+);
