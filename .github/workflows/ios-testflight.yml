@@ -173,7 +173,7 @@ jobs:
               -authenticationKeyID "$APPLE_API_KEY_ID" \
               -authenticationKeyIssuerID "$APPLE_API_ISSUER" 2>&1 | tee "$work/$1.log" && return
             if grep -qi 'maximum number of certificates' "$work/$1.log"; then
-              echo "::error::Nothing was uploaded: the Apple Developer account has as many certificates as Apple allows. Revoke the Apple Development ones named Created via API under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list), then run this workflow again. See docs/operations/03_release.md."
+              echo "::error::Nothing was uploaded: the Apple Developer account has as many certificates of a type as Apple allows (the log above names it). Revoke unused ones of that type, such as the Apple Development ones named Created via API, under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list), then run this workflow again. See docs/operations/03_release.md."
             fi
             return 1
           }

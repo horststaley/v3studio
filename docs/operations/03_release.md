@@ -293,7 +293,8 @@ Signing the archive for real would take an Apple Development certificate, and ea
 Mac without one, so Xcode would make another every time, its private key lost with the runner,
 until Apple allowed no more. Earlier runs did make such certificates, named **Created via API**.
 The workflow warns if a run made one after all. If a run fails because the account has the most
-certificates Apple allows, revoke the development ones no longer used in
+certificates of a type Apple allows, revoke unused ones of the type the log names, Apple Development
+or Apple Distribution, in
 [Certificates](https://developer.apple.com/account/resources/certificates/list) and run it again;
 that doesn't affect builds already uploaded. Nothing revokes any by itself.
 
