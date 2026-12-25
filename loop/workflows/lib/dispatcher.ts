@@ -110,12 +110,15 @@ export const dispatcherWorkflow = (
    */
   const ticketRunsOf = (name: string, projectId: string) =>
     Effect.map(
-      Effect.all([
-        T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRuns(name), limit: newest }),
-        allWith(name, "running"),
-        allWith(name, "waiting"),
-        allWith(name, "paused"),
-      ]),
+      Effect.all(
+        [
+          T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRuns(name), limit: newest }),
+          allWith(name, "running"),
+          allWith(name, "waiting"),
+          allWith(name, "paused"),
+        ],
+        { concurrency: "unbounded" },
+      ),
       (lists): ReadonlyArray<Listed> => [
         ...new Map(
           lists

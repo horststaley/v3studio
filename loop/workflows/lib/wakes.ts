@@ -77,9 +77,9 @@ export const Watched = Schema.Struct({
 });
 export type Watched = typeof Watched.Type;
 
-export const fresh = (generation = 0): Watched => ({
+const FRESH: Watched = {
   project: null,
-  generation,
+  generation: 0,
   told: [],
   going: [],
   sent: [],
@@ -90,7 +90,7 @@ export const fresh = (generation = 0): Watched => ({
   queue: [],
   delivered: 0,
   batch: null,
-});
+};
 
 const ENDED = new Set(["completed", "stopped", "skipped", "cancelled"]);
 /** Going: a run that has not ended, paused ones too, which hold a place until someone acts. */
@@ -142,7 +142,7 @@ export const watch = (
   idle: { readonly now: boolean; readonly number: number } | undefined,
   now: number,
 ): { readonly state: Watched; readonly queued: number } => {
-  const before = state ?? fresh();
+  const before = state ?? FRESH;
   const events = runs.flatMap((run) => eventOf(run) ?? []);
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
@@ -199,16 +199,13 @@ export const BATCH_MOST = 50;
  * Events already sent are dropped from the queue; `more` is whether any are left for the next.
  */
 export const take = (state: Watched, run: string, n: number, most = BATCH_MOST) => {
-  const again = state.batch !== null && state.batch.run === run && state.batch.n === n;
-  const from = again && state.batch !== null ? state.batch.from : state.delivered;
+  const prior = state.batch?.run === run && state.batch.n === n ? state.batch : null;
+  const from = prior?.from ?? state.delivered;
   const waiting = state.queue
     .map((entry) => entry.seq)
     .filter((seq) => seq > from)
     .toSorted((a, b) => a - b);
-  const upTo =
-    again && state.batch !== null
-      ? state.batch.upTo
-      : Math.min(state.next - 1, waiting[most - 1] ?? state.next - 1);
+  const upTo = prior?.upTo ?? Math.min(state.next - 1, waiting[most - 1] ?? state.next - 1);
   return {
     more: state.next - 1 > upTo,
     state: {

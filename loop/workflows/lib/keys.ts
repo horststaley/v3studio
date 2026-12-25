@@ -5,7 +5,7 @@
 export const ticketRun = (
   project: string,
   issue: { readonly scope: string; readonly key: string },
-) => `loop/ticket/${project}/${issue.scope}/${issue.key}/`;
+) => `${ticketRuns(project)}${issue.scope}/${issue.key}/`;
 
 /**
  * The checkouts the server made for a run's agents, which its cleanup removes. Its own prefix:

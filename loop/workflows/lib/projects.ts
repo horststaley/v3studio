@@ -201,6 +201,9 @@ const MERGING = "Merging";
 const BRIEFS = "Briefs";
 const PROVING = "Proving";
 const DISPATCHER = "Project dispatcher";
+/** A dispatcher's "Runs at a time" and "Wakes an hour" when the settings name none. */
+const DISPATCHER_RUNS = 2;
+const DISPATCHER_WAKES = 6;
 
 /** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
 interface Fields {
@@ -563,7 +566,7 @@ export const LOOP = {
       help: "It is woken when fewer ticket runs than this are going and no ready ticket is left",
       min: 1,
       max: 20,
-      default: 2,
+      default: DISPATCHER_RUNS,
       group: DISPATCHER,
     },
     dispatcher_wakes: {
@@ -572,7 +575,7 @@ export const LOOP = {
       help: "The most messages its runs send it in an hour; more wait for the next",
       min: 1,
       max: 60,
-      default: 6,
+      default: DISPATCHER_WAKES,
       group: DISPATCHER,
     },
     dispatcher_thread: {
@@ -752,8 +755,8 @@ export const dispatchersOf = (loop: Loop) => {
             fields.dispatcher === true,
           project: fields.project,
           labels: fields.labels,
-          runs: fields.dispatcher_runs ?? 2,
-          wakes: fields.dispatcher_wakes ?? 6,
+          runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+          wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
         },
       ];
     }),
@@ -780,8 +783,8 @@ export const readDispatching = (loop: Loop, name: string) =>
         project: fields.project,
         repo: fields.repo,
         base: fields.base,
-        runs: fields.dispatcher_runs ?? 2,
-        wakes: fields.dispatcher_wakes ?? 6,
+        runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+        wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
         model: fields.dispatcher_model ?? {
           instanceId: fields.builder.instanceId,
           model: DISPATCHER_MODEL,
