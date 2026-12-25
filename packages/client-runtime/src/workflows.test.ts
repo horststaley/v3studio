@@ -407,13 +407,27 @@ describe("readWorkflowQuestion", () => {
       choices: [{ value: "yes", description: null, requireReason: false }],
       body: "Diff is small.",
       links: [],
+      pictures: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
       links: [],
+      pictures: null,
     });
+  });
+
+  it("reads the commit a question's pictures are marked against, when it asks for them", () => {
+    const read = (pictures: unknown) =>
+      readWorkflowQuestion(question("r", { title: "Merge?", choices: [], data: { pictures } }))
+        .pictures;
+    expect(read({ at: "abc123" })).toEqual({ at: "abc123" });
+    expect(read({ at: 5 })).toEqual({ at: null });
+    expect(read({})).toEqual({ at: null });
+    expect(read(["abc123"])).toBeNull();
+    expect(read("abc123")).toBeNull();
+    expect(read(undefined)).toBeNull();
   });
 
   it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
@@ -442,6 +456,7 @@ describe("readWorkflowQuestion", () => {
         ],
         body: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
+        pictures: null,
       });
     } finally {
       URL.parse = parse;
