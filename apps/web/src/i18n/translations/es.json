@@ -23527,5 +23527,22 @@
   "709c52f644d0a54d": "desactivado",
   "0d20e4ad54010fe6": "Elige un modelo",
   "dba53c16b76c885d": [["view"], " · tomada por ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]],
+  "256c301edfd84456": "Guardado en este servidor · aún no hay proyectos vinculados. Vincula un proyecto a un prefijo para listar sus incidencias.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardado en este servidor · ", ["count"], " proyecto vinculado"],
+        "other": ["Guardado en este servidor · ", ["count"], " proyectos vinculados"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "Nueva incidencia",
+  "64b5c14d5a8933cd": "No se pudo crear la incidencia.",
+  "0985c6476cce7d11": ["Se creará en ", ["target"], "."],
+  "88a7ffa18e532970": "Separadas por comas",
+  "3ac8ed47fe50bd34": "Título",
+  "bcaa70bc48e8bf93": "Crear incidencia"
 }

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
 export class IssueTrackerRegistry extends Context.Service<
@@ -19,7 +20,7 @@ export class IssueTrackerRegistry extends Context.Service<
   {
     /** Null for a kind with no implementation, which the service reports as unsupported. */
     readonly get: (kind: IssueTrackerKind) => Effect.Effect<IssueTrackerApi | null>;
-    /** The trackers a user connects with a credential of their own, in registration order. */
+    /** The trackers a user connects with a credential of their own, then the server's own. */
     readonly standalone: Effect.Effect<ReadonlyArray<StandaloneIssueTrackerApi>>;
     readonly standaloneKinds: ReadonlyArray<IssueTrackerKind>;
   }
@@ -45,7 +46,8 @@ const STANDALONE_TRACKERS = new Map([
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  const standaloneKinds = [...STANDALONE_TRACKERS.keys()];
+  const builtIn = yield* BuiltInIssueTracker.make;
+  const standaloneKinds = [...STANDALONE_TRACKERS.keys(), builtIn.kind];
   const trackers = yield* Cache.makeWith(
     (kind: IssueTrackerKind) =>
       Effect.promise(STANDALONE_TRACKERS.get(kind)!).pipe(Effect.flatMap((module) => module.make)),
@@ -57,13 +59,17 @@ const make = Effect.gen(function* () {
   );
   return IssueTrackerRegistry.of({
     get: Effect.fn("IssueTrackerRegistry.get")((kind) =>
-      STANDALONE_TRACKERS.has(kind)
-        ? Cache.get(trackers, kind)
-        : drivers
-            .get(SourceControlProviderKind.make(kind))
-            .pipe(Effect.map((instance) => instance?.issues ?? null)),
+      kind === builtIn.kind
+        ? Effect.succeed(builtIn)
+        : STANDALONE_TRACKERS.has(kind)
+          ? Cache.get(trackers, kind)
+          : drivers
+              .get(SourceControlProviderKind.make(kind))
+              .pipe(Effect.map((instance) => instance?.issues ?? null)),
     ),
-    standalone: Effect.forEach(standaloneKinds, (kind) => Cache.get(trackers, kind)),
+    standalone: Effect.forEach([...STANDALONE_TRACKERS.keys()], (kind) =>
+      Cache.get(trackers, kind),
+    ).pipe(Effect.map((trackers) => [...trackers, builtIn])),
     standaloneKinds,
   });
 });

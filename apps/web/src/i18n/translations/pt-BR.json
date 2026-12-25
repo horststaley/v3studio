@@ -23533,5 +23533,22 @@
   "709c52f644d0a54d": "desligado",
   "0d20e4ad54010fe6": "Escolher um modelo",
   "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
+  "256c301edfd84456": "Guardado neste servidor · nenhum projeto vinculado ainda. Vincule um projeto a um prefixo para listar suas issues.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardado neste servidor · ", ["count"], " projeto vinculado"],
+        "other": ["Guardado neste servidor · ", ["count"], " projetos vinculados"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "Nova issue",
+  "64b5c14d5a8933cd": "Não foi possível criar a issue.",
+  "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
+  "88a7ffa18e532970": "Separados por vírgulas",
+  "3ac8ed47fe50bd34": "Título",
+  "bcaa70bc48e8bf93": "Criar issue"
 }

@@ -16,7 +16,10 @@ import {
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import {
+  IssueTrackerAccount,
+  IssueWriterRef,
+} from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -24,6 +27,9 @@ import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { trackerChoices } from "../workflows/WorkflowSettings.ts";
+import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -787,5 +793,90 @@ describe("IssueService with a standalone tracker", () => {
         operation: "listProjects",
       });
     }),
+  );
+
+  it.effect("takes a built-in ticket from the app to Done the way the loop does", () =>
+    Effect.gen(function* () {
+      const tracker = yield* BuiltInIssueTracker.make;
+      const service = yield* makeService({
+        projects: [project({ id: "archimedes" })],
+        trackers: [tracker],
+        bindings: { archimedes: { tracker: BuiltInIssueTracker.KIND, scope: "GEN" } },
+      });
+      const projectId = "archimedes" as ProjectId;
+      const owner = { kind: "owner", name: "Owner's laptop", ref: "session-1" } as const;
+      const loop = { kind: "loop", name: "Workflow run run-1", ref: "run-1" } as const;
+      const filed = yield* service
+        .create({
+          projectId,
+          tracker: BuiltInIssueTracker.KIND,
+          scope: "GEN",
+          title: "Prove the lever",
+          body: "Give me a place to stand.",
+          labels: ["loop"],
+          assignees: [],
+        })
+        .pipe(Effect.provideService(IssueWriterRef, owner));
+      // The loop's intake and sweep list open tickets with its labels, newest first.
+      const listed = yield* service.list({
+        projectId,
+        state: "open",
+        labels: ["loop"],
+        sort: "created",
+      });
+      expect(listed.entries.map((entry) => [entry.key, entry.projectId, entry.state.name])).toEqual(
+        [["GEN-1000", "archimedes", "Backlog"]],
+      );
+      const entry = listed.entries[0]!;
+      const ref = {
+        projectId: entry.projectId,
+        tracker: entry.tracker,
+        host: entry.host,
+        scope: entry.scope,
+        key: entry.key,
+      };
+      expect((yield* service.detail({ ...ref, refresh: true })).body).toBe(
+        "Give me a place to stand.",
+      );
+      yield* Effect.provideService(
+        Effect.all([
+          service.setState({ ...ref, state: "In Progress" }),
+          service.comment({
+            ...ref,
+            body: "The loop opened https://github.com/acme/archimedes/pull/3 for this.",
+          }),
+          service.setState({ ...ref, state: "Done" }),
+        ]),
+        IssueWriterRef,
+        loop,
+      );
+      const done = yield* service.detail({ ...ref, refresh: true });
+      expect(done.state).toMatchObject({ category: "closed", name: "Done" });
+      expect(
+        done.events
+          .filter((event) => event.kind === "state-changed")
+          .map((event) => [event.detail, event.actor?.name]),
+      ).toEqual([
+        ["In Progress", "Workflow run run-1"],
+        ["Done", "Workflow run run-1"],
+      ]);
+      expect(done.linkedPullRequests.map((pullRequest) => pullRequest.url)).toEqual([
+        "https://github.com/acme/archimedes/pull/3",
+      ]);
+      expect(yield* service.resolveUrl(filed.url, projectId)).toMatchObject({
+        projectId: "archimedes",
+        key: "GEN-1000",
+      });
+      // Workflows → Settings offers the tracker's labels and states for the loop's fields.
+      expect(
+        yield* trackerChoices(service, { from: "tracker-labels", project: projectId }),
+      ).toEqual({ choices: [{ value: "loop", label: "loop" }], problem: null });
+      expect(
+        (yield* trackerChoices(service, {
+          from: "tracker-states",
+          project: projectId,
+        })).choices.map((choice) => choice.value),
+      ).toEqual(["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
