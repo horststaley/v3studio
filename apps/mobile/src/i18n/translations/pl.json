@@ -14823,7 +14823,6 @@
   ],
   "8da2cb2319c96a81": "Odrzuć",
   "59366e6830d55dbe": ["Cofnąć wersję ", ["version"], "?"],
-  "2f181c9e91093970": "To, co zmieniła ta wersja, zostanie cofnięte jako nowa wersja. Późniejsze zmiany zostają.",
   "0d090926f151eed5": "Cofnij",
   "f2b33d6152a1e2bb": "Zmienione",
   "af2c9663141e8b97": "Tylko odczyt. Zmiana tutaj łagodzi kontrolę, więc czeka na Twoje potwierdzenie w wardenie. Dopóki aplikacja nie może o nie poprosić, zmień to w plikach przepływu pracy na serwerze.",
@@ -14900,5 +14899,25 @@
   "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",
   "45c74031b8664ea2": ["Zrobione przy starszym commicie, ", { "i": 1, "v": "v" }],
   "acffdc2d09231f55": "Zrobione podczas budowania",
-  "a5a5dca20b8eb559": ["Zrobione podczas poprawiania uwag z rundy ", { "i": 1, "v": "v" }]
+  "a5a5dca20b8eb559": ["Zrobione podczas poprawiania uwag z rundy ", { "i": 1, "v": "v" }],
+  "8f884f76c9a89ee7": "Zacznij od",
+  "154e77071bbb9c81": "Wartości domyślne",
+  "89e9e7823936e2fb": ["Kopia ", ["from"]],
+  "ac600c025dc89e93": ["Dodaj ", ["noun"]],
+  "80a4dbed28cc2918": "Zaczyna jako wyłączony. Wybierz jego ustawienia i zapisz, a potem wykonaj jego listę kontrolną na serwerze. Ustawienia tylko do odczytu nigdy nie są kopiowane.",
+  "023d555ef386a936": "Dodaj",
+  "2538513ad30fee21": "Ta nazwa jest zajęta.",
+  "d7c08994b7c63ee2": "Litery, cyfry, myślniki i podkreślenia, zaczynając od litery lub cyfry.",
+  "a39ff22bb3732462": [["name"], " (oczekuje)"],
+  "464ebe70e7bc0774": "Usuń",
+  "08c41792a9c2ba89": "Każde ustawienie zmienione przez tę wersję wraca do wartości sprzed niej, nawet jeśli późniejsza wersja też je zmieniła. Późniejsze zmiany innych ustawień zostają. Cofnięcie zapisuje się jako nowa wersja.",
+  "f21c9317e60199ad": "Gotowe",
+  "b05898a627ef4f87": "Do zrobienia",
+  "8a1e373581f2cdd8": "Sprawdź na serwerze",
+  "13ce14553c9d0094": [
+    "Wyłączone, dopóki ",
+    { "i": 1, "v": "v" },
+    " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
+  ],
+  "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze."
 }

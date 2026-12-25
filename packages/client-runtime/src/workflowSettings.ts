@@ -2,6 +2,7 @@ import type {
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
   WorkflowSettingsField,
+  WorkflowSettingsGroup,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
@@ -117,6 +118,7 @@ export const changedCount = (
   let count = declaration.shared.filter(
     (field) => !sameValue(saved.shared[field.key], draft.shared[field.key]),
   ).length;
+  count += Object.keys(saved.entries).filter((name) => !Object.hasOwn(draft.entries, name)).length;
   for (const [name, entry] of Object.entries(draft.entries)) {
     const was = saved.entries[name];
     if (was?.on !== entry.on) count++;
@@ -178,3 +180,57 @@ export const problemsAt = (
   entry: string | null,
   field: string | null,
 ) => problems.filter((problem) => problem.entry === entry && problem.field === field);
+
+// As the server checks an entry's name.
+const ENTRY_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+/** Why `name` can't name a new entry beside `names`, or null when it can. */
+export const newEntryProblem = (
+  name: string,
+  names: ReadonlyArray<string>,
+): "empty" | "name" | "taken" | null =>
+  name === ""
+    ? "empty"
+    : !ENTRY_NAME.test(name) || Object.hasOwn(Object.prototype, name)
+      ? "name"
+      : names.includes(name)
+        ? "taken"
+        : null;
+
+/**
+ * A new entry, off, with each field's default, or a copy of `from`'s values. It never takes
+ * read-only fields, which the workflow's files give, and a copy leaves out which project it is.
+ */
+export const newEntry = (
+  declaration: WorkflowSettingsDeclaration,
+  from?: WorkflowSettingsEntry,
+): WorkflowSettingsEntry => ({
+  on: false,
+  values: Object.fromEntries(
+    declaration.fields.flatMap((field) => {
+      if (field.confirm) return [];
+      const own =
+        field.from === "projects" || field.from === "repos" || field.project !== undefined;
+      const value = from === undefined || own ? field.default : from.values[field.key];
+      return value === undefined ? [] : [[field.key, value]];
+    }),
+  ),
+});
+
+/**
+ * The draft's entries that stay off until the workflow's files list them: those saved so, and
+ * those added since. None where the files don't say which entries there are.
+ */
+export const waitingEntries = (
+  group: Pick<WorkflowSettingsGroup, "values" | "waiting">,
+  draft: WorkflowSettingsValues,
+): ReadonlySet<string> =>
+  new Set(
+    group.waiting === undefined
+      ? []
+      : Object.keys(draft.entries).filter(
+          (name) =>
+            group.waiting?.entries.includes(name) === true ||
+            !Object.hasOwn(group.values.entries, name),
+        ),
+  );

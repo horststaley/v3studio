@@ -134,6 +134,16 @@ impl Credentials {
         self
     }
 
+    /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar.
+    pub fn floors(&self) -> &BTreeMap<String, u64> {
+        &self.floors
+    }
+
+    /// The V3 Studio projects whose builders' tokens also get `workflows: write`.
+    pub fn builders_changing_ci(&self) -> &BTreeSet<String> {
+        &self.builders_changing_ci
+    }
+
     pub fn is_proxy(&self, uid: Option<u32>) -> bool {
         uid.is_some_and(|uid| self.proxies.contains(&uid))
     }

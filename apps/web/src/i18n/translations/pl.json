@@ -25219,5 +25219,27 @@
   "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
   "008e855a5df2d382": "Zdjęcia przebiegu",
   "a03f4118d6378001": "Zrobione podczas budowania",
-  "d1e29b1e2b3d7e01": ["Zrobione podczas poprawiania uwag z rundy ", ["round"]]
+  "d1e29b1e2b3d7e01": ["Zrobione podczas poprawiania uwag z rundy ", ["round"]],
+  "8f884f76c9a89ee7": "Zacznij od",
+  "154e77071bbb9c81": "Wartości domyślne",
+  "89e9e7823936e2fb": ["Kopia ", ["from"]],
+  "a618e5a51b11adb5": ["Dodaj ", { "i": 1, "v": "v" }],
+  "5b564b208fc73c46": "Oczekuje",
+  "60bd4635e6f42da1": "Usuń",
+  "13ce14553c9d0094": [
+    "Wyłączone, dopóki ",
+    { "i": 1, "v": "v" },
+    " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
+  ],
+  "c984810134fa98b2": "Zaczyna jako wyłączony. Wybierz jego ustawienia i zapisz, a potem wykonaj jego listę kontrolną na serwerze. Ustawienia tylko do odczytu nigdy nie są kopiowane.",
+  "a437672b1e4954c5": "Ta nazwa jest zajęta.",
+  "54464d1b8a840457": "Litery, cyfry, myślniki i podkreślenia, zaczynając od litery lub cyfry.",
+  "b886153a3cdc90e4": "Zacznij od",
+  "07e218b0d6c395f7": "Wartości domyślne",
+  "1f3ba9d930ec9dd9": "Dodaj",
+  "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze.",
+  "d8007cf19d4f0a9e": "Zanim będzie mógł działać",
+  "36fd0d2015ef155d": "Gotowe",
+  "529164e82fbd355e": "Do zrobienia",
+  "c960fec0d47e6536": "Sprawdź na serwerze"
 }

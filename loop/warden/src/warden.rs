@@ -1,5 +1,6 @@
 //! Answers one request line: decide, record, reply.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
@@ -80,6 +81,37 @@ pub struct Reply {
     /// The session a claimed proxy ticket was issued for, to the proxy that claimed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ProxySession>,
+    /// What the config holds that is safe to show, for a `settings` request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Shown>,
+}
+
+/// The config's parts a `settings` request shows. Never a key, a token, an App or installation
+/// id, or a session id: confirmed sessions are only counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    /// Each V3 Studio project's daily spending limit, in millionths of a US dollar. Null when
+    /// credentials and spending aren't configured.
+    pub daily_floors: Option<BTreeMap<String, u64>>,
+    /// The projects whose builders may change CI files; null as `daily_floors` is.
+    pub builders_change_ci: Option<BTreeSet<String>>,
+    /// The gate's part; null when the gate isn't configured.
+    pub gate: Option<ShownGate>,
+    /// The policy files' names.
+    pub policies: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownGate {
+    pub reviewers: BTreeSet<String>,
+    pub repos: BTreeMap<String, ShownRepo>,
+    /// How many of the owner's devices the gate takes answers from.
+    pub confirmed_sessions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownRepo {
+    pub required_checks: BTreeSet<String>,
 }
 
 impl Reply {
@@ -95,6 +127,7 @@ impl Reply {
             spend: None,
             holds: None,
             session: None,
+            settings: None,
         }
     }
 }
@@ -159,6 +192,31 @@ impl Warden {
 
     pub fn policy_version(&self) -> String {
         self.read_policies().version().to_owned()
+    }
+
+    /// What the config holds that is safe to show (see `Shown`).
+    fn shown(&self) -> Shown {
+        Shown {
+            daily_floors: self.credentials.as_ref().map(|c| c.floors().clone()),
+            builders_change_ci: self
+                .credentials
+                .as_ref()
+                .map(|c| c.builders_changing_ci().clone()),
+            gate: self.outside.as_ref().map(|outside| ShownGate {
+                reviewers: outside.config.reviewers.clone(),
+                repos: outside
+                    .config
+                    .repos
+                    .iter()
+                    .map(|(repo, config)| {
+                        let required_checks = config.required_checks.clone();
+                        (repo.clone(), ShownRepo { required_checks })
+                    })
+                    .collect(),
+                confirmed_sessions: outside.config.confirmed_sessions.len(),
+            }),
+            policies: self.read_policies().file_names(),
+        }
     }
 
     /// Handles one request line, its newline removed. Nothing is allowed unless its audit
@@ -241,6 +299,17 @@ impl Warden {
                 let mut reply = self.record(record);
                 if reply.decision == Verdict::Allow {
                     reply.holds = Some(shown);
+                }
+                return reply;
+            }
+            Request::Settings(_) => {
+                record.policy_version = self.policy_version();
+                let shown = self.shown();
+                record.decision = Verdict::Allow;
+                record.reasons = vec!["the config's parts that are safe to show".to_owned()];
+                let mut reply = self.record(record);
+                if reply.decision == Verdict::Allow {
+                    reply.settings = Some(shown);
                 }
                 return reply;
             }
@@ -1745,6 +1814,7 @@ fn describe(request: &Request, record: &mut Record) {
             record.subject = hold.map(|hold| format!("hold {hold}"));
         }
         Request::Holds(asked) => record.pr = asked.pr.clone(),
+        Request::Settings(_) => {}
         // Named once the ticket or session is found: the request holds only its key, and a
         // token.
         Request::Ticket(_) | Request::Renew(_) | Request::End(_) | Request::Revoke(_) => {}
@@ -1878,6 +1948,7 @@ fn op_name(request: &Request) -> &'static str {
         Request::Hold(_) => "hold",
         Request::Release(_) => "release",
         Request::Holds(_) => "holds",
+        Request::Settings(_) => "settings",
         Request::Ticket(_) => "ticket",
         Request::Renew(_) => "renew",
         Request::End(_) => "end",

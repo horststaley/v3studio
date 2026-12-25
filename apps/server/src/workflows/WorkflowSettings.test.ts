@@ -699,7 +699,10 @@ it.effect("an entry the files take out keeps its saved values through saves made
     web = undefined;
     yield* load();
     const without = valuesOf((yield* service.list).groups[0]!);
-    assert.deepStrictEqual(Object.keys(without.entries), ["app"]);
+    // It was off, so it stays, waiting for the files, without the reviewers they gave it.
+    assert.deepStrictEqual(Object.keys(without.entries), ["app", "web"]);
+    assert.strictEqual(without.entries["web"]?.on, false);
+    assert.isUndefined(without.entries["web"]?.values["reviewers"]);
     yield* service.save(
       { name: "loop", baseVersion: 2, values: withEntry(without, "app", { rounds: 5 }) },
       app,
@@ -837,7 +840,7 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
         ["app", "reviewers"],
       ],
     );
-    assert.include(removed.message, "Which entries there are comes from projects.json");
+    assert.include(removed.message, "app comes from projects.json: take it out there.");
     const added = yield* service
       .save(
         {
@@ -878,15 +881,114 @@ it.effect("adding or removing an entry can't set or drop its confirm fields", ()
         app,
       )
       .pipe(Effect.flip);
-    // Refused as an entry the files don't list and for lacking reviewers, not as a confirm change.
+    // Refused only for being on: its reviewers wait for the files, so none is no problem yet.
     assert.deepStrictEqual(
       noReviewers.problems.map((problem) => [problem.entry, problem.field]),
+      [["web", null]],
+    );
+    assert.include(
+      noReviewers.message,
+      "web stays off until projects.json on the server lists it.",
+    );
+  }),
+);
+
+it.effect("a project added in the app saves off and waits for the files to list it", () =>
+  Effect.gen(function* () {
+    let listed = false;
+    const input: SettingsInput = {
+      ...loop(),
+      seed: () => {
+        const given = seeded()!()!;
+        const app = given.values.entries!["app"]!;
+        return listed
+          ? {
+              ...given,
+              values: {
+                entries: {
+                  app,
+                  web: {
+                    values: {
+                      ...app.values,
+                      project: "p9",
+                      reviewers: [{ name: "b", model: model("o") }],
+                    },
+                  },
+                },
+              },
+            }
+          : given;
+      },
+      outside: (values) => ({
+        title: "Set at the warden",
+        change: "Change these at the warden.",
+        problem: null,
+        shared: [{ label: "Entries", value: Object.keys(values.entries).join(", ") }],
+        entries: {},
+      }),
+    };
+    const { service, load } = yield* loaded(input);
+    const first = valuesOf((yield* service.list).groups[0]!);
+    const { reviewers: _reviewers, ...copied } = first.entries["app"]!.values;
+    const web = { on: false, values: { ...copied, project: "p2" } };
+    yield* service.save(
+      { name: "loop", baseVersion: 1, values: { ...first, entries: { ...first.entries, web } } },
+      app,
+    );
+    const [saved] = (yield* service.list).groups;
+    assert.deepStrictEqual(saved?.values.entries["web"], web);
+    assert.deepStrictEqual(saved?.waiting, { from: "projects.json", entries: ["web"] });
+    assert.deepStrictEqual(saved?.outside?.shared, [{ label: "Entries", value: "app, web" }]);
+    assert.deepStrictEqual(
+      saved?.history[0]?.changes.map((change) => [change.entry, change.field]),
       [
         ["web", null],
-        ["web", "reviewers"],
+        ["web", "project"],
+        ["web", "base"],
+        ["web", "rounds"],
       ],
     );
-    assert.include(noReviewers.message, "Reviewers needs a value.");
+
+    // Turning it on waits for the files; taking it out again is the app's to do.
+    const on = yield* service
+      .save(
+        { name: "loop", baseVersion: 2, values: withEntry(saved!.values, "web", {}, true) },
+        app,
+      )
+      .pipe(Effect.flip);
+    assert.include(on.message, "web stays off until projects.json on the server lists it.");
+    yield* service.save(
+      { name: "loop", baseVersion: 2, values: { ...first, shared: saved!.values.shared } },
+      app,
+    );
+    assert.deepStrictEqual(Object.keys((yield* service.list).groups[0]!.values.entries), ["app"]);
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 3 }, app);
+
+    // Once the files list it, its reviewers come from them and its own values stand.
+    listed = true;
+    yield* load();
+    const [after] = (yield* service.list).groups;
+    assert.deepStrictEqual(after?.waiting, { from: "projects.json", entries: [] });
+    assert.strictEqual(after?.values.entries["web"]?.values["project"], "p2");
+    assert.deepStrictEqual(after?.values.entries["web"]?.values["reviewers"], [
+      { name: "b", model: model("o") },
+    ]);
+    assert.strictEqual(after?.values.entries["web"]?.on, false);
+  }),
+);
+
+it.effect("a workflow that can't say what is set outside the app still lists its settings", () =>
+  Effect.gen(function* () {
+    const { service } = yield* loaded({
+      ...loop(seeded()),
+      outside: () => Promise.reject(new Error("no warden")),
+    });
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 1);
+    assert.include(group?.outside?.problem ?? "", "no warden");
+    const wrong = yield* loaded({ ...loop(seeded()), outside: () => ({ title: 3 }) as never });
+    const [other] = (yield* wrong.service.list).groups;
+    assert.include(other?.outside?.problem ?? "", "couldn't say what is set outside the app");
   }),
 );
 

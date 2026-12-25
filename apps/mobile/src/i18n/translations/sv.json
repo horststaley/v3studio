@@ -13590,7 +13590,6 @@
   ],
   "8da2cb2319c96a81": "Kasta",
   "59366e6830d55dbe": ["Ångra version ", ["version"], "?"],
-  "2f181c9e91093970": "Det den versionen ändrade återställs, som en ny version. Senare ändringar finns kvar.",
   "0d090926f151eed5": "Ångra",
   "f2b33d6152a1e2bb": "Ändrad",
   "af2c9663141e8b97": "Endast läsning. En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
@@ -13661,5 +13660,25 @@
   "f896c412b1f4ca11": "Tagen vid en okänd commit",
   "45c74031b8664ea2": ["Tagen vid en äldre commit, ", { "i": 1, "v": "v" }],
   "acffdc2d09231f55": "Tagen medan den byggdes",
-  "a5a5dca20b8eb559": ["Tagen medan punkterna från omgång ", { "i": 1, "v": "v" }, " åtgärdades"]
+  "a5a5dca20b8eb559": ["Tagen medan punkterna från omgång ", { "i": 1, "v": "v" }, " åtgärdades"],
+  "8f884f76c9a89ee7": "Utgå från",
+  "154e77071bbb9c81": "Standardvärdena",
+  "89e9e7823936e2fb": ["En kopia av ", ["from"]],
+  "ac600c025dc89e93": ["Lägg till ", ["noun"]],
+  "80a4dbed28cc2918": "Den börjar avstängd. Välj dess inställningar och spara, följ sedan dess checklista på servern. Skrivskyddade inställningar kopieras aldrig.",
+  "023d555ef386a936": "Lägg till",
+  "2538513ad30fee21": "Namnet är upptaget.",
+  "d7c08994b7c63ee2": "Bokstäver, siffror, bindestreck och understreck, med en bokstav eller siffra först.",
+  "a39ff22bb3732462": [["name"], " (väntar)"],
+  "464ebe70e7bc0774": "Ta bort",
+  "08c41792a9c2ba89": "Varje inställning som den versionen ändrade återgår till vad den var före, även om en senare version också ändrade den. Senare ändringar av andra inställningar står kvar. Ångrandet sparas som en ny version.",
+  "f21c9317e60199ad": "Klart",
+  "b05898a627ef4f87": "Att göra",
+  "8a1e373581f2cdd8": "Kontrollera på servern",
+  "13ce14553c9d0094": [
+    "Av tills ",
+    { "i": 1, "v": "v" },
+    " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
+  ],
+  "4c069cfee965a908": "Spara för att se vad den behöver på servern."
 }

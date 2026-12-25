@@ -131,6 +131,25 @@ describe("the loop's settings", () => {
       message: 'name each reviewer with letters, digits, dashes and underscores, not "two words"',
     });
   });
+  it("lets a project added in the app wait, off, for its entry in the file", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const { reviewers: _reviewers, ...copied } = saved.entries["example"]!.values;
+    const added = (on: boolean) => ({
+      ...saved,
+      entries: {
+        ...saved.entries,
+        web: { on, values: { ...copied, project: "p2", repo: "owner/web" } },
+      },
+    });
+    expect(LOOP.check?.(added(false))).toEqual([]);
+    expect(LOOP.check?.(added(true))).toContainEqual(
+      expect.objectContaining({
+        entry: "web",
+        message: expect.stringContaining("no entry for web"),
+      }),
+    );
+  });
   it("leaves a value the app holds now be in the file, but checks it as the first settings", () => {
     settingsWith({});
     const saved = declared().now();

@@ -106,6 +106,41 @@ export const WorkflowSettingsVersion = Schema.Struct({
 });
 export type WorkflowSettingsVersion = typeof WorkflowSettingsVersion.Type;
 
+/** A value set outside the app, shown read-only beside the form: "Daily spending limit", "$20". */
+export const WorkflowSettingsOutsideItem = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+});
+export type WorkflowSettingsOutsideItem = typeof WorkflowSettingsOutsideItem.Type;
+
+/** Something an entry needs on the server before it can run; `done` is null when no one can tell from here. */
+export const WorkflowSettingsCheckItem = Schema.Struct({
+  label: Schema.String,
+  done: Schema.NullOr(Schema.Boolean),
+  /** What to do about it, or why it can't be told from here. */
+  how: Schema.optionalKey(Schema.String),
+});
+export type WorkflowSettingsCheckItem = typeof WorkflowSettingsCheckItem.Type;
+
+/** What the workflow says is set outside the app, as the warden's config, and changed there. */
+export const WorkflowSettingsOutside = Schema.Struct({
+  /** As in "Set at the warden". */
+  title: Schema.String,
+  /** How to change these values. */
+  change: Schema.String,
+  /** Why they can't be shown now; the form works as before. */
+  problem: Schema.NullOr(Schema.String),
+  shared: Schema.Array(WorkflowSettingsOutsideItem),
+  entries: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      items: Schema.Array(WorkflowSettingsOutsideItem),
+      checklist: Schema.Array(WorkflowSettingsCheckItem),
+    }),
+  ),
+});
+export type WorkflowSettingsOutside = typeof WorkflowSettingsOutside.Type;
+
 export const WorkflowSettingsGroup = Schema.Struct({
   declaration: WorkflowSettingsDeclaration,
   /** 0 while nothing was ever saved. A save names the version it edited. */
@@ -115,6 +150,14 @@ export const WorkflowSettingsGroup = Schema.Struct({
   history: Schema.Array(WorkflowSettingsVersion),
   /** Runs of the workflows these settings are for that have not ended: they keep what they started with. */
   runsUnderWay: Schema.Number,
+  outside: Schema.optionalKey(WorkflowSettingsOutside),
+  /**
+   * Where the workflow's files (`from`) say which entries there are: the entries added in the app
+   * that they don't list yet. Each stays off until they list it and give its read-only fields.
+   */
+  waiting: Schema.optionalKey(
+    Schema.Struct({ from: Schema.String, entries: Schema.Array(Schema.String) }),
+  ),
 });
 export type WorkflowSettingsGroup = typeof WorkflowSettingsGroup.Type;
 

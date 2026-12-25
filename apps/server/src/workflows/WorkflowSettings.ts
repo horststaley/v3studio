@@ -9,6 +9,7 @@ import {
   WorkflowSettingsError,
   type WorkflowSettingsGroup,
   type WorkflowSettingsList,
+  WorkflowSettingsOutside,
   type WorkflowSettingsProblem,
   type WorkflowSettingsSaveInput,
   type WorkflowSettingsSaveResult,
@@ -41,7 +42,14 @@ import {
   type SettingsSource,
   type Stored,
   undone,
+  waitingIn,
 } from "./settings.ts";
+
+const decodeOutside = Schema.decodeUnknownEffect(WorkflowSettingsOutside);
+// The page waits this long for what is set outside the app before showing why it couldn't.
+const OUTSIDE_WAIT = "10 seconds";
+const outsideFailure = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 /** A version as the table keeps it. */
 export interface SettingsRow extends Stored {
@@ -296,6 +304,28 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       return changes(one.declaration, read.before, read.after);
     };
 
+    /** What the workflow says is set outside the app, or why it couldn't say. */
+    const outsideOf = (one: Declared, values: WorkflowSettingsValues) => {
+      const read = one.outside;
+      if (read === undefined) return Effect.undefined;
+      return Effect.tryPromise({
+        try: async () => read(values),
+        catch: outsideFailure,
+      }).pipe(
+        Effect.flatMap((given) => decodeOutside(given)),
+        Effect.timeout(OUTSIDE_WAIT),
+        Effect.catch((error) =>
+          Effect.succeed<WorkflowSettingsOutside>({
+            title: "Set outside the app",
+            change: "",
+            problem: `The workflow couldn't say what is set outside the app: ${outsideFailure(error)}`,
+            shared: [],
+            entries: {},
+          }),
+        ),
+      );
+    };
+
     const group = Effect.fn("WorkflowSettings.group")(function* (
       file: string,
       one: Declared,
@@ -315,12 +345,19 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           };
         });
       const now = one.handle.now();
+      const values = { shared: now.shared, entries: now.entries };
+      const waiting = waitingIn(one, values);
+      const outside = yield* outsideOf(one, values);
       return {
         declaration: one.declaration,
         version: now.version,
-        values: { shared: now.shared, entries: now.entries },
+        values,
         history,
         runsUnderWay: yield* deps.runsUnderWay(file),
+        ...(outside === undefined ? {} : { outside }),
+        ...(entriesFromFiles(one) === undefined || one.seed === undefined
+          ? {}
+          : { waiting: { from: one.seed.from, entries: [...waiting].toSorted() } }),
       };
     });
 
@@ -378,37 +415,45 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         ...place,
         message: `A change here loosens a check, so it waits for your confirmation at the warden, which the app can't ask for yet. Change it in ${seed?.from ?? "the workflow's files"} on the server for now.`,
       }));
-      // Where entries have confirm fields, the files say which entries there are (`now` reads
-      // them so): one added or taken out here would not stay.
+      // Where entries have confirm fields, the files list their entries (`now` reads them so):
+      // one they list, taken out here, would come back. One added here waits, off, until they
+      // list it and give its confirm fields.
       const fromSeed = entriesFromFiles(at.declared);
+      const waiting = waitingIn(at.declared, values);
+      const from = seed?.from ?? "the workflow's files";
       const unlisted =
         fromSeed === undefined
           ? []
-          : [...new Set([...Object.keys(values.entries), ...Object.keys(fromSeed)])]
-              .filter(
-                (entry) =>
-                  (entryOf(values, entry) === undefined) !==
-                  (entryOf({ shared: {}, entries: fromSeed }, entry) === undefined),
-              )
-              .toSorted()
-              .map((entry) => ({
-                entry,
-                field: null,
-                message: `Which entries there are comes from ${seed?.from ?? "the workflow's files"}: add or take out ${entry} there.`,
-              }));
-      const found = [...unlisted, ...unconfirmed, ...problems(at.declared, values)];
+          : [
+              ...Object.keys(fromSeed)
+                .filter((entry) => entryOf(values, entry) === undefined)
+                .map((entry) => ({
+                  entry,
+                  field: null,
+                  message: `${entry} comes from ${from}: take it out there.`,
+                })),
+              ...[...waiting]
+                .filter((entry) => entryOf(values, entry)?.on === true)
+                .map((entry) => ({
+                  entry,
+                  field: null,
+                  message: `${entry} stays off until ${from} on the server lists it.`,
+                })),
+            ].toSorted((a, b) => a.entry.localeCompare(b.entry));
+      const found = [...unlisted, ...unconfirmed, ...problems(at.declared, values, waiting)];
       if (found.length > 0) {
         return yield* refusal(`Nothing was saved: ${found.map(problemText).join("; ")}`, found);
       }
       if (same(values, current)) return { version: now.version };
-      // An entry the files took out is hidden, not gone: its saved values go on into the new
-      // version, so they come back with it.
+      // An entry the files took out while it was on is hidden, not gone: its saved values go on
+      // into the new version, so they come back with it. One shown here and left out is taken out.
       const hidden =
         fromSeed === undefined
           ? {}
           : Object.fromEntries(
               Object.entries(live.get(name)?.values.entries ?? {}).filter(
-                ([entry]) => entryOf(values, entry) === undefined,
+                ([entry]) =>
+                  entryOf(values, entry) === undefined && entryOf(current, entry) === undefined,
               ),
             );
       const kept = { ...values, entries: { ...hidden, ...values.entries } };

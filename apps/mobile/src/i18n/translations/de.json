@@ -13763,7 +13763,6 @@
   ],
   "8da2cb2319c96a81": "Verwerfen",
   "59366e6830d55dbe": ["Version ", ["version"], " rückgängig machen?"],
-  "2f181c9e91093970": "Was diese Version geändert hat, wird als neue Version zurückgesetzt. Spätere Änderungen bleiben.",
   "0d090926f151eed5": "Rückgängig",
   "f2b33d6152a1e2bb": "Geändert",
   "af2c9663141e8b97": "Nur lesen. Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
@@ -13835,5 +13834,25 @@
     "Aufgenommen, während die Punkte aus Runde ",
     { "i": 1, "v": "v" },
     " behoben wurden"
-  ]
+  ],
+  "8f884f76c9a89ee7": "Ausgehen von",
+  "154e77071bbb9c81": "Standardwerte",
+  "89e9e7823936e2fb": ["Eine Kopie von ", ["from"]],
+  "ac600c025dc89e93": [["noun"], " hinzufügen"],
+  "80a4dbed28cc2918": "Es startet ausgeschaltet. Wähle seine Einstellungen und speichere, dann folge seiner Checkliste auf dem Server. Schreibgeschützte Einstellungen werden nie kopiert.",
+  "023d555ef386a936": "Hinzufügen",
+  "2538513ad30fee21": "Dieser Name ist vergeben.",
+  "d7c08994b7c63ee2": "Buchstaben, Ziffern, Bindestriche und Unterstriche, beginnend mit einem Buchstaben oder einer Ziffer.",
+  "a39ff22bb3732462": [["name"], " (wartet)"],
+  "464ebe70e7bc0774": "Entfernen",
+  "08c41792a9c2ba89": "Jede Einstellung, die diese Version geändert hat, kehrt zu ihrem vorherigen Wert zurück, auch wenn eine spätere Version sie ebenfalls geändert hat. Spätere Änderungen an anderen Einstellungen bleiben. Das Rückgängigmachen wird als neue Version gespeichert.",
+  "f21c9317e60199ad": "Erledigt",
+  "b05898a627ef4f87": "Offen",
+  "8a1e373581f2cdd8": "Auf dem Server prüfen",
+  "13ce14553c9d0094": [
+    "Aus, bis ",
+    { "i": 1, "v": "v" },
+    " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
+  ],
+  "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht."
 }

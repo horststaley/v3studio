@@ -161,6 +161,7 @@ fn round_trip(
         spend: None,
         holds: None,
         session: None,
+        settings: None,
     })
 }
 
@@ -509,4 +510,27 @@ fn every_reply_and_record_carries_the_policy_version() {
     for record in audit_lines(&dir) {
         assert_eq!(record["policy_version"], version, "{record}");
     }
+}
+
+#[test]
+fn settings_without_a_config_shows_only_the_policy_files() {
+    let dir = temp_dir("settings");
+    let w = warden(&dir, "");
+    let reply = w.handle(br#"{"op":"settings"}"#, None, 1);
+    assert_eq!(reply.decision, Verdict::Allow);
+    assert!(reply.seq.is_some());
+    let shown = serde_json::to_value(&reply).unwrap()["settings"].clone();
+    assert_eq!(
+        shown,
+        serde_json::json!({
+            "daily_floors": null,
+            "builders_change_ci": null,
+            "gate": null,
+            "policies": ["base.cedar"],
+        })
+    );
+    // It takes nothing else.
+    let refused = w.handle(br#"{"op":"settings","repo":"o/r"}"#, None, 2);
+    assert_eq!(refused.decision, Verdict::Deny);
+    assert!(refused.settings.is_none());
 }

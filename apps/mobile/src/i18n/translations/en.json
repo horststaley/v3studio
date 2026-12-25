@@ -13517,7 +13517,6 @@
   ],
   "8da2cb2319c96a81": "Discard",
   "59366e6830d55dbe": ["Undo version ", ["version"], "?"],
-  "2f181c9e91093970": "What that version changed is set back, as a new version. Later changes stay.",
   "0d090926f151eed5": "Undo",
   "f2b33d6152a1e2bb": "Changed",
   "af2c9663141e8b97": "Read only. A change here loosens a check, so it waits for your confirmation at the warden. Until the app can ask for that, change it in the workflow's files on the server.",
@@ -13585,5 +13584,25 @@
   "f896c412b1f4ca11": "Taken at an unknown commit",
   "45c74031b8664ea2": ["Taken at an older commit, ", { "i": 1, "v": "v" }],
   "acffdc2d09231f55": "Taken while it was being built",
-  "a5a5dca20b8eb559": ["Taken while round ", { "i": 1, "v": "v" }, "'s points were being fixed"]
+  "a5a5dca20b8eb559": ["Taken while round ", { "i": 1, "v": "v" }, "'s points were being fixed"],
+  "8f884f76c9a89ee7": "Start from",
+  "154e77071bbb9c81": "The defaults",
+  "89e9e7823936e2fb": ["A copy of ", ["from"]],
+  "ac600c025dc89e93": ["Add ", ["noun"]],
+  "80a4dbed28cc2918": "It starts off. Pick its settings and save, then follow its checklist on the server. Read-only settings are never copied.",
+  "023d555ef386a936": "Add",
+  "2538513ad30fee21": "That name is taken.",
+  "d7c08994b7c63ee2": "Letters, digits, dashes and underscores, starting with a letter or digit.",
+  "a39ff22bb3732462": [["name"], " (waiting)"],
+  "464ebe70e7bc0774": "Remove",
+  "08c41792a9c2ba89": "Each setting that version changed goes back to what it was before it, even if a later version changed it too. Later changes to other settings stay. The undo is saved as a new version.",
+  "f21c9317e60199ad": "Done",
+  "b05898a627ef4f87": "To do",
+  "8a1e373581f2cdd8": "Check on the server",
+  "13ce14553c9d0094": [
+    "Off until ",
+    { "i": 1, "v": "v" },
+    " on the server lists it. Its read-only settings come from there too."
+  ],
+  "4c069cfee965a908": "Save it to see what it needs on the server."
 }

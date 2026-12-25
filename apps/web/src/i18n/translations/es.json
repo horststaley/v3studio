@@ -23568,5 +23568,27 @@
   "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
   "008e855a5df2d382": "Imágenes de la ejecución",
   "a03f4118d6378001": "Tomada mientras se construía",
-  "d1e29b1e2b3d7e01": ["Tomada mientras se corregían los puntos de la ronda ", ["round"]]
+  "d1e29b1e2b3d7e01": ["Tomada mientras se corregían los puntos de la ronda ", ["round"]],
+  "8f884f76c9a89ee7": "Empezar desde",
+  "154e77071bbb9c81": "Los valores predeterminados",
+  "89e9e7823936e2fb": ["Una copia de ", ["from"]],
+  "a618e5a51b11adb5": ["Añadir ", { "i": 1, "v": "v" }],
+  "5b564b208fc73c46": "En espera",
+  "60bd4635e6f42da1": "Quitar",
+  "13ce14553c9d0094": [
+    "Desactivado hasta que ",
+    { "i": 1, "v": "v" },
+    " en el servidor lo incluya. Sus ajustes de solo lectura también vienen de ahí."
+  ],
+  "c984810134fa98b2": "Empieza desactivado. Elige sus ajustes y guarda; luego sigue su lista de comprobación en el servidor. Los ajustes de solo lectura nunca se copian.",
+  "a437672b1e4954c5": "Ese nombre ya está en uso.",
+  "54464d1b8a840457": "Letras, dígitos, guiones y guiones bajos, empezando por una letra o un dígito.",
+  "b886153a3cdc90e4": "Empezar desde",
+  "07e218b0d6c395f7": "Los valores predeterminados",
+  "1f3ba9d930ec9dd9": "Añadir",
+  "4c069cfee965a908": "Guárdalo para ver lo que necesita en el servidor.",
+  "d8007cf19d4f0a9e": "Antes de que pueda ejecutarse",
+  "36fd0d2015ef155d": "Hecho",
+  "529164e82fbd355e": "Pendiente",
+  "c960fec0d47e6536": "Comprobar en el servidor"
 }

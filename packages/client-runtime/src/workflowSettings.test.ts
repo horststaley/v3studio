@@ -5,12 +5,15 @@ import {
   changedCount,
   fieldGroups,
   formKey,
+  newEntry,
+  newEntryProblem,
   pickedEntry,
   problemsAt,
   branchNames,
   spanParts,
   spanText,
   valueText,
+  waitingEntries,
   withEntry,
   withValue,
 } from "./workflowSettings.ts";
@@ -183,5 +186,55 @@ describe("editing a draft", () => {
     expect(pickedEntry(["api", "app"], "gone", true)).toBe("api");
     expect(pickedEntry(["api", "app"], null, true)).toBe("api");
     expect(pickedEntry([], null, true)).toBeNull();
+  });
+});
+
+describe("adding an entry", () => {
+  const declaration: WorkflowSettingsDeclaration = {
+    name: "loop",
+    title: "Loop",
+    entryNoun: "project",
+    shared: [],
+    fields: [
+      field("project", "choice", { from: "projects" }),
+      field("base", "choice", { from: "branches", project: "project", default: "main" }),
+      field("rounds", "number", { default: 3 }),
+      field("labels", "choices"),
+      field("reviewers", "model-slots", { confirm: true }),
+    ],
+  };
+  const app = {
+    on: true,
+    values: { project: "p1", base: "dev", rounds: 5, labels: ["loop"], reviewers: [] },
+  };
+
+  it("checks the name as the server does", () => {
+    expect(newEntryProblem("", ["app"])).toBe("empty");
+    expect(newEntryProblem("two words", ["app"])).toBe("name");
+    expect(newEntryProblem("-web", ["app"])).toBe("name");
+    expect(newEntryProblem("constructor", ["app"])).toBe("name");
+    expect(newEntryProblem("app", ["app"])).toBe("taken");
+    expect(newEntryProblem("web_2", ["app"])).toBeNull();
+  });
+
+  it("starts off, from the defaults or a copy, never with read-only fields or the project", () => {
+    expect(newEntry(declaration)).toEqual({ on: false, values: { base: "main", rounds: 3 } });
+    expect(newEntry(declaration, app)).toEqual({
+      on: false,
+      values: { base: "main", rounds: 5, labels: ["loop"] },
+    });
+  });
+
+  it("counts an entry taken out, and knows which entries wait for the files", () => {
+    const saved = { shared: {}, entries: { app, old: { on: false, values: {} } } };
+    const draft = { shared: {}, entries: { app, web: newEntry(declaration) } };
+    expect(changedCount(declaration, saved, { shared: {}, entries: { app } })).toBe(1);
+    expect([...waitingEntries({ values: saved }, draft)]).toEqual([]);
+    expect([
+      ...waitingEntries(
+        { values: saved, waiting: { from: "projects.json", entries: ["old"] } },
+        { ...draft, entries: { ...draft.entries, old: saved.entries.old } },
+      ),
+    ]).toEqual(["web", "old"]);
   });
 });

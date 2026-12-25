@@ -2230,3 +2230,32 @@ fn a_session_goes_over_the_socket_and_a_claim_no_one_hears_is_revoked() {
         );
     }
 }
+
+#[test]
+fn settings_shows_the_floors_and_never_a_key_or_id() {
+    let s = setup("settings");
+    let w = s.warden_choosing(
+        Box::new(s.studio.clone()),
+        PROXY.uid,
+        BTreeSet::from(["p".to_owned()]),
+    );
+    let reply = ask(&w, json!({"op": "settings"}), None);
+    assert_eq!(reply.decision, Verdict::Allow);
+    let text = serde_json::to_string(&reply).unwrap();
+    assert!(!text.contains(CLIENT_ID), "the App's id is shown: {text}");
+    let key = s.key.pem.to_string_lossy();
+    assert!(
+        !text.contains(key.as_ref()),
+        "the App's key is named: {text}"
+    );
+    let shown: Value = serde_json::from_str(&text).unwrap();
+    // Only these, so no installation id or other part of the config rides along.
+    let fields: Vec<&String> = shown["settings"].as_object().unwrap().keys().collect();
+    assert_eq!(
+        fields,
+        ["daily_floors", "builders_change_ci", "gate", "policies"]
+    );
+    assert_eq!(shown["settings"]["daily_floors"], json!({"p": 1000}));
+    assert_eq!(shown["settings"]["builders_change_ci"], json!(["p"]));
+    assert_eq!(shown["settings"]["gate"], Value::Null);
+}

@@ -10,6 +10,7 @@ import {
   type WorkflowSettingsEntry,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
+  type WorkflowSettingsOutside,
   type WorkflowSettingsProblem,
   type WorkflowSettingsValues,
   WorkflowSettingsError,
@@ -17,7 +18,18 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import { plural, part, T, useGT, useMessages, Var } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon, HistoryIcon, LockIcon, Undo2Icon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleHelpIcon,
+  GitBranchIcon,
+  HistoryIcon,
+  LockIcon,
+  PlusIcon,
+  Trash2Icon,
+  Undo2Icon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -46,6 +58,15 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import {
   NumberField,
@@ -63,6 +84,8 @@ import {
   changedCount,
   fieldGroups,
   formKey,
+  newEntry,
+  newEntryProblem,
   pickedEntry,
   problemsAt,
   sameValue,
@@ -71,6 +94,7 @@ import {
   spanParts,
   spanText,
   valueText,
+  waitingEntries,
   withEntry,
   withValue,
   type WorkflowSettingsJson as Json,
@@ -168,6 +192,8 @@ function GroupEditor({
   const picked = pickedEntry(names, entry, hasShared);
   const shownShared = picked === null;
   const changed = changedCount(declaration, group.values, draft);
+  const waiting = waitingEntries(group, draft);
+  const [adding, setAdding] = useState(false);
 
   const fail = (error: unknown) => {
     if (isSettingsError(error)) {
@@ -217,6 +243,43 @@ function GroupEditor({
 
   const shownEntry = shownShared ? undefined : draft.entries[picked];
   const savedEntry = shownShared ? undefined : group.values.entries[picked];
+  const shownWaiting = !shownShared && waiting.has(picked);
+  // Only an entry added in the app can be taken out here: the files bring back one they list.
+  const removable = !shownShared && (shownWaiting || savedEntry === undefined);
+  const addEntry = (name: string, from: string | null) => {
+    setDraft((current) => ({
+      ...current,
+      entries: {
+        ...current.entries,
+        [name]: newEntry(declaration, from === null ? undefined : current.entries[from]),
+      },
+    }));
+    onPickEntry(name);
+  };
+  const addButton =
+    declaration.entryNoun === undefined ? null : (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="w-full justify-start"
+        disabled={!canSave || busy}
+        onClick={() => setAdding(true)}
+      >
+        <PlusIcon />
+        <T>
+          Add <Var>{declaration.entryNoun}</Var>
+        </T>
+      </Button>
+    );
+  const removeEntry = (name: string) => {
+    setDraft((current) => ({
+      ...current,
+      entries: Object.fromEntries(
+        Object.entries(current.entries).filter(([other]) => other !== name),
+      ),
+    }));
+    onPickEntry(null);
+  };
   const fields = shownShared ? declaration.shared : declaration.fields;
   const values = shownShared ? draft.shared : (shownEntry?.values ?? {});
   const savedValues = shownShared ? group.values.shared : (savedEntry?.values ?? {});
@@ -255,6 +318,7 @@ function GroupEditor({
               </SelectPopup>
             </Select>
           </div>
+          {addButton === null ? null : <div className="mt-1 md:hidden">{addButton}</div>}
           <ul className="hidden space-y-0.5 md:block">
             {names.map((name) => (
               <li key={name}>
@@ -265,7 +329,11 @@ function GroupEditor({
                   className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent aria-[current=page]:font-medium"
                 >
                   <span className="truncate">{name}</span>
-                  {draft.entries[name]?.on === false ? (
+                  {waiting.has(name) ? (
+                    <Badge variant="outline">
+                      <T context="a workflow project that waits for the server's files">Waiting</T>
+                    </Badge>
+                  ) : draft.entries[name]?.on === false ? (
                     <Badge variant="outline">
                       <T context="a workflow project turned off">Off</T>
                     </Badge>
@@ -285,7 +353,16 @@ function GroupEditor({
                 </button>
               </li>
             ) : null}
+            {addButton === null ? null : <li>{addButton}</li>}
           </ul>
+          {adding && declaration.entryNoun !== undefined ? (
+            <AddEntryDialog
+              noun={declaration.entryNoun}
+              names={names}
+              onAdd={addEntry}
+              onClose={() => setAdding(false)}
+            />
+          ) : null}
         </nav>
 
         <div className="min-w-0 space-y-5">
@@ -298,7 +375,7 @@ function GroupEditor({
                 <label className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Switch
                     checked={shownEntry.on}
-                    disabled={!canSave || busy}
+                    disabled={!canSave || busy || (shownWaiting && !shownEntry.on)}
                     onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
                     aria-label={gt`Starts runs`}
                   />
@@ -311,6 +388,17 @@ function GroupEditor({
               )}
             </div>
             <div className="flex items-center gap-2">
+              {removable ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canSave || busy}
+                  onClick={() => removeEntry(picked)}
+                >
+                  <Trash2Icon />
+                  <T context="take a workflow project out of the settings">Remove</T>
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="outline"
@@ -352,7 +440,14 @@ function GroupEditor({
               </T>
             )}
           </p>
-          {shownEntry !== undefined && !shownEntry.on ? (
+          {shownWaiting && group.waiting !== undefined ? (
+            <p className="px-1 text-sm text-muted-foreground">
+              <T>
+                Off until <Var>{group.waiting.from}</Var> on the server lists it. Its read-only
+                settings come from there too.
+              </T>
+            </p>
+          ) : shownEntry !== undefined && !shownEntry.on ? (
             <p className="px-1 text-sm text-muted-foreground">
               <T>Turned off: no new runs start for it. Its settings are kept.</T>
             </p>
@@ -409,6 +504,14 @@ function GroupEditor({
             </SettingsSection>
           ))}
 
+          {group.outside === undefined ? null : (
+            <Outside
+              outside={group.outside}
+              entry={shownShared ? null : picked}
+              saved={savedEntry !== undefined}
+            />
+          )}
+
           <History
             group={group}
             onUndo={(version) => void undoNow(version)}
@@ -417,6 +520,197 @@ function GroupEditor({
         </div>
       </div>
     </div>
+  );
+}
+
+function AddEntryDialog({
+  noun,
+  names,
+  onAdd,
+  onClose,
+}: {
+  readonly noun: string;
+  readonly names: ReadonlyArray<string>;
+  readonly onAdd: (name: string, from: string | null) => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [name, setName] = useState("");
+  const [from, setFrom] = useState<string>(NONE);
+  const [tried, setTried] = useState(false);
+  const problem = newEntryProblem(name.trim(), names);
+  const add = () => {
+    setTried(true);
+    if (problem !== null) return;
+    onAdd(name.trim(), from === NONE ? null : from);
+    onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            <T>
+              Add <Var>{noun}</Var>
+            </T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              It starts off. Pick its settings and save, then follow its checklist on the server.
+              Read-only settings are never copied.
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id="workflow-settings-add-entry"
+            className="grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              add();
+            }}
+          >
+            <div className="grid gap-1.5">
+              <label htmlFor="workflow-settings-entry-name" className="text-sm font-medium">
+                <T>Name</T>
+              </label>
+              <Input
+                id="workflow-settings-entry-name"
+                autoFocus
+                value={name}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setName(event.target.value)}
+              />
+              <p
+                className={
+                  tried && problem !== null
+                    ? "text-xs text-destructive-foreground"
+                    : "text-xs text-muted-foreground"
+                }
+                role={tried && problem !== null ? "alert" : undefined}
+              >
+                {tried && problem === "taken" ? (
+                  <T>That name is taken.</T>
+                ) : (
+                  <T>Letters, digits, dashes and underscores, starting with a letter or digit.</T>
+                )}
+              </p>
+            </div>
+            {names.length === 0 ? null : (
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium">
+                  <T>Start from</T>
+                </span>
+                <Select value={from} onValueChange={(value) => setFrom(value ?? NONE)}>
+                  <SelectTrigger size="sm" aria-label={gt`Start from`}>
+                    <SelectValue>
+                      {from === NONE ? gt`The defaults` : gt`A copy of ${{ from }}`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value={NONE}>
+                      <T>The defaults</T>
+                    </SelectItem>
+                    {names.map((other) => (
+                      <SelectItem key={other} value={other}>
+                        {gt`A copy of ${{ from: other }}`}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            )}
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button type="submit" form="workflow-settings-add-entry">
+            <T context="add a workflow project to the settings">Add</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** What the workflow says is set outside the app, read-only, and an entry's checklist. */
+function Outside({
+  outside,
+  entry,
+  saved,
+}: {
+  readonly outside: WorkflowSettingsOutside;
+  readonly entry: string | null;
+  readonly saved: boolean;
+}) {
+  const own = entry === null ? undefined : outside.entries[entry];
+  const items = entry === null ? outside.shared : (own?.items ?? []);
+  return (
+    <SettingsSection
+      title={outside.title}
+      icon={<LockIcon className="size-3.5" />}
+      description={outside.change === "" ? undefined : outside.change}
+    >
+      {outside.problem === null ? null : (
+        <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4" role="status">
+          {outside.problem}
+        </p>
+      )}
+      {items.map((item) => (
+        <div
+          key={item.label}
+          className="flex flex-col gap-1 px-3 py-2.5 text-sm sm:flex-row sm:justify-between sm:gap-6 sm:px-4"
+        >
+          <span className="text-muted-foreground">{item.label}</span>
+          <span className="min-w-0 break-words font-medium sm:text-right">{item.value}</span>
+        </div>
+      ))}
+      {entry !== null && own === undefined && !saved ? (
+        <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
+          <T>Save it to see what it needs on the server.</T>
+        </p>
+      ) : null}
+      {own === undefined || own.checklist.length === 0 ? null : (
+        <div className="space-y-2 px-3 py-3 sm:px-4">
+          <p className="text-sm font-medium">
+            <T>Before it can run</T>
+          </p>
+          <ul className="space-y-2.5">
+            {own.checklist.map((item) => (
+              <li key={item.label} className="flex gap-2 text-sm">
+                {item.done === true ? (
+                  <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+                ) : item.done === false ? (
+                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+                ) : (
+                  <CircleHelpIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                )}
+                <div className="min-w-0 space-y-0.5">
+                  <p>
+                    {item.label}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      {item.done === true ? (
+                        <T context="a checklist item that is done">Done</T>
+                      ) : item.done === false ? (
+                        <T context="a checklist item still to do">To do</T>
+                      ) : (
+                        <T context="a checklist item the app can't check">Check on the server</T>
+                      )}
+                    </span>
+                  </p>
+                  {item.done === true || item.how === undefined ? null : (
+                    <p className="text-xs text-muted-foreground">{item.how}</p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </SettingsSection>
   );
 }
 

@@ -23673,5 +23673,27 @@
   "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
   "008e855a5df2d382": "Images de l'exécution",
   "a03f4118d6378001": "Prise pendant la construction",
-  "d1e29b1e2b3d7e01": ["Prise pendant la correction des points du tour ", ["round"]]
+  "d1e29b1e2b3d7e01": ["Prise pendant la correction des points du tour ", ["round"]],
+  "8f884f76c9a89ee7": "Partir de",
+  "154e77071bbb9c81": "Les valeurs par défaut",
+  "89e9e7823936e2fb": ["Une copie de ", ["from"]],
+  "a618e5a51b11adb5": ["Ajouter ", { "i": 1, "v": "v" }],
+  "5b564b208fc73c46": "En attente",
+  "60bd4635e6f42da1": "Retirer",
+  "13ce14553c9d0094": [
+    "Désactivé jusqu'à ce que ",
+    { "i": 1, "v": "v" },
+    " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
+  ],
+  "c984810134fa98b2": "Il démarre désactivé. Choisissez ses paramètres et enregistrez, puis suivez sa liste de vérification sur le serveur. Les paramètres en lecture seule ne sont jamais copiés.",
+  "a437672b1e4954c5": "Ce nom est déjà pris.",
+  "54464d1b8a840457": "Lettres, chiffres, tirets et tirets bas, en commençant par une lettre ou un chiffre.",
+  "b886153a3cdc90e4": "Partir de",
+  "07e218b0d6c395f7": "Les valeurs par défaut",
+  "1f3ba9d930ec9dd9": "Ajouter",
+  "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur.",
+  "d8007cf19d4f0a9e": "Avant de pouvoir s'exécuter",
+  "36fd0d2015ef155d": "Fait",
+  "529164e82fbd355e": "À faire",
+  "c960fec0d47e6536": "À vérifier sur le serveur"
 }

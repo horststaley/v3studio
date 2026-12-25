@@ -15,6 +15,20 @@ interface Reply {
   readonly reasons: ReadonlyArray<string>;
   readonly seq?: number;
   readonly holds?: ReadonlyArray<unknown>;
+  readonly settings?: unknown;
+}
+
+/** What the warden's config holds that is safe to show, as its `settings` request answers. */
+export interface WardenSettings {
+  /** Millionths of a US dollar a day, by V3 Studio project id; null without spending set up. */
+  readonly daily_floors: Readonly<Record<string, number>> | null;
+  readonly builders_change_ci: ReadonlyArray<string> | null;
+  readonly gate: {
+    readonly reviewers: ReadonlyArray<string>;
+    readonly repos: Readonly<Record<string, { readonly required_checks: ReadonlyArray<string> }>>;
+    readonly confirmed_sessions: number;
+  } | null;
+  readonly policies: ReadonlyArray<string>;
 }
 
 // A gate reads GitHub and V3 Studio for up to about 75 seconds before it answers.
@@ -27,7 +41,7 @@ const BUSY = [
   "over the warden's rate for gate and permit requests",
 ];
 
-const exchange = (address: WardenAddress, request: object): Promise<Reply> =>
+const exchange = (address: WardenAddress, request: object, answerMs = ANSWER_MS): Promise<Reply> =>
   new Promise((resolve, reject) => {
     const socket =
       address.path !== undefined
@@ -42,10 +56,8 @@ const exchange = (address: WardenAddress, request: object): Promise<Reply> =>
       outcome();
     };
     socket.setEncoding("utf8");
-    socket.setTimeout(ANSWER_MS, () =>
-      settle(() =>
-        reject(new Error(`the warden didn't answer within ${ANSWER_MS / 1000} seconds`)),
-      ),
+    socket.setTimeout(answerMs, () =>
+      settle(() => reject(new Error(`the warden didn't answer within ${answerMs / 1000} seconds`))),
     );
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: string) => {
@@ -83,9 +95,9 @@ const readReply = (value: unknown): Reply => {
   return reply as Reply;
 };
 
-const ask = (address: WardenAddress, request: object) =>
+const ask = (address: WardenAddress, request: object, answerMs?: number) =>
   Effect.tryPromise({
-    try: () => exchange(address, request),
+    try: () => exchange(address, request, answerMs),
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
@@ -148,3 +160,27 @@ export const holdsOn = (address: WardenAddress, pr: string) =>
       ? Effect.succeed(reply.holds.length)
       : Effect.fail(new Error(`the warden didn't list the holds: ${reply.reasons.join("; ")}`)),
   );
+
+// The settings page waits on this answer, which reads only the warden's own config.
+const SETTINGS_MS = 5_000;
+
+/**
+ * What the warden's config holds that is safe to show, or null from a warden installed before it
+ * could say: it refuses the request as one it doesn't know.
+ */
+export const settings = (address: WardenAddress): Effect.Effect<WardenSettings | null, Error> =>
+  Effect.flatMap(ask(address, { op: "settings" }, SETTINGS_MS), (reply) => {
+    if (
+      reply.decision === "allow" &&
+      typeof reply.settings === "object" &&
+      reply.settings !== null
+    ) {
+      return Effect.succeed(reply.settings as WardenSettings);
+    }
+    if (reply.reasons.some((reason) => reason.includes("unknown variant `settings`"))) {
+      return Effect.succeed(null);
+    }
+    return Effect.fail(
+      new Error(`the warden didn't show its settings: ${reply.reasons.join("; ")}`),
+    );
+  });
