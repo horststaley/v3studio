@@ -1389,7 +1389,7 @@ export function WorkflowInbox({
               stepsRun={detail.data?.run ?? null}
               environmentId={environmentId}
               pictured={workflowPicturedSteps(
-                detail.data?.run.runId === detailRunId ? detail.data.steps : null,
+                detail.data?.run?.runId === detailRunId ? detail.data.steps : null,
               )}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}

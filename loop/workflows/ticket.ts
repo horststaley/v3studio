@@ -562,7 +562,7 @@ export const ticket = workflow(
             title: "Checking who saw the screens",
             group: words.round(round),
             outcome: words.picturesOutcome,
-            bookkeeping: (read) => read.hold === null && read.points.length === 0,
+            bookkeeping: (read) => !read.moved && read.hold === null && read.points.length === 0,
           },
         },
         Effect.gen(function* () {

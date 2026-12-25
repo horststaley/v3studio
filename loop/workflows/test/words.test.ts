@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fixOutcome } from "../lib/words.ts";
+import { fixOutcome, picturesOutcome } from "../lib/words.ts";
 
 const BEFORE = "a".repeat(40);
 const AFTER = "b".repeat(40);
@@ -106,5 +106,22 @@ describe("a fix step's outcome", () => {
         head: BEFORE,
       }),
     ).toBe("Opus pushed nothing");
+  });
+});
+
+describe("the screens check's outcome", () => {
+  it("says the head moved rather than that nothing changed a screen, and gives the hold or who looked otherwise", () => {
+    expect(picturesOutcome({ moved: true, hold: null, points: [] })).toBe(
+      "A new commit came in before the screens were checked",
+    );
+    expect(picturesOutcome({ moved: false, hold: null, points: [] })).toBe("It changes no screen");
+    expect(picturesOutcome({ moved: false, hold: "Held.", points: ["KIMI didn't look"] })).toEqual({
+      text: "Held.",
+      points: ["KIMI didn't look"],
+    });
+    expect(picturesOutcome({ moved: false, hold: null, points: ["KIMI looked"] })).toEqual({
+      text: "A reviewer who can read images looked at the screens",
+      points: ["KIMI looked"],
+    });
   });
 });

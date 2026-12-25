@@ -176,11 +176,13 @@ export const gateOutcome = (gated: Gate) =>
 
 /** Whether the head's screens were seen, with a line for each reviewer. */
 export const picturesOutcome = (checked: PicturesCheck) =>
-  checked.hold !== null
-    ? { text: checked.hold, points: checked.points }
-    : checked.points.length === 0
-      ? "It changes no screen"
-      : { text: "A reviewer who can read images looked at the screens", points: checked.points };
+  checked.moved
+    ? "A new commit came in before the screens were checked"
+    : checked.hold !== null
+      ? { text: checked.hold, points: checked.points }
+      : checked.points.length === 0
+        ? "It changes no screen"
+        : { text: "A reviewer who can read images looked at the screens", points: checked.points };
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {
