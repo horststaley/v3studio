@@ -860,7 +860,7 @@ const beforeAnswers = () => {
 };
 
 describe("a project that names its screens", () => {
-  const screens = { paths: ["apps/web/**"], phone: ["apps/mobile/**"] };
+  const screens = { paths: ["apps/web/**"], phone: ["apps/mobile/**"], seeing: ["first"] };
   /** The default agents, with the builder's PR changing `files`. */
   const changing =
     (files: ReadonlyArray<string>): Scenario["agent"] =>

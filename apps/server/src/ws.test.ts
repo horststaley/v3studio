@@ -184,6 +184,8 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
+import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -1680,6 +1682,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Workflows.layerDisabled,
   Layer.mock(WorkflowPictures.WorkflowPictures)({ ofRun: () => Effect.succeed(new Map()) }),
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+  Layer.mock(WorkflowSettings.WorkflowSettings)({}),
+  Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(SecretResolver.SecretResolver)({}),
   Layer.mock(GuestShareService.GuestShareService)({}),

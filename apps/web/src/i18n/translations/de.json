@@ -23487,6 +23487,116 @@
   "42473bd332ae2a3b": "Sie versucht es von selbst erneut, oder Fortsetzen versucht es jetzt.",
   "c037a1ccf18eab47": [["step"], " · fehlgeschlagen"],
   "73d9fb05b4ca49bd": [["step"], " · fehlgeschlagen: ", ["reason"]],
+  "5c61461850239a1a": "Workflow-Einstellungen konnten nicht gelesen werden",
+  "27dbf61897f2a0f6": "Kein Workflow hat Einstellungen",
+  "ad22a0e4e5000e69": "Eine Workflow-Datei, die mit T3.settings Einstellungen deklariert, bekommt hier ihr Formular.",
+  "1ce275e97ca6fa95": "Nichts wurde gespeichert",
+  "985af7dd147add05": "Anzuzeigende Einstellungen",
+  "cc059f86f0920d11": "Gemeinsam",
+  "2ca81cf2edfbd163": "Startet Läufe",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Speichern",
+        "one": [["changed"], " Änderung speichern"],
+        "other": [["changed"], " Änderungen speichern"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "Sekunden",
+  "3079611f0353811f": "Minuten",
+  "54cfc941ce5eb384": "Stunden",
+  "aba3f673b73d9a9a": "Tage",
+  "ac3140520860ff19": "Wochen",
+  "420d6223a90d1083": "Einheit",
+  "81d6edcfb8f05e58": "Wähle zuerst das Projekt.",
+  "4eca866525b47030": "Standard des Servers verwenden",
+  "83557aa9b4d1c4a9": [["where"], "ausgeschaltet"],
+  "25778e90bcffb8c0": [["where"], "hinzugefügt"],
+  "cf578c48e354b003": [["where"], "entfernt"],
+  "204a6ec18895c1dd": [["where"], "eingeschaltet"],
+  "a81c3a40131de70c": [["where"], ["title"], " bearbeitet"],
+  "33f26ea7b031bbfb": "keine",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Verlauf",
+  "2975b2af3046e1bc": "Workflow-Einstellungen werden geladen…",
+  "012f2f5b52c0cbed": "Gemeinsam",
+  "d7b0942fd3dc9dd3": "Aus",
+  "3c3c91aede4cf36f": "An",
+  "645cda4bd651e224": [
+    "Laufende Läufe (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
+  ],
+  "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
+  "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
+  "05f187fb9e8beda0": "Geändert",
+  "58eedc0166d16a3e": "Nur lesen",
+  "dfed4e8836eb9516": "Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
+  "ff2b1b3f373a3e9e": [
+    "Standard: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Standard: an",
+  "b1e72993a30d6743": "Standard: aus",
+  "a87212dee280b4c9": "Keine",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (nicht gefunden)"
+  ],
+  "b22deab3a031b37c": "Der gespeicherte Wert ist gerade nicht unter den Auswahlmöglichkeiten. Er bleibt, bis du einen anderen wählst.",
+  "746590dd269a274e": "Keine Labels",
+  "99425b3c1e3bc56c": "Ein gespeichertes Label, das der Tracker nicht mehr führt, bleibt, bis du es entfernst.",
+  "2681d6a48e7ed226": "Das Projekt ist nicht auf diesem Server, daher können seine Branches nicht aufgelistet werden.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist gerade kein Branch des Projekts. Er bleibt, bis du einen anderen wählst."
+  ],
+  "52907942889a7b58": "Kein Modell festgelegt.",
+  "588086943b6ac521": "Standard des Servers verwenden · Modell wählen",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist nicht auf diesem Server (nicht gefunden)"
+  ],
+  "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Rückgängig",
+  "b7a7d242d3a3f32f": "Einstellungen",
+  "26d5e12afe2aea35": "Einstellungen",
+  "82148bd9b30f6361": "Millisekunden",
+  "e082466cc5345dcf": "Keine Treffer",
+  "89f3894a3a93c33b": "Eine gespeicherte Auswahl, die dieses Feld nicht mehr anbietet, bleibt, bis du sie entfernst.",
+  "4bdcd7a7e0a60909": "an",
+  "709c52f644d0a54d": "aus",
+  "0d20e4ad54010fe6": "Modell wählen",
   "dba53c16b76c885d": [["view"], " · aufgenommen von ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [
     ["view"],

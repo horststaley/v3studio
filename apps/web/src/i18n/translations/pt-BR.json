@@ -23422,6 +23422,116 @@
   "42473bd332ae2a3b": "Ela tenta novamente sozinha, ou Retomar tenta agora.",
   "c037a1ccf18eab47": [["step"], " · falhou"],
   "73d9fb05b4ca49bd": [["step"], " · falhou: ", ["reason"]],
+  "5c61461850239a1a": "Não foi possível ler as configurações do fluxo de trabalho",
+  "27dbf61897f2a0f6": "Nenhum fluxo de trabalho tem configurações",
+  "ad22a0e4e5000e69": "Um arquivo de fluxo de trabalho que declara configurações com T3.settings tem seu formulário aqui.",
+  "1ce275e97ca6fa95": "Nada foi salvo",
+  "985af7dd147add05": "Configurações a mostrar",
+  "cc059f86f0920d11": "Compartilhado",
+  "2ca81cf2edfbd163": "Inicia execuções",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Salvar",
+        "one": ["Salvar ", ["changed"], " alteração"],
+        "other": ["Salvar ", ["changed"], " alterações"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "segundos",
+  "3079611f0353811f": "minutos",
+  "54cfc941ce5eb384": "horas",
+  "aba3f673b73d9a9a": "dias",
+  "ac3140520860ff19": "semanas",
+  "420d6223a90d1083": "Unidade",
+  "81d6edcfb8f05e58": "Escolha o projeto primeiro.",
+  "4eca866525b47030": "Usar o padrão do servidor",
+  "83557aa9b4d1c4a9": [["where"], "desativado"],
+  "25778e90bcffb8c0": [["where"], "adicionado"],
+  "cf578c48e354b003": [["where"], "removido"],
+  "204a6ec18895c1dd": [["where"], "ativado"],
+  "a81c3a40131de70c": [["where"], ["title"], " editado"],
+  "33f26ea7b031bbfb": "nenhum",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Histórico",
+  "2975b2af3046e1bc": "Carregando configurações do fluxo de trabalho…",
+  "012f2f5b52c0cbed": "Compartilhado",
+  "d7b0942fd3dc9dd3": "Desativado",
+  "3c3c91aede4cf36f": "Ativado",
+  "645cda4bd651e224": [
+    "As execuções em andamento (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") mantêm as configurações com que começaram. Uma alteração vale para as execuções iniciadas depois de salvar."
+  ],
+  "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
+  "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
+  "05f187fb9e8beda0": "Alterado",
+  "58eedc0166d16a3e": "Somente leitura",
+  "dfed4e8836eb9516": "Uma alteração aqui afrouxa uma verificação, então ela aguarda sua confirmação no warden. Até o app poder pedir isso, altere nos arquivos do fluxo de trabalho no servidor.",
+  "ff2b1b3f373a3e9e": [
+    "Padrão: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Padrão: ativado",
+  "b1e72993a30d6743": "Padrão: desativado",
+  "a87212dee280b4c9": "Nenhum",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (não encontrado)"
+  ],
+  "b22deab3a031b37c": "O valor salvo não está entre as opções agora. Ele fica até você escolher outro.",
+  "746590dd269a274e": "Nenhum rótulo",
+  "99425b3c1e3bc56c": "Um rótulo salvo que o tracker não lista mais fica até você removê-lo.",
+  "2681d6a48e7ed226": "O projeto não está neste servidor, então seus branches não podem ser listados.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não é um branch do projeto agora. Ele fica até você escolher outro."
+  ],
+  "52907942889a7b58": "Nenhum modelo definido.",
+  "588086943b6ac521": "Usar o padrão do servidor · Escolher um modelo",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está neste servidor (não encontrado)"
+  ],
+  "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Desfazer",
+  "b7a7d242d3a3f32f": "Configurações",
+  "26d5e12afe2aea35": "Configurações",
+  "82148bd9b30f6361": "milissegundos",
+  "e082466cc5345dcf": "Nenhum resultado",
+  "89f3894a3a93c33b": "Uma opção salva que este campo não oferece mais fica até você removê-la.",
+  "4bdcd7a7e0a60909": "ligado",
+  "709c52f644d0a54d": "desligado",
+  "0d20e4ad54010fe6": "Escolher um modelo",
   "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
   "54c1dec35c84331a": "Tirada em um commit desconhecido",

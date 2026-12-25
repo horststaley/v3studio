@@ -8,10 +8,11 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 
-import type {
-  WorkflowDefinitionChangeResult,
-  WorkflowDefinitionFiles,
-  WorkflowDefinitionProblem,
+import {
+  type WorkflowDefinitionChangeResult,
+  type WorkflowDefinitionFiles,
+  type WorkflowDefinitionProblem,
+  WorkflowSettingsError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
@@ -34,12 +35,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
+import { type Declared, declare, noSettings, type SettingsSource } from "./settings.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as WorkflowPictures from "./WorkflowPictures.ts";
 import * as Workflows from "./Workflows.ts";
+import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -102,8 +105,14 @@ const loading = Semaphore.makeUnsafe(1);
 // since importing a module is.
 const LOAD_DEADLINE_MS = 20_000;
 
+/** Where a load's `T3.settings` reads the saved values, and the declarations it made. */
+interface SettingsScope {
+  readonly source: SettingsSource;
+  readonly declared: Array<Declared>;
+}
 interface Evaluation {
   readonly registered: Array<unknown>;
+  readonly settings: SettingsScope;
   open: boolean;
 }
 const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
@@ -179,8 +188,19 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     current.registered.push(definition);
     return definition;
   }) as typeof api.workflow;
+  const settings = ((...input: Parameters<typeof api.settings>) => {
+    const current = evaluating.getStore();
+    if (current === undefined || !current.open) {
+      throw new Error(
+        "T3.settings was called after its file finished loading. Call it at the top of the file.",
+      );
+    }
+    const made = declare(...input, current.settings.source);
+    current.settings.declared.push(made);
+    return made.handle;
+  }) as typeof api.settings;
   Object.assign(globalThis, {
-    T3: { ...t3, workflow },
+    T3: { ...t3, workflow, settings },
     Effect: effect,
     Schema: schema,
     Option: option,
@@ -230,13 +250,14 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   load = 0,
   imports = new Set<string>(),
   deadlineMs = LOAD_DEADLINE_MS,
+  settings: SettingsScope = { source: noSettings, declared: [] },
 ) {
   const path = yield* Path.Path;
   const file = path.resolve(module);
   const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
   const definitions = yield* Effect.tryPromise({
     try: () => {
-      const evaluation: Evaluation = { registered: [], open: true };
+      const evaluation: Evaluation = { registered: [], settings, open: true };
       forget(file);
       reloadImports();
       importsOf.set(`?${load}`, imports);
@@ -341,6 +362,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  store: WorkflowSettings.SettingsStore = WorkflowSettings.memoryStore(),
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -351,6 +373,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const outer = yield* Scope.Scope;
   const services = yield* Effect.context<R | Path.Path>();
 
+  const registry = yield* WorkflowSettings.makeRegistry(store);
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
@@ -359,14 +382,28 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
   const seen = new Map<string, string>();
+  // Files turned away because another file declares their settings: tried again on every
+  // reload, though unchanged, until the other file lets the settings go.
+  const clashing = new Set<string>();
+  // Files a settings save loads again, though unchanged. Kept apart from `seen`, which says
+  // which files were there, so one removed before that reload still lets its settings go.
+  const again = new Set<string>();
   /** The local files each file imported when it last loaded. */
   const helpers = new Map<string, ReadonlyArray<string>>();
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
+  const snapshot = (source: string, files: ReadonlyArray<string>, modified: number | null) =>
     Effect.map(
       Effect.forEach(files, (file) =>
         fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
       ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
+      (contents) =>
+        JSON.stringify([source, modified, ...files.map((file, at) => [file, contents[at]])]),
+    );
+  // A file touched loads again though its text is the same: what its settings read from other
+  // files (the loop's projects.json and briefs) is read again then.
+  const modifiedAt = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map((info) => Option.getOrNull(Option.map(info.mtime, (at) => at.getTime()))),
+      Effect.orElseSucceed(() => null),
     );
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
@@ -480,10 +517,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         ),
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
-  const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
+  const load = Effect.fn("WorkflowRuntime.load")(function* (
+    from: string,
+    name: string,
+    source: SettingsSource = registry.source,
+    reloading?: ReadonlySet<string>,
+  ) {
     const load = ++loads;
     const imports = new Set<string>();
-    const definitions = yield* loadDefinitions(from, load, imports).pipe(
+    const settings: SettingsScope = { source, declared: [] };
+    const definitions = yield* loadDefinitions(from, load, imports, undefined, settings).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
@@ -491,10 +534,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
     }
+    const clash = registry.clash(name, settings.declared, reloading);
+    if (clash !== undefined) {
+      return { problem: { message: clash, file: name }, helpers, clashed: true } as const;
+    }
     // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
     const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
     return twice === undefined
-      ? ({ definitions: definitions.success, helpers } as const)
+      ? ({ definitions: definitions.success, helpers, declared: settings.declared } as const)
       : ({ problem: { ...twice.problem, file: name }, helpers } as const);
   });
   /** What would run with these files, in the folder's order. */
@@ -533,15 +580,47 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         );
       }
     }
-    for (const name of present) {
+    // Settings a removed file declared are free for the files that load now, as after a rename.
+    for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
+      registry.forget(name);
+    }
+    // A file whose settings another file still declares goes again once the rest have loaded,
+    // as one that moves the declaration from another file may sort before it.
+    const queue = [...present];
+    const retried = new Set<string>();
+    // Files waiting for their second try: what they declared before may be about to go.
+    const awaiting = new Set<string>();
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const name = next;
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      const modified = yield* modifiedAt(file);
+      const unchanged =
+        seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? [], modified));
+      if (unchanged && !clashing.has(name) && !retried.has(name) && !again.has(name)) continue;
       changed = true;
-      const loaded = yield* load(file, name);
+      again.delete(name);
+      // On its second try a file looks past what the files still waiting for theirs declared
+      // before: two files that swap their settings each clash at first with the other's old
+      // declaration. Once a file's second try is over, what it declares counts again.
+      awaiting.delete(name);
+      const loaded = yield* load(
+        file,
+        name,
+        registry.source,
+        retried.has(name) ? awaiting : undefined,
+      );
       helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      seen.set(name, yield* snapshot(source.value, loaded.helpers, modified));
+      if ("clashed" in loaded && !retried.has(name)) {
+        retried.add(name);
+        awaiting.add(name);
+        queue.push(name);
+        continue;
+      }
+      if ("clashed" in loaded) clashing.add(name);
+      else clashing.delete(name);
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -550,9 +629,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       }
       broken.delete(name);
       pending.set(name, loaded.definitions);
+      yield* registry.accept(name, loaded.declared);
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
+      registry.forget(name);
       seen.delete(name);
+      clashing.delete(name);
+      again.delete(name);
       helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
@@ -843,7 +926,34 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const settings = registry.service({
+    runsUnderWay: (file) =>
+      Effect.map(unfinished, (runs) => {
+        const names = new Set((good.get(file) ?? []).map((definition) => definition.name));
+        return runs.filter((run) => names.has(run.workflow)).length;
+      }),
+    // Loaded with them first, as a saved file is, so values its triggers refuse are never kept.
+    verify: (file, name, values) =>
+      load(path.join(directory, file), file, {
+        get: (wanted) =>
+          wanted === name
+            ? { version: (registry.source.get(name)?.version ?? 0) + 1, values }
+            : registry.source.get(wanted),
+      }).pipe(Effect.map((loaded) => ("problem" in loaded ? loaded.problem.message : undefined))),
+    // Loaded again, so the triggers it makes from its settings follow them.
+    changed: (file) =>
+      Effect.sync(() => again.add(file)).pipe(
+        Effect.andThen(lock.withPermits(1)(reload())),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+        ),
+        Effect.forkIn(outer),
+        Effect.asVoid,
+      ),
+  });
+
   return Context.make(Workflows.Workflows, service).pipe(
+    Context.add(WorkflowSettings.WorkflowSettings, settings),
     Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
@@ -897,7 +1007,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
  */
 export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   runtime: Effect.Effect<
-    Context.Context<Workflows.Workflows | WorkflowDefinitions>,
+    Context.Context<Workflows.Workflows | WorkflowDefinitions | WorkflowSettings.WorkflowSettings>,
     E,
     R | Scope.Scope
   >,
@@ -925,12 +1035,25 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       return yield* Effect.succeed({ changed: false, problems: [off] });
     }),
   });
+  const offSettings = WorkflowSettings.WorkflowSettings.of({
+    list: Effect.succeed({ groups: [] }),
+    save: Effect.fn("WorkflowSettings.save")(function* () {
+      return yield* new WorkflowSettingsError({ message: Workflows.OFF, problems: [] });
+    }),
+    undo: Effect.fn("WorkflowSettings.undo")(function* () {
+      return yield* new WorkflowSettingsError({ message: Workflows.OFF, problems: [] });
+    }),
+  });
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
+    Context.add(WorkflowSettings.WorkflowSettings, offSettings),
   );
 
   const lock = yield* Semaphore.make(1);
-  let ready = Deferred.makeUnsafe<Context.Context<Workflows.Workflows | WorkflowDefinitions>>();
+  let ready =
+    Deferred.makeUnsafe<
+      Context.Context<Workflows.Workflows | WorkflowDefinitions | WorkflowSettings.WorkflowSettings>
+    >();
   Deferred.doneUnsafe(ready, Exit.succeed(offContext));
   let scope: Scope.Closeable | undefined;
   const turns = yield* SubscriptionRef.make(0);
@@ -939,7 +1062,11 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     function* (on: boolean) {
       if (on === (scope !== undefined)) return;
       const next =
-        Deferred.makeUnsafe<Context.Context<Workflows.Workflows | WorkflowDefinitions>>();
+        Deferred.makeUnsafe<
+          Context.Context<
+            Workflows.Workflows | WorkflowDefinitions | WorkflowSettings.WorkflowSettings
+          >
+        >();
       ready = next;
       if (scope !== undefined) yield* Scope.close(scope, Exit.void);
       scope = undefined;
@@ -970,6 +1097,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const live = Effect.suspend(() => Deferred.await(ready));
   const current = Effect.map(live, Context.get(Workflows.Workflows));
   const definitions = Effect.map(live, Context.get(WorkflowDefinitions));
+  const settingsNow = Effect.map(live, Context.get(WorkflowSettings.WorkflowSettings));
   // A watcher outlives a turn: each one hands it the next service's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(turns).pipe(
@@ -1042,6 +1170,18 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     turn,
     context: Context.make(Workflows.Workflows, service).pipe(
       Context.add(
+        WorkflowSettings.WorkflowSettings,
+        WorkflowSettings.WorkflowSettings.of({
+          list: Effect.flatMap(settingsNow, (settings) => settings.list),
+          save: Effect.fn("WorkflowSettings.save")(function* (...input) {
+            return yield* (yield* settingsNow).save(...input);
+          }),
+          undo: Effect.fn("WorkflowSettings.undo")(function* (...input) {
+            return yield* (yield* settingsNow).undo(...input);
+          }),
+        }),
+      ),
+      Context.add(
         WorkflowDefinitions,
         WorkflowDefinitions.of({
           read: Effect.flatMap(definitions, (files) => files.read),
@@ -1075,6 +1215,7 @@ export const layer = Layer.effectContext(
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
+    const store = yield* WorkflowSettings.makeStore;
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(
@@ -1094,6 +1235,7 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+        store,
       ),
       where,
     );

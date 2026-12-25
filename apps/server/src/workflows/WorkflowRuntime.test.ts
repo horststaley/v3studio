@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type { WorkflowDefinitionFiles } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -12,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -28,6 +30,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import * as WorkflowSettings from "./WorkflowSettings.ts";
 import { type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -456,6 +459,368 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
         (yield* definitions.read).files.map((file) => file.workflows),
         [["greet@1"]],
       );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const tuned = (title: string) => `const tuned = T3.settings("tuned", {
+  title: ${JSON.stringify(title)},
+  shared: {
+    word: { kind: "text", title: "Word", default: "hello" },
+    every: { kind: "span", title: "Every", default: "1 hour" },
+  },
+});
+T3.workflow("ticking", { version: 1, payload: T3.Tick, triggers: [T3.every(tuned.now().shared.every)] }, () =>
+  Effect.void,
+);
+T3.workflow("tuned", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.sync(() => String(tuned.now().shared.word)),
+);
+T3.workflow("late", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.sync(() => T3.settings("late", { title: "Late" })),
+);
+`;
+
+it.effect("a file's settings are listed, a save reaches its runs and loads it again", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* fileSystem.writeFileString(at("tuned.ts"), tuned("Tuned"));
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      const run = Effect.fn("run")(function* (key: string) {
+        const started = yield* workflows.start("tuned", {}, { idempotencyKey: key });
+        return (yield* workflows.waitFor(started.runId, (one) => one.status === "completed"))
+          .result;
+      });
+
+      const [group] = (yield* settings.list).groups;
+      assert.strictEqual(group?.declaration.title, "Tuned");
+      assert.deepStrictEqual(group?.values, {
+        shared: { word: "hello", every: "1 hour" },
+        entries: {},
+      });
+      assert.strictEqual(yield* run("a"), "hello");
+
+      // Another file may not declare the same settings.
+      const twice = yield* definitions.save(
+        "again.ts",
+        tuned("Again")
+          .replaceAll('"tuned"', '"again"')
+          .replace('T3.settings("again"', 'T3.settings("tuned"'),
+      );
+      assert.isFalse(twice.changed);
+      assert.include(
+        twice.problems[0]?.message ?? "",
+        'settings("tuned") are declared in tuned.ts',
+      );
+
+      const revision = (yield* Workflows.wholeLists(workflows.watch).pipe(Stream.runHead)).pipe(
+        Option.flatMap((snapshot) => Option.fromNullishOr(snapshot.definition?.revision)),
+        Option.getOrElse(() => 0),
+      );
+      // A value the file's own trigger refuses is never kept, so the file keeps loading.
+      const tooOften = yield* settings
+        .save(
+          {
+            name: "tuned",
+            baseVersion: 0,
+            values: { shared: { word: "howdy", every: "30 seconds" }, entries: {} },
+          },
+          { label: "Laptop", sessionId: "s" },
+        )
+        .pipe(Effect.flip);
+      assert.include(tooOften.message, "tuned.ts would not load with these settings");
+      assert.include(tooOften.message, "shorter than the shortest, one minute");
+      assert.deepStrictEqual(
+        yield* settings.save(
+          {
+            name: "tuned",
+            baseVersion: 0,
+            values: { shared: { word: "howdy", every: "1 hour" }, entries: {} },
+          },
+          { label: "Laptop", sessionId: "s" },
+        ),
+        { version: 1 },
+      );
+      assert.strictEqual(yield* run("b"), "howdy");
+      // The file loads again, so what it makes from its settings follows them.
+      yield* Workflows.wholeLists(workflows.watch).pipe(
+        Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > revision),
+        Stream.runHead,
+      );
+
+      // Renamed, the file keeps its settings: the old name's declaration is let go first.
+      yield* fileSystem.rename(at("tuned.ts"), at("renamed.ts"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Remove", path: at("tuned.ts") },
+        { _tag: "Create", path: at("renamed.ts") },
+      ]);
+      const renamed = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            files.some((file) => file.name === "renamed.ts" && file.workflows.length > 0) &&
+            !files.some((file) => file.name === "tuned.ts"),
+        }),
+      );
+      assert.deepStrictEqual(
+        renamed.files.find((file) => file.name === "renamed.ts")?.problems,
+        [],
+      );
+      assert.strictEqual((yield* settings.list).groups[0]?.version, 1);
+
+      // Settings are declared as the file loads, never later from a run.
+      const late = yield* workflows.start("late", {}, { idempotencyKey: "l" });
+      const failed = yield* workflows.waitFor(late.runId, (one) => one.status !== "running");
+      assert.include(
+        JSON.stringify(failed),
+        "T3.settings was called after its file finished loading",
+      );
+
+      // A file turned away because another declares its settings loads once that file goes,
+      // though the file itself did not change.
+      yield* fileSystem.writeFileString(
+        at("again.ts"),
+        tuned("Again")
+          .replace(/T3\.workflow\("ticking"[\s\S]*$/, "")
+          .concat(
+            'T3.workflow("again", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>\n  Effect.sync(() => String(tuned.now().shared.word)),\n);\n',
+          ),
+      );
+      yield* Queue.offer(changed, { _tag: "Create", path: at("again.ts") });
+      const turnedAway = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            (files.find((file) => file.name === "again.ts")?.problems.length ?? 0) > 0,
+        }),
+      );
+      assert.include(
+        turnedAway.files.find((file) => file.name === "again.ts")?.problems[0]?.message ?? "",
+        'settings("tuned") are declared in renamed.ts',
+      );
+      yield* fileSystem.remove(at("renamed.ts"));
+      yield* Queue.offer(changed, { _tag: "Remove", path: at("renamed.ts") });
+      const freed = yield* definitions.read.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ({ files }) =>
+            files.some((file) => file.name === "again.ts" && file.workflows.length > 0),
+        }),
+      );
+      assert.deepStrictEqual(freed.files.find((file) => file.name === "again.ts")?.problems, []);
+      const [again] = (yield* settings.list).groups;
+      assert.strictEqual(again?.declaration.title, "Again");
+      assert.strictEqual(again?.version, 1);
+
+      // A file that loaded, then clashed after an edit, lets everything go once it is deleted.
+      const titles = Effect.map(settings.list, ({ groups }) =>
+        groups.map((group) => group.declaration.title),
+      );
+      const settle = (
+        done: (read: WorkflowDefinitionFiles, now: ReadonlyArray<string>) => boolean,
+      ) =>
+        Effect.all([definitions.read, titles]).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("200 millis"),
+            until: ([read, now]) => done(read, now),
+          }),
+        );
+      const other = (declares: string) =>
+        `T3.settings(${JSON.stringify(declares)}, { title: "Other" });\nT3.workflow("otherflow", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n`;
+      yield* fileSystem.writeFileString(at("other.ts"), other("other"));
+      yield* Queue.offer(changed, { _tag: "Create", path: at("other.ts") });
+      yield* settle((_, now) => now.includes("Other"));
+      yield* fileSystem.writeFileString(at("other.ts"), other("tuned"));
+      yield* Queue.offer(changed, { _tag: "Update", path: at("other.ts") });
+      yield* settle(
+        ({ files }) => (files.find((file) => file.name === "other.ts")?.problems.length ?? 0) > 0,
+      );
+      yield* fileSystem.remove(at("other.ts"));
+      yield* Queue.offer(changed, { _tag: "Remove", path: at("other.ts") });
+      const [gone, left] = yield* settle(
+        ({ files, problem }, now) =>
+          !files.some((file) => file.name === "other.ts") &&
+          !now.includes("Other") &&
+          !(problem ?? "").includes("other.ts"),
+      );
+      assert.deepStrictEqual(left, ["Again"]);
+      assert.notInclude(gone.problem ?? "", "other.ts");
+
+      // Two files that swap their settings in one change both load: each looks past what the
+      // other declared before.
+      const swapping = (file: string, declares: string) =>
+        `T3.settings(${JSON.stringify(declares)}, { title: ${JSON.stringify(file)} });\nT3.workflow(${JSON.stringify(`${file}flow`)}, { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n`;
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "first"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "second"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Create", path: at("one.ts") },
+        { _tag: "Create", path: at("two.ts") },
+      ]);
+      yield* settle((_, now) => now.includes("one") && now.includes("two"));
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "second"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "first"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Update", path: at("one.ts") },
+        { _tag: "Update", path: at("two.ts") },
+      ]);
+      const declaredBy = Effect.map(settings.list, ({ groups }) =>
+        Object.fromEntries(
+          groups.map((group) => [group.declaration.name, group.declaration.title]),
+        ),
+      );
+      const swapped = yield* declaredBy.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: (by) => by["first"] === "two" && by["second"] === "one",
+        }),
+      );
+      assert.strictEqual(swapped["first"], "two");
+      const afterSwap = yield* definitions.read;
+      assert.deepStrictEqual(
+        afterSwap.files
+          .filter((file) => file.name === "one.ts" || file.name === "two.ts")
+          .map((file) => file.problems),
+        [[], []],
+      );
+
+      // A third file that takes a name another file has just taken in the same change is still
+      // turned away: only files waiting for their second try are looked past.
+      yield* fileSystem.writeFileString(at("three.ts"), swapping("three", "third"));
+      yield* Queue.offer(changed, { _tag: "Create", path: at("three.ts") });
+      yield* settle((_, now) => now.includes("three"));
+      yield* fileSystem.writeFileString(at("one.ts"), swapping("one", "first"));
+      yield* fileSystem.writeFileString(at("two.ts"), swapping("two", "second"));
+      yield* fileSystem.writeFileString(at("three.ts"), swapping("three", "first"));
+      yield* Queue.offerAll(changed, [
+        { _tag: "Update", path: at("one.ts") },
+        { _tag: "Update", path: at("two.ts") },
+        { _tag: "Update", path: at("three.ts") },
+      ]);
+      const [threeWay] = yield* Effect.all([definitions.read, declaredBy]).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: ([read, by]) =>
+            by["first"] === "one" &&
+            by["second"] === "two" &&
+            (read.files.find((file) => file.name === "three.ts")?.problems.length ?? 0) > 0,
+        }),
+      );
+      assert.include(
+        threeWay.files.find((file) => file.name === "three.ts")?.problems[0]?.message ?? "",
+        'settings("first") are declared in one.ts',
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a touched file loads again, so its settings read the files they come from again", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* fileSystem.writeFileString(at("who.json"), JSON.stringify({ who: "first" }));
+    yield* fileSystem.writeFileString(
+      at("seeded.ts"),
+      `import * as NodeFS from "node:fs";
+const from = ${JSON.stringify(at("who.json"))};
+T3.settings("seeded", {
+  title: "Seeded",
+  shared: { who: { kind: "text", title: "Who", confirm: true } },
+  seed: () => ({ from: "who.json", values: { shared: JSON.parse(NodeFS.readFileSync(from, "utf8")) } }),
+});
+T3.workflow("seededflow", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      const who = settings.list.pipe(
+        Effect.map((listed) => listed.groups[0]?.values.shared["who"]),
+      );
+      assert.strictEqual(yield* who, "first");
+      // The file the settings come from changes, then the workflow file is touched.
+      yield* fileSystem.writeFileString(at("who.json"), JSON.stringify({ who: "second" }));
+      // Seconds since 1970: a time in 2100, later than any the file had.
+      yield* fileSystem.utimes(at("seeded.ts"), 4_102_444_800, 4_102_444_800);
+      yield* Queue.offer(changed, { _tag: "Update", path: at("seeded.ts") });
+      assert.strictEqual(
+        yield* who.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("200 millis"),
+            until: (now) => now === "second",
+          }),
+        ),
+        "second",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a file removed before the reload its settings save asked for lets its settings go", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    // Set, listing the folder waits for it: the save's reload is held there while the file goes.
+    let gate: Deferred.Deferred<void> | undefined;
+    const listing = yield* Deferred.make<void>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+      readDirectory: (path, options) => {
+        const held = gate;
+        return held === undefined
+          ? fileSystem.readDirectory(path, options)
+          : Deferred.succeed(listing, undefined).pipe(
+              Effect.andThen(Deferred.await(held)),
+              Effect.andThen(fileSystem.readDirectory(path, options)),
+            );
+      },
+    }));
+    yield* fileSystem.writeFileString(at("tuned.ts"), tuned("Tuned"));
+    yield* Effect.gen(function* () {
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      assert.strictEqual((yield* settings.list).groups.length, 1);
+      const release = yield* Deferred.make<void>();
+      gate = release;
+      yield* settings.save(
+        {
+          name: "tuned",
+          baseVersion: 0,
+          values: { shared: { word: "howdy", every: "1 hour" }, entries: {} },
+        },
+        { label: "Laptop", sessionId: "s" },
+      );
+      yield* Deferred.await(listing);
+      yield* fileSystem.remove(at("tuned.ts"));
+      gate = undefined;
+      yield* Deferred.succeed(release, undefined);
+      const groups = yield* settings.list.pipe(
+        Effect.map((listed) => listed.groups),
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: (groups) => groups.length === 0,
+        }),
+      );
+      assert.deepStrictEqual(groups, []);
     }).pipe(
       Effect.provide(runtime),
       Effect.scoped,

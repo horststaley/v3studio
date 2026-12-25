@@ -1,0 +1,1377 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ProviderInstanceId,
+  type WorkflowSettingsEntry,
+  type WorkflowSettingsField,
+  type WorkflowSettingsGroup,
+  type WorkflowSettingsProblem,
+  type WorkflowSettingsValues,
+  WorkflowSettingsError,
+} from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
+import * as Schema from "effect/Schema";
+import { plural, part, T, useGT, useMessages, Var } from "gt-react";
+import { ChevronDownIcon, GitBranchIcon, HistoryIcon, LockIcon, Undo2Icon } from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { useProjects } from "../../state/entities";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { usePaginatedBranches } from "../../state/queries";
+import { useEnvironmentQuery } from "../../state/query";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { vcsEnvironment } from "../../state/vcs";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { BranchPicker } from "../BranchPicker";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "../settings/settingsLayout";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
+import { Input } from "../ui/input";
+import {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "../ui/number-field";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import {
+  branchNames,
+  changedCount,
+  fieldGroups,
+  formKey,
+  problemsAt,
+  sameValue,
+  SPAN_UNITS,
+  type SpanUnit,
+  spanParts,
+  spanText,
+  valueText,
+} from "./workflowSettings.logic";
+import { WorkflowsEmpty } from "./WorkflowsEmpty";
+
+type Json = WorkflowSettingsEntry["values"][string];
+const NONE = "\u0000none";
+const CUSTOM = "\u0000custom";
+const isSettingsError = Schema.is(WorkflowSettingsError);
+
+/** The settings the workflow files on a server declare, each drawn as a form from its fields. */
+export function WorkflowSettingsPage({
+  environmentId,
+  entry,
+  onPickEntry,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly entry: string | null;
+  readonly onPickEntry: (entry: string | null) => void;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    serverEnvironment.workflowSettings({ environmentId, input: {} }),
+    useMessages(),
+  );
+  if (query.data === null) {
+    return query.error === null ? (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading workflow settings…</T>
+      </p>
+    ) : (
+      <WorkflowsEmpty title={gt`Workflow settings could not be read`} description={query.error} />
+    );
+  }
+  if (query.data.groups.length === 0) {
+    return (
+      <WorkflowsEmpty
+        title={gt`No workflow has settings`}
+        description={gt`A workflow file that declares settings with T3.settings gets its form here.`}
+      />
+    );
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {query.data.groups.map((group) => (
+        // New values on the server, a version or what the files give, start the form again.
+        <GroupEditor
+          key={`${group.declaration.name}@${group.version}:${formKey(group)}`}
+          environmentId={environmentId}
+          group={group}
+          entry={entry}
+          onPickEntry={onPickEntry}
+        />
+      ))}
+    </div>
+  );
+}
+
+function GroupEditor({
+  environmentId,
+  group,
+  entry,
+  onPickEntry,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly group: WorkflowSettingsGroup;
+  readonly entry: string | null;
+  readonly onPickEntry: (entry: string | null) => void;
+}) {
+  const gt = useGT();
+  const { declaration } = group;
+  const [draft, setDraft] = useState<WorkflowSettingsValues>(group.values);
+  const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
+  const [saving, setSaving] = useState(false);
+  // The version a save or undo made. Until the server lists it (the file loads again first),
+  // the form waits: a save over the old version would be refused, and edits made meanwhile lost
+  // when the new version starts the form again.
+  const [made, setMade] = useState<number | null>(null);
+  const busy = saving || (made !== null && group.version < made);
+  // Counted up by Discard, so each control starts again from the saved value.
+  const [discards, setDiscards] = useState(0);
+  const canSave = useAtomValue(
+    serverEnvironment.saveWorkflowSettings.permissionAtom(environmentId),
+  );
+  const save = useAtomCommand(serverEnvironment.saveWorkflowSettings, {
+    label: "workflow settings save",
+    reportFailure: false,
+  });
+  const undo = useAtomCommand(serverEnvironment.undoWorkflowSettings, {
+    label: "workflow settings undo",
+    reportFailure: false,
+  });
+  const names = Object.keys(draft.entries).toSorted();
+  const hasShared = declaration.shared.length > 0;
+  // An address naming an entry that is not there shows the first one.
+  const picked =
+    entry !== null && names.includes(entry) ? entry : hasShared && entry === "" ? null : names[0];
+  const shownShared = picked === null || picked === undefined;
+  const changed = changedCount(declaration, group.values, draft);
+
+  const fail = (error: unknown) => {
+    if (isSettingsError(error)) {
+      setProblems(error.problems);
+      toastManager.add({ type: "error", title: gt`Nothing was saved`, description: error.message });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: gt`Nothing was saved`,
+      description: error instanceof Error ? error.message : String(error),
+    });
+  };
+  const saveNow = async () => {
+    if (busy || changed === 0) return;
+    setSaving(true);
+    const result = await save({
+      environmentId,
+      input: { name: declaration.name, baseVersion: group.version, values: draft },
+    });
+    setSaving(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
+      return;
+    }
+    setMade(result.value.version);
+    setProblems([]);
+  };
+  const undoNow = async (version: number) => {
+    if (busy) return;
+    setSaving(true);
+    const result = await undo({
+      environmentId,
+      input: { name: declaration.name, baseVersion: group.version, version },
+    });
+    setSaving(false);
+    if (result._tag === "Success") setMade(result.value.version);
+    else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
+  };
+
+  const setShared = (key: string, value: Json | undefined) =>
+    setDraft((current) => ({ ...current, shared: withValue(current.shared, key, value) }));
+  const setEntry = (
+    name: string,
+    change: (entry: WorkflowSettingsEntry) => WorkflowSettingsEntry,
+  ) =>
+    setDraft((current) => {
+      const was = current.entries[name];
+      return was === undefined
+        ? current
+        : { ...current, entries: { ...current.entries, [name]: change(was) } };
+    });
+
+  const shownEntry = shownShared ? undefined : draft.entries[picked];
+  const savedEntry = shownShared ? undefined : group.values.entries[picked];
+  const fields = shownShared ? declaration.shared : declaration.fields;
+  const values = shownShared ? draft.shared : (shownEntry?.values ?? {});
+  const savedValues = shownShared ? group.values.shared : (savedEntry?.values ?? {});
+  const projectOf = (field: WorkflowSettingsField) => {
+    const project = field.project === undefined ? undefined : values[field.project];
+    return typeof project === "string" ? (project as ProjectId) : null;
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-6">
+      <div className="mb-4 space-y-1 px-1">
+        <h2 className="text-lg font-semibold">{declaration.title}</h2>
+        {declaration.description ? (
+          <p className="text-sm text-muted-foreground">{declaration.description}</p>
+        ) : null}
+      </div>
+      <div className="flex flex-col gap-4 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-start md:gap-6">
+        <nav aria-label={gt`Settings to show`} className="md:sticky md:top-4">
+          {/* Narrow, the entries are a picker above the form; wide, a list beside it. */}
+          <div className="md:hidden">
+            <Select value={shownShared ? "" : picked} onValueChange={(value) => onPickEntry(value)}>
+              <SelectTrigger size="sm" aria-label={gt`Settings to show`}>
+                <SelectValue>{shownShared ? gt`Shared` : picked}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {names.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+                {hasShared ? (
+                  <SelectItem value="">
+                    <T>Shared</T>
+                  </SelectItem>
+                ) : null}
+              </SelectPopup>
+            </Select>
+          </div>
+          <ul className="hidden space-y-0.5 md:block">
+            {names.map((name) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  aria-current={picked === name ? "page" : undefined}
+                  onClick={() => onPickEntry(name)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent aria-[current=page]:font-medium"
+                >
+                  <span className="truncate">{name}</span>
+                  {draft.entries[name]?.on === false ? (
+                    <Badge variant="outline">
+                      <T context="a workflow project turned off">Off</T>
+                    </Badge>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+            {hasShared ? (
+              <li>
+                <button
+                  type="button"
+                  aria-current={shownShared ? "page" : undefined}
+                  onClick={() => onPickEntry("")}
+                  className="w-full rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent aria-[current=page]:font-medium"
+                >
+                  <T>Shared</T>
+                </button>
+              </li>
+            ) : null}
+          </ul>
+        </nav>
+
+        <div className="min-w-0 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <div className="flex min-w-0 items-center gap-3">
+              <h3 className="truncate text-base font-semibold">
+                {shownShared ? <T>Shared</T> : picked}
+              </h3>
+              {shownShared || shownEntry === undefined ? null : (
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Switch
+                    checked={shownEntry.on}
+                    disabled={!canSave || busy}
+                    onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
+                    aria-label={gt`Starts runs`}
+                  />
+                  {shownEntry.on ? (
+                    <T context="a workflow project that starts runs">On</T>
+                  ) : (
+                    <T context="a workflow project turned off">Off</T>
+                  )}
+                </label>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changed === 0 || busy}
+                onClick={() => {
+                  setDraft(group.values);
+                  setProblems([]);
+                  setDiscards((count) => count + 1);
+                }}
+              >
+                <T>Discard</T>
+              </Button>
+              <Button
+                size="sm"
+                disabled={changed === 0 || busy || !canSave}
+                onClick={() => void saveNow()}
+              >
+                {gt`${plural(
+                  { changed },
+                  {
+                    "=0": "Save",
+                    one: part`Save ${{ changed }} change`,
+                    other: part`Save ${{ changed }} changes`,
+                  },
+                )}`}
+              </Button>
+            </div>
+          </div>
+          <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            {group.runsUnderWay > 0 ? (
+              <T>
+                Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started
+                with. A change applies to runs that start after you save.
+              </T>
+            ) : (
+              <T>
+                A change applies to runs that start after you save. Runs keep what they started
+                with.
+              </T>
+            )}
+          </p>
+          {shownEntry !== undefined && !shownEntry.on ? (
+            <p className="px-1 text-sm text-muted-foreground">
+              <T>Turned off: no new runs start for it. Its settings are kept.</T>
+            </p>
+          ) : null}
+          {problemsAt(problems, shownShared ? null : picked, null).map((problem) => (
+            <p
+              key={problem.message}
+              className="px-1 text-sm text-destructive-foreground"
+              role="alert"
+            >
+              {problem.message}
+            </p>
+          ))}
+          {problemsAt(problems, null, null)
+            .filter(() => !shownShared)
+            .map((problem) => (
+              <p
+                key={problem.message}
+                className="px-1 text-sm text-destructive-foreground"
+                role="alert"
+              >
+                {problem.message}
+              </p>
+            ))}
+
+          {fieldGroups(fields).map(({ group: title, fields: grouped }) => (
+            <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
+              {grouped.map((field) => (
+                <FieldRow
+                  // Per entry, so a control's own state never carries over to another entry.
+                  key={`${discards}/${shownShared ? "" : picked}/${field.key}`}
+                  field={field}
+                  value={values[field.key]}
+                  saved={savedValues[field.key]}
+                  problems={problemsAt(problems, shownShared ? null : picked, field.key)}
+                >
+                  <FieldControl
+                    environmentId={environmentId}
+                    field={field}
+                    value={values[field.key]}
+                    project={projectOf(field)}
+                    disabled={!canSave || busy || field.confirm}
+                    onChange={(value) =>
+                      shownShared
+                        ? setShared(field.key, value)
+                        : setEntry(picked, (current) => ({
+                            ...current,
+                            values: withValue(current.values, field.key, value),
+                          }))
+                    }
+                  />
+                </FieldRow>
+              ))}
+            </SettingsSection>
+          ))}
+
+          <History
+            group={group}
+            onUndo={(version) => void undoNow(version)}
+            busy={busy || !canSave}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const withValue = (values: Record<string, Json>, key: string, value: Json | undefined) => {
+  const next = { ...values };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+};
+
+function FieldRow({
+  field,
+  value,
+  saved,
+  problems,
+  children,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly saved: Json | undefined;
+  readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
+  readonly children: ReactNode;
+}) {
+  const changed = !sameValue(value, saved);
+  const shownDefault = field.default === undefined ? null : valueText(field, field.default);
+  return (
+    <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 md:flex-row md:items-start md:justify-between md:gap-6">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">{field.title}</span>
+          {changed ? (
+            <Badge variant="warning">
+              <T context="a setting edited and not saved yet">Changed</T>
+            </Badge>
+          ) : null}
+          {field.confirm ? (
+            <Badge variant="outline">
+              <LockIcon />
+              <T context="a setting the app cannot change">Read only</T>
+            </Badge>
+          ) : null}
+        </div>
+        {field.help ? <p className="text-xs text-muted-foreground">{field.help}</p> : null}
+        {field.confirm ? (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              A change here loosens a check, so it waits for your confirmation at the warden. Until
+              the app can ask for that, change it in the workflow's files on the server.
+            </T>
+          </p>
+        ) : null}
+        {shownDefault !== null && field.kind !== "long-text" ? (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Default: <Var>{shownDefault}</Var>
+            </T>
+          </p>
+        ) : field.kind === "switch" && field.default !== undefined ? (
+          <p className="text-xs text-muted-foreground">
+            {field.default === true ? <T>Default: on</T> : <T>Default: off</T>}
+          </p>
+        ) : null}
+        {problems.map((problem) => (
+          <p key={problem.message} className="text-xs text-destructive-foreground" role="alert">
+            {problem.message}
+          </p>
+        ))}
+      </div>
+      <div className={field.kind === "long-text" ? "w-full md:w-[28rem]" : "w-full md:w-72"}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function FieldControl({
+  environmentId,
+  field,
+  value,
+  project,
+  disabled,
+  onChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly project: ProjectId | null;
+  readonly disabled: boolean;
+  readonly onChange: (value: Json | undefined) => void;
+}) {
+  const gt = useGT();
+  switch (field.kind) {
+    case "switch":
+      return (
+        <Switch
+          checked={value === true}
+          disabled={disabled}
+          onCheckedChange={(checked) => onChange(checked)}
+          aria-label={field.title}
+        />
+      );
+    case "number":
+      return (
+        <NumberField
+          size="sm"
+          value={typeof value === "number" ? value : null}
+          min={field.min}
+          max={field.max}
+          step={1}
+          disabled={disabled}
+          onValueChange={(next) => onChange(next === null ? undefined : Math.round(next))}
+          aria-label={field.title}
+        >
+          <NumberFieldGroup>
+            <NumberFieldDecrement />
+            <NumberFieldInput />
+            <NumberFieldIncrement />
+          </NumberFieldGroup>
+        </NumberField>
+      );
+    case "span":
+      return <SpanControl field={field} value={value} disabled={disabled} onChange={onChange} />;
+    case "choice":
+      if (field.from === "projects") {
+        return (
+          <ProjectChoice
+            environmentId={environmentId}
+            field={field}
+            value={value}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
+      if (field.from === "repos") {
+        return (
+          <RepoChoice
+            environmentId={environmentId}
+            field={field}
+            value={value}
+            project={project}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
+      if (field.from === "branches") {
+        return (
+          <BranchChoice
+            environmentId={environmentId}
+            field={field}
+            value={value}
+            project={project}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
+      if (field.from === "tracker-states") {
+        return (
+          <TrackerChoice
+            environmentId={environmentId}
+            field={field}
+            value={value}
+            project={project}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
+      return (
+        <OptionSelect
+          field={field}
+          value={value}
+          options={field.options ?? []}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+    case "choices":
+      if (field.from !== "tracker-labels") {
+        return (
+          <MultiChoice
+            field={field}
+            value={value}
+            known={field.options ?? []}
+            problem={null}
+            search={gt`Search`}
+            empty={<T>No matches</T>}
+            gone={<T>A saved choice this field no longer offers stays until you take it off.</T>}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        );
+      }
+      return (
+        <TrackerLabels
+          environmentId={environmentId}
+          field={field}
+          value={value}
+          project={project}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+    case "model":
+      return (
+        <ModelControl
+          environmentId={environmentId}
+          field={field}
+          value={value}
+          project={project}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+    case "model-slots":
+      return (
+        <div className="space-y-2">
+          {(Array.isArray(value) ? value : []).map((slot, at) => {
+            const named = slot as { readonly name: string; readonly model: Json };
+            return (
+              <div key={named.name} className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">{named.name}</p>
+                <ModelControl
+                  environmentId={environmentId}
+                  field={field}
+                  value={named.model}
+                  project={project}
+                  disabled={disabled}
+                  onChange={(model) => {
+                    if (model === undefined || !Array.isArray(value)) return;
+                    onChange(
+                      value.map((other, index) => (index === at ? { ...named, model } : other)),
+                    );
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      );
+    case "text":
+      return (
+        <Input
+          size="sm"
+          value={typeof value === "string" ? value : ""}
+          disabled={disabled}
+          aria-label={field.title}
+          onChange={(event) =>
+            onChange(event.target.value === "" && field.optional ? undefined : event.target.value)
+          }
+        />
+      );
+    case "long-text":
+      return (
+        <Textarea
+          className="max-h-96 overflow-y-auto"
+          rows={8}
+          value={typeof value === "string" ? value : ""}
+          readOnly={disabled}
+          aria-label={field.title}
+          placeholder={gt`Empty`}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+  }
+}
+
+/** A choice of `options`, keeping a saved value that is not among them, marked not found. */
+function OptionSelect({
+  field,
+  value,
+  options,
+  disabled,
+  problem,
+  onChange,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  /** Null while the list is coming, or when it could not be read. */
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }> | null;
+  readonly disabled: boolean;
+  readonly problem?: string | null;
+  readonly onChange: (value: Json | undefined) => void;
+}) {
+  const gt = useGT();
+  const saved = typeof value === "string" ? value : null;
+  // Only a list that was read can say a saved value is no longer among its choices.
+  const known = problem == null ? options : null;
+  const listed = known ?? [];
+  const unread = saved !== null && known === null;
+  const missing =
+    saved !== null && known !== null && !known.some((option) => option.value === saved);
+  const label =
+    saved === null ? gt`None` : (listed.find((option) => option.value === saved)?.label ?? saved);
+  return (
+    <div className="space-y-1">
+      <Select
+        value={saved ?? NONE}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next === null) return;
+          onChange(next === NONE ? undefined : next);
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={field.title}>
+          <SelectValue>{label}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          {field.optional ? (
+            <SelectItem value={NONE}>
+              <T>None</T>
+            </SelectItem>
+          ) : null}
+          {missing ? (
+            <SelectItem value={saved}>
+              <T>
+                <Var>{saved}</Var> (not found)
+              </T>
+            </SelectItem>
+          ) : null}
+          {unread ? <SelectItem value={saved}>{saved}</SelectItem> : null}
+          {listed.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+      {missing ? (
+        <p className="text-xs text-warning-foreground">
+          <T>The saved value is not among the choices now. It stays until you pick another.</T>
+        </p>
+      ) : null}
+      {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
+    </div>
+  );
+}
+
+function SpanControl({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (value: Json | undefined) => void;
+}) {
+  const gt = useGT();
+  const spans = field.spans ?? [];
+  const saved = typeof value === "string" ? value : null;
+  const [custom, setCustom] = useState(saved !== null && !spans.includes(saved));
+  const parts = spanParts(saved) ?? { amount: 1, unit: "hours" as SpanUnit };
+  const unitLabel = (unit: SpanUnit) =>
+    ({
+      millis: gt`milliseconds`,
+      seconds: gt`seconds`,
+      minutes: gt`minutes`,
+      hours: gt`hours`,
+      days: gt`days`,
+      weeks: gt`weeks`,
+    })[unit];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        value={custom ? CUSTOM : (saved ?? NONE)}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next === null) return;
+          if (next === CUSTOM) {
+            setCustom(true);
+            return;
+          }
+          setCustom(false);
+          onChange(next === NONE ? undefined : next);
+        }}
+      >
+        <SelectTrigger size="sm" className="min-w-36 flex-1" aria-label={field.title}>
+          <SelectValue>{custom ? gt`Custom` : (saved ?? gt`None`)}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          {field.optional ? (
+            <SelectItem value={NONE}>
+              <T>None</T>
+            </SelectItem>
+          ) : null}
+          {spans.map((span) => (
+            <SelectItem key={span} value={span}>
+              {span}
+            </SelectItem>
+          ))}
+          <SelectItem value={CUSTOM}>
+            <T>Custom…</T>
+          </SelectItem>
+        </SelectPopup>
+      </Select>
+      {custom ? (
+        <div className="flex items-center gap-2">
+          <NumberField
+            size="sm"
+            className="w-24"
+            value={parts.amount}
+            min={1}
+            step={1}
+            disabled={disabled}
+            aria-label={gt`Amount`}
+            onValueChange={(next) => {
+              if (next !== null && next >= 1) onChange(spanText(Math.round(next), parts.unit));
+            }}
+          >
+            <NumberFieldGroup>
+              <NumberFieldInput />
+            </NumberFieldGroup>
+          </NumberField>
+          <Select
+            value={parts.unit}
+            disabled={disabled}
+            onValueChange={(unit) => {
+              if (unit !== null) onChange(spanText(parts.amount, unit as SpanUnit));
+            }}
+          >
+            <SelectTrigger size="sm" className="w-28" aria-label={gt`Unit`}>
+              <SelectValue>{unitLabel(parts.unit)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {SPAN_UNITS.map((unit) => (
+                <SelectItem key={unit} value={unit}>
+                  {unitLabel(unit)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface SourceProps {
+  readonly environmentId: EnvironmentId;
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly project?: ProjectId | null;
+  readonly disabled: boolean;
+  readonly onChange: (value: Json | undefined) => void;
+}
+
+function ProjectChoice({ environmentId, field, value, disabled, onChange }: SourceProps) {
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  // Until the server's projects have come, the list says nothing about a saved one.
+  const arrived = useEnvironmentShellHasSnapshot(environmentId);
+  return (
+    <OptionSelect
+      field={field}
+      value={value}
+      options={
+        arrived ? projects.map((project) => ({ value: project.id, label: project.title })) : null
+      }
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+/** A repository the project's git remotes name; typed only when its checkout has none on GitHub. */
+function RepoChoice({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const choices = useEnvironmentQuery(
+    project == null
+      ? null
+      : serverEnvironment.workflowSettingsChoices({
+          environmentId,
+          input: { from: "repos", project },
+        }),
+    useMessages(),
+  );
+  const problem =
+    project == null
+      ? gt`Pick the project first.`
+      : (choices.error ?? choices.data?.problem ?? null);
+  if (choices.data?.typed === true) {
+    return (
+      <div className="space-y-1">
+        <Input
+          size="sm"
+          value={typeof value === "string" ? value : ""}
+          disabled={disabled}
+          aria-label={field.title}
+          placeholder="owner/name"
+          onChange={(event) =>
+            onChange(event.target.value === "" && field.optional ? undefined : event.target.value)
+          }
+        />
+        {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
+      </div>
+    );
+  }
+  return (
+    <OptionSelect
+      field={field}
+      value={value}
+      options={choices.data?.choices ?? null}
+      disabled={disabled}
+      problem={problem}
+      onChange={onChange}
+    />
+  );
+}
+
+function TrackerChoice({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const choices = useEnvironmentQuery(
+    project == null || field.from !== "tracker-states"
+      ? null
+      : serverEnvironment.workflowSettingsChoices({
+          environmentId,
+          input: { from: "tracker-states", project },
+        }),
+    useMessages(),
+  );
+  const problem =
+    project == null
+      ? gt`Pick the project first.`
+      : (choices.error ?? choices.data?.problem ?? null);
+  return (
+    <OptionSelect
+      field={field}
+      value={value}
+      options={choices.data?.choices ?? null}
+      disabled={disabled}
+      problem={choices.data === null && choices.error === null && project != null ? null : problem}
+      onChange={onChange}
+    />
+  );
+}
+
+function TrackerLabels({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const choices = useEnvironmentQuery(
+    project == null
+      ? null
+      : serverEnvironment.workflowSettingsChoices({
+          environmentId,
+          input: { from: "tracker-labels", project },
+        }),
+    useMessages(),
+  );
+  return (
+    <MultiChoice
+      field={field}
+      value={value}
+      known={choices.data?.choices ?? null}
+      problem={
+        project == null
+          ? gt`Pick the project first.`
+          : (choices.error ?? choices.data?.problem ?? null)
+      }
+      search={gt`Search labels`}
+      empty={<T>No labels</T>}
+      gone={<T>A saved label the tracker no longer lists stays until you take it off.</T>}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Several of a list, searchable; `known` is null while the list is still coming. */
+function MultiChoice({
+  field,
+  value,
+  known,
+  problem,
+  search,
+  empty,
+  gone,
+  disabled,
+  onChange,
+}: {
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly known: ReadonlyArray<{ readonly value: string; readonly label: string }> | null;
+  readonly problem: string | null;
+  readonly search: string;
+  readonly empty: ReactNode;
+  readonly gone: ReactNode;
+  readonly disabled: boolean;
+  readonly onChange: (value: Json | undefined) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const saved = Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+  const listed = known?.map((choice) => choice.value) ?? [];
+  const label = (item: string) => known?.find((choice) => choice.value === item)?.label ?? item;
+  // Saved values stay whether or not the list has them now.
+  const items = [...new Set([...saved, ...listed])];
+  const shown = items.filter((item) =>
+    label(item).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  // Only a whole list, read without a problem, can say a saved value is no longer on it.
+  const missing =
+    known === null || problem !== null ? [] : saved.filter((item) => !listed.includes(item));
+  return (
+    <div className="space-y-1">
+      <Combobox
+        multiple
+        items={items}
+        filteredItems={shown}
+        value={saved}
+        inputValue={query}
+        onInputValueChange={setQuery}
+        disabled={disabled}
+        onValueChange={(next) => onChange([...next])}
+      >
+        <ComboboxTrigger
+          render={<Button variant="outline" size="sm" />}
+          className="w-full justify-between"
+          aria-label={field.title}
+        >
+          <span className="truncate">
+            {saved.length === 0 ? gt`None` : saved.map(label).join(", ")}
+          </span>
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </ComboboxTrigger>
+        <ComboboxPopup align="start" className="w-72">
+          <ComboboxSearchInput placeholder={search} />
+          <ComboboxEmpty>{empty}</ComboboxEmpty>
+          <ComboboxList>
+            {(item: string) => (
+              <ComboboxItem key={item} value={item}>
+                {missing.includes(item) ? (
+                  <T>
+                    <Var>{item}</Var> (not found)
+                  </T>
+                ) : (
+                  label(item)
+                )}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+      {problem ? <p className="text-xs text-muted-foreground">{problem}</p> : null}
+      {missing.length > 0 ? <p className="text-xs text-warning-foreground">{gone}</p> : null}
+    </div>
+  );
+}
+
+function BranchChoice({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const cwd =
+    useProjects().find(
+      (candidate) => candidate.environmentId === environmentId && candidate.id === project,
+    )?.workspaceRoot ?? null;
+  const arrived = useEnvironmentShellHasSnapshot(environmentId);
+  const branches = usePaginatedBranches(
+    { environmentId, cwd: open ? cwd : null, query },
+    useMessages(),
+  );
+  const saved = typeof value === "string" ? value : null;
+  // Looked up by name, as the list loads a page at a time: one past the pages loaded so far is
+  // still a branch of the project.
+  const lookup = useEnvironmentQuery(
+    open && cwd !== null && saved !== null
+      ? vcsEnvironment.listRefs({ environmentId, input: { cwd, query: saved, limit: 200 } })
+      : null,
+  );
+  const names = branchNames(branches.refs);
+  const shownSaved =
+    saved !== null && !names.includes(saved) && saved.toLowerCase().includes(query.toLowerCase());
+  const items = [
+    ...(field.optional && query === "" ? [NONE] : []),
+    ...(shownSaved ? [saved] : []),
+    ...names,
+  ];
+  const missing =
+    saved !== null &&
+    lookup.error === null &&
+    lookup.data !== null &&
+    lookup.data.nextCursor === null &&
+    !branchNames(lookup.data.refs).includes(saved);
+  const hasNextPage = branches.data?.nextCursor != null;
+  const close = (next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery("");
+  };
+  const pick = (name: string) => {
+    onChange(name === NONE ? undefined : name);
+    close(false);
+  };
+  return (
+    <div className="space-y-1">
+      <BranchPicker
+        items={items}
+        filteredItems={items}
+        value={saved ?? (field.optional ? NONE : null)}
+        query={query}
+        onQueryChange={setQuery}
+        open={open}
+        onOpenChange={close}
+        onSelectItem={pick}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={branches.isFetchingNextPage}
+        onLoadNext={branches.loadNext}
+        statusText={
+          branches.error ??
+          (branches.isLoadingFirstPage
+            ? gt`Loading refs...`
+            : branches.isFetchingNextPage
+              ? gt`Loading more refs...`
+              : null)
+        }
+        isLoadingRefs={branches.isLoadingFirstPage}
+        popupProps={{ align: "start", side: "bottom", className: "flex w-72 flex-col" }}
+        renderItem={(name, index) => (
+          <ComboboxItem key={name} index={index} value={name} onClick={() => pick(name)}>
+            {name === NONE ? <T>None</T> : name}
+          </ComboboxItem>
+        )}
+      >
+        <ComboboxTrigger
+          disabled={disabled || cwd === null}
+          render={<Button variant="outline" size="sm" />}
+          className="w-full justify-between"
+          aria-label={field.title}
+        >
+          <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="flex-1 truncate text-left">{saved ?? gt`None`}</span>
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </ComboboxTrigger>
+      </BranchPicker>
+      {cwd === null && arrived ? (
+        <p className="text-xs text-muted-foreground">
+          <T>The project isn't on this server, so its branches can't be listed.</T>
+        </p>
+      ) : null}
+      {missing ? (
+        <p className="text-xs text-warning-foreground">
+          <T>
+            <Var>{saved}</Var> is not a branch of the project now. It stays until you pick another.
+          </T>
+        </p>
+      ) : null}
+      {lookup.error === null ? null : (
+        <p className="text-xs text-muted-foreground">{lookup.error}</p>
+      )}
+    </div>
+  );
+}
+
+function ModelControl({ environmentId, field, value, project, disabled, onChange }: SourceProps) {
+  const gt = useGT();
+  const settings = useEnvironmentSettings(environmentId);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(providers, settings, project ?? null);
+  const selection =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+          readonly options?: ReadonlyArray<{
+            readonly id: string;
+            readonly value: string | boolean;
+          }>;
+        })
+      : null;
+  const entry = entries.find((candidate) => candidate.instanceId === selection?.instanceId);
+  const offered = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    selection?.instanceId ?? null,
+    selection?.model ?? null,
+  );
+  // A saved model its instance no longer offers stays, shown as unavailable, not as another.
+  const listedModels = selection === null ? [] : (offered.get(selection.instanceId) ?? []);
+  const optionsByInstance =
+    selection === null ||
+    entry === undefined ||
+    listedModels.some((option) => option.slug === selection.model)
+      ? offered
+      : new Map(offered).set(selection.instanceId, [
+          ...listedModels,
+          { slug: selection.model, name: selection.model, isUnavailable: true },
+        ]);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {selection === null && !field.optional ? (
+        <span className="text-xs text-warning-foreground">
+          <T>No model is set.</T>
+        </span>
+      ) : null}
+      {selection === null ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || entries[0] === undefined}
+          onClick={() => {
+            const first = entries[0];
+            const model = first?.models[0]?.slug;
+            if (first !== undefined && model !== undefined) {
+              onChange(createModelSelection(first.instanceId, model) as unknown as Json);
+            }
+          }}
+        >
+          {field.optional ? <T>Use the server's default · Pick a model</T> : <T>Pick a model</T>}
+        </Button>
+      ) : (
+        <>
+          <ProviderModelPicker
+            environmentId={environmentId}
+            disabled={disabled}
+            activeInstanceId={selection.instanceId}
+            model={selection.model}
+            lockedProvider={null}
+            instanceEntries={entries}
+            modelOptionsByInstance={optionsByInstance}
+            isComposerOwned={false}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            onInstanceModelChange={(instanceId, model) => {
+              if (instanceId === selection.instanceId && model === selection.model) return;
+              onChange(createModelSelection(instanceId, model) as unknown as Json);
+            }}
+          />
+          {entry === undefined ? (
+            <span className="text-xs text-warning-foreground">
+              <T>
+                <Var>{selection.instanceId}</Var> is not on this server (not found)
+              </T>
+            </span>
+          ) : (
+            <TraitsPicker
+              provider={entry.driverKind}
+              models={entry.models}
+              model={selection.model}
+              modelOptions={selection.options ?? []}
+              allowPromptInjectedEffort={false}
+              includePlanAgent={selectsPlanAgent(selection.options)}
+              disabled={disabled}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              onModelOptionsChange={(options) =>
+                onChange(
+                  createModelSelection(
+                    selection.instanceId,
+                    selection.model,
+                    options,
+                  ) as unknown as Json,
+                )
+              }
+            />
+          )}
+          {field.optional && !disabled ? (
+            <Button size="sm" variant="ghost" onClick={() => onChange(undefined)}>
+              {gt`Use the server's default`}
+            </Button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function History({
+  group,
+  busy,
+  onUndo,
+}: {
+  readonly group: WorkflowSettingsGroup;
+  readonly busy: boolean;
+  readonly onUndo: (version: number) => void;
+}) {
+  const gt = useGT();
+  const fields = new Map(
+    [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
+  );
+  const describe = (change: WorkflowSettingsGroup["history"][number]["changes"][number]) => {
+    const where = change.entry === null ? "" : `${change.entry}: `;
+    if (change.field === null) {
+      return change.before === undefined
+        ? gt`${{ where }}added`
+        : change.after === undefined
+          ? gt`${{ where }}removed`
+          : change.after === false
+            ? gt`${{ where }}turned off`
+            : gt`${{ where }}turned on`;
+    }
+    const field = fields.get(change.field);
+    const title = field?.title ?? change.field;
+    if (field === undefined || field.kind === "long-text")
+      return gt`${{ where }}${{ title }} edited`;
+    // valueText leaves a switch to its caller.
+    const text = (value: Json | undefined) =>
+      field.kind === "switch" && typeof value === "boolean"
+        ? value
+          ? gt`on`
+          : gt`off`
+        : (valueText(field, value) ?? gt`none`);
+    const before = text(change.before);
+    const after = text(change.after);
+    return gt`${{ where }}${{ title }}: ${{ before }} → ${{ after }}`;
+  };
+  return (
+    <SettingsSection
+      title={gt`History`}
+      icon={<HistoryIcon className="size-4 text-muted-foreground" />}
+    >
+      {group.history.length === 0 ? (
+        <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
+          <T>Nothing was saved yet. The settings shown are the workflow's own.</T>
+        </p>
+      ) : (
+        group.history.map((version) => (
+          <div
+            key={version.version}
+            className="flex flex-col gap-1 px-3 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:px-4"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  <Var>{formatRelativeTimeLabel(version.savedAt)}</Var> ·{" "}
+                  <Var>{version.savedBy}</Var>
+                </T>
+                {version.note ? ` · ${version.note}` : null}
+              </p>
+              <ul className="text-sm">
+                {version.changes.map((change) => (
+                  <li key={`${change.entry ?? ""}/${change.field ?? ""}`} className="break-words">
+                    {describe(change)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {version.version > 1 && version.changes.length > 0 ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onUndo(version.version)}
+              >
+                <Undo2Icon />
+                <T context="set back what one saved change did">Undo</T>
+              </Button>
+            ) : null}
+          </div>
+        ))
+      )}
+    </SettingsSection>
+  );
+}

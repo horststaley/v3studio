@@ -218,10 +218,9 @@ export const picturesHold = (input: {
   readonly phone: ReadonlyArray<string>;
   readonly pictures: number;
   readonly viewed: ReadonlyArray<string>;
-  readonly reviewers: ReadonlyArray<{
-    readonly name: string;
-    readonly sees_images?: boolean | undefined;
-  }>;
+  readonly reviewers: ReadonlyArray<string>;
+  /** The reviewers whose models read images. */
+  readonly seeing: ReadonlyArray<string>;
   readonly round: number;
   readonly who: (reviewer: string) => string;
 }): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
@@ -230,16 +229,16 @@ export const picturesHold = (input: {
   if (!phone && !screens) return { hold: null, points: [] };
   const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
   const points = input.reviewers.map((reviewer) => {
-    const who = input.who(reviewer.name);
-    if (reviewer.sees_images !== true) {
+    const who = input.who(reviewer);
+    if (!input.seeing.includes(reviewer)) {
       return `${who}'s model can't read images: it didn't look at the screens`;
     }
-    return looked(reviewer.name)
+    return looked(reviewer)
       ? `${who} looked at the pictures`
       : `${who} didn't look at the pictures`;
   });
   const seen = input.reviewers.some(
-    (reviewer) => reviewer.sees_images === true && looked(reviewer.name),
+    (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
   );
   const lines = [
     ...(phone ? [PHONE_LINE] : []),

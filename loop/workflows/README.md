@@ -56,10 +56,10 @@ head the warden gated.
 
    A project that names its screens (`pictures`) checks the head first, in the step
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
-   has no pictures or no reviewer of the round whose model reads images (`sees_images`) was shown
-   them, the owner gets the merge question before the gate, with that line in its title. The
-   step says of each reviewer whether it looked. The merge question shows the run's pictures, each
-   marked when taken at a commit other than the head.
+   has no pictures or no reviewer of the round whose model reads images (`pictures.seeing`)
+   was shown them, the owner gets the merge question before the gate, with that line in its
+   title. The step says of each reviewer whether it looked. The merge question shows the run's
+   pictures, each marked when taken at a commit other than the head.
 
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
@@ -139,9 +139,11 @@ To set it up for a project:
    `XDG_CONFIG_HOME` and an environment with nothing else of the server's, its proxy settings
    among them, so the CLI alone reads the key. No box mounts the folder.
 
-3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`, and give the project a `prove`
-   entry: `wait`, how long the run waits for a result before it asks, and `watch`, how long one
-   watch lasts (20 minutes unless set). Without `prove`, a project proves nothing.
+3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
+   turn on "Prove with Aristotle" for the project in the app, with its proof wait (how long the
+   run waits for a result before it asks) and, if you like, how long one watch lasts (20 minutes
+   unless set). The app refuses to turn it on while `projects.json` names no `aristotle`. Before
+   the first import, a project's `prove` entry in `projects.json` (as below) does the same.
 
    ```json
    {
@@ -153,16 +155,37 @@ To set it up for a project:
    }
    ```
 
-4. Touch `ticket.ts` so the server reads the settings again.
+4. After editing `projects.json`, touch `ticket.ts` so the server reads it again.
 
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
-Settings live in `projects.json` next to `ticket.ts`, or in the file `LOOP_PROJECTS` names.
-`projects.example.json` shows every field but proving's, which is off unless a project asks for it
-(see "Proving with Aristotle"). Copy it and fill it in. Keep the real file, the
+The loop's settings are changed in the app: Workflows, then Settings. `ticket.ts` declares
+them with `T3.settings("loop", …)` (in `lib/projects.ts`), and the server keeps every version
+in its own database, with who saved it, a history and undo. Only a signed-in app can save
+them; an MCP client, a thread, a run or a token issued from the command line can't. A save
+is checked whole first, so a refused one changes nothing, and a run keeps the settings it
+started with.
+
+`projects.json` next to `ticket.ts`, or the file `LOOP_PROJECTS` names, still holds what
+belongs to the machine (the warden, the GitHub App, the box command, each project's
+`environment`, `checkout`, `worktrees`, `briefs` folder and `pictures`). The first time the
+file loads with nothing saved, the server imports the per-project fields from it, and each
+brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
+
+Two things still come from the files each time `ticket.ts` loads, and are read only in the
+app: each project's `reviewers` and its reviewer brief (`reviewer.md`). A change to either
+can loosen the review, so it will wait for the owner's confirmation at the warden; until the
+app can ask for that, change them in `projects.json` and the briefs folder, then touch
+`ticket.ts`.
+
+Proving with Aristotle is turned on per project in the app too (its "Proving" fields), off
+unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
+with Aristotle").
+
+`projects.example.json` shows every field but proving's. Copy it and fill it in. Keep the real file, the
 briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.json` and
 `briefs/`.
 
@@ -175,9 +198,10 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
   `rounds`, `merge_method`, `timeouts` and CI polling.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
-  show, and `phone` for a phone app's, which no box can run. A reviewer's `sees_images` says its
-  model reads images; unset is no. Without `pictures`, no change needs pictures. The builder's
-  and reviewers' briefs name the screens, and say to take and look at pictures.
+  show, and `phone` for a phone app's, which no box can run. `seeing` names the reviewers whose
+  models read images; one it doesn't name can't look. Change it with the `reviewers` it names.
+  Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
   keeps its record of worktrees, in the store under `loop/server-worktrees/<run>/`. Its
@@ -196,8 +220,9 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
 On the warden's side, the gate's reviewers must be the names in `reviewers`, and its
 principal for this workflow is `Loop::Agent::"loop-ticket"`.
 
-Triggers come from the settings when the file loads. After editing `projects.json`, touch
-`ticket.ts` so the server loads it again.
+Triggers come from the settings when the file loads. A save in the app loads `ticket.ts`
+again, so intake follows it. After editing `projects.json`, touch `ticket.ts` so the server
+loads it again.
 
 ## Not yet
 

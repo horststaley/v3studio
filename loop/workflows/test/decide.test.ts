@@ -284,7 +284,8 @@ describe("picturesHold", () => {
       phone: ["apps/mobile/**"],
       pictures: 2,
       viewed: ["review/1/kimi"],
-      reviewers: [{ name: "kimi", sees_images: true }, { name: "glm" }],
+      reviewers: ["kimi", "glm"],
+      seeing: ["kimi"],
       round: 1,
       who: (name) => name.toUpperCase(),
       ...over,
@@ -305,7 +306,7 @@ describe("picturesHold", () => {
     expect(held({ viewed: [] }).hold).toBe(NOT_LOOKED_LINE);
     // Shown in an earlier round, or to a reviewer that can't read images, doesn't count.
     expect(held({ viewed: ["review/0/kimi", "review/1/glm", "build"] }).hold).toBe(NOT_LOOKED_LINE);
-    expect(held({ reviewers: [{ name: "kimi", sees_images: false }] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ seeing: [] }).hold).toBe(NOT_LOOKED_LINE);
     expect(held({ viewed: [] }).points).toEqual([
       "KIMI didn't look at the pictures",
       "GLM's model can't read images: it didn't look at the screens",

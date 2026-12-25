@@ -1083,10 +1083,12 @@ const withoutProofs = () => {
     ],
     [/\n {2}yield\* store\.entry\(keys\.proofStarts\(end\.id\)[^\n]*/, ""],
   ]);
+  // Settings come through the app's declaration now: before proving, a project carried none.
   const settings = cut(NodePath.join("lib", "projects.ts"), [
     [/\n {2}prove: Schema\.optional\([^\n]*/, ""],
+    [/\n {8}\.\.\.\(prove === undefined[^\n]*/, ""],
   ]);
-  if (/proving|proofs/.test(ticket) || /\bprove:/.test(settings)) {
+  if (/proving|proofs/.test(ticket) || /\{ prove, aristotle \}/.test(settings)) {
     throw new Error("The copy still proves.");
   }
   return folder;
