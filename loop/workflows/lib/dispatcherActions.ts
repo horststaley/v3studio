@@ -134,10 +134,22 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   /** Said when the dispatcher was turned off, or its entry moved, since the run began. */
   const OFF = "your project's dispatcher is off now, or its entry is in another project";
 
-  /** The project entry's ticket runs going now, read a page at a time, of its V3 project only. */
+  /**
+   * The project entry's ticket runs going now, read a page at a time, of its V3 project only.
+   * Every status is read twice: a run resumed, failed or asking between two reads is in no
+   * status as it was read, and no order reads every change before it happens, but a run that
+   * changes once while they are read is in the second round, or was in the first.
+   */
   const goingRuns = Effect.fn("goingRuns")(function* (name: string, project: string) {
-    const found: Array<{ readonly key: string }> = [];
-    for (const status of ["running", "waiting", "paused"] as const) {
+    const found = new Map<string, { readonly key: string }>();
+    for (const status of [
+      "running",
+      "waiting",
+      "paused",
+      "running",
+      "waiting",
+      "paused",
+    ] as const) {
       let before: string | undefined;
       for (;;) {
         const page = yield* T3.runs({
@@ -147,12 +159,12 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           limit: RUNS_PAGE,
           ...(before === undefined ? {} : { before }),
         });
-        found.push(...page.filter((one) => !ofAnotherProject(one, project)));
+        for (const one of page) if (!ofAnotherProject(one, project)) found.set(one.id, one);
         before = page[page.length - 1]?.id;
         if (page.length < RUNS_PAGE || before === undefined) break;
       }
     }
-    return found;
+    return [...found.values()];
   });
 
   /**
@@ -315,12 +327,13 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             const current = yield* issues.read(ticket);
             const refused = yield* unfit(now, filed.url, current);
             if (refused !== undefined) return { refused };
-            const reads = (t: {
-              readonly title?: string | undefined;
-              readonly body?: string | undefined;
-            }) =>
-              t.title?.trim() === current.title.trim() && t.body?.trim() === current.body.trim();
-            if (before?.title !== undefined && !reads(before) && !reads(text)) {
+            // As the tracker kept it then, so even a change of spacing counts; the proposed text
+            // as sent, which the tracker may trim.
+            const unedited = before?.title === current.title && before.body === current.body;
+            const asSent =
+              current.title.trim() === text.title.trim() &&
+              current.body.trim() === text.body.trim();
+            if (before?.title !== undefined && !unedited && !asSent) {
               return {
                 refused: `${current.displayKey} was edited while the card waited: propose it again`,
               };

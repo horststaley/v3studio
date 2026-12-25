@@ -112,6 +112,30 @@ export const dispatcherWorkflow = (
     }
   });
   /**
+   * A project's proposals: the newest, and every one started since the last look at `since`,
+   * however many, so one that began and ended between looks is never pushed out unseen.
+   */
+  const proposalsSince = Effect.fn("proposalsSince")(function* (
+    keyPrefix: string,
+    since: number | undefined,
+  ) {
+    const found: Array<Listed> = [];
+    let before: string | undefined;
+    for (;;) {
+      const page: ReadonlyArray<Listed & { readonly startedAt: string }> = yield* T3.runs({
+        workflow: PROPOSALS,
+        keyPrefix,
+        limit: newest,
+        ...(before === undefined ? {} : { before }),
+      });
+      found.push(...page);
+      const last = page[page.length - 1];
+      before = last?.id;
+      if (page.length < newest || last === undefined) return found;
+      if (since === undefined || Date.parse(last.startedAt) < since) return found;
+    }
+  });
+  /**
    * A project entry's ticket runs: the newest, and every one going, however old or many. Only
    * those of V3 Studio project `projectId`: an entry moved to another leaves its old runs behind.
    */
@@ -476,11 +500,7 @@ export const dispatcherWorkflow = (
             const now = yield* Effect.sync(Date.now);
             const listedNow = yield* ticketRunsOf(name, entry.project);
             const proposalsAt = keys.dispatcherProposals(entry.project);
-            const proposalsNow = yield* T3.runs({
-              workflow: PROPOSALS,
-              keyPrefix: proposalsAt,
-              limit: newest,
-            });
+            const proposalsNow = yield* proposalsSince(proposalsAt, before?.looked);
             // A run or proposal going at the last look and listed nowhere now has ended out of the
             // newest: read it by its key, so its end is told.
             const seen = new Set([...listedNow, ...proposalsNow].map((one) => one.key));

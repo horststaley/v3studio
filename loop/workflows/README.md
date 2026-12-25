@@ -276,13 +276,15 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   an edit made while it waited isn't overwritten. The Yes is kept under
   `loop/dispatcher/<project>/approved/` with the ticket's address and its exact title and body.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
-  `loop/dispatcher-proposals/<project id>/`, and one still waiting is looked up by its key).
+  `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look,
+  however many, and one still waiting is looked up by its key).
 - starts a ticket's run, as a `loop-dispatcher-start` run, one at a time, checking in the same
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
   its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
   and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
   loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
-  time" (paused ones count). A ticket's run starts once: one that ended isn't started again. A
+  time" (paused ones count; each status is read twice, so a run resumed or paused while they are
+  read is still counted). A ticket's run starts once: one that ended isn't started again. A
   run started so skips the pickup question only while the ticket still reads as approved when
   the run reaches it, read afresh then; an edit after the Yes asks again.
 - runs a paused run's failed steps again, at most twice a step (every failed step a resume runs

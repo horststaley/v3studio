@@ -306,6 +306,35 @@ describe("a project's dispatcher proposing and starting", () => {
     );
   });
 
+  it("tells how every proposal ended that began and ended between two looks", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            yield* w.watch;
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            const second = yield* proposing("Add a header");
+            yield* answer(workflows, first.runId, "No");
+            yield* answer(workflows, second.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns)
+      .map((turn) => turn.prompt)
+      .join("\n");
+    expect(told).toContain('The run "Proposal: Add a footer" ended. It said: "The owner said no".');
+    expect(told).toContain('The run "Proposal: Add a header" ended. It said: "The owner said no".');
+  });
+
   it("changes nothing the card waited on if the ticket was closed meanwhile", async () => {
     const w = world({ runs: 2, wakes: 6 });
     let told: string | null = null;
