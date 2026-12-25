@@ -17,9 +17,16 @@ export type WorkspaceTab = NavigationTab;
 export type WorkspaceSearchTab = WorkspaceTab | "settings";
 export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
+/** The tabs that are one page of their own, with no search of the shared kind. */
+export type WorkspacePageTab = Extract<WorkspaceTab, "needsYou" | "workflows" | "usage">;
+
+export function isWorkspacePageTab(tab: WorkspaceSearchTab): tab is WorkspacePageTab {
+  return tab === "needsYou" || tab === "workflows" || tab === "usage";
+}
+
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+  return settingsOpen || !isWorkspacePageTab(tab);
 }
 
 export interface WorkspaceTabState {
@@ -51,6 +58,7 @@ function emptyTab(): WorkspaceTabState {
 export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
   if (routeName === "Issue") return "issues";
   if (routeName === "WorkflowRun") return "workflows";
+  if (routeName === "NeedsYouItem") return "needsYou";
   return routeName === "PullRequest" ? "pullRequests" : "threads";
 }
 
@@ -64,6 +72,7 @@ export function initialWorkspaceTabsState(
       threads: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
+      needsYou: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
       settings: emptyTab(),
@@ -92,7 +101,7 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows") return state;
+  if (isWorkspacePageTab(tab)) return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/connectStart";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -304,8 +305,10 @@ function useOverflowRows(): SettingsListRow[] {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView ? [] : overflowNavigationTabs(order, hidden);
+  const floatingTabs = useAndroidFloatingTabs();
+  // Android's side rail holds every section; its floating bar, like the phone's, holds four.
+  const rail = Platform.OS === "android" && layout.usesSplitView && !floatingTabs;
+  const tabs = rail ? [] : overflowNavigationTabs(order, hidden);
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

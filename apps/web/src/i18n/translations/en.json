@@ -23293,9 +23293,21 @@
   "5708eea1701027b1": "This thread waits for you. Its request is answered in the thread.",
   "5536b6ffc0e02e95": "Send answer",
   "ce5255daa2d6b367": ["Needs you, ", ["count"], " waiting"],
-  "6d58a7e61ff15120": [
-    ["count"],
-    " more workflow questions wait that the server leaves out of this list."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " more workflow question waits that the server leaves out of this list."
+        ],
+        "other": [
+          ["count"],
+          " more workflow questions wait that the server leaves out of this list."
+        ]
+      }
+    ]
   ],
   "d509c491ab2fdf1c": "Tickets kept on this server. No project uses them yet.",
   "2aa3983b1111a98e": [
@@ -23312,6 +23324,7 @@
   "49b8de7bdfa92248": "Uses another tracker",
   "87a9651794cab027": ["Uses ", ["tracker"]],
   "4a147e7e40cad2c2": "Don't use",
+  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Move ", ["project"], " from another tracker to ", ["to"], "?"],
   "b341d46985ce0223": "Its tickets there stay, but the app and its workflows stop reading them.",
   "b44e3cd358628687": ["Move ", ["project"], " from ", ["from"], " to ", ["to"], "?"],
@@ -23323,11 +23336,10 @@
     ["place"],
     ", but the app and its workflows stop reading them."
   ],
+  "284c4a2bdbe49ac0": "Move",
   "40be9b1c063318b9": [
     "Choose which projects keep their tickets in ",
     ["tracker"],
     ". The prefix starts each ticket's number, such as GEN-1000."
-  ],
-  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"],
-  "284c4a2bdbe49ac0": "Move"
+  ]
 }

@@ -23602,10 +23602,23 @@
   "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
   "5536b6ffc0e02e95": "Enviar resposta",
   "ce5255daa2d6b367": ["Precisam de você, ", ["count"], " esperando"],
-  "6d58a7e61ff15120": [
-    "Mais ",
-    ["count"],
-    " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mais ",
+          ["count"],
+          " pergunta de fluxo de trabalho espera, e o servidor a deixa fora desta lista."
+        ],
+        "other": [
+          "Mais ",
+          ["count"],
+          " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+        ]
+      }
+    ]
   ],
   "d509c491ab2fdf1c": "Tickets guardados neste servidor. Nenhum projeto os usa ainda.",
   "2aa3983b1111a98e": [
@@ -23622,6 +23635,7 @@
   "49b8de7bdfa92248": "Usa outro rastreador",
   "87a9651794cab027": ["Usa ", ["tracker"]],
   "4a147e7e40cad2c2": "Não usar",
+  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Mover ", ["project"], " de outro rastreador para ", ["to"], "?"],
   "b341d46985ce0223": "Os tickets ficam lá, mas o app e os workflows dele deixam de lê-los.",
   "b44e3cd358628687": ["Mover ", ["project"], " de ", ["from"], " para ", ["to"], "?"],
@@ -23633,11 +23647,10 @@
     ["place"],
     ", mas o app e os workflows dele deixam de lê-los."
   ],
+  "284c4a2bdbe49ac0": "Mover",
   "40be9b1c063318b9": [
     "Escolha quais projetos guardam seus tickets no ",
     ["tracker"],
     ". O prefixo inicia o número de cada ticket, como GEN-1000."
-  ],
-  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
-  "284c4a2bdbe49ac0": "Mover"
+  ]
 }

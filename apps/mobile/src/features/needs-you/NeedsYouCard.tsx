@@ -1,0 +1,290 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type {
+  NeedsYouItem,
+  NeedsYouQuestion,
+  NeedsYouThread,
+} from "@t3tools/client-runtime/state/needs-you";
+import {
+  buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  seedUserInputDraftAnswers,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { T, useGT } from "gt-react-native";
+import { useRef, useState } from "react";
+import { Pressable, View } from "react-native";
+
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { cn } from "../../lib/cn";
+import { environmentProjects } from "../../state/projects";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
+import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
+import {
+  WorkflowQuestionCard,
+  type WorkflowQuestionReason,
+} from "../workflows/WorkflowQuestionCard";
+import { useWorkflowSubjectOpener, workflowSubjectLine } from "../workflows/WorkflowSubject";
+
+export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
+  const index = useAtomValue(
+    environmentProjects.environmentProjectIndexAtom(item.projectEnvironmentId),
+  );
+  return item.projectId === null ? null : (index.get(item.projectId)?.title ?? null);
+}
+
+function Context(props: { readonly item: NeedsYouItem; readonly lines: ReadonlyArray<string> }) {
+  const project = useNeedsYouProjectTitle(props.item);
+  return (
+    <View className="gap-0.5 px-5 pt-3">
+      {project === null ? null : (
+        <Text className="font-t3-medium text-xs text-foreground">{project}</Text>
+      )}
+      {[...new Set(props.lines)].map((line) => (
+        <Text key={line} className="text-xs text-foreground-muted" numberOfLines={2}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+function QuestionCard({ item }: { readonly item: NeedsYouQuestion }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { environmentId, question } = item;
+  const detail = useEnvironmentQuery(
+    serverEnvironment.workflowRun({ environmentId, input: { runId: question.runId } }),
+  );
+  const canAnswer = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
+  const [reason, setReason] = useState<WorkflowQuestionReason | null>(null);
+  const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
+    navigation.dispatch(StackActions.push("Thread", thread)),
+  );
+  const subjectOpener = useWorkflowSubjectOpener(environmentId);
+  const steps = detail.data?.run.runId === question.runId ? detail.data.steps : null;
+  const askedAt = steps?.find((step) => step.name === question.name);
+  const subject = item.run?.subject;
+  const openSubject = subject === undefined ? null : subjectOpener(subject);
+  const openThread = question.thread === null ? null : threadOpener(question.thread);
+  return (
+    <>
+      <Context
+        item={item}
+        lines={[
+          ...(subject === undefined ? [] : [workflowSubjectLine(subject)]),
+          ...(item.run === null ? [] : [item.run.title]),
+        ]}
+      />
+      <View className="flex-row flex-wrap gap-2 px-5 pt-2">
+        <Button
+          size="compact"
+          label={gt`Open run`}
+          onPress={() =>
+            navigation.dispatch(
+              StackActions.push("WorkflowRun", { environmentId, runId: question.runId }),
+            )
+          }
+        />
+        {openSubject === null || subject === undefined ? null : (
+          <Button size="compact" label={workflowSubjectLine(subject)} onPress={openSubject} />
+        )}
+      </View>
+      <View className="px-3.5 py-3">
+        <WorkflowQuestionCard
+          environmentId={environmentId}
+          question={question}
+          canAnswer={canAnswer}
+          onOpenThread={openThread === null ? null : () => openThread()}
+          stepTitle={askedAt === undefined ? null : workflowStepTitle(askedAt)}
+          pictured={workflowPicturedSteps(steps ?? undefined)}
+          reason={reason}
+          onReason={setReason}
+        />
+      </View>
+    </>
+  );
+}
+
+function UserInputForm(props: {
+  readonly item: NeedsYouThread;
+  readonly input: ThreadPendingUserInput;
+}) {
+  const { item, input } = props;
+  const gt = useGT();
+  const canRespond = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
+  // A question that comes with an answer filled in, such as an editor's text, starts from it.
+  const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
+    seedUserInputDraftAnswers(input.questions, {}),
+  );
+  const [sending, setSending] = useState(false);
+  // Taken in the handler itself: a second tap can land before the sending state renders.
+  const sendingNow = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const answers = buildPendingUserInputAnswers(input.questions, drafts);
+  const update = (id: string, next: PendingUserInputDraftAnswer) =>
+    setDrafts((current) => ({ ...current, [id]: next }));
+  const send = async () => {
+    if (answers === null || sendingNow.current || !canRespond) return;
+    sendingNow.current = true;
+    setSending(true);
+    setError(null);
+    const result = await respond({
+      environmentId: item.environmentId,
+      input: { threadId: item.thread.id, requestId: input.requestId, answers },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(failure instanceof Error ? failure.message : gt`Could not send the answer.`);
+    }
+    sendingNow.current = false;
+    setSending(false);
+  };
+  return (
+    <View className="gap-4">
+      {input.questions.map((question) => {
+        const draft = drafts[question.id];
+        return (
+          <View key={question.id} className="gap-2">
+            <Text className="font-t3-medium text-xs text-foreground-muted">{question.header}</Text>
+            <Text className="text-sm text-foreground">{question.question}</Text>
+            {question.options.map((option) => {
+              const value = option.value ?? option.label.trim();
+              const selected = isPendingUserInputOptionSelected(question, draft, value);
+              const disabled = sending || !canRespond;
+              return (
+                <Pressable
+                  key={value}
+                  accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                  accessibilityLabel={option.label}
+                  accessibilityHint={option.description}
+                  accessibilityState={{ checked: selected, disabled }}
+                  disabled={disabled}
+                  onPress={() =>
+                    update(
+                      question.id,
+                      togglePendingUserInputOptionSelection(question, draft, value),
+                    )
+                  }
+                  className={cn(
+                    "min-h-[44px] w-full flex-row items-center justify-center rounded-full px-6 active:opacity-70",
+                    selected ? "bg-primary" : "bg-secondary",
+                    disabled && "opacity-50",
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "font-t3-medium text-sm",
+                      selected ? "text-primary-foreground" : "text-secondary-foreground",
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {question.allowCustomAnswer === false ? null : (
+              <TextInput
+                value={draft?.customAnswer ?? ""}
+                editable={!sending && canRespond}
+                accessibilityLabel={gt`Answer to ${{ header: question.header }}`}
+                placeholder={gt`Or write your own answer`}
+                onChangeText={(text) =>
+                  update(question.id, setPendingUserInputCustomAnswer(question, draft, text))
+                }
+              />
+            )}
+          </View>
+        );
+      })}
+      <Button
+        tone="primary"
+        fullWidth
+        label={gt`Send answer`}
+        loading={sending}
+        disabled={answers === null || !canRespond}
+        onPress={() => void send()}
+      />
+      {canRespond ? null : (
+        <Text className="text-xs text-foreground-muted">
+          <T>You can read this question but not answer it here.</T>
+        </Text>
+      )}
+      {error === null ? null : (
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+          {error}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function ThreadCard({ item }: { readonly item: NeedsYouThread }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const ref = scopeThreadRef(item.environmentId, item.thread.id);
+  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
+  const approval = requests?.approvals[0];
+  const input = requests?.userInputs[0];
+  // A question answered by a message, or one the provider can no longer take, is the thread's.
+  const answerable =
+    input !== undefined && input.responseCapability === "live" && input.responseMode === undefined;
+  return (
+    <>
+      <Context item={item} lines={[item.thread.title]} />
+      {requests === null ? (
+        <Text className="px-5 py-3 text-sm text-foreground-muted">
+          <T>Loading…</T>
+        </Text>
+      ) : approval !== undefined ? (
+        <ThreadApprovalCard
+          key={approval.requestId}
+          entry={{ thread: ref, title: item.thread.title, approval }}
+        />
+      ) : answerable ? (
+        <View className="px-5 py-3">
+          <UserInputForm key={input.requestId} item={item} input={input} />
+        </View>
+      ) : (
+        <Text className="px-5 py-3 text-sm text-foreground">
+          <T>This thread waits for you. Its request is answered in the thread.</T>
+        </Text>
+      )}
+      <View className="px-5 pb-3">
+        <Button
+          tone="text"
+          label={gt`Open thread`}
+          onPress={() => navigation.dispatch(StackActions.push("Thread", ref))}
+        />
+      </View>
+    </>
+  );
+}
+
+/** One waiting item, answered in place from the real request. */
+export function NeedsYouCard({ item }: { readonly item: NeedsYouItem }) {
+  return item.kind === "question" ? (
+    <QuestionCard key={item.key} item={item} />
+  ) : (
+    <ThreadCard key={item.key} item={item} />
+  );
+}

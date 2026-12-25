@@ -13808,6 +13808,38 @@
     " en el servidor lo incluya. Sus ajustes de solo lectura también vienen de ahí."
   ],
   "4c069cfee965a908": "Guárdalo para ver lo que necesita en el servidor.",
+  "325e7764724adb29": "Te necesitan",
+  "022900589d616a01": "No se pudo enviar la respuesta.",
+  "b0c9e883d8069750": ["Respuesta a ", ["header"]],
+  "24054138f13bba1b": "O escribe tu propia respuesta",
+  "e72fde0355deef79": "Enviar respuesta",
+  "5dcc608130058a91": "Puedes leer esta pregunta, pero no responderla aquí.",
+  "5708eea1701027b1": "Este hilo te espera. Su solicitud se responde en el hilo.",
+  "3255e953a18d87d6": "Aquí ya no espera nada",
+  "f87517b38bc083cf": "Se respondió, aquí o en otro sitio, o ya no espera.",
+  "ffa8fb0b937b12d6": "Espera tu aprobación",
+  "ef5edd2b47698b04": "Espera tu respuesta",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " pregunta de flujo de trabajo más espera y el servidor la deja fuera de esta lista."
+        ],
+        "other": [
+          ["count"],
+          " preguntas de flujos de trabajo más esperan y el servidor las deja fuera de esta lista."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Flujo de trabajo",
+  "a52667fe8ebde766": "Aprobación",
+  "4063e95b7405a5b2": "Respuesta",
+  "ad5d0ff0c5b4309a": "Ahora mismo nada te necesita.",
+  "e819ae540fca65f8": "Te necesitan",
   "d509c491ab2fdf1c": "Tickets guardados en este servidor. Ningún proyecto los usa todavía.",
   "2aa3983b1111a98e": [
     [
@@ -13824,6 +13856,7 @@
   "87a9651794cab027": ["Usa ", ["tracker"]],
   "b585750ca136f35d": "Sin vincular",
   "4a147e7e40cad2c2": "No usar",
+  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["¿Mover ", ["project"], " de otro gestor a ", ["to"], "?"],
   "b341d46985ce0223": "Sus tickets se quedan allí, pero la app y sus workflows dejan de leerlos.",
   "b44e3cd358628687": ["¿Mover ", ["project"], " de ", ["from"], " a ", ["to"], "?"],
@@ -13840,6 +13873,5 @@
     ["tracker"],
     ". El prefijo encabeza el número de cada ticket, como GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Mover",
-  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"]
+  "284c4a2bdbe49ac0": "Mover"
 }

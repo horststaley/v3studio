@@ -13843,6 +13843,38 @@
     " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
   ],
   "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
+  "325e7764724adb29": "Braucht dich",
+  "022900589d616a01": "Die Antwort konnte nicht gesendet werden.",
+  "b0c9e883d8069750": ["Antwort auf ", ["header"]],
+  "24054138f13bba1b": "Oder schreib deine eigene Antwort",
+  "e72fde0355deef79": "Antwort senden",
+  "5dcc608130058a91": "Du kannst diese Frage lesen, aber hier nicht beantworten.",
+  "5708eea1701027b1": "Dieser Thread wartet auf dich. Seine Anfrage wird im Thread beantwortet.",
+  "3255e953a18d87d6": "Hier wartet nichts mehr",
+  "f87517b38bc083cf": "Es wurde beantwortet, hier oder anderswo, oder es wartet nicht mehr.",
+  "ffa8fb0b937b12d6": "Wartet auf deine Genehmigung",
+  "ef5edd2b47698b04": "Wartet auf deine Antwort",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " weitere Workflow-Frage wartet, die der Server nicht in diese Liste aufnimmt."
+        ],
+        "other": [
+          ["count"],
+          " weitere Workflow-Fragen warten, die der Server nicht in diese Liste aufnimmt."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Genehmigung",
+  "4063e95b7405a5b2": "Eingabe",
+  "ad5d0ff0c5b4309a": "Gerade braucht dich nichts.",
+  "e819ae540fca65f8": "Braucht dich",
   "d509c491ab2fdf1c": "Tickets auf diesem Server. Noch kein Projekt nutzt sie.",
   "2aa3983b1111a98e": [
     [
@@ -13859,6 +13891,7 @@
   "87a9651794cab027": [["tracker"], " wird genutzt"],
   "b585750ca136f35d": "Nicht verknüpft",
   "4a147e7e40cad2c2": "Nicht nutzen",
+  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"],
   "a190c5e279699f0b": [["project"], " von einem anderen Tracker zu ", ["to"], " verschieben?"],
   "b341d46985ce0223": "Die Tickets bleiben dort, aber die App und ihre Workflows lesen sie nicht mehr.",
   "b44e3cd358628687": [["project"], " von ", ["from"], " zu ", ["to"], " verschieben?"],
@@ -13875,6 +13908,5 @@
     ["tracker"],
     " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Verschieben",
-  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"]
+  "284c4a2bdbe49ac0": "Verschieben"
 }

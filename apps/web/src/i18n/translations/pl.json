@@ -25245,10 +25245,33 @@
   "5708eea1701027b1": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
   "5536b6ffc0e02e95": "Wyślij odpowiedź",
   "ce5255daa2d6b367": ["Potrzebuje Ciebie, czeka: ", ["count"]],
-  "6d58a7e61ff15120": [
-    "Czeka jeszcze ",
-    ["count"],
-    " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytanie z przepływu pracy, którego serwer nie ujął na tej liście."
+        ],
+        "few": [
+          "Czekają jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "many": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "other": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ]
+      }
+    ]
   ],
   "d509c491ab2fdf1c": "Zgłoszenia przechowywane na tym serwerze. Żaden projekt jeszcze z nich nie korzysta.",
   "2aa3983b1111a98e": [
@@ -25283,6 +25306,7 @@
   "49b8de7bdfa92248": "Używa innego trackera",
   "87a9651794cab027": ["Używa: ", ["tracker"]],
   "4a147e7e40cad2c2": "Nie używaj",
+  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Przenieść ", ["project"], " z innego trackera do ", ["to"], "?"],
   "b341d46985ce0223": "Jego zgłoszenia tam zostają, ale aplikacja i jej workflowy przestają je czytać.",
   "b44e3cd358628687": ["Przenieść ", ["project"], " z ", ["from"], " do ", ["to"], "?"],
@@ -25294,11 +25318,10 @@
     ["place"],
     ", ale aplikacja i jej workflowy przestają je czytać."
   ],
+  "284c4a2bdbe49ac0": "Przenieś",
   "40be9b1c063318b9": [
     "Wybierz, które projekty trzymają zgłoszenia w ",
     ["tracker"],
     ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
-  ],
-  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
-  "284c4a2bdbe49ac0": "Przenieś"
+  ]
 }
