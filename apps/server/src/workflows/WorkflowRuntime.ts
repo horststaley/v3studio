@@ -40,6 +40,7 @@ import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
+import * as WorkflowPictures from "./WorkflowPictures.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowSettings from "./WorkflowSettings.ts";
 
@@ -1206,6 +1207,11 @@ export const layer = Layer.effectContext(
     const override = yield* definitionsOverride;
     const config = yield* ServerConfig.ServerConfig;
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
+    // A server without pictures runs its workflows the same, with none to read.
+    const pictures = Option.match(yield* Effect.serviceOption(WorkflowPictures.WorkflowPictures), {
+      onNone: () => Layer.empty,
+      onSome: (service) => Layer.succeed(WorkflowPictures.WorkflowPictures, service),
+    });
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
@@ -1218,7 +1224,11 @@ export const layer = Layer.effectContext(
           (engine) => (definitions) =>
             engine
               .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+              .pipe(
+                Layer.provide(WorkflowAgentThreads.layer),
+                Layer.provide(forge),
+                Layer.provide(pictures),
+              ),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

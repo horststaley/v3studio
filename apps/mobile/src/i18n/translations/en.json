@@ -13544,5 +13544,11 @@
   ],
   "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
   "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
-  "e017d356bebc3fe0": "Nothing was saved yet. The settings shown are the workflow's own."
+  "e017d356bebc3fe0": "Nothing was saved yet. The settings shown are the workflow's own.",
+  "a9a3344f015d0be8": "No step of this run took a picture.",
+  "008e855a5df2d382": "The run's pictures",
+  "f896c412b1f4ca11": "Taken at an unknown commit",
+  "45c74031b8664ea2": ["Taken at an older commit, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Taken while it was being built",
+  "a5a5dca20b8eb559": ["Taken while round ", { "i": 1, "v": "v" }, "'s points were being fixed"]
 }
