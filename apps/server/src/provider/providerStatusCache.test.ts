@@ -91,4 +91,31 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it("marks an older Claude model that only the saved status lists", () => {
+    const model = (slug: string) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: emptyCapabilities,
+    });
+    const hydrate = (driver: string) =>
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(ProviderDriverKind.make(driver), {
+          models: [model("claude-opus-4-5-20251101")],
+        }),
+        fallbackProvider: makeProvider(ProviderDriverKind.make(driver), {
+          models: [model("claude-opus-5-6")],
+        }),
+      }).models;
+
+    assert.deepStrictEqual(hydrate("claudeAgent"), [
+      model("claude-opus-5-6"),
+      { ...model("claude-opus-4-5-20251101"), isSuperseded: true },
+    ]);
+    assert.deepStrictEqual(hydrate("cursor"), [
+      model("claude-opus-5-6"),
+      model("claude-opus-4-5-20251101"),
+    ]);
+  });
 });

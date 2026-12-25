@@ -370,10 +370,19 @@ export function markSupersededClaudeModels(
   }
   return models.map((model) => {
     const line = model.isCustom || model.isDefault ? undefined : parseClaudeModelLine(model.slug);
-    return line && line.version < newest.get(line.family)!
-      ? { ...model, isSuperseded: true }
-      : model;
+    const superseded = line !== undefined && line.version < newest.get(line.family)!;
+    if (superseded === (model.isSuperseded === true)) return model;
+    const { isSuperseded: _stale, ...current } = model;
+    return superseded ? { ...current, isSuperseded: true } : current;
   });
+}
+
+/** A list merged with saved or earlier rows can hold older Claude models that were never marked. */
+export function markSupersededProviderModels(
+  driver: ProviderDriverKind,
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  return driver === CLAUDE ? markSupersededClaudeModels(models) : models;
 }
 
 export function resolveClaudeUpdateRequiredModels(

@@ -1211,6 +1211,41 @@ it.layer(
       );
     });
 
+    it("marks Claude models again after keeping ones an incomplete check left out", () => {
+      const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      const provider = (models: ServerProvider["models"]): ServerProvider => ({
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-30T00:00:00.000Z",
+        version: "1.0.0",
+        models,
+        slashCommands: [],
+        skills: [],
+        modelsIncomplete: true,
+      });
+      const supersededIn = (previous: ServerProvider["models"], next: ServerProvider["models"]) =>
+        ProviderRegistry.mergeProviderSnapshot(provider(previous), provider(next))
+          .models.filter((entry) => entry.isSuperseded)
+          .map((entry) => entry.slug);
+
+      assert.deepStrictEqual(
+        supersededIn([model("claude-opus-4-5-20251101")], [model("claude-opus-5-6")]),
+        ["claude-opus-4-5-20251101"],
+      );
+      // The model that superseded it is gone, so it is the newest again.
+      assert.deepStrictEqual(
+        supersededIn(
+          [{ ...model("claude-sonnet-5-6"), isSuperseded: true }],
+          [model("claude-opus-5-6")],
+        ),
+        [],
+      );
+    });
+
     it.each(["kiro", "claudeAgent"] as const)(
       "keeps %s models a ready probe can omit",
       (driver) => {
