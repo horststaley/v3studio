@@ -358,7 +358,7 @@ export function WorkflowInbox({
     !answered.has(picked.key)
       ? picked
       : null;
-  const listedTitle = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
+  const runTitleOf = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
   const queue = allRuns
     ? workflowInboxRunList(
         workflowInboxRunRows(
@@ -369,13 +369,13 @@ export function WorkflowInbox({
           ),
         ),
         filter.text,
-        listedTitle,
+        runTitleOf,
       )
     : workflowInboxQueue(
         open,
         closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
         filter,
-        listedTitle,
+        runTitleOf,
       );
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
   // Under Needs you the list moves over answered rows; under All runs every run is a stop.
@@ -475,7 +475,6 @@ export function WorkflowInbox({
     kindLabels.get(kind) ?? gt({ context: "workflow questions that have no kind" })`Other`;
   const workflowNameOf = (name: string | undefined) =>
     name === undefined ? null : workflowNameLabel(name, snapshot?.workflows);
-  const runTitleOf = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
   const kindCounts = new Map<string, number>();
   for (const row of open) {
     const kind = row.ask?.kind ?? "";

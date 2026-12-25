@@ -581,7 +581,7 @@ describe("lines outside all steps", () => {
     expect(workflowResultBeyondWords("Sent the digest")).toBe(false);
     expect(workflowResultBeyondWords(null)).toBe(false);
     expect(workflowShownResult(cut)).toEqual([]);
-    expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null, facts: [] });
+    expect(workflowAgentSummary({ result: cut, said: null })).toEqual({ said: null });
     expect(
       workflowRunNow({
         run: run({ status: "completed", result: cut }),

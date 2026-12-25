@@ -74,10 +74,7 @@ const {
   Tick,
 } = T3;
 
-/** What a person need not follow: shown in the apps only among all the steps, unless it fails. */
-const kept = { bookkeeping: true } as const;
-/** A step that notes where the run is, so a restart picks up there. */
-const saved = { title: "Saved its place", ...kept } as const;
+const { kept, saved } = words;
 
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
@@ -1084,7 +1081,7 @@ const sweptText = (swept: Swept) => {
   const opened =
     began.length === 0
       ? swept.began === undefined
-        ? `Saw to the runs of ${swept.started} open ticket${swept.started === 1 ? "" : "s"}`
+        ? `Saw to the runs of ${words.count(swept.started, "open ticket", "open tickets")}`
         : "Started no run"
       : `Started ${began.length === 1 ? `${began[0]}'s run` : `runs for ${tickets(began)}`}`;
   return swept.refused.length === 0

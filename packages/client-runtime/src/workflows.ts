@@ -463,7 +463,7 @@ const POINTS_SHOWN = 12;
 /** Text a workflow gave, as one plain line, or null when nothing is left of it. */
 const workflowText = (value: unknown, max: number): string | null => {
   if (typeof value !== "string") return null;
-  const line = plainLine(value, max);
+  const line = plainLine(shortCommits(value), max);
   return line === "" ? null : line;
 };
 
@@ -1506,8 +1506,6 @@ export function workflowFlowFocus(input: {
   return last === undefined ? null : `step:${last.name}`;
 }
 
-const FACT_LENGTH = 48;
-const FACTS_SHOWN = 6;
 // A string this long is the agent talking, not a fact about its work.
 const PROSE_LENGTH = 80;
 
@@ -1520,6 +1518,16 @@ const words = (key: string) =>
 const COMMIT = /^[0-9a-f]{40}$/;
 // A field that holds a commit says so in its name, such as `head`, `sha` or `mergeCommit`.
 const COMMIT_FIELD = /(?:^| )(?:sha|commit|head|base|rev|revision|oid)$/;
+
+// A full commit id said among other words.
+const COMMIT_WORD = /\b([0-9a-f]{7})[0-9a-f]{33}\b/g;
+
+/** Words with each full commit id in them as its first seven characters. */
+function shortCommits(text: string): string;
+function shortCommits(text: string | null): string | null;
+function shortCommits(text: string | null) {
+  return text?.replace(COMMIT_WORD, "$1") ?? null;
+}
 
 /** A full commit id as its first seven characters, as a person reads one; anything else as it is. */
 export const workflowShortCommit = (value: string) =>
@@ -1582,38 +1590,20 @@ export function workflowCommitUrl(
     : null;
 }
 
-/** A short fact's value as it reads; `commit` for a field named for one, whose ids read short. */
-function factValue(value: unknown, commit: boolean): string | null {
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string" && commit && COMMIT.test(value)) return value.slice(0, 7);
-  if (typeof value === "string") {
-    const text = value.trim();
-    return text !== "" && text.length <= FACT_LENGTH && !text.includes("\n") ? text : null;
-  }
-  if (Array.isArray(value) && value.length > 0 && value.length <= 4) {
-    const parts = value.map((part) => factValue(part, commit));
-    const joined = parts.join(", ");
-    return parts.every((part) => part !== null) && joined.length <= FACT_LENGTH ? joined : null;
-  }
-  return null;
-}
-
 /**
- * What an agent step has to say for itself: its words, and the short facts of its result. With no
- * closing words kept, the longest piece of prose in the result stands in for them.
+ * What an agent step has to say for itself: its words. With no closing words kept, the longest
+ * piece of prose in the result stands in for them. Full commit ids in them read short.
  */
 export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">): {
   readonly said: string | null;
-  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
 } {
   const { result } = beat;
   const kept = beat.said?.trim() ?? "";
   if (typeof result === "string" && !workflowResultCut(result)) {
-    return { said: kept !== "" ? kept : result.trim() === "" ? null : result.trim(), facts: [] };
+    return { said: shortCommits(kept !== "" ? kept : result.trim() === "" ? null : result.trim()) };
   }
   if (result === null || typeof result !== "object" || Array.isArray(result)) {
-    return { said: kept === "" ? null : kept, facts: [] };
+    return { said: shortCommits(kept === "" ? null : kept) };
   }
   const entries = Object.entries(result);
   const prose =
@@ -1626,15 +1616,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
           )
           .slice()
           .sort((left, right) => right[1].length - left[1].length)[0] ?? null);
-  return {
-    said: kept !== "" ? kept : (prose?.[1].trim() ?? null),
-    facts: entries
-      .flatMap(([key, value]) => {
-        const text = factValue(value, COMMIT_FIELD.test(words(key)));
-        return text === null ? [] : [{ label: words(key), value: text }];
-      })
-      .slice(0, FACTS_SHOWN),
-  };
+  return { said: shortCommits(kept !== "" ? kept : (prose?.[1].trim() ?? null)) };
 }
 
 /**

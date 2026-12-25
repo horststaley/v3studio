@@ -46,6 +46,11 @@ export const reviewerWords = (
   );
 };
 
+/** What a person need not follow: shown in the apps only among all the steps, unless it fails. */
+export const kept = { bookkeeping: true } as const;
+/** A step that notes where the run is, so a restart picks up there. */
+export const saved = { title: "Saved its place", ...kept } as const;
+
 export const round = (number: number) => `Round ${number}`;
 
 export const count = (number: number, one: string, many: string) =>

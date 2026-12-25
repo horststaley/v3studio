@@ -10,6 +10,7 @@ import * as NodeUtil from "node:util";
 
 import * as archimedes from "./archimedes.ts";
 import * as keys from "./keys.ts";
+import { kept, saved } from "./words.ts";
 import {
   type Archimedes,
   loadMachine,
@@ -23,9 +24,6 @@ const { workflow, step, agent, sleep, title, store, ask, within } = T3;
 
 export const EXPERIMENT = "archimedes-experiment";
 
-const kept = { bookkeeping: true } as const;
-/** A step that notes where the run is, so a restart picks up there. */
-const saved = { title: "Saved its place", ...kept } as const;
 const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const PolicyName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));

@@ -74,22 +74,6 @@ export function Card(props: { readonly tone?: "input" | "failed"; readonly child
   );
 }
 
-export function Facts(props: {
-  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
-}) {
-  if (props.facts.length === 0) return null;
-  return (
-    <View className="flex-row flex-wrap gap-1.5">
-      {props.facts.map((fact) => (
-        <View key={fact.label} className="max-w-full flex-row gap-1 rounded-md bg-subtle px-2 py-1">
-          <Text className="text-xs text-foreground-muted">{fact.label}</Text>
-          <Text className="shrink font-t3-medium text-xs text-foreground">{fact.value}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 // A point past this many characters opens whole with a tap.
 const POINT_FOLDED = 280;
 
