@@ -164,6 +164,7 @@ interface PullJson {
   readonly merged_at?: string | null;
   readonly merge_commit_sha?: string | null;
   readonly mergeable_state?: string;
+  readonly body?: string | null;
   readonly html_url: string;
   readonly head: {
     readonly sha: string;
@@ -342,6 +343,40 @@ export const comment = (
     const path = `/issues/${number}/comments`;
     const answer = await call("POST", path, { body: `${body}\n\n${marker}` });
     if (answer.status !== 201) throw failed("POST", path, answer);
+  });
+
+/**
+ * `description` with `lines` between the marks `start` and `end`: in place of what they held,
+ * else under the description's own Known limits heading, else under a new one at its end.
+ */
+export const withKnownLimits = (description: string, lines: string, start: string, end: string) => {
+  const block = `${start}\n${lines}\n${end}`;
+  const from = description.indexOf(start);
+  const to = from === -1 ? -1 : description.indexOf(end, from);
+  if (to !== -1) return description.slice(0, from) + block + description.slice(to + end.length);
+  const heading = /^#{1,6} Known limits[ \t]*$/im.exec(description);
+  if (heading !== null) {
+    const after = heading.index + heading[0].length;
+    return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
+  }
+  return `${description.trimEnd()}\n\n## Known limits\n\n${block}\n`;
+};
+
+/** Puts `lines` under the PR's Known limits, between `marks`, once: the same lines change nothing. */
+export const setKnownLimits = (
+  config: GitHubConfig,
+  repo: string,
+  number: number,
+  lines: string,
+  marks: { readonly start: string; readonly end: string },
+) =>
+  withRepo(config, repo, async (call) => {
+    const before = (await readPullWith(call, number)).body ?? "";
+    const after = withKnownLimits(before, lines, marks.start, marks.end);
+    if (after === before) return;
+    const path = `/pulls/${number}`;
+    const answer = await call("PATCH", path, { body: after });
+    if (answer.status !== 200) throw failed("PATCH", path, answer);
   });
 
 /** Why the PR, as GitHub has it now, may not be merged at the gated head; undefined if it may. */

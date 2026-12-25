@@ -1,6 +1,6 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
-import { answersTo, point, type SendBack } from "./briefs.ts";
+import { answersTo, inline, point, type SendBack } from "./briefs.ts";
 import type { Answer, Ci, Finding, Fixed, Gate, Landed, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
@@ -59,7 +59,12 @@ export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) 
   verdict.head !== head
     ? `${who} reviewed another commit, which counts as changes`
     : verdict.verdict === "approve"
-      ? `${who} approved`
+      ? verdict.findings.length === 0
+        ? `${who} approved`
+        : {
+            text: `${who} approved, with ${count(verdict.findings.length, "small point that doesn't", "small points that don't")} hold the merge`,
+            points: verdict.findings.map(point),
+          }
       : verdict.findings.length === 0
         ? `${who} asked for changes without naming any`
         : {
@@ -201,3 +206,43 @@ export const stuckBody = (pending: "fix" | "moved" | undefined, last: string) =>
   last === "" || pending === undefined
     ? last
     : `${pending === "fix" ? "Before the latest fix" : "Before the newest commit"}:\n\n${last}`;
+
+/** How many points each reviewed round raised, oldest first: "round 3: 7, round 4: 8". */
+const perRound = (tally: ReadonlyArray<{ readonly round: number; readonly points: number }>) =>
+  tally.map((one) => `round ${one.round}: ${one.points}`).join(", ");
+
+/** What the question asked when the points stop falling shows: the counts, then the points. */
+export const unsettledBody = (
+  tally: ReadonlyArray<{ readonly round: number; readonly points: number }>,
+  latest: string,
+) =>
+  `The reviewers' points aren't getting fewer. Points by round: ${perRound(tally)}.\n\nThe latest, which go to the builder next:\n\n${latest}`;
+
+/** The merge question's line on the points an approval named, which its body can't hold. */
+export const smallPoints = (points: number) =>
+  points === 0
+    ? ""
+    : ` The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: see the round and the PR's Known limits.`;
+
+const LIMITS_SHOWN = 30;
+const LIMIT_LENGTH = 500;
+
+/**
+ * The PR description's Known limits lines for the points the approvals of `head` named, each as
+ * inline code, so none mentions anyone or links anything.
+ */
+export const knownLimits = (head: string, points: ReadonlyArray<string>) => {
+  const clip = (text: string) => {
+    const characters = [...text];
+    return characters.length <= LIMIT_LENGTH
+      ? text
+      : `${characters.slice(0, LIMIT_LENGTH - 1).join("")}…`;
+  };
+  const more = points.length - LIMITS_SHOWN;
+  return [
+    `Points the reviewers named in approving ${head.slice(0, 7)}, which don't hold the merge:`,
+    "",
+    ...points.slice(0, LIMITS_SHOWN).map((one) => `- ${inline(clip(one))}`),
+    ...(more > 0 ? [`- ${count(more, "more point", "more points")}, on the run's page`] : []),
+  ].join("\n");
+};

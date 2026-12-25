@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { comment, land } from "../lib/github.ts";
+import { comment, land, withKnownLimits } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -316,4 +316,24 @@ describe("comment", () => {
       expect(failed.message).toContain("github.api must be an https:// address");
     }),
   );
+});
+
+describe("withKnownLimits", () => {
+  const [start, end] = ["<!-- s -->", "<!-- e -->"];
+  it("adds a Known limits heading at the end of a description without one", () => {
+    expect(withKnownLimits("Adds it.\n", "- a", start, end)).toBe(
+      "Adds it.\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+    );
+    expect(withKnownLimits("", "- a", start, end)).toBe(
+      "\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+    );
+  });
+
+  it("goes under the description's own heading, and replaces only its own lines later", () => {
+    const first = withKnownLimits("Adds it.\n\n### Known limits\n\n- Slow.", "- a", start, end);
+    expect(first).toBe("Adds it.\n\n### Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.");
+    const again = withKnownLimits(first, "- b", start, end);
+    expect(again).toBe("Adds it.\n\n### Known limits\n\n<!-- s -->\n- b\n<!-- e -->\n\n- Slow.");
+    expect(withKnownLimits(again, "- b", start, end)).toBe(again);
+  });
 });

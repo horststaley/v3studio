@@ -45,7 +45,13 @@ head the warden gated.
    and those answers, quoted, up to a size limit that keeps the newest rounds whole and says what
    it left out. An answer approves nothing: a reviewer who still disagrees asks for changes
    again, in a round that counts. A push during review starts a new round. When the rounds run out, the
-   owner is asked whether to give it more rounds or stop.
+   owner is asked whether to give it more rounds or stop. From round 5 on, a round whose reviews
+   leave the last three reviewed rounds' points not each fewer than the round's before asks the
+   owner sooner (`unsettled/<round>`), at most once in five rounds. Both questions offer to go on,
+   to go on with an instruction, or to stop. An instruction counts only from an app the owner
+   signed in to, and the builder and every reviewer get it in every later round, quoted as the
+   owner's own words. An approval may name small points: it stays an approval, and they go to the
+   round's page, the merge question's title and the PR description's Known limits.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
@@ -223,7 +229,9 @@ loads it again.
 GitHub client) and the end-to-end runs. The end-to-end runs use the server's own loader and
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, the builder's
-answers reaching the next round (and with nothing pushed), a push during review, rounds running out, a refused gate, the merge question, a draft taken out of draft
+answers reaching the next round (and with nothing pushed), a push during review, rounds running out,
+points that don't fall (the owner's instruction reaching every later agent, also after a restart,
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate
 status for another PR on the same commit, the pickup and permit questions, the move to the
 started state (and when it moves nothing), a run in flight when that step lands or when builders

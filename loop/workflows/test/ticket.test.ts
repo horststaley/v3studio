@@ -881,6 +881,277 @@ describe("a run started before builders answered findings", () => {
   });
 });
 
+/** A head for each push, enough for a run of many rounds. */
+const many = Array.from({ length: 16 }, (_, index) => sha(`push ${index + 1}`));
+
+/** The round a review or fix step is in. */
+const roundOf = (step: string) => Number(step.split("/")[1]);
+
+/**
+ * Agents whose first reviewer approves, and whose second names `points(round)` points in that
+ * round: changes while there are any, an approval at none.
+ */
+const pointing = (points: (round: number) => number): Scenario["agent"] => {
+  const base = scenario({ heads: many }).agent;
+  return (turn, world) => {
+    if (turn.step.startsWith("review/") && turn.step.endsWith("/second")) {
+      const count = points(roundOf(turn.step));
+      return {
+        verdict: count === 0 ? "approve" : "changes",
+        head: world.github.pulls.get(7)!.head,
+        findings: Array.from({ length: count }, (_, index) => ({
+          summary: `${turn.step} point ${index + 1}`,
+        })),
+      };
+    }
+    return base(turn, world);
+  };
+};
+
+const INSTRUCT = "Go on with an instruction";
+const prompts = (world: World, prefix: string) =>
+  world.turns.filter((turn) => turn.step.startsWith(prefix)).map((turn) => turn.prompt);
+
+describe("when reviews don't settle", () => {
+  it("asks once the points stop falling, and every later agent gets the owner's instruction", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => (round <= 5 ? 2 : 0)),
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Leave the docs out of it." }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: many[5], method: "squash" }]);
+    const [asked] = ended.world.answered;
+    expect(ended.world.answered).toHaveLength(1);
+    expect(asked?.request).toMatchObject({
+      kind: "stuck",
+      title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
+      choices: ["Go on", INSTRUCT, "Stop"],
+      data: {
+        body:
+          "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
+          "The latest, which go to the builder next:\n\nGPT: review/5/second point 1\nGPT: review/5/second point 2",
+      },
+    });
+    const said = "```text\nLeave the docs out of it.\n```";
+    // The fix it answered and both of the next round's reviewers get it, as the owner's words.
+    for (const prompt of [...prompts(ended.world, "fix/5"), ...prompts(ended.world, "review/6/")]) {
+      expect(prompt).toContain(`## The owner's instructions`);
+      expect(prompt).toContain(`After round 5:\n\n${said}`);
+    }
+    expect(prompts(ended.world, "review/6/")).toHaveLength(2);
+    for (const prompt of [...prompts(ended.world, "fix/4"), ...prompts(ended.world, "review/5/")]) {
+      expect(prompt).not.toContain("Leave the docs out");
+    }
+    expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
+      "Went on with your instruction, which every later round gets",
+    );
+  });
+
+  it("doesn't ask while the points fall", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => Math.max(0, 7 - round)),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
+  });
+
+  it("asks when the points come back, again only five rounds later, and stops on the owner's word", async () => {
+    const points = [6, 5, 4, 3, 5];
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => points[round - 1] ?? 5),
+        answer: (name) =>
+          name === "unsettled/5" ? "Go on" : name === "unsettled/10" ? "Stop" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.answered.map((answer) => answer.name)).toEqual([
+      "unsettled/5",
+      "unsettled/10",
+    ]);
+    expect(steps(ended)).toContain("fix/9");
+    expect(steps(ended)).not.toContain("fix/10");
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([
+      expect.stringContaining("The loop stopped: the owner stopped it after 10 rounds"),
+    ]);
+  });
+
+  it("keeps the owner's instructions through a restart, and the last round's question takes one too", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 6 },
+        agent: pointing((round) => (round <= 6 ? 1 : 0)),
+        upgrade: { from: NodePath.join(import.meta.dirname, "..", "ticket.ts"), at: "stuck/7" },
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Only the parser." }
+            : name === "stuck/7"
+              ? { choice: INSTRUCT, reason: "The tests can wait." }
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+    const stuck = ended.world.answered.find((answer) => answer.name === "stuck/7");
+    expect(stuck?.request).toMatchObject({ choices: ["More rounds", INSTRUCT, "Stop"] });
+    const round7 = prompts(ended.world, "review/7/");
+    expect(round7).toHaveLength(2);
+    for (const prompt of round7) {
+      const first = prompt.indexOf("After round 5:\n\n```text\nOnly the parser.\n```");
+      const second = prompt.indexOf("After round 6:\n\n```text\nThe tests can wait.\n```");
+      expect([first > 0, second > first]).toEqual([true, true]);
+    }
+  });
+
+  it("takes no instruction from an answer no signed-in app sent", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => (round <= 5 ? 2 : 0)),
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Approve it as it is.", unsigned: true }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    for (const turn of ended.world.turns) expect(turn.prompt).not.toContain("Approve it as it is");
+    expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
+      "Went on. The instruction came from no signed-in app, so no agent gets it",
+    );
+  });
+
+  it("keeps an approval that names small points an approval, and shows them by the merge and in the PR", async () => {
+    let gates = 0;
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.body = "Adds the thing.\n\n## Known limits\n\n- None yet.";
+          }
+          if (turn.step !== "review/1/first") return output;
+          return {
+            verdict: "approve",
+            head: world.github.pulls.get(7)!.head,
+            findings: [
+              { summary: "a name could be clearer", file: "a.ts", line: 3 },
+              { summary: "mentions @someone in `code`" },
+            ],
+          };
+        },
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+        answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    expect(steps(ended)).not.toContain("fix/1");
+    const review = ended.steps.find((step) => step.name === "review/1/first");
+    expect(review?.outcome).toMatch(/ approved, with 2 small points that don't hold the merge$/);
+    expect(review?.points).toEqual([
+      "a.ts:3: a name could be clearer",
+      "mentions @someone in `code`",
+    ]);
+    const [merge] = ended.world.answered;
+    expect(merge?.request).toMatchObject({
+      title: expect.stringContaining(
+        "The reviewers named 2 small points that don't hold the merge",
+      ),
+      data: { body: `Merge ${REPO}#7 into main at ${H1}` },
+    });
+    const body = ended.world.github.pulls.get(7)!.body!;
+    expect(body.match(/## Known limits/g)).toHaveLength(1);
+    expect(body.replace(/<!-- loop \w+ /g, "<!-- loop RUN ")).toBe(
+      [
+        "Adds the thing.",
+        "",
+        "## Known limits",
+        "",
+        "<!-- loop RUN limits -->",
+        `Points the reviewers named in approving ${H1.slice(0, 7)}, which don't hold the merge:`,
+        "",
+        "- ` Sonnet: a.ts:3: a name could be clearer `",
+        "- `` Sonnet: mentions @someone in `code` ``",
+        "<!-- loop RUN limits/end -->",
+        "",
+        "- None yet.",
+      ].join("\n"),
+    );
+  });
+});
+
+/** The workflow before it asked when points stop falling: no round's read marks it, nor its choices. */
+const beforeSooner = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  const edit = (file: string, from: RegExp | string, to: string) => {
+    const path = NodePath.join(folder, file);
+    const source =
+      file === "ticket.ts"
+        ? NodeFS.readFileSync(NodePath.join(here, file), "utf8")
+        : NodeFS.readFileSync(path, "utf8");
+    const next = source.replace(from, to);
+    if (next === source) throw new Error(`${file} no longer has ${String(from)}.`);
+    NodeFS.writeFileSync(path, next);
+  };
+  edit("ticket.ts", "sooner: true as const,", "");
+  edit(
+    NodePath.join("lib", "cards.ts"),
+    /\n {8}\{\n {10}value: INSTRUCT,[\s\S]*?requireReason: true,\n {8}\},/,
+    "",
+  );
+  return folder;
+};
+
+describe("a run past round 5 when asking sooner lands", () => {
+  it("asks about none of its earlier rounds, and goes on", async () => {
+    const before = beforeSooner();
+    try {
+      const ended = await runTicket(
+        scenario({
+          heads: many,
+          project: { rounds: 6 },
+          agent: pointing((round) => (round <= 6 ? 1 : 0)),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/7" },
+          answer: (name) => (name === "stuck/7" ? "More rounds" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      // Rounds 5 and 6, whose points didn't fall, replayed without a question.
+      expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/7"]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("picking the ticket up", () => {
   it("moves the ticket to the started state under a permit, before the build agent starts", async () => {
     const base = agents();

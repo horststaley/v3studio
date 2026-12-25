@@ -81,6 +81,15 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
+/**
+ * The PR as read after a round's reviews. `sooner` marks a read by the version that asks when the
+ * points stop falling, so a round a run in flight read before it never asks on its replay.
+ */
+export const Reviewed = Schema.Struct({
+  ...Pull.fields,
+  sooner: Schema.optional(Schema.Literal(true)),
+});
+
 /** Where CI stands on a PR's head. */
 export const Ci = Schema.Struct({
   head: CommitId,

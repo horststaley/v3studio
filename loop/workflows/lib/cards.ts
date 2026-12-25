@@ -8,7 +8,7 @@ export const ASKS = {
   pickup: "Pick up a ticket",
   permit: "Allow a policy",
   merge: "Merge a pull request",
-  stuck: "Out of review rounds",
+  stuck: "Reviews not settling",
   refused: "Not merged",
   prove: "Prove part of a pull request",
   proofQuestion: "Answer Aristotle",
@@ -165,13 +165,46 @@ export const merge = (
   );
 };
 
-/** The review rounds ran out. True to give it as many again. */
+/** What the owner said to a run whose reviews don't settle. */
+export type GoOn =
+  | { readonly kind: "stop" }
+  /** `instruction` is the owner's own words; `dropped` an instruction no signed-in app sent. */
+  | { readonly kind: "go"; readonly instruction?: string; readonly dropped?: true };
+
+const INSTRUCT = "Go on with an instruction";
+
+const goOn = (
+  answer: Option.Option<{
+    readonly choice: string;
+    readonly reason?: string;
+    readonly asking?: string;
+    readonly answeredBySession?: string;
+  }>,
+): GoOn => {
+  const choice = chosen(answer);
+  if (choice === undefined || choice === "Stop" || Option.isNone(answer)) return { kind: "stop" };
+  if (choice !== INSTRUCT) return { kind: "go" };
+  const { reason, answeredBySession: session } = answer.value;
+  // Only an app the owner signed in to records a session: the CLI, an MCP client or a thread
+  // records none, so what they typed is no one's instruction.
+  return typeof session === "string" && session !== "" && reason !== undefined
+    ? { kind: "go", instruction: reason.trim() }
+    : { kind: "go", dropped: true };
+};
+
+/**
+ * Whether a run whose reviews don't settle goes on, when its rounds run out or its points stop
+ * falling: to go on, `go`; to go on with an instruction the builder and both reviewers get in
+ * every later round; or to stop.
+ */
 export const stuck = (
   name: string,
   asked: {
-    readonly ticket: string;
-    readonly rounds: number;
-    readonly last: string;
+    readonly title: string;
+    readonly go: string;
+    /** What going on does. */
+    readonly goes: string;
+    readonly body: string;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -179,16 +212,33 @@ export const stuck = (
   Effect.map(
     T3.ask(name, {
       kind: "stuck",
-      ...(label === undefined ? {} : { label }),
-      title: cut(`${asked.ticket} hasn't passed review in ${asked.rounds} rounds. Go on?`, 200),
+      label: {
+        ...label,
+        outcome: (answer) => {
+          const said = goOn(answer);
+          return said.kind === "stop"
+            ? undefined
+            : said.dropped === true
+              ? "Went on. The instruction came from no signed-in app, so no agent gets it"
+              : said.instruction === undefined
+                ? undefined
+                : "Went on with your instruction, which every later round gets";
+        },
+      },
+      title: cut(asked.title, 200),
       choices: [
-        { value: "More rounds", description: `Give it ${asked.rounds} more rounds.` },
+        { value: asked.go, description: asked.goes },
+        {
+          value: INSTRUCT,
+          description: `${asked.goes} Type an instruction, such as what to leave out or how to settle a disagreement: the builder and both reviewers get it in every later round, as your own words.`,
+          requireReason: true,
+        },
         { value: "Stop", description: "The run stops, and the PR stays open." },
       ],
-      data: { body: asked.last },
+      data: { body: asked.body },
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "More rounds",
+    goOn,
   );
 
 /** The gate or the merge refused. True to gate again. */

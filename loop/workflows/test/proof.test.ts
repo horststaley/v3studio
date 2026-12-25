@@ -1075,9 +1075,9 @@ const withoutProofs = () => {
   const ticket = cut("ticket.ts", [
     [/\nimport \* as proving from "\.\/lib\/proving\.ts";/, ""],
     [/\n {4}const proofs = proving\.proofsOf\([\s\S]*?\n {4}\}\);\n/, "\n"],
-    [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
+    [/proving\.mergeWhy\(\s*proofs,\s*head,\s*(`The gate needs your answer\.[^`]*`),?\s*\)/, "$1"],
     [
-      /\n {6}if \(proofs !== undefined\) \{[\s\S]*?\n {6}\}\n(?= {6}const landed = yield\* gateAndLand)/,
+      /\n {6}if \(proofs !== undefined\) \{[\s\S]*?\n {6}\}\n(?= {6}\/\/ Points an approval named)/,
       "\n",
     ],
     [/\n {2}yield\* store\.entry\(keys\.proofStarts\(end\.id\)[^\n]*/, ""],

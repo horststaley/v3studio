@@ -11,11 +11,20 @@ import {
   dispatchBrief,
   type Earlier,
   fixBrief,
+  type Instruction,
+  point,
   reviewerBrief,
   type SendBack,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
-import { afterReviews, branchOf, movesToStarted, notOurs, prName } from "./lib/decide.ts";
+import {
+  afterReviews,
+  asksSooner,
+  branchOf,
+  movesToStarted,
+  notOurs,
+  prName,
+} from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as proving from "./lib/proving.ts";
@@ -36,6 +45,7 @@ import {
   Gate,
   Landed,
   Pull,
+  Reviewed,
   TicketFacts,
   Verdict,
 } from "./lib/schemas.ts";
@@ -453,6 +463,10 @@ export const ticket = workflow(
         stop(reason),
       );
 
+    // The owner's instructions, from their answers to the run's questions: every later agent gets
+    // them. A replay rebuilds them from the journaled answers.
+    const instructions: Array<Instruction> = [];
+
     /** Sends work back from `head` to the builder, in a new builder thread on the PR's branch. */
     const sendBack = Effect.fn("sendBack")(function* (
       name: string,
@@ -464,7 +478,7 @@ export const ticket = workflow(
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why),
+        brief: fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions),
         returns: Fixed,
         label: {
           title: words.fixTitle(builder, why),
@@ -523,7 +537,7 @@ export const ticket = workflow(
      * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
      * stops.
      */
-    const gateAndLand = Effect.fn(function* (round: number, head: string) {
+    const gateAndLand = Effect.fn(function* (round: number, head: string, small: number) {
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
           `gate/${round}/${attempt}`,
@@ -619,7 +633,11 @@ export const ticket = workflow(
               base: p.base,
               head,
               ticket: facts.displayKey,
-              why: proving.mergeWhy(proofs, head, "The gate needs your answer."),
+              why: proving.mergeWhy(
+                proofs,
+                head,
+                `The gate needs your answer.${words.smallPoints(small)}`,
+              ),
               timeout: span(p.timeouts.question),
             },
             { title: "Asks you whether to merge", group: words.round(round) },
@@ -649,19 +667,29 @@ export const ticket = workflow(
     const earlier: Array<Earlier> = [];
     // What the round before left for this one to review, which the rounds' question says.
     let pending: "fix" | "moved" | undefined;
+    // How many points each reviewed round raised, and the round the run last asked to go on in.
+    const tally: Array<{ round: number; points: number }> = [];
+    let asked: number | undefined;
     for (let round = 1; ; round++) {
       if (round > budget) {
-        const more = yield* cards.stuck(
+        asked = round;
+        const said = yield* cards.stuck(
           `stuck/${round}`,
           {
-            ticket: facts.displayKey,
-            rounds: p.rounds,
-            last: words.stuckBody(pending, last),
+            title: `${facts.displayKey} hasn't passed review in ${p.rounds} rounds. Go on?`,
+            go: "More rounds",
+            goes: `Give it ${p.rounds} more rounds.`,
+            body: words.stuckBody(pending, last),
             timeout: span(p.timeouts.question),
           },
           { title: words.stuckTitle(pending) },
         );
-        if (!more) return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
+        if (said.kind === "stop") {
+          return yield* stopWith(`no approval in ${budget} rounds`, `stuck/${round}`);
+        }
+        if (said.instruction !== undefined) {
+          instructions.push({ round: round - 1, text: said.instruction });
+        }
         budget += p.rounds;
       }
       const ci = yield* ciOf(`ci/${round}`, round);
@@ -695,6 +723,7 @@ export const ticket = workflow(
                 ticketText,
                 { ...at, branch, pr: number, head, round },
                 earlier,
+                instructions,
               ),
               returns: Verdict,
               timeout: span(p.timeouts.review),
@@ -720,7 +749,7 @@ export const ticket = workflow(
       const now = yield* step(
         `head/${round}`,
         {
-          returns: Pull,
+          returns: Reviewed,
           label: {
             title: "Reading the pull request again",
             group: words.round(round),
@@ -728,7 +757,10 @@ export const ticket = workflow(
             bookkeeping: (read) => read.head === head,
           },
         },
-        github.readPull(p.github, p.repo, number),
+        Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
+          ...pull,
+          sooner: true as const,
+        })),
       );
       const next = afterReviews(head, now, verdicts);
       if (next.kind === "closed") return yield* stop(`${pr} was closed`);
@@ -736,6 +768,7 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
+      tally.push({ round, points: next.kind === "changes" ? next.findings.length : 0 });
       if (next.kind === "changes") {
         last = next.findings
           .map(
@@ -743,6 +776,29 @@ export const ticket = workflow(
               `${reviewerWord.get(finding.reviewer) ?? finding.reviewer}: ${finding.summary}`,
           )
           .join("\n");
+        if (now.sooner === true && asksSooner(round, tally, asked)) {
+          asked = round;
+          const said = yield* cards.stuck(
+            `unsettled/${round}`,
+            {
+              title: `${facts.displayKey}'s reviews aren't settling after ${round} rounds. Go on?`,
+              go: "Go on",
+              goes: "Send these points to the builder and review again.",
+              body: words.unsettledBody(tally, last),
+              timeout: span(p.timeouts.question),
+            },
+            { title: "Reviews aren't settling", group: words.round(round) },
+          );
+          if (said.kind === "stop") {
+            return yield* stopWith(
+              `the owner stopped it after ${round} rounds`,
+              `unsettled/${round}`,
+            );
+          }
+          if (said.instruction !== undefined) {
+            instructions.push({ round, text: said.instruction });
+          }
+        }
         const fixed = yield* sendBack(
           `fix/${round}`,
           { kind: "review", findings: next.findings },
@@ -775,7 +831,34 @@ export const ticket = workflow(
           continue;
         }
       }
-      const landed = yield* gateAndLand(round, head);
+      // Points an approval named don't hold the merge: they go to the PR's Known limits.
+      const small = verdicts.flatMap(({ reviewer, verdict }) =>
+        verdict.findings.map(
+          (finding) => `${reviewerWord.get(reviewer) ?? reviewer}: ${point(finding)}`,
+        ),
+      );
+      if (small.length > 0) {
+        yield* step.try(
+          `limits/${round}`,
+          {
+            returns: Schema.Void,
+            retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+            label: {
+              title: "Adding the small points to the PR's Known limits",
+              group: words.round(round),
+              outcome: (added) =>
+                added.outcome === "failed"
+                  ? `Couldn't add the small points to the PR: ${added.reason}`
+                  : "Added the small points to the PR's Known limits",
+            },
+          },
+          github.setKnownLimits(p.github, p.repo, number, words.knownLimits(head, small), {
+            start: keys.commentMarker(run.id, "limits"),
+            end: keys.commentMarker(run.id, "limits/end"),
+          }),
+        );
+      }
+      const landed = yield* gateAndLand(round, head, small.length);
       if (landed === "moved") {
         pending = "moved";
         continue;

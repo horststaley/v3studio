@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   afterReviews,
+  asksSooner,
   branchOf,
   ciOf,
   gateDescription,
@@ -268,5 +269,38 @@ describe("a review's outcome", () => {
         verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
       ),
     ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+    // An approval's small points are shown, and it stays an approval.
+    expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
+      text: "GPT approved, with 1 small point that doesn't hold the merge",
+      points: ["naming"],
+    });
+  });
+});
+
+describe("afterReviews with small points", () => {
+  it("approves when every approval names points that don't hold the merge", () => {
+    const small = verdict({ findings: [{ summary: "naming" }] });
+    expect(afterReviews(A, pull(), [{ reviewer: "glm", verdict: small }])).toEqual({
+      kind: "approved",
+    });
+  });
+});
+
+describe("asksSooner", () => {
+  const tally = (...points: ReadonlyArray<number>) => points.map((count) => ({ points: count }));
+  it("asks from round 5 when the last three rounds' points aren't each fewer", () => {
+    expect(asksSooner(4, tally(3, 3, 3, 3), undefined)).toBe(false);
+    expect(asksSooner(5, tally(3, 3, 3, 3, 3), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 6, 5), undefined)).toBe(false);
+    // Points that come back, or stall, haven't fallen.
+    expect(asksSooner(5, tally(6, 5, 4, 3, 5), undefined)).toBe(true);
+    expect(asksSooner(5, tally(9, 8, 7, 5, 5), undefined)).toBe(true);
+    // Rounds that weren't reviewed, such as CI's, aren't counted.
+    expect(asksSooner(6, tally(4, 4), undefined)).toBe(false);
+  });
+
+  it("asks again only five rounds after it last asked", () => {
+    expect(asksSooner(9, tally(3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(false);
+    expect(asksSooner(10, tally(3, 3, 3, 3, 3, 3, 3, 3, 3, 3), 5)).toBe(true);
   });
 });
