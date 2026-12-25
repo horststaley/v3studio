@@ -272,24 +272,23 @@ describe("workflowRunRefreshKey", () => {
 });
 
 describe("workflowAgentSummary", () => {
-  it("tells an agent's words apart from the facts of its result", () => {
+  it("keeps an agent's words, else the prose of its result", () => {
     expect(workflowAgentSummary({ result: "Fixed in one line.", said: null })).toEqual({
       said: "Fixed in one line.",
-      facts: [],
     });
     expect(
       workflowAgentSummary({
         said: "Reproduced on main.",
         result: { kind: "bug", reproduced: true, surfaces: ["web", "desktop"], prUrl: null },
       }),
-    ).toEqual({
-      said: "Reproduced on main.",
-      facts: [
-        { label: "kind", value: "bug" },
-        { label: "reproduced", value: "yes" },
-        { label: "surfaces", value: "web, desktop" },
-      ],
-    });
+    ).toEqual({ said: "Reproduced on main." });
+  });
+
+  it("reads a full commit id in its words short", () => {
+    const commit = "1799ab3c".padEnd(40, "0");
+    expect(
+      workflowAgentSummary({ said: `Approved PR #5 at commit ${commit}.`, result: null }),
+    ).toEqual({ said: "Approved PR #5 at commit 1799ab3." });
   });
 });
 

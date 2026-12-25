@@ -28,6 +28,8 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { oldGateRefusal, oldGateWords } from "./workflowGate.ts";
+
 export interface WorkflowQuestionChoice {
   readonly value: string;
   /** What picking it does. */
@@ -92,7 +94,10 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
             };
           })
       : [],
-    body: text(field(field(question.request, "data"), "body")),
+    body: (() => {
+      const body = text(field(field(question.request, "data"), "body"));
+      return body === null ? null : oldGateRefusal(body);
+    })(),
     links: Array.isArray(links)
       ? links.flatMap((link) => {
           const label = text(field(link, "label"));
@@ -452,13 +457,13 @@ export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFall
 const TITLE_SHOWN = 120;
 const GROUP_SHOWN = 60;
 const OUTCOME_SHOWN = 200;
-const POINT_SHOWN = 300;
+const POINT_SHOWN = 2_000;
 const POINTS_SHOWN = 12;
 
 /** Text a workflow gave, as one plain line, or null when nothing is left of it. */
 const workflowText = (value: unknown, max: number): string | null => {
   if (typeof value !== "string") return null;
-  const line = plainLine(value, max);
+  const line = plainLine(shortCommits(value), max);
   return line === "" ? null : line;
 };
 
@@ -470,9 +475,56 @@ const workflowPoints = (points: ReadonlyArray<string> | undefined): ReadonlyArra
 const workflowTitleOf = (workflow: Pick<WorkflowSummary, "title"> | undefined) =>
   workflowText(workflow?.title, TITLE_SHOWN);
 
-/** What a person calls a workflow: its plain name, else its name. */
+/** A workflow's name made readable, for one that gives no plain name: `my-flow` reads "My flow". */
+const readableWorkflowName = (name: string) => {
+  const line = words(name).trim();
+  return line === "" ? name : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+};
+
+/** What a person calls a workflow: its plain name, else its name made readable. */
 export const workflowLabel = (workflow: Pick<WorkflowSummary, "name" | "title">) =>
-  workflowTitleOf(workflow) ?? workflow.name;
+  workflowTitleOf(workflow) ?? readableWorkflowName(workflow.name);
+
+/** What a person calls the workflow named `name`, by its summary among `workflows` if listed. */
+export const workflowNameLabel = (
+  name: string,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">> | undefined,
+) => workflowLabel(workflows?.find((workflow) => workflow.name === name) ?? { name });
+
+const runTimeFormats = new Map<string | undefined, Intl.DateTimeFormat>();
+
+/**
+ * What a run is called: the name it gave itself, or, for one that gave none, its workflow's name
+ * and when it started. A run with no name of its own is titled its workflow and its key, as a
+ * trigger's `trigger:<id>:<time>`, which no one should read.
+ */
+export function workflowRunTitle(
+  run: Pick<WorkflowRun, "workflow" | "title" | "startedAt">,
+  workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">> | undefined,
+  locale?: string,
+): string {
+  // A run started by hand is titled by the server: "<workflow>, started by hand at <time> UTC".
+  if (run.title.startsWith(`${run.workflow}, started by hand at `)) {
+    return `${workflowNameLabel(run.workflow, workflows)}${run.title.slice(run.workflow.length)}`;
+  }
+  const key = run.title.startsWith(`${run.workflow} `)
+    ? run.title.slice(run.workflow.length + 1)
+    : null;
+  if (key === null || key === "" || /\s/.test(key)) return run.title;
+  let format = runTimeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    runTimeFormats.set(locale, format);
+  }
+  const started = Date.parse(run.startedAt);
+  const name = workflowNameLabel(run.workflow, workflows);
+  return Number.isFinite(started) ? `${name} · ${format.format(started)}` : name;
+}
 
 /**
  * The workflows a person can start, split as a start list shows them: those started by hand, and
@@ -492,16 +544,42 @@ export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
   workflowText(step.title, TITLE_SHOWN);
 
 /** What a step came to, as its workflow put it, kept plain and short; null when it gave nothing. */
-export const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
+const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
   workflowText(step.outcome, OUTCOME_SHOWN);
 
+/**
+ * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
+ * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
+ */
+const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: string }) =>
+  step.name.split("/").includes("kept")
+    ? "Saved its place"
+    : step.kind === "sleep" && step.name.endsWith("/wait")
+      ? "Waiting"
+      : readableWorkflowStepName(step.name);
+
 /** What a step reads as on its own row: its title, else its name made readable. */
-export const workflowStepLabel = (step: Pick<WorkflowStep, "name" | "title">) =>
-  workflowStepTitle(step) ?? readableWorkflowStepName(step.name);
+export const workflowStepLabel = (
+  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string },
+) => workflowStepTitle(step) ?? untitledStepLabel(step);
+
+/**
+ * What a step among its run's `steps` came to once it ended, and the points under it: an old
+ * loop gate's in the words its workflow uses now, else as its workflow put it.
+ */
+export function workflowStepOutcomeAmong(
+  step: WorkflowStep,
+  steps: ReadonlyArray<WorkflowStep>,
+): { readonly outcome: string | null; readonly points: ReadonlyArray<string> } {
+  const old = step.status === "completed" ? oldGateWords(step, steps) : null;
+  if (old !== null) return old;
+  const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+  return { outcome, points: outcome === null ? [] : workflowPoints(step.points) };
+}
 
 /** What a step reads as in a line: what it came to once it ended, else its row's words. */
 export const workflowStepText = (
-  step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome">,
+  step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome"> & { readonly kind?: string },
 ) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
@@ -725,6 +803,13 @@ export function workflowRunState(
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
+/**
+ * Why a run is where it is, in its workflow's words: its detail, with the warden's raw lines an
+ * old run was stopped on read as words.
+ */
+export const workflowRunDetail = (run: Pick<WorkflowRun, "detail">): string | null =>
+  run.detail === null ? null : oldGateRefusal(run.detail);
+
 /** What a completed run came to, in its workflow's words, kept plain and short; else null. */
 export const workflowRunOutcome = (run: Pick<WorkflowRun, "status" | "detail">) =>
   run.status === "completed" ? workflowText(run.detail, OUTCOME_SHOWN) : null;
@@ -868,7 +953,7 @@ export function workflowPauseAction(
 /** What a run is at right now, as the line under its title, in its workflow's words. */
 export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
   const { run } = node;
-  const detail = run.detail?.trim() ?? "";
+  const detail = workflowRunDetail(run)?.trim() ?? "";
   const asked = node.questions[0];
   if (asked !== undefined) {
     const more = node.questions.length - 1;
@@ -887,7 +972,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "running":
     case "waiting": {
       if (holding !== undefined) {
-        return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
+        return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve)}`;
       }
       const step = run.progress?.step;
       if (run.status === "running") {
@@ -915,7 +1000,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
-          ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
+          ? resolve(msg`Runs ${{ run: workflowRunTitle(open[0]!.run, undefined) }}`)
           : resolve(msg`${{ count: open.length }} runs under way`);
       }
       if (detail === "") {
@@ -942,51 +1027,91 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
   }
 }
 
-/** A run's result as lines a person can read: a sentence, or the fields of an object. */
+// A result laid out as fields stops at this many and says how many it left out.
+const FIELDS_SHOWN = 200;
+
+/** A raw value as a field reads it: words for yes, no and nothing, else as it is. */
+const fieldValue = (label: string, value: Schema.Json, resolve: M): string =>
+  value === null
+    ? resolve(msg("none"))
+    : typeof value === "boolean"
+      ? resolve(value ? msg("yes") : msg("no"))
+      : typeof value === "string"
+        ? fieldText(label, value)
+        : String(value);
+
+/**
+ * A result as lines a person can read: a sentence, or a field for each value in it. A nested value
+ * is named by the path to it, as "reviewers 1 › name", so nothing reads as JSON.
+ */
 export function workflowResultLines(
   result: WorkflowRun["result"],
+  resolve: M = mFallback,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
   if (result === null) return [];
   if (typeof result !== "object") return [{ label: null, value: String(result) }];
-  if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
-  return Object.entries(result).map(([label, value]) => ({
-    label,
-    value: typeof value === "string" ? fieldText(label, value) : JSON.stringify(value),
-  }));
+  const lines: Array<{ label: string | null; value: string }> = [];
+  let left = 0;
+  const add = (label: string | null, value: Schema.Json) => {
+    if (typeof value === "object" && value !== null) {
+      // An item is named by its place after its list's name, a field by its key after a "›".
+      const entries: ReadonlyArray<readonly [string, Schema.Json]> = Array.isArray(value)
+        ? value.map((item, index) => [`${label ?? ""} ${index + 1}`.trim(), item] as const)
+        : Object.entries(value).map(
+            ([key, item]) => [label === null ? key : `${label} › ${key}`, item] as const,
+          );
+      if (entries.length === 0) {
+        if (label !== null) lines.push({ label, value: resolve(msg("none")) });
+        return;
+      }
+      for (const [name, item] of entries) add(name, item);
+      return;
+    }
+    if (lines.length >= FIELDS_SHOWN) left += 1;
+    else lines.push({ label, value: fieldValue(label ?? "", value, resolve) });
+  };
+  add(null, result);
+  if (left > 0) lines.push({ label: "…", value: resolve(msg`${{ count: left }} more`) });
+  return lines;
 }
 
 /**
- * What of an agent's result shows beside what it said and its facts: among all steps, a result the
- * server cut short, as its lines; nothing otherwise.
+ * A step's raw facts, as "Show details" lays them out: its name, kind, tries and what it failed
+ * with, then its result as fields.
  */
-export const workflowAgentCutResult = (
-  result: WorkflowRun["result"],
-  all: boolean,
-): ReadonlyArray<{ readonly label: string | null; readonly value: string }> =>
-  all && workflowResultCut(result) ? workflowResultLines(result) : [];
+export function workflowStepDetails(
+  step: Pick<WorkflowStep, "name" | "attempts" | "detail" | "result"> & { readonly kind: string },
+  resolve: M = mFallback,
+): ReadonlyArray<{ readonly label: string; readonly value: string }> {
+  return [
+    { label: resolve(msg("Step")), value: step.name },
+    { label: resolve(msg("Kind")), value: step.kind },
+    { label: resolve(msg("Tries")), value: String(step.attempts) },
+    ...(step.detail === null ? [] : [{ label: resolve(msg("Detail")), value: step.detail }]),
+    ...workflowResultLines(step.result, resolve).map((line) => ({
+      label: line.label ?? resolve(msg("Result")),
+      value: line.value,
+    })),
+  ];
+}
 
-/** A result with more to it than words outside all steps: fields, items, or one cut short. */
+/** A result with more to it than words: fields, items, or one cut short. */
 export const workflowResultBeyondWords = (result: WorkflowRun["result"]): boolean =>
   result !== null && workflowResultWords(result) === null;
 
 /**
- * A result that is words, as one plain line; null for one with fields or items, whose names and
- * JSON only all steps show.
+ * A result that is words, as one plain line; null for one with fields or items, which only
+ * "Show details" lays out.
  */
 export const workflowResultWords = (result: WorkflowRun["result"]): string | null =>
   result === null || typeof result === "object" || workflowResultCut(result)
     ? null
     : workflowText(String(result), OUTCOME_SHOWN);
 
-/**
- * A result as the lines a person reads: its fields among all steps; otherwise only a result that
- * is words, as one plain line.
- */
+/** A result as the lines a person reads before "Show details": only a result that is words. */
 export function workflowShownResult(
   result: WorkflowRun["result"],
-  all: boolean,
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
-  if (all) return workflowResultLines(result);
   const words = workflowResultWords(result);
   return words === null ? [] : [{ label: null, value: words }];
 }
@@ -1130,15 +1255,17 @@ export function buildWorkflowTimeline(input: {
     }
     flush();
     // What it came to once ended: a failure the workflow took as an answer can say so too.
-    const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+    const { outcome, points } = workflowStepOutcomeAmong(step, input.steps);
     const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
       name: step.name,
-      label: title ?? childRun?.title ?? readableWorkflowStepName(step.name),
+      label:
+        title ??
+        (childRun === null ? untitledStepLabel(step) : workflowRunTitle(childRun, undefined)),
       titled: title !== null,
       outcome,
-      points: outcome === null ? [] : workflowPoints(step.points),
+      points,
       task,
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group: workflowText(step.group, GROUP_SHOWN),
@@ -1379,8 +1506,6 @@ export function workflowFlowFocus(input: {
   return last === undefined ? null : `step:${last.name}`;
 }
 
-const FACT_LENGTH = 48;
-const FACTS_SHOWN = 6;
 // A string this long is the agent talking, not a fact about its work.
 const PROSE_LENGTH = 80;
 
@@ -1393,6 +1518,16 @@ const words = (key: string) =>
 const COMMIT = /^[0-9a-f]{40}$/;
 // A field that holds a commit says so in its name, such as `head`, `sha` or `mergeCommit`.
 const COMMIT_FIELD = /(?:^| )(?:sha|commit|head|base|rev|revision|oid)$/;
+
+// A full commit id said among other words.
+const COMMIT_WORD = /\b([0-9a-f]{7})[0-9a-f]{33}\b/g;
+
+/** Words with each full commit id in them as its first seven characters. */
+function shortCommits(text: string): string;
+function shortCommits(text: string | null): string | null;
+function shortCommits(text: string | null) {
+  return text?.replace(COMMIT_WORD, "$1") ?? null;
+}
 
 /** A full commit id as its first seven characters, as a person reads one; anything else as it is. */
 export const workflowShortCommit = (value: string) =>
@@ -1455,38 +1590,20 @@ export function workflowCommitUrl(
     : null;
 }
 
-/** A short fact's value as it reads; `commit` for a field named for one, whose ids read short. */
-function factValue(value: unknown, commit: boolean): string | null {
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string" && commit && COMMIT.test(value)) return value.slice(0, 7);
-  if (typeof value === "string") {
-    const text = value.trim();
-    return text !== "" && text.length <= FACT_LENGTH && !text.includes("\n") ? text : null;
-  }
-  if (Array.isArray(value) && value.length > 0 && value.length <= 4) {
-    const parts = value.map((part) => factValue(part, commit));
-    const joined = parts.join(", ");
-    return parts.every((part) => part !== null) && joined.length <= FACT_LENGTH ? joined : null;
-  }
-  return null;
-}
-
 /**
- * What an agent step has to say for itself: its words, and the short facts of its result. With no
- * closing words kept, the longest piece of prose in the result stands in for them.
+ * What an agent step has to say for itself: its words. With no closing words kept, the longest
+ * piece of prose in the result stands in for them. Full commit ids in them read short.
  */
 export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">): {
   readonly said: string | null;
-  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
 } {
   const { result } = beat;
   const kept = beat.said?.trim() ?? "";
   if (typeof result === "string" && !workflowResultCut(result)) {
-    return { said: kept !== "" ? kept : result.trim() === "" ? null : result.trim(), facts: [] };
+    return { said: shortCommits(kept !== "" ? kept : result.trim() === "" ? null : result.trim()) };
   }
   if (result === null || typeof result !== "object" || Array.isArray(result)) {
-    return { said: kept === "" ? null : kept, facts: [] };
+    return { said: shortCommits(kept === "" ? null : kept) };
   }
   const entries = Object.entries(result);
   const prose =
@@ -1499,15 +1616,7 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
           )
           .slice()
           .sort((left, right) => right[1].length - left[1].length)[0] ?? null);
-  return {
-    said: kept !== "" ? kept : (prose?.[1].trim() ?? null),
-    facts: entries
-      .flatMap(([key, value]) => {
-        const text = factValue(value, COMMIT_FIELD.test(words(key)));
-        return text === null ? [] : [{ label: words(key), value: text }];
-      })
-      .slice(0, FACTS_SHOWN),
-  };
+  return { said: shortCommits(kept !== "" ? kept : (prose?.[1].trim() ?? null)) };
 }
 
 /**

@@ -5025,7 +5025,12 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
       start: (workflow, input, options) =>
-        Effect.sync(() => (calls.push({ start: workflow, input, options }), { runId: "run-2" })),
+        Effect.sync(
+          () => (
+            calls.push({ start: workflow, input, options }),
+            { runId: "run-2", created: true }
+          ),
+        ),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),

@@ -12,6 +12,7 @@ import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { IssueDetail } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -177,8 +178,11 @@ export interface Scenario {
   readonly project?: Record<string, unknown>;
   /** The open tickets the tracker lists. */
   readonly listed?: ReadonlyArray<Issue>;
-  /** Started by two sweeps, not directly. */
-  readonly sweep?: boolean;
+  /**
+   * Started by two sweeps, not directly. `"retried"`: the second is due when the first was, as the
+   * first's step tried again would be.
+   */
+  readonly sweep?: boolean | "retried";
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -323,6 +327,8 @@ export interface World {
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** How each sweep a scenario runs ended, and what it named itself. */
+  readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
   /** The fake Aristotle as it stands; undefined without one. */
   readonly aristotle: () => FakeAristotle | undefined;
 }
@@ -684,17 +690,24 @@ let lifetimes = 0;
 /** Two sweeps, which start the one ticket run between them: its id. */
 const sweepTwice = Effect.fn("test.sweepTwice")(function* (
   workflows: Workflows.Workflows["Service"],
+  world: World,
+  retried: boolean,
 ) {
+  let due: string | undefined;
   for (const key of ["sweep-1", "sweep-2"]) {
+    // Each sweep is due when it starts, as its trigger's would be.
+    due = retried && due !== undefined ? due : DateTime.formatIso(yield* DateTime.now);
     const { runId } = yield* workflows.start(
       "loop-sweep",
-      { scheduledAt: "2026-12-16T00:00:00.000Z" },
+      { scheduledAt: due },
       { idempotencyKey: key },
     );
     const swept = yield* workflows
       .waitFor(runId, (run) => ENDED.includes(run.status))
       .pipe(Effect.timeout("30 seconds"));
-    if (swept.status !== "completed") {
+    world.sweeps.push({ status: swept.status, title: swept.title, detail: swept.detail });
+    // A sweep that begins no run and is refused none had nothing to do.
+    if (swept.status !== "completed" && swept.status !== "skipped") {
       return yield* Effect.die(new Error(`The sweep ended ${swept.status}: ${swept.detail}`));
     }
   }
@@ -775,6 +788,7 @@ export const runTicket = async (scenario: Scenario) => {
     },
     wardenRequests: [],
     turns: [],
+    sweeps: [],
     agentStarts: [],
     ticketComments: [],
     ticketStates: [],
@@ -973,7 +987,7 @@ export const runTicket = async (scenario: Scenario) => {
     const startRun = Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       return scenario.sweep
-        ? yield* sweepTwice(workflows)
+        ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
         : (yield* workflows.start(
             "loop-ticket",
             { project: "example", issue },

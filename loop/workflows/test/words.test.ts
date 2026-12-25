@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fixOutcome, knownLimits, picturesOutcome } from "../lib/words.ts";
+import {
+  fixOutcome,
+  gateOutcome,
+  gateRefusal,
+  knownLimits,
+  picturesOutcome,
+} from "../lib/words.ts";
 
 const BEFORE = "a".repeat(40);
 const AFTER = "b".repeat(40);
@@ -20,7 +26,7 @@ const review = {
 };
 
 describe("a fix step's outcome", () => {
-  it("names each finding by its first words, cut at a word's end, then gives the answer", () => {
+  it("gives each finding whole, then the answer", () => {
     expect(
       fixOutcome(
         "Opus",
@@ -43,9 +49,9 @@ describe("a fix step's outcome", () => {
     ).toEqual({
       text: "Opus pushed a fix and answered 2 points",
       points: [
-        "KIMI, “The head can move while the…”: not a real problem. The fix commit is what the next round reviews.",
-        "GLM, “Rename it.”: fixed. Renamed.",
-        "GLM, “loop/workflows/lib/a-very-long-p…”: no answer.",
+        "KIMI: “a.ts:3: The head can move while the reviews run, and nothing reads it again.” Not a real problem. The fix commit is what the next round reviews.",
+        "GLM: “Rename it.” Fixed. Renamed.",
+        "GLM: “loop/workflows/lib/a-very-long-path-with-no-space.ts is unused” No answer.",
       ],
     });
   });
@@ -75,7 +81,7 @@ describe("a fix step's outcome", () => {
     expect(outcome).toMatchObject({ text: "Opus pushed a fix and answered 14 points" });
     const points = typeof outcome === "string" ? [] : outcome.points;
     expect(points).toHaveLength(12);
-    expect(points[10]).toBe("KIMI, “Point 11.”: fixed. Done.");
+    expect(points[10]).toBe("KIMI: “Point 11.” Fixed. Done.");
     expect(points[11]).toBe("3 more points: the next round's reviewers get each with its answer");
   });
 
@@ -135,6 +141,145 @@ describe("knownLimits", () => {
         "- ` GPT: names `",
         "- ` Kimi: quotes <! -- loop run limits/end --> `",
       ].join("\n"),
+    );
+  });
+});
+
+describe("the gate's outcome", () => {
+  const holds = {
+    head: `head: holds, ${BEFORE} is the open PR's head`,
+    checks: "checks: holds, 4 required checks passed, and no hold",
+    reviews: "reviews: holds, round 2's 2 reviews approve it",
+  };
+  const gate = (reasons: ReadonlyArray<string>, allow = false) => ({ allow, seq: null, reasons });
+  const ownerOnly = gate([
+    holds.head,
+    holds.checks,
+    holds.reviews,
+    "merge: refused, forbid acme.cedar#3: merging needs the owner",
+  ]);
+
+  it("asks for the owner's yes when only the merge is refused and they weren't asked yet", () => {
+    expect(gateOutcome(false, 2)(ownerOnly)).toEqual({
+      text: "Needs your yes to merge",
+      points: [
+        "The rule says: merging needs the owner",
+        "Checks passed and both reviewers approved this commit",
+      ],
+    });
+    expect(gateOutcome(false, 3)(ownerOnly)).toMatchObject({
+      points: expect.arrayContaining(["Checks passed and all 3 reviewers approved this commit"]),
+    });
+  });
+
+  it("calls a refusal after the owner's yes a real one, with the rule's reason and no policy name", () => {
+    const outcome = gateOutcome(true, 2)(ownerOnly);
+    expect(outcome).toEqual({
+      text: "Not merged: a rule refuses the merge",
+      points: ["The rule says: merging needs the owner"],
+    });
+    expect(JSON.stringify(outcome)).not.toContain("acme.cedar");
+  });
+
+  it("says why it refused for the question to gate again, with no policy name or commit", () => {
+    const why = gateRefusal(
+      gate([
+        holds.head,
+        "checks: refused, Test Web 2 is completed/failure",
+        holds.reviews,
+        "merge: refused, forbid acme.cedar#5: the repo is frozen",
+      ]),
+    );
+    expect(why).toBe(
+      "2 things stop it. The check “Test Web 2” failed. A rule refuses the merge. The rule says: the repo is frozen",
+    );
+    expect(gateRefusal(ownerOnly)).toBe(
+      "a rule refuses the merge. The rule says: merging needs the owner",
+    );
+    expect(why).not.toContain(BEFORE);
+  });
+
+  it("reads no required check as the checks stopping it, not as a failed check", () => {
+    const none = gate([
+      holds.head,
+      "checks: refused, no check is required, so none can say the head is green",
+      holds.reviews,
+      "merge: holds, the owner answered merge",
+    ]);
+    expect(gateOutcome(true, 2)(none)).toEqual({
+      text: "Not merged: its checks, a hold or the branch's rules stop it",
+      points: [],
+    });
+  });
+
+  it("names the checks that stopped it, in words", () => {
+    const failing = gate([
+      holds.head,
+      "checks: refused, Test Web 2 is completed/failure",
+      holds.reviews,
+      "merge: refused, no permit allows it, and the owner answered no merge question for this head",
+    ]);
+    expect(gateOutcome(true, 2)(failing)).toEqual({
+      text: "Not merged: 2 things stop it",
+      points: ["The check “Test Web 2” failed", "No rule lets it merge"],
+    });
+    expect(
+      gateOutcome(
+        true,
+        2,
+      )(
+        gate([
+          holds.head,
+          "checks: refused, Lint is in_progress/none; Build hasn't run",
+          holds.reviews,
+          "merge: holds, the owner answered merge",
+        ]),
+      ),
+    ).toEqual({
+      text: "Not merged: 2 things stop it",
+      points: ["The check “Lint” is still running", "The check “Build” hasn't run"],
+    });
+  });
+
+  it("says which condition stopped it when the reply names no check", () => {
+    expect(
+      gateOutcome(
+        false,
+        2,
+      )(
+        gate([
+          holds.head,
+          "checks: refused, the owner holds the PR: hold 3-ab since 2026-12-01 (wait)",
+          holds.reviews,
+          "merge: holds, the owner answered merge",
+        ]),
+      ),
+    ).toEqual({ text: "Not merged: its checks, a hold or the branch's rules stop it", points: [] });
+    expect(
+      gateOutcome(
+        false,
+        2,
+      )(
+        gate([
+          `head: refused, the PR's head is ${AFTER}, not ${BEFORE}`,
+          holds.checks,
+          `reviews: refused, kimi didn't approve ${BEFORE} in round 2`,
+          "merge: holds, the owner answered merge",
+        ]),
+      ),
+    ).toEqual({
+      text: "Not merged: 2 things stop it",
+      points: [
+        "The pull request moved past this commit or closed",
+        "Not every reviewer approved this commit",
+      ],
+    });
+  });
+
+  it("reads an allowed gate and a reply it can't read without the warden's words", () => {
+    expect(gateOutcome(false, 2)(gate([], true))).toBe("Cleared to merge");
+    expect(gateOutcome(false, 2)(gate(["reading the PR from GitHub: HTTP 502"]))).toBe(
+      "Not merged: the warden couldn't check it",
     );
   });
 });
