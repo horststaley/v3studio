@@ -23,8 +23,9 @@
       "entry": ["workflow-authoring/fixtures/*.ts"],
     },
     "loop/workflows": {
-      // V3 Studio loads the workflow file by path, from the folder it watches.
-      "entry": ["ticket.ts"],
+      // V3 Studio loads the workflow file by path, from the folder it watches, and the tests
+      // run the fake Aristotle CLI by path.
+      "entry": ["ticket.ts", "test/fake-aristotle.mjs"],
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and

@@ -866,7 +866,7 @@ describe("a project that names its screens", () => {
     (files: ReadonlyArray<string>): Scenario["agent"] =>
     (turn, world) => {
       const output = agents()(turn, world);
-      if (turn.step === "build") world.github.pulls.get(7)!.files = files;
+      if (turn.step === "build") world.github.changed = [...files];
       return output;
     };
   const looked = (steps: ReadonlyArray<string>) => () => ({

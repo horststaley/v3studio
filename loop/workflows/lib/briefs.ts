@@ -49,7 +49,7 @@ export const inline = (text: string) => {
   return `${ticks} ${line} ${ticks}`;
 };
 
-const ticketValues = (ticket: Ticket, repo: string, base: string) => ({
+export const ticketValues = (ticket: Ticket, repo: string, base: string) => ({
   "ticket.key": ticket.displayKey,
   "ticket.title": inline(ticket.title),
   "ticket.url": ticket.url,

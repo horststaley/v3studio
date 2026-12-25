@@ -69,7 +69,20 @@ const Entry = Schema.Struct({
   /** The project's checkout and the folder its worktrees are made in, for cleanup. */
   checkout: Schema.optional(Schema.String),
   worktrees: Schema.optional(Schema.String),
+  /**
+   * Offers to have Aristotle prove part of an approved PR: how long the run waits for a result
+   * before it asks the owner, and how long one watch lasts. Without it, nothing is proved.
+   */
+  prove: Schema.optional(Schema.Struct({ wait: Span, watch: Schema.optional(Span) })),
 });
+
+/**
+ * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
+ * the run passes the folder, never the key.
+ */
+// Absolute: the CLI runs in the login folder, where a relative path would mean another one.
+const Absolute = Schema.String.check(Schema.isPattern(/^\//));
+const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 
 const Settings = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
@@ -85,6 +98,7 @@ const Settings = Schema.Struct({
   /** `loop-box`, whose `clean RUN` removes a run's boxes at its end. */
   boxes: Schema.optional(Schema.String),
   sweep: Schema.optional(Span),
+  aristotle: Schema.optional(Aristotle),
   projects: Schema.Record(Schema.String, Entry),
 });
 export type Settings = typeof Settings.Type;
@@ -96,6 +110,7 @@ export const Project = Schema.Struct({
   warden: Settings.fields.warden,
   github: Settings.fields.github,
   boxes: Schema.optional(Schema.String),
+  aristotle: Schema.optional(Aristotle),
   templates: Schema.Struct({
     dispatch: Schema.String,
     builder: Schema.String,
@@ -129,6 +144,9 @@ const problems = (settings: Settings): ReadonlyArray<string> => [
         ? []
         : [`${name}: each reviewer needs a model of its own`]),
       ...(new Set(names).size === names.length ? [] : [`${name}: two reviewers share a name`]),
+      ...(entry.prove !== undefined && settings.aristotle === undefined
+        ? [`${name}: prove needs aristotle's cli and config at the top of the settings`]
+        : []),
       ...(entry.started === entry.done
         ? [`${name}: started and done name one state, ${entry.done}`]
         : []),
@@ -178,6 +196,10 @@ export const readProject = (name: string) =>
         warden: settings.warden,
         github: settings.github,
         ...(settings.boxes === undefined ? {} : { boxes: settings.boxes }),
+        // Only a project that proves carries where Aristotle is.
+        ...(entry.prove === undefined || settings.aristotle === undefined
+          ? {}
+          : { aristotle: settings.aristotle }),
         templates: {
           dispatch: template("dispatch"),
           builder: template("builder"),

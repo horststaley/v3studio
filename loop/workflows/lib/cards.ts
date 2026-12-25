@@ -10,6 +10,10 @@ export const ASKS = {
   merge: "Merge a pull request",
   stuck: "Out of review rounds",
   refused: "Not merged",
+  prove: "Prove part of a pull request",
+  proofQuestion: "Answer Aristotle",
+  proofLate: "Proof still running",
+  proofLost: "Proof not found",
 } as const;
 
 /** The name the warden reads a run's merge question for `head` under. */
@@ -216,4 +220,178 @@ export const refused = (
       timeout: asked.timeout,
     }),
     (answer) => chosen(answer) === "Gate again",
+  );
+
+const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
+
+/** Whether to have Aristotle prove what the builder offered: true for `Prove it`. */
+export const prove = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly pr: string;
+    readonly head: string;
+    readonly files: ReadonlyArray<string>;
+    readonly context: ReadonlyArray<string>;
+    readonly properties: ReadonlyArray<string>;
+    readonly why: string;
+    /** Whether it continues the last proof's project or starts a new one, and why. */
+    readonly project: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "prove",
+      ...(label === undefined ? {} : { label }),
+      // Credits first: the title is cut at 200 characters, and the body names every file.
+      title: cut(
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? asked.files[0] : `${asked.files.length} files`} for ${asked.ticket}?`,
+        200,
+      ),
+      choices: [
+        {
+          value: "Prove it",
+          description: `Send these files at ${asked.head.slice(0, 7)} to Aristotle, which uses its credits, and wait for the proof.`,
+        },
+        { value: "Skip", description: "Send nothing, and ask no more for this run." },
+      ],
+      data: {
+        ticket: asked.ticket,
+        pr: asked.pr,
+        head: asked.head,
+        body: [
+          `To prove, in ${asked.files.join(", ")}:`,
+          bullets(asked.properties),
+          ...(asked.context.length === 0
+            ? []
+            : ["", `Sent with them, unchanged: ${asked.context.join(", ")}.`]),
+          "",
+          `Why: ${asked.why}`,
+          "",
+          asked.project,
+        ].join("\n"),
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Prove it",
+  );
+
+/**
+ * A design decision Aristotle asked about that the ticket leaves open: the text the owner chose,
+ * or typed, or undefined when no one answered.
+ */
+export const proofQuestion = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly question: string;
+    readonly suggestions: ReadonlyArray<string>;
+    readonly recommendation: string;
+    readonly why: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
+  const offered = [
+    ...(asked.recommendation.trim() === "" ? [] : [asked.recommendation]),
+    ...asked.suggestions.filter((suggestion) => suggestion !== asked.recommendation),
+  ].slice(0, 4);
+  const values = offered.map((_, index) =>
+    index === 0 && asked.recommendation.trim() !== "" ? "Recommended" : `Choice ${index + 1}`,
+  );
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofQuestion",
+      ...(label === undefined ? {} : { label }),
+      title: cut(
+        `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
+        200,
+      ),
+      choices: [
+        ...offered.map((text, index) => ({ value: values[index]!, description: text })),
+        { value: "Answer", description: "Type your own answer.", requireReason: true },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: `${asked.question}\n\nWhy it's yours: ${asked.why}`,
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => {
+      const choice = chosen(answer);
+      if (choice === undefined || Option.isNone(answer)) return undefined;
+      if (choice === "Answer") return answer.value.reason;
+      return offered[values.indexOf(choice)];
+    },
+  );
+};
+
+/** The proof ran past the wait: true to wait on, false to go on without it. */
+export const proofLate = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly waited: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "proofLate",
+      ...(label === undefined ? {} : { label }),
+      title: cut(
+        `Aristotle hasn't finished ${asked.ticket}'s proof in ${asked.waited}. Wait on?`,
+        200,
+      ),
+      choices: [
+        { value: "Wait on", description: `Wait up to ${asked.waited} more.` },
+        {
+          value: "Go on without it",
+          description:
+            "Go on to the merge without the result. The proof keeps running on Aristotle.",
+        },
+      ],
+      data: { ticket: asked.ticket, body: "" },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Wait on",
+  );
+
+/** A proof's start may have gone through, but Aristotle doesn't show it: true to send it again. */
+export const proofLost = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    /** Where on Aristotle to look for it. */
+    readonly look: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "proofLost",
+      ...(label === undefined ? {} : { label }),
+      title: cut(
+        `${asked.ticket}'s proof may have started, but Aristotle doesn't show it. Send it again?`,
+        200,
+      ),
+      choices: [
+        {
+          value: "Send again",
+          description:
+            "Send it once more, to a new project, which may start a second run and use its credits too.",
+        },
+        { value: "Go on without it", description: "Send nothing more and go on to the merge." },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: `${asked.look} before you answer.`,
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Send again",
   );

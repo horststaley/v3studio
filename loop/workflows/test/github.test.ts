@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { changedFiles, comment, land } from "../lib/github.ts";
+import { comment, land } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -291,30 +291,6 @@ describe("land, refused while checks run", () => {
         outcome: "refused",
         why: "GitHub answered PUT /pulls/7/merge with HTTP 405: Pull Request is not mergeable",
       });
-    }),
-  );
-});
-
-describe("changedFiles", () => {
-  it.live("reads every page of the PR's files, with its head", () =>
-    Effect.gen(function* () {
-      const github = yield* gated();
-      const files = Array.from({ length: 150 }, (_, index) => `apps/web/${index}.tsx`);
-      github.state.pulls.get(7)!.files = files;
-      expect(yield* changedFiles(github.config, REPO, 7)).toEqual({
-        head: HEAD,
-        files,
-        complete: true,
-      });
-    }),
-  );
-
-  it.live("says the list is cut short at GitHub's 3,000 files", () =>
-    Effect.gen(function* () {
-      const github = yield* gated();
-      github.state.pulls.get(7)!.files = Array.from({ length: 3000 }, (_, index) => `f/${index}`);
-      const read = yield* changedFiles(github.config, REPO, 7);
-      expect([read.files.length, read.complete]).toEqual([3000, false]);
     }),
   );
 });

@@ -12,6 +12,8 @@ head the warden gated.
   store key and comment marker, `decide.ts` has the pure decisions, `warden.ts` talks to the
   warden's socket, `github.ts` talks to GitHub as the loop's App, `cards.ts` asks every
   question, `projects.ts` reads a project's entry and `briefs.ts` fills the role briefs.
+  `proving.ts` has the proof steps, `proof.ts` what may go to Aristotle and how a proof reads,
+  and `aristotle.ts` runs Aristotle's CLI.
 
 ## A ticket's run
 
@@ -44,8 +46,9 @@ head the warden gated.
    it left out. An answer approves nothing: a reviewer who still disagrees asks for changes
    again, in a round that counts. A push during review starts a new round. When the rounds run out, the
    owner is asked whether to give it more rounds or stop.
-6. When every reviewer approves the head, the run asks the warden to gate that PR at that
-   head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
+6. When every reviewer approves the head of a project that proves, the run may have Aristotle
+   prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
+   gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
    then the run gates again. After a refused merge, the owner decides whether to gate again,
@@ -88,13 +91,78 @@ branch. Only branch rules close the gap: the owner sets them as the warden's REA
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
 
+## Proving with Aristotle
+
+A project that turns it on gets proof steps, under `proof/<round>/` (never `review/`, which the
+warden counts as reviews), each time every reviewer approves a head whose PR changes C, C++, Rust
+or Verilog: the builder's model, read-only, says whether part of it is worth proving, and the
+owner says "Prove it" or "Skip" before anything is sent. `lib/proving.ts` has the steps,
+`lib/proof.ts` what may be sent and how results read, and `lib/aristotle.ts` the CLI calls. What a
+maintainer could get wrong:
+
+- The key never reaches the workflow. The CLI reads it from its own login folder, which the run
+  passes as `XDG_CONFIG_HOME` with an environment built from nothing, so neither the key nor the
+  server's environment reaches the CLI's arguments, a step's result or a box.
+- Files and text shaped like a secret or a credential are refused by name before anything goes
+  out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
+- The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
+  owner's yes; going on past the wait leaves the run going.
+- A later proof continues the last proof's project, as the owner chose, only when that proof
+  ended with its files confirmed and this one sends every path again: Aristotle never deletes a
+  project's file. A project's properties are the whole project's, earlier proofs' included, with
+  nothing that ties one to a run, so the run stores them before it sends and splits the result:
+  what is new or reads otherwise is this proof's, and what reads as before is shown as maybe on an
+  earlier version of the code, never as proved at this head, and never sent back as a new
+  refutation.
+- A proof counts as one of the head only once Aristotle surely has its files (`files_applied`, or
+  `download --artifact` reading them back). One taken without them is reported, not watched.
+- A restart never sends twice: the run notes a send before it goes, and a send run again looks
+  for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
+  owner when it can't tell. A conversation project keeps one task id, so its result counts only
+  once `last_updated_at` moves past the last proof's.
+- A run proves only if its project proved when the run started, as the run keeps its project's
+  entry from its first step: runs in flight when proving lands or is turned on go on without it.
+
+To set it up for a project:
+
+1. Install Aristotle's CLI on the server's machine, outside every box:
+   `uv tool install "aristotlelib>=3"`.
+2. Make an Aristotle key for the loop on Aristotle's API keys page, and store it with the CLI's
+   own login, in a folder of its own that only you can read:
+
+   ```sh
+   install -d -m 700 ~/.config/loop/aristotle
+   printf '%s\n' "$KEY" | XDG_CONFIG_HOME=~/.config/loop/aristotle aristotle login
+   ```
+
+   The settings name that folder, never the key. The run gives the CLI the folder as its
+   `XDG_CONFIG_HOME` and an environment with nothing else of the server's, its proxy settings
+   among them, so the CLI alone reads the key. No box mounts the folder.
+
+3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`, and give the project a `prove`
+   entry: `wait`, how long the run waits for a result before it asks, and `watch`, how long one
+   watch lasts (20 minutes unless set). Without `prove`, a project proves nothing.
+
+   ```json
+   {
+     "aristotle": {
+       "cli": "/home/OWNER/.local/bin/aristotle",
+       "config": "/home/OWNER/.config/loop/aristotle"
+     },
+     "projects": { "example": { "prove": { "wait": "6 hours" } } }
+   }
+   ```
+
+4. Touch `ticket.ts` so the server reads the settings again.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
 Settings live in `projects.json` next to `ticket.ts`, or in the file `LOOP_PROJECTS` names.
-`projects.example.json` shows every field. Copy it and fill it in. Keep the real file, the
+`projects.example.json` shows every field but proving's, which is off unless a project asks for it
+(see "Proving with Aristotle"). Copy it and fill it in. Keep the real file, the
 briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.json` and
 `briefs/`.
 
@@ -151,3 +219,6 @@ began to answer, a linked machine,
 a PR from the wrong branch, the sweep starting a ticket once (also under two fitting entries,
 and past a ticket the engine won't start again), and the cleanup against a real git checkout. The tests reach the warden
 over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the socket.
+
+The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the
+real one.

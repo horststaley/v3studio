@@ -25,6 +25,7 @@ import {
 } from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import * as proving from "./lib/proving.ts";
 import {
   loadSettings,
   type Project,
@@ -149,6 +150,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   end: { readonly id: string },
 ) {
   yield* commentedOf(end.id).delete;
+  yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
   const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
@@ -510,6 +512,16 @@ export const ticket = workflow(
       }
     });
 
+    const proofs = proving.proofsOf(p, {
+      runId: run.id,
+      number,
+      pr,
+      ticket: ticketText,
+      branch,
+      builder,
+      remember: (thread) => remember(run.id, thread),
+    });
+
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
     /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
@@ -553,13 +565,13 @@ export const ticket = workflow(
           },
         },
         Effect.gen(function* () {
-          const changed = yield* github.changedFiles(p.github, p.repo, number);
+          const changed = yield* github.changedFiles(p.github, p.repo, number, head);
           const seen = yield* pictures;
           return {
-            head: changed.head,
+            moved: changed.moved,
             ...picturesHold({
-              files: changed.files,
-              complete: changed.complete,
+              files: changed.changed,
+              complete: !changed.cut,
               paths: screens.paths,
               phone: screens.phone ?? [],
               pictures: seen.pictures.length,
@@ -571,7 +583,7 @@ export const ticket = workflow(
           };
         }),
       );
-      return checked.head === head ? checked.hold : ("moved" as const);
+      return checked.moved ? ("moved" as const) : checked.hold;
     });
     // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
     const waitedHeads = new Set<string>();
@@ -582,7 +594,9 @@ export const ticket = workflow(
      */
     const gateAndLand = Effect.fn(function* (round: number, head: string, held: string | null) {
       // Screens no one who can see looked at: the owner decides before the gate is asked.
-      if (held !== null && !askedHeads.has(head)) yield* askMerge(round, head, held);
+      if (held !== null && !askedHeads.has(head)) {
+        yield* askMerge(round, head, proving.mergeWhy(proofs, head, held));
+      }
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
           `gate/${round}/${attempt}`,
@@ -671,7 +685,11 @@ export const ticket = workflow(
         }
         if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
-          yield* askMerge(round, head, "The gate needs your answer.");
+          yield* askMerge(
+            round,
+            head,
+            proving.mergeWhy(proofs, head, "The gate needs your answer."),
+          );
           continue;
         }
         const again = yield* cards.refused(
@@ -801,6 +819,27 @@ export const ticket = workflow(
         // A builder that pushed nothing leaves the head the round just reviewed.
         pending = fixed.head === head ? undefined : "fix";
         continue;
+      }
+      if (proofs !== undefined) {
+        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
+        if (proven.kind === "moved") {
+          pending = "moved";
+          continue;
+        }
+        if (proven.kind === "refuted") {
+          last = proven.findings
+            .map((finding) => `${finding.reviewer}: ${finding.summary}`)
+            .join("\n");
+          const fixed = yield* sendBack(
+            `fix/${round}`,
+            { kind: "review", findings: proven.findings },
+            words.round(round),
+            head,
+          );
+          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
+          pending = fixed.head === head ? undefined : "fix";
+          continue;
+        }
       }
       const held = yield* screensSeen(round, head);
       if (held === "moved") {
