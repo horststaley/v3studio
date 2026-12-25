@@ -6,7 +6,11 @@ import type { AtomRegistry } from "effect/reactivity";
 import { MessageCircleQuestionIcon } from "lucide-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
-import { getClientSettings } from "~/hooks/useSettings";
+import {
+  getClientSettings,
+  getClientSettingsHydratedSnapshot,
+  subscribeClientSettingsHydration,
+} from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { needsYou } from "~/state/needsYou";
 import { environmentPresentations } from "~/state/presentation";
@@ -14,17 +18,26 @@ import { environmentProjects } from "~/state/projects";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  notificationTag,
   playNotificationSound,
 } from "~/threadNotifications";
 
 import { toastManager } from "../ui/toast";
 import { takeUnannounced } from "./needsYouNotifications.logic";
 
-/** The question keys this computer has announced, oldest first. */
+/** The askings this computer has announced, oldest first. */
 const ANNOUNCED_KEY = "t3code:needs-you:announced:v1";
 const Announced = Schema.Array(Schema.String);
+/** How long a tab that isn't in front leaves a tab that is to claim a question first. */
+const BACKGROUND_CLAIM_MS = 1_000;
 
 type ToastId = ReturnType<typeof toastManager.add>;
+
+// An older server sends no asking, so its key is the same each time a step asks; askedAt isn't.
+const askingId = (item: NeedsYouQuestion) =>
+  item.question.asking === undefined ? `${item.key}@${item.question.askedAt}` : item.key;
+
+const isLooking = () => document.visibilityState === "visible" && document.hasFocus();
 
 // Tabs of one browser take turns, so only one of them announces a question.
 function withAnnouncedLock<T>(run: () => T): Promise<T> {
@@ -71,6 +84,7 @@ export function startNeedsYouNotifications(
     });
 
   const announce = (item: NeedsYouQuestion) => {
+    const id = askingId(item);
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const title = m(msg("Needs your answer"));
     const project =
@@ -85,7 +99,7 @@ export function startNeedsYouNotifications(
         .label ??
       "";
     const open = () => {
-      close(item.key);
+      close(id);
       void router.navigate({ to: "/needs-you", search: { item: item.key } });
     };
     if (hasNotificationSound(mode)) {
@@ -93,12 +107,12 @@ export function startNeedsYouNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-    if (document.visibilityState === "visible" && document.hasFocus()) {
+    if (isLooking()) {
       // The list on screen already shows it.
       if (!inAppNotificationsEnabled || router.state.location.pathname === "/needs-you") return;
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => {
-          if (shown.get(item.key)?.toastId === toastId) shown.delete(item.key);
+          if (shown.get(id)?.toastId === toastId) shown.delete(id);
         },
         type: "warning",
         title,
@@ -111,7 +125,7 @@ export function startNeedsYouNotifications(
         },
         actionProps: { children: m(msg("Answer")), onClick: open },
       });
-      shown.set(item.key, { toastId });
+      shown.set(id, { toastId });
       return;
     }
     if (
@@ -123,12 +137,12 @@ export function startNeedsYouNotifications(
     try {
       const notification = new Notification(title, {
         body,
-        tag: `needs-you:${item.key}`,
+        tag: notificationTag(id),
         silent: true,
       });
-      shown.set(item.key, { notification });
+      shown.set(id, { notification });
       notification.addEventListener("close", () => {
-        if (shown.get(item.key)?.notification === notification) shown.delete(item.key);
+        if (shown.get(id)?.notification === notification) shown.delete(id);
       });
       notification.addEventListener("click", () => {
         open();
@@ -141,32 +155,34 @@ export function startNeedsYouNotifications(
   };
 
   const sync = async () => {
-    if (stopped) return;
-    const open = openQuestions();
+    // Until saved settings load they read as off, and a question claimed then would go untold.
+    if (stopped || !getClientSettingsHydratedSnapshot()) return;
     // A server that reconnects keeps its last list, so a question that leaves it was answered.
-    const openKeys = new Set(open.map((item) => item.key));
+    const openKeys = new Set(openQuestions().map(askingId));
     for (const key of shown.keys()) if (!openKeys.has(key)) close(key);
     const unclaimed = [...openKeys].filter((key) => !claimed.has(key));
     if (unclaimed.length === 0) return;
     for (const key of unclaimed) claimed.add(key);
+    // A tab in front shows a toast where one behind would not, so it claims first.
+    if (!isLooking()) await new Promise((resolve) => setTimeout(resolve, BACKGROUND_CLAIM_MS));
+    if (stopped) return;
     const fresh = new Set(await claim(unclaimed));
     if (stopped) return;
-    // One answered while waiting for the lock needs no notice.
-    for (const item of openQuestions()) if (fresh.has(item.key)) announce(item);
+    // One answered while waiting needs no notice.
+    for (const item of openQuestions()) if (fresh.has(askingId(item))) announce(item);
   };
 
-  const unsubscribe = registry.subscribe(
-    needsYou.itemsAtom,
-    () => {
-      queue = queue.then(sync).catch((error: unknown) => {
-        console.error("[NEEDS-YOU] Could not announce questions.", error);
-      });
-    },
-    { immediate: true },
-  );
+  const schedule = () => {
+    queue = queue.then(sync).catch((error: unknown) => {
+      console.error("[NEEDS-YOU] Could not announce questions.", error);
+    });
+  };
+  const unsubscribe = registry.subscribe(needsYou.itemsAtom, schedule, { immediate: true });
+  const unsubscribeHydration = subscribeClientSettingsHydration(schedule);
   return () => {
     stopped = true;
     unsubscribe();
+    unsubscribeHydration();
     for (const key of shown.keys()) close(key);
   };
 }
