@@ -136,6 +136,21 @@ export function issueTrackerSummary(
   const linked = Object.values(bindings).filter((binding) =>
     issueTrackerBindingIsFor(binding, tracker),
   ).length;
+  if (tracker.builtIn === true) {
+    return resolve(
+      linked === 0
+        ? msg(
+            "Kept on this server · no projects linked yet. Link a project to a prefix to list its issues.",
+          )
+        : msg`${plural(
+            { count: linked },
+            {
+              one: part`Kept on this server · ${{ count: linked }} project linked`,
+              other: part`Kept on this server · ${{ count: linked }} projects linked`,
+            },
+          )}`,
+    );
+  }
   return linked === 0
     ? knownTrackerSentence(
         `Connected as ${tracker.account} · no projects linked yet. Link one to a ${tracker.displayName} ${tracker.scopeNoun} to list its issues.`,

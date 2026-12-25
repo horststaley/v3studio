@@ -23369,6 +23369,23 @@
   "0d20e4ad54010fe6": "Välj en modell",
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
+  "256c301edfd84456": "Sparas på den här servern · inga projekt kopplade än. Koppla ett projekt till ett prefix för att lista dess ärenden.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparas på den här servern · ", ["count"], " projekt kopplat"],
+        "other": ["Sparas på den här servern · ", ["count"], " projekt kopplade"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "Nytt ärende",
+  "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
+  "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
+  "88a7ffa18e532970": "Separerade med kommatecken",
+  "3ac8ed47fe50bd34": "Titel",
+  "bcaa70bc48e8bf93": "Skapa ärende",
   "54c1dec35c84331a": "Tagen vid en okänd commit",
   "338400b91db413a5": ["Tagen vid en äldre commit, ", ["commit"]],
   "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",

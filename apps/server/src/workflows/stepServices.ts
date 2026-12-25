@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { checkOptions } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
@@ -240,6 +241,7 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(IssueWriterRef, { kind: "loop", name: `Workflow run ${runId}`, ref: runId }),
     Context.add(
       RunPictures,
       RunPictures.of({

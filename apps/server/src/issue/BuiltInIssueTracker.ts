@@ -1,0 +1,762 @@
+/**
+ * V3 Studio's own issue tracker, kept in the server's database. A scope is a key prefix (`GEN`)
+ * with its own states, labels and key counter, and an issue's key is the prefix and its number.
+ * Each write and its history row are one transaction. A counter only rises and no issue row is
+ * ever deleted, so a key is never given out twice.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import {
+  IssueTrackerKind,
+  type IssueActor,
+  type IssueCapabilities,
+  type IssueComment,
+  type IssueEvent,
+  type IssueEventKind,
+  type IssueLabel,
+  type IssueLinkedPullRequest,
+  type IssueState,
+  type IssueViewerPermissions,
+  type StandaloneIssueTrackerDescriptor,
+} from "@t3tools/contracts";
+import {
+  IssueTrackerError,
+  type StandaloneIssueTrackerApi,
+  type TrackerIssueSummary,
+} from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
+
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+
+export const KIND = IssueTrackerKind.make("v3studio");
+const HOST = "v3studio";
+const URL_PREFIX = "v3studio://tickets/";
+/** The first prefix, numbered past the keys Linear still gives out under it. */
+const FIRST_SCOPE = { prefix: "GEN", firstNumber: 1000 } as const;
+/** Who the app's own sessions are, which is what "opened by me" compares against. */
+const OWNER_LOGIN = "owner";
+const COMMENTS_PAGE = 100;
+
+const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
+  tracker: KIND,
+  displayName: "V3 Studio",
+  host: HOST,
+  scopeNoun: "prefix",
+  builtIn: true,
+  credential: { label: "None", helpUrl: null },
+};
+
+const DEFAULT_STATES: ReadonlyArray<IssueState> = [
+  { category: "open", name: "Backlog" },
+  { category: "open", name: "Todo" },
+  { category: "open", name: "In Progress" },
+  { category: "open", name: "In Review" },
+  { category: "closed", name: "Done", closeReason: "completed" },
+  { category: "closed", name: "Canceled", closeReason: "canceled" },
+];
+
+/** One owner's tracker: nobody to assign, nothing to react with, no templates. */
+const CAPABILITIES: IssueCapabilities = {
+  create: true,
+  edit: true,
+  comment: true,
+  labels: true,
+  assignees: false,
+  reactions: false,
+  templates: false,
+  linkedPullRequests: true,
+  events: true,
+  search: true,
+};
+
+const EVERYTHING: IssueViewerPermissions = {
+  setState: true,
+  comment: true,
+  edit: true,
+  labels: true,
+  assignees: false,
+};
+
+const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$/;
+/** A web address in text, without the punctuation a sentence may end it with. */
+const WEB_URL = /https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/g;
+
+const issueUrl = (key: string) => `${URL_PREFIX}${key}`;
+
+/** `v3studio://tickets/GEN-1000`, the address every built-in issue carries. */
+export function parseBuiltInIssueUrl(url: URL) {
+  if (url.href.slice(0, URL_PREFIX.length).toLowerCase() !== URL_PREFIX) return null;
+  // A key is letters, digits and a dash, so nothing in it is escaped.
+  const key = url.href.slice(URL_PREFIX.length);
+  const match = KEY.exec(key);
+  return match === null ? null : { host: HOST, workspace: HOST, scope: match[1]!, key };
+}
+
+const fail = (
+  operation: string,
+  reason: IssueTrackerError["reason"],
+  detail: string,
+  cause?: unknown,
+) =>
+  new IssueTrackerError({
+    tracker: KIND,
+    operation,
+    reason,
+    detail,
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+const sqlFailed = (operation: string) => (cause: unknown) =>
+  fail(operation, "failed", "The issue database could not be read or written.", cause);
+
+interface WriterColumns {
+  readonly actor_kind: string;
+  readonly actor_name: string;
+  readonly actor_ref: string | null;
+}
+
+/** The panel shows the login, and the name beside it: which device, thread or run it was. */
+function toActor(row: WriterColumns): IssueActor {
+  return {
+    ...(row.actor_kind === "owner" ? {} : { isBot: true }),
+    login: row.actor_kind,
+    name: row.actor_name,
+    avatarUrl: null,
+  };
+}
+
+interface IssueRow extends WriterColumns {
+  readonly prefix: string;
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: string;
+  readonly category: string | null;
+  readonly close_reason: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly closed_at: string | null;
+  readonly comment_count: number;
+  readonly labels_json: string;
+}
+
+const toState = (
+  name: string,
+  category: string | null,
+  closeReason: string | null,
+): IssueState => ({
+  category: category === "closed" ? "closed" : "open",
+  name,
+  ...(closeReason === null ? {} : { closeReason }),
+});
+
+function toSummary(row: IssueRow): TrackerIssueSummary {
+  const key = `${row.prefix}-${row.number}`;
+  const labels = (JSON.parse(row.labels_json) as Array<IssueLabel | null>).flatMap((label) =>
+    label === null || label.name === null ? [] : [label],
+  );
+  const closed = row.category === "closed";
+  return {
+    key,
+    displayKey: key,
+    title: row.title,
+    url: issueUrl(key),
+    author: toActor(row),
+    state: toState(row.state, row.category, row.close_reason),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    closedAt: closed ? row.closed_at : null,
+    assignees: [],
+    labels: labels.toSorted((a, b) => a.name.localeCompare(b.name)),
+    commentCount: row.comment_count,
+  };
+}
+
+interface CommentRow extends WriterColumns {
+  readonly id: number;
+  readonly body: string;
+  readonly created_at: string;
+}
+
+const toComment = (row: CommentRow): IssueComment => ({
+  id: String(row.id),
+  author: toActor(row),
+  body: row.body,
+  createdAt: row.created_at,
+  url: null,
+});
+
+/** The newest page of comments, oldest first, and the cursor to the ones before it. */
+const newestPage = (rows: ReadonlyArray<CommentRow>) => {
+  const shown = rows.slice(-COMMENTS_PAGE);
+  return {
+    comments: shown.map(toComment),
+    nextCursor: rows.length > COMMENTS_PAGE && shown[0] ? String(shown[0].id) : null,
+  };
+};
+
+interface HistoryRow extends WriterColumns {
+  readonly id: number;
+  readonly kind: string;
+  readonly detail: string | null;
+  readonly created_at: string;
+}
+
+const EVENT_KINDS: ReadonlySet<string> = new Set<IssueEventKind>([
+  "labeled",
+  "unlabeled",
+  "renamed",
+  "state-changed",
+]);
+
+/** Comments and body edits are kept too, but the shared vocabulary has no event for them. */
+const toEvents = (rows: ReadonlyArray<HistoryRow>): IssueEvent[] =>
+  rows.flatMap((row) =>
+    EVENT_KINDS.has(row.kind)
+      ? [
+          {
+            id: `h${row.id}`,
+            kind: row.kind as IssueEventKind,
+            actor: toActor(row),
+            createdAt: row.created_at,
+            detail: row.detail?.trim() || null,
+          },
+        ]
+      : [],
+  );
+
+/** Every pull request named in the issue or its comments, once each, in the order first named. */
+function linkedPullRequests(texts: ReadonlyArray<string>): IssueLinkedPullRequest[] {
+  const seen = new Map<string, IssueLinkedPullRequest>();
+  for (const text of texts) {
+    for (const [url] of text.matchAll(WEB_URL)) {
+      // Any git host's change request, as the source-control definitions read its address.
+      const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+      if (link === undefined) continue;
+      const id = `${link.host}/${link.repository}#${link.number}`;
+      if (seen.has(id)) continue;
+      seen.set(id, {
+        repository: link.repository,
+        number: link.number,
+        title: `${link.repository}#${link.number}`,
+        url,
+        state: "open",
+        isDraft: false,
+        closesIssue: false,
+      });
+    }
+  }
+  return [...seen.values()];
+}
+
+/** The number of `key` within `scope`, or null when the key names no issue under that prefix. */
+const keyNumber = (scope: string, key: string) => {
+  const match = KEY.exec(key.trim().toUpperCase());
+  return match === null || match[1] !== scope ? null : Number(match[2]);
+};
+
+const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
+export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // The fork's own tables, kept outside upstream's numbered migrations so a sync never clashes.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_scopes (
+      prefix TEXT PRIMARY KEY,
+      next_number INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_states (
+      prefix TEXT NOT NULL,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      close_reason TEXT,
+      position INTEGER NOT NULL,
+      PRIMARY KEY (prefix, name)
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issues (
+      prefix TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      state TEXT NOT NULL,
+      actor_kind TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      actor_ref TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      closed_at TEXT,
+      PRIMARY KEY (prefix, number)
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_labels (
+      prefix TEXT NOT NULL,
+      name TEXT NOT NULL,
+      color TEXT,
+      PRIMARY KEY (prefix, name)
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_label_links (
+      prefix TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      PRIMARY KEY (prefix, number, label)
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      prefix TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      body TEXT NOT NULL,
+      actor_kind TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      actor_ref TEXT,
+      created_at TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS builtin_issue_comments_issue
+    ON builtin_issue_comments (prefix, number, id)
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS builtin_issue_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      prefix TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      detail TEXT,
+      actor_kind TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      actor_ref TEXT,
+      created_at TEXT NOT NULL
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS builtin_issue_history_issue
+    ON builtin_issue_history (prefix, number, id)
+  `.pipe(Effect.orDie);
+
+  const now = Effect.map(DateTime.now, DateTime.formatIso);
+
+  /** A prefix with its counter at `firstNumber` and the starting states, unless it exists. */
+  const addScope = Effect.fn("BuiltInIssueTracker.addScope")(function* (
+    prefix: string,
+    firstNumber: number,
+  ) {
+    const at = yield* now;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const inserted = yield* sql<{ readonly prefix: string }>`
+            INSERT INTO builtin_issue_scopes (prefix, next_number, created_at)
+            VALUES (${prefix}, ${firstNumber}, ${at})
+            ON CONFLICT (prefix) DO NOTHING
+            RETURNING prefix
+          `;
+        if (inserted.length === 0) return;
+        for (const [position, state] of DEFAULT_STATES.entries()) {
+          yield* sql`
+              INSERT INTO builtin_issue_states (prefix, name, category, close_reason, position)
+              VALUES (${prefix}, ${state.name}, ${state.category}, ${state.closeReason ?? null}, ${position})
+            `;
+        }
+      }),
+    );
+  });
+  yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
+
+  const numberOf = (operation: string, scope: string, key: string) => {
+    const number = keyNumber(scope, key);
+    return number === null
+      ? Effect.fail(fail(operation, "not-found", `${key} is not a ${scope} issue.`))
+      : Effect.succeed(number);
+  };
+
+  const states = (prefix: string) =>
+    sql<{ readonly name: string; readonly category: string; readonly close_reason: string | null }>`
+      SELECT name, category, close_reason FROM builtin_issue_states
+      WHERE prefix = ${prefix}
+      ORDER BY position, name
+    `.pipe(
+      Effect.map((rows) => rows.map((row) => toState(row.name, row.category, row.close_reason))),
+    );
+
+  const issueColumns = sql`
+    i.prefix, i.number, i.title, i.body, i.state, i.actor_kind, i.actor_name, i.actor_ref,
+    i.created_at, i.updated_at, i.closed_at, s.category, s.close_reason,
+    (SELECT COUNT(*) FROM builtin_issue_comments c
+      WHERE c.prefix = i.prefix AND c.number = i.number) AS comment_count,
+    (SELECT json_group_array(json_object('name', l.label, 'color', b.color))
+      FROM builtin_issue_label_links l
+      LEFT JOIN builtin_issue_labels b ON b.prefix = l.prefix AND b.name = l.label
+      WHERE l.prefix = i.prefix AND l.number = i.number) AS labels_json
+  `;
+  const issueFrom = sql`
+    builtin_issues i
+    LEFT JOIN builtin_issue_states s ON s.prefix = i.prefix AND s.name = i.state
+  `;
+
+  const readIssue = (operation: string, prefix: string, number: number) =>
+    sql<IssueRow>`
+      SELECT ${issueColumns} FROM ${issueFrom}
+      WHERE i.prefix = ${prefix} AND i.number = ${number}
+    `.pipe(
+      Effect.mapError(sqlFailed(operation)),
+      Effect.flatMap((rows) =>
+        rows[0] === undefined
+          ? Effect.fail(fail(operation, "not-found", `${prefix}-${number} does not exist.`))
+          : Effect.succeed(rows[0]),
+      ),
+    );
+
+  /** Keeps one change in the issue's history, as the caller it was made for. */
+  const remember = Effect.fn("BuiltInIssueTracker.remember")(function* (
+    prefix: string,
+    number: number,
+    kind: string,
+    detail: string | null,
+  ) {
+    const by = yield* IssueWriterRef;
+    const at = yield* now;
+    yield* sql`
+        INSERT INTO builtin_issue_history
+          (prefix, number, kind, detail, actor_kind, actor_name, actor_ref, created_at)
+        VALUES (${prefix}, ${number}, ${kind}, ${detail}, ${by.kind}, ${by.name}, ${by.ref}, ${at})
+      `;
+  });
+
+  const touch = (prefix: string, number: number) =>
+    Effect.flatMap(
+      now,
+      (at) =>
+        sql`UPDATE builtin_issues SET updated_at = ${at} WHERE prefix = ${prefix} AND number = ${number}`,
+    );
+
+  /** Sets the issue's labels to exactly `wanted`, creating any label the prefix lacks. */
+  const writeLabels = Effect.fn("BuiltInIssueTracker.writeLabels")(function* (
+    prefix: string,
+    number: number,
+    wanted: ReadonlyArray<string>,
+  ) {
+    const names = [...new Set(wanted.map((name) => name.trim()).filter((name) => name !== ""))];
+    const current = new Set(
+      (yield* sql<{ readonly label: string }>`
+          SELECT label FROM builtin_issue_label_links WHERE prefix = ${prefix} AND number = ${number}
+        `).map((row) => row.label),
+    );
+    for (const name of names) {
+      if (current.has(name)) continue;
+      yield* sql`
+          INSERT INTO builtin_issue_labels (prefix, name, color) VALUES (${prefix}, ${name}, NULL)
+          ON CONFLICT (prefix, name) DO NOTHING
+        `;
+      yield* sql`
+          INSERT INTO builtin_issue_label_links (prefix, number, label)
+          VALUES (${prefix}, ${number}, ${name})
+        `;
+      yield* remember(prefix, number, "labeled", name);
+    }
+    for (const name of current) {
+      if (names.includes(name)) continue;
+      yield* sql`
+          DELETE FROM builtin_issue_label_links
+          WHERE prefix = ${prefix} AND number = ${number} AND label = ${name}
+        `;
+      yield* remember(prefix, number, "unlabeled", name);
+    }
+  });
+
+  /**
+   * The detail carries the newest comments and each page walks back from there, as the shared
+   * pager reads them: a cursor is the id of the oldest comment already shown.
+   */
+  const commentsPage = (prefix: string, number: number, before: number) =>
+    sql<CommentRow>`
+      SELECT id, body, actor_kind, actor_name, actor_ref, created_at
+      FROM builtin_issue_comments
+      WHERE prefix = ${prefix} AND number = ${number} AND id < ${before}
+      ORDER BY id DESC
+      LIMIT ${COMMENTS_PAGE + 1}
+    `.pipe(Effect.map((rows) => newestPage(rows.toReversed())));
+
+  const api: StandaloneIssueTrackerApi = {
+    kind: KIND,
+    capabilities: CAPABILITIES,
+    standalone: DESCRIPTOR,
+    parseIssueUrl: parseBuiltInIssueUrl,
+
+    probeCredential: () =>
+      sql<{
+        readonly prefix: string;
+      }>`SELECT prefix FROM builtin_issue_scopes ORDER BY prefix`.pipe(
+        Effect.mapError(sqlFailed("probeCredential")),
+        Effect.map((rows) => ({
+          account: "V3 Studio",
+          workspace: HOST,
+          scopes: rows.map((row) => ({ key: row.prefix, name: row.prefix })),
+        })),
+      ),
+
+    getViewer: () => Effect.succeed(OWNER_LOGIN),
+
+    listIssues: Effect.fn("BuiltInIssueTracker.listIssues")(function* (input) {
+      // Nobody is assigned or mentioned in one owner's tracker.
+      if (input.involvement === "assigned" || input.involvement === "mentioned" || input.assignee) {
+        return { items: [], nextCursor: null };
+      }
+      const offset =
+        input.cursor !== undefined && /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
+      const query = input.query?.trim() ?? "";
+      // A key or number names a ticket only under this prefix, not another prefix's same number.
+      const reference = /^(?:([A-Z][A-Z0-9]*)-|#)?([1-9][0-9]*)$/i.exec(query);
+      const number =
+        reference === null ||
+        (reference[1] !== undefined && reference[1].toUpperCase() !== input.scope)
+          ? null
+          : Number(reference[2]);
+      const conditions = [
+        sql`i.prefix = ${input.scope}`,
+        ...(input.state === "all"
+          ? []
+          : [
+              input.state === "closed"
+                ? sql`s.category = 'closed'`
+                : sql`(s.category IS NULL OR s.category <> 'closed')`,
+            ]),
+        ...(input.involvement === "authored" ? [sql`i.actor_kind = 'owner'`] : []),
+        ...(input.labels ?? []).map(
+          (label) => sql`EXISTS (
+            SELECT 1 FROM builtin_issue_label_links l
+            WHERE l.prefix = i.prefix AND l.number = i.number AND l.label = ${label}
+          )`,
+        ),
+        ...(query === ""
+          ? []
+          : [
+              sql`(i.title LIKE ${likePattern(query)} ESCAPE '\\' OR i.body LIKE ${likePattern(query)} ESCAPE '\\'${
+                number === null ? sql`` : sql` OR i.number = ${number}`
+              })`,
+            ]),
+      ];
+      const order =
+        input.sort === "created"
+          ? sql`i.created_at DESC, i.number DESC`
+          : sql`i.updated_at DESC, i.number DESC`;
+      const rows = yield* sql<IssueRow>`
+        SELECT ${issueColumns} FROM ${issueFrom}
+        WHERE ${sql.and(conditions)}
+        ORDER BY ${order}
+        LIMIT ${input.limit + 1} OFFSET ${offset}
+      `.pipe(Effect.mapError(sqlFailed("listIssues")));
+      return {
+        items: rows.slice(0, input.limit).map(toSummary),
+        nextCursor: rows.length > input.limit ? String(offset + input.limit) : null,
+      };
+    }),
+
+    getIssueSummaries: Effect.fn("BuiltInIssueTracker.getIssueSummaries")(function* (input) {
+      const numbers = input.keys.flatMap((key) => keyNumber(input.scope, key) ?? []);
+      if (numbers.length === 0) return [];
+      const rows = yield* sql<IssueRow>`
+        SELECT ${issueColumns} FROM ${issueFrom}
+        WHERE i.prefix = ${input.scope} AND ${sql.in("i.number", numbers)}
+      `.pipe(Effect.mapError(sqlFailed("getIssueSummaries")));
+      return rows.map(toSummary);
+    }),
+
+    getIssue: Effect.fn("BuiltInIssueTracker.getIssue")(function* (input) {
+      const number = yield* numberOf("getIssue", input.scope, input.key);
+      const row = yield* readIssue("getIssue", input.scope, number);
+      const [allStates, history, comments] = yield* Effect.all([
+        states(input.scope),
+        sql<HistoryRow>`
+          SELECT id, kind, detail, actor_kind, actor_name, actor_ref, created_at
+          FROM builtin_issue_history
+          WHERE prefix = ${input.scope} AND number = ${number}
+          ORDER BY id
+        `,
+        // Every comment, since any of them may name a pull request; the newest page is shown.
+        sql<CommentRow>`
+          SELECT id, body, actor_kind, actor_name, actor_ref, created_at
+          FROM builtin_issue_comments
+          WHERE prefix = ${input.scope} AND number = ${number}
+          ORDER BY id
+        `,
+      ]).pipe(Effect.mapError(sqlFailed("getIssue")));
+      const page = newestPage(comments);
+      return {
+        ...toSummary(row),
+        body: row.body,
+        viewer: OWNER_LOGIN,
+        viewerPermissions: EVERYTHING,
+        states: allStates,
+        comments: page.comments,
+        commentsCursor: page.nextCursor,
+        events: toEvents(history),
+        linkedPullRequests: linkedPullRequests([row.body, ...comments.map((c) => c.body)]),
+      };
+    }),
+
+    getIssueLink: Effect.fn("BuiltInIssueTracker.getIssueLink")(function* (input) {
+      const number = yield* numberOf("getIssueLink", input.scope, input.key);
+      const row = yield* readIssue("getIssueLink", input.scope, number);
+      const key = `${row.prefix}-${row.number}`;
+      return { title: row.title, url: issueUrl(key), displayKey: key };
+    }),
+
+    getComments: Effect.fn("BuiltInIssueTracker.getComments")(function* (input) {
+      const number = yield* numberOf("getComments", input.scope, input.key);
+      const before = /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
+      return yield* commentsPage(input.scope, number, before).pipe(
+        Effect.mapError(sqlFailed("getComments")),
+      );
+    }),
+
+    create: Effect.fn("BuiltInIssueTracker.create")(function* (input) {
+      const by = yield* IssueWriterRef;
+      const number = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const at = yield* now;
+            const [taken] = yield* sql<{ readonly number: number }>`
+              UPDATE builtin_issue_scopes
+              SET next_number = MAX(next_number, COALESCE(
+                (SELECT MAX(number) FROM builtin_issues WHERE prefix = ${input.scope}), 0) + 1) + 1
+              WHERE prefix = ${input.scope}
+              RETURNING next_number - 1 AS number
+            `;
+            const [first] = yield* sql<{ readonly name: string }>`
+              SELECT name FROM builtin_issue_states
+              WHERE prefix = ${input.scope} AND category = 'open'
+              ORDER BY position, name LIMIT 1
+            `;
+            if (taken === undefined) {
+              return yield* fail("create", "not-found", `V3 Studio has no prefix ${input.scope}.`);
+            }
+            if (first === undefined) {
+              return yield* fail(
+                "create",
+                "not-found",
+                `V3 Studio has no open state for ${input.scope}.`,
+              );
+            }
+            yield* sql`
+              INSERT INTO builtin_issues (prefix, number, title, body, state, actor_kind,
+                actor_name, actor_ref, created_at, updated_at, closed_at)
+              VALUES (${input.scope}, ${taken.number}, ${input.title}, ${input.body},
+                ${first.name}, ${by.kind}, ${by.name}, ${by.ref}, ${at}, ${at}, NULL)
+            `;
+            yield* remember(input.scope, taken.number, "created", null);
+            yield* writeLabels(input.scope, taken.number, input.labels);
+            return taken.number;
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: (error) => Effect.fail(sqlFailed("create")(error)) }));
+      const key = `${input.scope}-${number}`;
+      return { key, displayKey: key, url: issueUrl(key) };
+    }),
+
+    comment: Effect.fn("BuiltInIssueTracker.comment")(function* (input) {
+      const number = yield* numberOf("comment", input.scope, input.key);
+      yield* readIssue("comment", input.scope, number);
+      const by = yield* IssueWriterRef;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const at = yield* now;
+            yield* sql`
+              INSERT INTO builtin_issue_comments
+                (prefix, number, body, actor_kind, actor_name, actor_ref, created_at)
+              VALUES (${input.scope}, ${number}, ${input.body}, ${by.kind}, ${by.name}, ${by.ref}, ${at})
+            `;
+            yield* remember(input.scope, number, "commented", null);
+            yield* touch(input.scope, number);
+          }),
+        )
+        .pipe(Effect.mapError(sqlFailed("comment")));
+    }),
+
+    update: Effect.fn("BuiltInIssueTracker.update")(function* (input) {
+      const number = yield* numberOf("update", input.scope, input.key);
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const row = yield* readIssue("update", input.scope, number);
+            if (input.title !== undefined && input.title !== row.title) {
+              yield* sql`
+                UPDATE builtin_issues SET title = ${input.title}
+                WHERE prefix = ${input.scope} AND number = ${number}
+              `;
+              yield* remember(input.scope, number, "renamed", input.title);
+            }
+            if (input.body !== undefined && input.body !== row.body) {
+              yield* sql`
+                UPDATE builtin_issues SET body = ${input.body}
+                WHERE prefix = ${input.scope} AND number = ${number}
+              `;
+              yield* remember(input.scope, number, "edited", null);
+            }
+            if (input.labels !== undefined) yield* writeLabels(input.scope, number, input.labels);
+            yield* touch(input.scope, number);
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: (error) => Effect.fail(sqlFailed("update")(error)) }));
+    }),
+
+    setState: Effect.fn("BuiltInIssueTracker.setState")(function* (input) {
+      const number = yield* numberOf("setState", input.scope, input.key);
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const row = yield* readIssue("setState", input.scope, number);
+            if (row.state === input.state) return;
+            const wanted = (yield* states(input.scope)).find((state) => state.name === input.state);
+            if (wanted === undefined) {
+              return yield* fail(
+                "setState",
+                "failed",
+                `${input.scope} has no state named "${input.state}".`,
+              );
+            }
+            const at = yield* now;
+            const closedAt =
+              wanted.category === "closed"
+                ? row.category === "closed"
+                  ? row.closed_at
+                  : at
+                : null;
+            yield* sql`
+              UPDATE builtin_issues SET state = ${wanted.name}, closed_at = ${closedAt}, updated_at = ${at}
+              WHERE prefix = ${input.scope} AND number = ${number}
+            `;
+            yield* remember(input.scope, number, "state-changed", wanted.name);
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: (error) => Effect.fail(sqlFailed("setState")(error)) }));
+    }),
+
+    listCandidates: Effect.fn("BuiltInIssueTracker.listCandidates")(
+      function* (input) {
+        const rows = yield* sql<{ readonly name: string; readonly color: string | null }>`
+          SELECT name, color FROM builtin_issue_labels WHERE prefix = ${input.scope} ORDER BY name
+        `;
+        return {
+          labels: rows.map((row) => ({ name: row.name, color: row.color, description: null })),
+          assignees: [],
+          truncated: false,
+          states: yield* states(input.scope),
+        };
+      },
+      Effect.mapError(sqlFailed("listCandidates")),
+    ),
+  };
+  return api;
+});

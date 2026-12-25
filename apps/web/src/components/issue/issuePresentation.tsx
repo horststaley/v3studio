@@ -15,6 +15,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
+  v3studio: { providerName: "V3 Studio", Icon: TicketIcon },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
@@ -23,6 +24,25 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
     return getSourceControlPresentationForKind(tracker);
   }
   return STANDALONE_TRACKERS[tracker] ?? { providerName: tracker, Icon: TicketIcon };
+}
+
+/**
+ * Where the app opens a linked pull request, or null when only its address can show it. A git
+ * host's tracker shares its own host; a standalone tracker's issue host is the tracker, so the
+ * pull request opens on the git host its address names, when that is the project's own.
+ */
+export function linkedPullRequestTarget(
+  tracker: IssueTrackerKind | string,
+  issueHost: string | undefined,
+  url: string,
+  projectRepository: string | undefined,
+): { readonly host?: string } | null {
+  if (sourceControlClients.find(tracker) !== undefined) {
+    return issueHost === undefined ? {} : { host: issueHost };
+  }
+  const host = sourceControlClients.parseChangeRequestUrl(url)?.link.host;
+  const projectHost = projectRepository?.split("/")[0]?.toLowerCase();
+  return host !== undefined && host === projectHost ? { host } : null;
 }
 
 /**
