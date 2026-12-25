@@ -5,6 +5,7 @@ import {
   IssueDetail,
   IssueListEntry,
   type IssueCreateResult,
+  type IssueListCursors,
   type IssueListState,
   IssueRef,
   type PullRequestAction,
@@ -141,6 +142,14 @@ export interface IssueQuery {
   readonly assignee?: string | undefined;
   readonly sort?: "updated" | "created" | undefined;
   readonly limit?: number | undefined;
+}
+/** One page of a listing of issues, and where it carries on. */
+export interface IssuePage {
+  readonly entries: ReadonlyArray<Issue>;
+  /** Passed back as `cursors` for the next page; undefined once every scope is read. */
+  readonly cursors: IssueListCursors | undefined;
+  /** False when a scope couldn't be read, so the page may leave out what it holds. */
+  readonly complete: boolean;
 }
 export interface PullRequestQuery {
   readonly project: string;
@@ -294,6 +303,10 @@ export class WorkflowForge extends Context.Service<
   {
     readonly issues: {
       readonly list: (query: IssueQuery) => Effect.Effect<ReadonlyArray<Issue>, WorkflowForgeError>;
+      /** A page of `list`, which says whether every scope was read; `cursors` carries on. */
+      readonly listPage: (
+        query: IssueQuery & { readonly cursors?: IssueListCursors | undefined },
+      ) => Effect.Effect<IssuePage, WorkflowForgeError>;
       readonly read: (issue: IssueAddress) => Effect.Effect<IssueDetail, WorkflowForgeError>;
       readonly comment: (
         issue: IssueAddress,
@@ -358,6 +371,7 @@ const missing = (what: string) => () =>
 export const unavailable = WorkflowForge.of({
   issues: {
     list: missing("Issues"),
+    listPage: missing("Issues"),
     read: missing("Issues"),
     comment: missing("Issues"),
     setState: missing("Issues"),
@@ -488,24 +502,41 @@ export const layer = Layer.effect(
       };
     });
 
+    const listIssues = Effect.fn("WorkflowForge.listIssues")(function* (
+      query: IssueQuery,
+      cursors?: IssueListCursors,
+    ) {
+      return yield* issues
+        .list({
+          projectId: yield* projectIdOf(query.project),
+          state: query.state ?? "open",
+          ...(query.labels === undefined ? {} : { labels: [...query.labels] }),
+          ...(query.query === undefined ? {} : { query: query.query }),
+          ...(query.assignee === undefined ? {} : { assignee: query.assignee }),
+          ...(query.sort === undefined ? {} : { sort: query.sort }),
+          ...(query.limit === undefined ? {} : { limit: query.limit }),
+          ...(cursors === undefined ? {} : { cursors }),
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkflowForgeError({ reason: "Could not list issues", cause }),
+          ),
+        );
+    });
+
     return WorkflowForge.of({
       issues: {
+        listPage: Effect.fn("WorkflowForge.issues.listPage")(function* (query) {
+          const { cursors, ...rest } = query;
+          const result = yield* listIssues(rest, cursors);
+          return {
+            entries: result.entries,
+            cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
+            complete: result.errors.length === 0,
+          };
+        }),
         list: Effect.fn("WorkflowForge.issues.list")(function* (query) {
-          const result = yield* issues
-            .list({
-              projectId: yield* projectIdOf(query.project),
-              state: query.state ?? "open",
-              ...(query.labels === undefined ? {} : { labels: [...query.labels] }),
-              ...(query.query === undefined ? {} : { query: query.query }),
-              ...(query.assignee === undefined ? {} : { assignee: query.assignee }),
-              ...(query.sort === undefined ? {} : { sort: query.sort }),
-              ...(query.limit === undefined ? {} : { limit: query.limit }),
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) => new WorkflowForgeError({ reason: "Could not list issues", cause }),
-              ),
-            );
+          const result = yield* listIssues(query);
           // A listing answers with what it could read. One that read nothing is a failure.
           const problem = result.errors[0];
           if (result.entries.length === 0 && problem !== undefined) {

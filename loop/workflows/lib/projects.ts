@@ -304,19 +304,19 @@ const problems = (values: WorkflowSettingsValues) => {
             ]
           : [],
     ),
-    // One dispatcher for each V3 Studio project: its thread, proposals and starts are the
-    // project's, and two would each be told of the other's.
+    // A V3 Studio project with a dispatcher on has one entry: its dispatcher alone starts the
+    // project's runs, with its labels and number, and is told of its proposals alone.
     ...Object.entries(
       Object.groupBy(
-        entries.filter(([, fields, on]) => on && fields.dispatcher === true),
+        entries.filter(([, , on]) => on),
         ([, fields]) => fields.project,
       ),
     ).flatMap(([, shared]) =>
-      (shared?.length ?? 0) > 1
+      (shared?.length ?? 0) > 1 && (shared ?? []).some(([, fields]) => fields.dispatcher === true)
         ? (shared ?? []).map(([entry]) => ({
             entry,
             field: "dispatcher",
-            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, which has one dispatcher: turn it off for all but one`,
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, and a project with a dispatcher on has one entry: turn the dispatcher off, or move the others to their own project`,
           }))
         : [],
     ),
@@ -789,10 +789,15 @@ export const dispatchersOf = (loop: Loop) => {
 };
 
 /**
- * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while its
- * dispatcher is on, which starts them alone, within the owner's number.
+ * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while a
+ * dispatcher is on in its V3 Studio project, its own or another entry's (settings saved before
+ * one such project had one entry), which starts them alone, within the owner's number.
  */
-export const loopStarts = (loop: Loop, name: string) => dispatchersOf(loop)[name]?.on !== true;
+export const loopStarts = (loop: Loop, name: string) => {
+  const dispatchers = dispatchersOf(loop);
+  const project = dispatchers[name]?.project;
+  return !Object.values(dispatchers).some((one) => one.on && one.project === project);
+};
 
 /** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */
 export const readDispatching = (loop: Loop, name: string) =>

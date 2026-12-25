@@ -20,6 +20,15 @@ const forge = WorkflowForge.layer.pipe(
       Layer.mock(IssueService.IssueService)({
         comment: () => Effect.void,
         update: (input) => Effect.sync(() => void issueUpdates.push(input)),
+        // One scope read, one that couldn't be, and more to read in the first.
+        list: (input) =>
+          Effect.succeed({
+            viewers: {},
+            trackers: [],
+            entries: [],
+            errors: [{ projectId, projectTitle: "App", message: "The token expired" }],
+            nextCursors: input.cursors === undefined ? { "me/app": "page-2" } : {},
+          } as never),
         // The project is bound to one GitHub repository.
         projectScope: (id) =>
           Effect.succeed({
@@ -159,4 +168,18 @@ it.effect(
       assert.isFalse(yield* issues.bound(issue("github", "me/other")));
       assert.isFalse(yield* issues.bound(issue("linear", "me/app")));
     }).pipe(Effect.provide(forge)),
+);
+
+it.effect("a step reads a listing a page at a time, and knows when a scope was left out", () =>
+  Effect.gen(function* () {
+    const { issues } = yield* WorkflowForge.WorkflowForge;
+    const first = yield* issues.listPage({ project: "/home/me/app", labels: ["loop"] });
+    assert.deepStrictEqual(first, {
+      entries: [],
+      cursors: { "me/app": "page-2" },
+      complete: false,
+    });
+    const next = yield* issues.listPage({ project: "/home/me/app", cursors: first.cursors });
+    assert.isUndefined(next.cursors);
+  }).pipe(Effect.provide(forge)),
 );

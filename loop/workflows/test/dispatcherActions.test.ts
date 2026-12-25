@@ -333,6 +333,35 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(w.tickets.get(urlOf("GEN-1990"))?.body).toBe("");
   });
 
+  it("doesn't overwrite an edit made to the ticket while the card waited", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1991", title: "Fix the cart", body: "" });
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+              ticket: url,
+            });
+            w.tickets.get(url)!.body = "Someone wrote this while the card waited.";
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe("Not changed: GEN-1991 was edited while the card waited: propose it again");
+    expect(w.tickets.get(urlOf("GEN-1991"))?.body).toBe(
+      "Someone wrote this while the card waited.",
+    );
+  });
+
   it("starts a ticket's run once: one that ended isn't started again", async () => {
     const w = world({ runs: 2, wakes: 6 });
     const told: Array<string | null> = [];
@@ -399,5 +428,29 @@ describe("a project's dispatcher proposing and starting", () => {
       ),
     ).toEqual(["0 of 2 going, 1 waiting", "0 of 2 going, 2 waiting"]);
     expect(quiet).toEqual(["skipped"]);
+  });
+
+  it("tells neither ready nor idle from a listing that left out a scope", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { trackerEvery: 0 });
+    const looks: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* dispatcherOf(w);
+            w.unreadableListing(true);
+            w.file({ key: "GEN-1997", title: "Add a footer", body: "" });
+            looks.push((yield* w.watch).status);
+            // Read whole again: the ready ticket is told.
+            w.unreadableListing(false);
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(looks).toEqual(["skipped"]);
+    expect(wakes(w.turns).at(-1)?.prompt).toContain("0 of 2 going, 1 waiting");
   });
 });

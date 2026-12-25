@@ -182,6 +182,8 @@ export const world = (
       return yield* Effect.succeed("ended" as const);
     }),
   });
+  /** Whether the tracker's listing fails for one of the project's scopes. */
+  let unreadable = false;
   /** The test's tracker, by each ticket's web address. */
   const tracker = new Map<string, Ticket>();
   /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
@@ -200,17 +202,20 @@ export const world = (
     ...unavailable,
     issues: {
       ...unavailable.issues,
-      // The open tickets with every label asked for, as the watcher reads ready ones.
-      list: (query) =>
-        Effect.succeed(
-          [...tracker.values()]
+      list: () => Effect.succeed([]),
+      // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
+      listPage: (query) =>
+        Effect.succeed({
+          entries: [...tracker.values()]
             .filter(
               (ticket) =>
                 !ticket.closed &&
                 (query.labels ?? []).every((label) => ticket.labels.includes(label)),
             )
             .map(detailOf),
-        ),
+          cursors: undefined,
+          complete: !unreadable,
+        }),
       read: (address) => Effect.map(found(address), detailOf),
       bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
       create: (input) =>
@@ -296,6 +301,10 @@ export const world = (
     );
   return {
     tickets: tracker,
+    /** Makes the listing leave out a scope it couldn't read, or read every one again. */
+    unreadableListing: (now: boolean) => {
+      unreadable = now;
+    },
     file,
     turns,
     starts,

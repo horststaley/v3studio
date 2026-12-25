@@ -157,6 +157,26 @@ describe("the loop's settings", () => {
       }),
     );
   });
+  it("leaves every entry's runs in a V3 Studio project to the dispatcher on in it", () => {
+    settingsWith({});
+    const loop = declared();
+    const now = loop.now();
+    const values = now.entries["example"]?.values ?? {};
+    const saved = (project: string) =>
+      ({
+        ...loop,
+        now: () => ({
+          ...now,
+          version: 2,
+          entries: {
+            example: { on: true, values: { ...values, dispatcher: true } },
+            web: { on: true, values: { ...values, project, repo: "owner/web", dispatcher: false } },
+          },
+        }),
+      }) as typeof loop;
+    expect(loopStarts(saved(values["project"] as string), "web")).toBe(false);
+    expect(loopStarts(saved("another"), "web")).toBe(true);
+  });
   it("keeps one dispatcher on in a V3 Studio project whose settings were saved with two", () => {
     settingsWith({});
     const loop = declared();
@@ -176,14 +196,14 @@ describe("the loop's settings", () => {
     const on = Object.entries(dispatchersOf(saved)).map(([name, entry]) => [name, entry.on]);
     expect(Object.fromEntries(on)).toEqual({ example: true, web: false });
   });
-  it("refuses two dispatchers in one V3 Studio project", () => {
+  it("keeps a V3 Studio project with a dispatcher on to one entry", () => {
     settingsWith({});
     const saved = declared().now();
     const values = saved.entries["example"]!.values;
-    const two = (dispatcher: boolean, project: string) => ({
+    const two = (dispatcher: boolean, project: string, first = true) => ({
       ...saved,
       entries: {
-        example: { on: true, values: { ...values, dispatcher: true } },
+        example: { on: true, values: { ...values, dispatcher: first } },
         web: { on: true, values: { ...values, project, repo: "owner/web", dispatcher } },
       },
     });
@@ -198,7 +218,9 @@ describe("the loop's settings", () => {
       }),
       expect.objectContaining({ entry: "web" }),
     ]);
-    expect(refusals(two(false, values["project"] as string))).toEqual([]);
+    // Another entry in it, even with no dispatcher of its own, would start runs beside it.
+    expect(refusals(two(false, values["project"] as string))).toHaveLength(2);
+    expect(refusals(two(false, values["project"] as string, false))).toEqual([]);
     expect(refusals(two(true, "another"))).toEqual([]);
   });
   it("leaves a value the app holds now be in the file, but checks it as the first settings", () => {

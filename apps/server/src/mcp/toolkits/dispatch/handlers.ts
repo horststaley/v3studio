@@ -125,7 +125,14 @@ const propose = Effect.fn("dispatch.propose")(function* (
   const run = yield* workflows
     .waitFor(runId, (now) => now.status !== "running")
     .pipe(Effect.timeoutOption(START_WAITS));
-  if (Option.isNone(run) || run.value.status === "waiting") {
+  if (Option.isNone(run)) {
+    return {
+      runId,
+      status: "running" as const,
+      text: "It's still getting ready to ask the owner. You get a message when the proposal ends.",
+    };
+  }
+  if (run.value.status === "waiting") {
     return {
       runId,
       status: "waiting" as const,
@@ -191,31 +198,44 @@ const retry = Effect.fn("dispatch.retry")(function* (
   if (found.questions.length > 0) {
     return yield* invalid(`Run ${runId} waits on the owner's answer: the owner decides.`);
   }
-  const failed = found.steps.findLast((one) => one.status === "failed");
-  if (failed === undefined) return yield* invalid(`Run ${runId} has no failed step to retry.`);
-  if (SPENDING_REFUSED.test(found.run.detail ?? "") || SPENDING_REFUSED.test(failed.detail ?? "")) {
+  // Every failed step runs again on a resume, reviewers side by side included: each counts.
+  const failed = [
+    ...new Map(
+      found.steps.filter((one) => one.status === "failed").map((one) => [one.name, one]),
+    ).values(),
+  ];
+  if (failed.length === 0) return yield* invalid(`Run ${runId} has no failed step to retry.`);
+  const spent = failed.find((one) => SPENDING_REFUSED.test(one.detail ?? ""));
+  if (spent !== undefined || SPENDING_REFUSED.test(found.run.detail ?? "")) {
+    const name = (spent ?? failed[0]!).name;
     return yield* invalid(
-      `Not retried: step "${failed.name}" failed because the project has spent all the owner allows it today, so it would fail again. This didn't use one of its ${RETRIES} retries. It can go again once the owner raises the limit, or after midnight UTC.`,
+      `Not retried: step "${name}" failed because the project has spent all the owner allows it today, so it would fail again. This didn't use one of its ${RETRIES} retries. It can go again once the owner raises the limit, or after midnight UTC.`,
     );
   }
   const key = retriesKey(projectId, runId);
   const before = yield* storedValue(workflows, key);
   const counts = before === undefined ? {} : Option.getOrElse(decodeRetries(before), () => ({}));
-  const used = counts[failed.name] ?? 0;
-  if (used >= RETRIES) {
+  const spentOut = failed.find((one) => (counts[one.name] ?? 0) >= RETRIES);
+  if (spentOut !== undefined) {
     return yield* invalid(
-      `Not retried: step "${failed.name}" of run ${runId} was retried ${RETRIES} times already, so the owner decides now.`,
+      `Not retried: step "${spentOut.name}" of run ${runId} was retried ${RETRIES} times already, so the owner decides now.`,
     );
   }
-  // Counted before it runs again, so a retry that fails to start still counts.
-  yield* workflows
-    .storeSet(key, { ...counts, [failed.name]: used + 1 })
-    .pipe(Effect.mapError(refused));
+  const next = Object.fromEntries(failed.map((one) => [one.name, (counts[one.name] ?? 0) + 1]));
+  // Counted before they run again, so a retry that fails to start still counts.
+  yield* workflows.storeSet(key, { ...counts, ...next }).pipe(Effect.mapError(refused));
   yield* workflows.resume(runId).pipe(Effect.mapError(refused));
+  const each = failed.map(
+    (one) =>
+      `"${one.name}"${failed.length === 1 ? "" : ` (retry ${next[one.name]} of ${RETRIES})`}`,
+  );
   return {
     runId,
     status: "running" as const,
-    text: `Running step "${failed.name}" again, retry ${used + 1} of ${RETRIES}.`,
+    text:
+      failed.length === 1
+        ? `Running step ${each[0]} again, retry ${next[failed[0]!.name]} of ${RETRIES}.`
+        : `Running steps ${each.join(" and ")} again.`,
   };
 });
 

@@ -39,6 +39,20 @@ export const issues = {
     ]);
     return forge((all) => all.issues.list(query));
   },
+  /** A page of `list`, saying whether every scope was read; pass `cursors` back for the next. */
+  listPage: (query: Parameters<WorkflowForge["Service"]["issues"]["listPage"]>[0]) => {
+    checkOptions("issues.listPage", query, [
+      "project",
+      "state",
+      "labels",
+      "query",
+      "assignee",
+      "sort",
+      "limit",
+      "cursors",
+    ]);
+    return forge((all) => all.issues.listPage(query));
+  },
   read: (issue: IssueAddress) => forge((all) => all.issues.read(issue)),
   comment: (issue: IssueAddress, body: string) => forge((all) => all.issues.comment(issue, body)),
   /** Move the issue to one of its `states`, as `read` lists them. */

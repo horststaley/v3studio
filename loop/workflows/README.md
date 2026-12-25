@@ -272,7 +272,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
   run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
   changes it, with the project's labels; a change is made only if the ticket is still the
-  project's and open when the owner answers. The Yes is kept under
+  project's and open when the owner answers, and still reads as it did when the card asked, so
+  an edit made while it waited isn't overwritten. The Yes is kept under
   `loop/dispatcher/<project>/approved/` with the ticket's address and its exact title and body.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`, and one still waiting is looked up by its key).
@@ -284,14 +285,18 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   time" (paused ones count). A ticket's run starts once: one that ended isn't started again. A
   run started so skips the pickup question only while the ticket still reads as approved when
   the run reaches it, read afresh then; an edit after the Yes asks again.
-- runs a paused run's failed step again, at most twice a step, one retry at a time (counted under
+- runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
+  again counts, reviewers side by side included), one retry at a time (counted under
   `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
   for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
   the warden's own words in `warden.rs`, which a test pins.
 
-Nothing it reads widens what it may do: a ticket's text can't approve itself. One V3 Studio project
-has at most one dispatcher: the settings refuse a second entry in it with its dispatcher on, and
-of settings saved with two before that rule, only the first entry by name has it on.
+Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
+with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved
+otherwise before that rule, only the first entry by name with a dispatcher has it on, and no entry
+in that project starts runs through intake or sweep. A proposal files or changes, and a start
+starts, for the dispatcher as it is when it acts, read again then: one turned off or moved since
+acts for no one.
 
 `loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
@@ -302,7 +307,9 @@ are going and no open ticket of the project's labels is left without a run. Whil
 and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
 only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
 same store key). The tracker is read for that at most every five minutes, and at once after a run
-ends. Its first look at a project only notes the runs as they are.
+ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
+neither. Its first look at a project only notes the runs as they are, telling none of their events,
+though it tells whether ready tickets wait or none is left.
 What a maintainer could get wrong:
 
 - Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed

@@ -300,6 +300,7 @@ Reads and writes the project's configured tracker (GitHub, GitLab, Linear, etc.)
 | Call                                                                          | Where            | Returns                                                                |
 | ----------------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------- |
 | `issues.list({ project, state?, labels?, query?, assignee?, sort?, limit? })` | `step` / `onEnd` | `Issue[]` (`state` defaults to `"open"`)                               |
+| `issues.listPage({ ...list's, cursors? })`                                    | `step` / `onEnd` | `{ entries, cursors, complete }` (`complete`: every scope was read)    |
 | `issues.read(issue)`                                                          | `step` / `onEnd` | `IssueDetail` (body, comments, valid `states`)                         |
 | `issues.comment(issue, body)`                                                 | `step` / `onEnd` | `void`                                                                 |
 | `issues.setState(issue, name)`                                                | `step` / `onEnd` | `void` (`name` from `issues.read(issue).states`)                       |

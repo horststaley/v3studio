@@ -25,7 +25,9 @@ import {
 } from "./wakes.ts";
 
 const { workflow, step, agent, sleep, wait, title, stop, skip, start, store, issues, every } = T3;
-type Issue = typeof T3.Issue.Type;
+/** A page of the tracker's listing, as `issues.listPage` gives it. */
+type IssuePage =
+  ReturnType<typeof issues.listPage> extends Effect.Effect<infer A, infer _E, infer _R> ? A : never;
 
 const kept = { bookkeeping: true } as const;
 /** Wakes a run sends before it ends and the watcher starts the next generation in its thread. */
@@ -34,6 +36,8 @@ const WAKES_PER_RUN = 200;
 const TRACKER_EVERY = 5 * 60_000;
 /** The open tickets the watcher reads to tell whether any is ready. */
 const READY_PAGE = 100;
+/** How many pages of them a look reads at most. */
+const READY_PAGES = 10;
 /** How long a wake waits for a busy thread, a minute at a time, before it pauses for the owner. */
 const BUSY_TRIES = 24 * 60;
 /** The refusals of a thread busy with a turn, a question or background work: wait and try again. */
@@ -509,12 +513,16 @@ export const dispatcherWorkflow = (
             const idle = !short
               ? { now: false, number: entry.runs, ready: [] }
               : due
-                ? yield* Effect.map(readyTickets(name, entry, listed), (found) => ({
-                    // A full page may hide ready tickets past it: not idle, as far as anyone knows.
-                    now: found.ready.length === 0 && !found.full,
-                    number: entry.runs,
-                    ready: found.ready,
-                  }))
+                ? yield* Effect.map(readyTickets(name, entry, listed), (found) =>
+                    found === undefined
+                      ? undefined
+                      : {
+                          // Pages left unread may hide ready tickets: not idle, as far as anyone knows.
+                          now: found.ready.length === 0 && !found.full,
+                          number: entry.runs,
+                          ready: found.ready,
+                        },
+                  )
                 : undefined;
             let queuedHere = 0;
             const after = yield* watched.update((state) => {
@@ -576,28 +584,36 @@ export const dispatcherWorkflow = (
   );
 
   /** Open tickets of the project's labels with no run under their key: those a run could take. */
-  const readyTickets = (
+  /**
+   * The open tickets of the project's labels with no run under their key, as `<scope>/<key>`,
+   * read a page at a time up to `READY_PAGES` pages (`full` when more were left). Undefined when
+   * a scope couldn't be read: neither ready nor idle can be told from part of the listing.
+   */
+  const readyTickets = Effect.fn("readyTickets")(function* (
     name: string,
     entry: { readonly project: string; readonly labels: ReadonlyArray<string> },
     listed: ReadonlyArray<Listed>,
-  ) =>
-    Effect.map(
-      issues.list({
+  ) {
+    const taken = new Set(listed.map((run) => run.key));
+    const ready: Array<string> = [];
+    let cursors: IssuePage["cursors"];
+    for (let page = 0; page < READY_PAGES; page++) {
+      const read: IssuePage = yield* issues.listPage({
         project: entry.project,
         labels: entry.labels,
         state: "open",
         limit: READY_PAGE,
-      }),
-      (open: ReadonlyArray<Issue>) => {
-        const taken = new Set(listed.map((run) => run.key));
-        return {
-          ready: open
-            .filter((issue) => !taken.has(keys.ticketRun(name, issue)))
-            .map((issue) => `${issue.scope}/${issue.key}`),
-          full: open.length >= READY_PAGE,
-        };
-      },
-    );
+        ...(cursors === undefined ? {} : { cursors }),
+      });
+      if (!read.complete) return undefined;
+      for (const issue of read.entries) {
+        if (!taken.has(keys.ticketRun(name, issue))) ready.push(`${issue.scope}/${issue.key}`);
+      }
+      cursors = read.cursors;
+      if (cursors === undefined) return { ready, full: false };
+    }
+    return { ready, full: true };
+  });
 
   return dispatcher;
 };
