@@ -408,6 +408,32 @@ describe("withKnownLimits", () => {
     );
   });
 
+  it("closes a fence or comment left open before adding its heading", () => {
+    expect(withKnownLimits("Intro\n\n```ts\nconst x = 1\n", "- a", start, end)).toBe(
+      "Intro\n\n```ts\nconst x = 1\n```\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+    );
+    expect(withKnownLimits("Intro\n\n<!-- draft\nnot yet", "- a", start, end)).toBe(
+      "Intro\n\n<!-- draft\nnot yet\n-->\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+    );
+  });
+
+  it("passes over a Known limits heading in an HTML comment", () => {
+    const description =
+      "<!--\n## Known limits\nprivate note\n-->\nAfter\n\n## Known limits ##\n\n- Slow.";
+    expect(withKnownLimits(description, "- a", start, end)).toBe(
+      "<!--\n## Known limits\nprivate note\n-->\nAfter\n\n## Known limits ##\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
+    );
+  });
+
+  it("finds a Known limits heading underlined on the next line", () => {
+    expect(withKnownLimits("Intro\n\nKnown limits\n---\n\n- Slow.", "- a", start, end)).toBe(
+      "Intro\n\nKnown limits\n---\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
+    );
+    expect(withKnownLimits("Intro\nKnown limits\n---", "- a", start, end)).toBe(
+      "Intro\nKnown limits\n---\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+    );
+  });
+
   it("passes over a Known limits heading in a fenced example", () => {
     const description = "Adds it.\n\n```md\n## Known limits\n```";
     expect(withKnownLimits(description, "- a", start, end)).toBe(
