@@ -162,14 +162,16 @@ export const fixTitle = (who: string, why: SendBack) =>
       ? `${who} is resolving the conflict with ${why.base}`
       : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
 
-export const ciOutcome = (ci: Ci) =>
+export const ciOutcome = (base: string) => (ci: Ci) =>
   ci.state === "passing"
     ? "CI passed"
     : ci.state === "failing"
       ? { text: "CI failed", points: ci.failing }
       : ci.state === "closed"
         ? "The pull request was closed"
-        : "CI is still running";
+        : ci.state === "conflict"
+          ? `The pull request conflicts with ${base}`
+          : "CI is still running";
 
 export const gateOutcome = (gated: Gate) =>
   gated.allow ? "The gate passed" : { text: "The gate refused", points: gated.reasons };

@@ -40,15 +40,16 @@ head the warden gated.
    of one project can share a key. A PR from any other branch, fork or base stops the run. A
    build run again takes over the branch its last try left, starting from what that try pushed;
    what it held that the new start lacks stays on `<branch>-kept`.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
-   reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
-   different model. A verdict on any other head counts as asking for changes. Changes go back
-   to the builder, which answers each finding, fixed or not a real problem, with why, and pushes
-   nothing if it fixed nothing. Every later round's reviewers get the earlier rounds' findings
-   and those answers, quoted, up to a size limit that keeps the newest rounds whole and says what
-   it left out. An answer approves nothing: a reviewer who still disagrees asks for changes
-   again, in a round that counts. A push during review starts a new round. When the rounds run out, the
-   owner is asked whether to give it more rounds or stop.
+5. Each round waits for CI on the PR's head. A failure goes back to the builder, and so does a
+   conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
+   head, each in its own agent step `review/<round>/<name>` on a different model. A verdict on any
+   other head counts as asking for changes. Changes go back to the builder, which answers each
+   finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
+   later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
+   limit that keeps the newest rounds whole and says what it left out. An answer approves nothing:
+   a reviewer who still disagrees asks for changes again, in a round that counts. A push during
+   review starts a new round. When the rounds run out, the owner is asked whether to give it more
+   rounds or stop.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts

@@ -110,6 +110,10 @@ export class GitHubState {
   refuseMerge: string | undefined;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
+  /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
+  readonly unknown = new Map<number, number>();
+  /** What happens on GitHub after each read of a commit's check runs. */
+  afterChecksRead: ((commit: string) => void) | undefined;
   /** The paths the PR changes. */
   changed: Array<string> = ["a.ts"];
   /** Each file's text, the same at every commit. */
@@ -426,6 +430,8 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (match !== null && request.method === "GET") {
       const pull = state.pulls.get(Number(match[1]));
       if (pull === undefined) return send(404, { message: "Not Found" });
+      const unknown = state.unknown.get(pull.number) ?? 0;
+      if (unknown > 0) state.unknown.set(pull.number, unknown - 1);
       return send(200, {
         number: pull.number,
         node_id: `PR_${pull.number}`,
@@ -434,7 +440,7 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
-        mergeable_state: pull.conflicted === true ? "dirty" : "clean",
+        mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },
@@ -459,14 +465,21 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(path);
     if (match !== null) {
-      const running = state.running.get(match[1]!) ?? 0;
-      if (running > 0) state.running.set(match[1]!, running - 1);
-      const runs =
-        running > 0
+      const commit = match[1]!;
+      // GitHub runs no CI for a PR that conflicts with its base.
+      const conflicted = [...state.pulls.values()].some(
+        (pull) => pull.head === commit && pull.state === "open" && pull.conflicted === true,
+      );
+      const running = state.running.get(commit) ?? 0;
+      if (running > 0) state.running.set(commit, running - 1);
+      const runs = conflicted
+        ? []
+        : running > 0
           ? [{ name: "Test", status: "in_progress", conclusion: null }]
-          : (state.checks.get(match[1]!) ?? [
+          : (state.checks.get(commit) ?? [
               { name: "Test", status: "completed", conclusion: "success" },
             ]);
+      state.afterChecksRead?.(commit);
       return send(200, { total_count: runs.length, check_runs: runs });
     }
     match = /^\/commits\/([0-9a-f]{40})\/status$/.exec(path);

@@ -572,7 +572,26 @@ describe("the ticket run", () => {
     expect(steps(ended).filter((name) => name.startsWith("review/2/"))).toHaveLength(2);
   });
 
-  it("sends a conflict with the base back to the builder, then merges the updated head", async () => {
+  it("sends a conflict with the base at the merge back to the builder, then merges the updated head", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "review/1/second") world.github.pulls.get(7)!.conflicted = true;
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    expect(steps(ended)).toContain("land/1/1");
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    expect(fix.prompt).toContain("no longer merges cleanly into `main`");
+    expect(ended.world.answered).toEqual([]);
+  });
+
+  it("sends a PR that conflicts while CI is pending back to the builder at once, then merges", async () => {
     const base = agents();
     const ended = await runTicket(
       scenario({
@@ -585,6 +604,149 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    // The first poll saw it, without waiting out CI's polls or reviewing the conflicted head.
+    const ci = ended.steps.find((step) => step.name === "ci/1/1")!;
+    expect([(ci.result as { state: string }).state, ci.outcome]).toEqual([
+      "conflict",
+      "The pull request conflicts with main",
+    ]);
+    expect(steps(ended).filter((name) => name.startsWith("ci/1/"))).toEqual(["ci/1/1"]);
+    expect(ended.world.turns.map((turn) => turn.step)).toEqual([
+      "dispatch",
+      "build",
+      "fix/1",
+      "review/2/first",
+      "review/2/second",
+    ]);
+    const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
+    expect(fix.prompt).toContain("no longer merges cleanly into `main`");
+    expect(ended.world.answered).toEqual([]);
+  });
+
+  it("reviews a head pushed while it read a conflict, and sends nothing back", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.conflicted = true;
+            // The owner pushes a fix between the poll's read of the PR and of its checks.
+            world.github.afterChecksRead = (commit) => {
+              if (commit === H1) world.github.push(7, H2);
+            };
+          }
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      (ended.steps.find((step) => step.name === "ci/1/1")!.result as { state: string }).state,
+    ).toBe("conflict");
+    expect(steps(ended)).toContain("recheck/1/ci");
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("stops, sending nothing back, when the PR is retargeted while it read a conflict", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.conflicted = true;
+            world.github.afterChecksRead = () => void (world.github.pulls.get(7)!.base = "release");
+          }
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
+    expect(merges(ended.world)).toEqual([]);
+    expect(
+      ended.world.github.comments
+        .get(7)
+        ?.map((comment) => comment.body)
+        .join("\n"),
+    ).toContain(`${REPO}#7 now merges into release, not main`);
+  });
+
+  it("waits for slow CI on a PR that doesn't conflict", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          if (turn.step === "build") world.github.running.set(H1, 2);
+          return base(turn, world);
+        },
+        project: { ci: { poll: "100 millis", polls: 5 } },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    expect(steps(ended).filter((name) => /^ci\/1\/\d+$/.test(name))).toEqual([
+      "ci/1/1",
+      "ci/1/2",
+      "ci/1/3",
+    ]);
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
+  });
+
+  it("reads again a conflict GitHub hasn't worked out yet", async () => {
+    const base = agents();
+    let reads = 0;
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.conflicted = true;
+            world.github.unknown.set(7, 100);
+            world.github.afterChecksRead = () => {
+              // GitHub works it out by the third poll.
+              if (++reads === 2) world.github.unknown.delete(7);
+            };
+          }
+          return output;
+        },
+        project: { ci: { poll: "100 millis", polls: 5 } },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    expect(
+      ended.steps
+        .filter((step) => /^ci\/1\/\d+$/.test(step.name))
+        .map((step) => (step.result as { state: string }).state),
+    ).toEqual(["pending", "pending", "conflict"]);
+    expect(ended.world.turns.map((turn) => turn.step)).toContain("fix/1");
+  });
+
+  it("sends a PR that conflicts while the merge waits for checks back to the builder", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          afterGate: (request, world) => {
+            if (request.head !== H1) return;
+            world.github.running.set(H1, 100);
+            world.github.afterChecksRead = (commit) => {
+              if (commit === H1) world.github.pulls.get(7)!.conflicted = true;
+            };
+          },
+        },
+        project: { ci: { poll: "100 millis", polls: 5 } },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    expect(
+      ended.steps
+        .filter((step) => step.name.startsWith("checks/1/1/") && !step.name.endsWith("/wait"))
+        .map((step) => (step.result as { state: string }).state),
+    ).toEqual(["pending", "conflict"]);
     const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!;
     expect(fix.prompt).toContain("no longer merges cleanly into `main`");
     expect(ended.world.answered).toEqual([]);
@@ -858,6 +1020,54 @@ const beforeAnswers = () => {
   NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), before);
   return folder;
 };
+
+/** The workflow as it was before CI's polls read conflicts: no `Ci` step result is `conflict`. */
+const beforeConflicts = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+  const edit = (file: string, from: string, to: string) => {
+    const path = NodePath.join(folder, "lib", file);
+    const source = NodeFS.readFileSync(path, "utf8");
+    if (!source.includes(from)) throw new Error(`lib/${file} no longer has ${from}.`);
+    NodeFS.writeFileSync(path, source.replace(from, to));
+  };
+  edit("schemas.ts", '"closed", "conflict"]', '"closed"]');
+  edit("github.ts", 'json.mergeable_state === "dirty"', "false");
+  return folder;
+};
+
+describe("a run waiting for CI when conflicts are read", () => {
+  it("replays its earlier polls, then sends the conflict back and merges", async () => {
+    const before = beforeConflicts();
+    const base = agents();
+    try {
+      const ended = await runTicket(
+        scenario({
+          agent: (turn, world) => {
+            const output = base(turn, world);
+            if (turn.step === "build") world.github.pulls.get(7)!.conflicted = true;
+            return output;
+          },
+          project: { ci: { poll: "1 second", polls: 5 } },
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "sleep ci/1/1/wait" },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+      expect(
+        ended.steps
+          .filter((step) => /^ci\/1\/\d+$/.test(step.name))
+          .map((step) => (step.result as { state: string }).state),
+      ).toEqual(["pending", "conflict"]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(ended.world.turns.map((turn) => turn.step)).toContain("fix/1");
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("a project that names its screens", () => {
   const screens = { paths: ["apps/web/**"], phone: ["apps/mobile/**"], seeing: ["first"] };
