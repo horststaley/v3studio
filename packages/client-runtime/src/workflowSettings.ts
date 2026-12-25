@@ -307,14 +307,20 @@ export const savedAlone = (
 };
 
 /**
- * What a form starts from: the server's values, and on the version a field's own save made, the
- * form's other edits made again on top, so that save loses none of them.
+ * What a form starts from: the server's values, with the edits carried over a field's own save made
+ * again on top. They hold from the version that save began on to the one it makes, so a reload of
+ * the workflow's files between the two can't hide them and the next version bring them back.
  */
 export const startingValues = (
   group: Pick<WorkflowSettingsGroup, "declaration" | "values" | "version">,
   carried: CarriedEdits | null,
 ): WorkflowSettingsValues => {
-  if (carried === null || carried.version !== group.version) return group.values;
+  if (
+    carried === null ||
+    (group.version !== carried.version && group.version !== carried.version - 1)
+  ) {
+    return group.values;
+  }
   const { saved, draft } = carried;
   const edited = (
     fields: ReadonlyArray<WorkflowSettingsField>,

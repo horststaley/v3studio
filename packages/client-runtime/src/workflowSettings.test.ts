@@ -261,6 +261,16 @@ describe("saving one field of a form with other edits", () => {
     });
   });
 
+  it("keeps the edits, never the unsaved text, when files load again before the next version", () => {
+    const draft = withField(values, "app", "rounds", 5);
+    const { carried } = savedAlone(group, draft, "app", "brief", "New");
+    // The save failed, and the workflow's files then gave another entry's rounds.
+    const reloaded = withField(values, "api", "rounds", 9);
+    expect(startingValues({ ...group, values: reloaded }, carried)).toEqual(
+      withField(reloaded, "app", "rounds", 5),
+    );
+  });
+
   it("carries nothing when nothing else was edited, or onto another version", () => {
     expect(savedAlone(group, values, "app", "brief", "New").carried).toBeNull();
     const draft = withField(values, null, "sweep", "2 hours");
