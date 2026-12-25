@@ -200,10 +200,13 @@ refused, missing or damaged evaluation gives the controller no evidence. The run
 written by the workflow, not an agent, both as the run's result and as `report.md` in the run's
 folder. Each limit in the payload is required. The controller decides on them; the run also cancels
 a job past the time limit or its own deadline, and gives each job the money left as its cost
-limit. When the trainer can't read a job's state, the owner is asked "Try again" or "Stop". When
-the run ends, however it ends, its jobs are cancelled, their checkpoints deleted, and its boxes
-and agent worktrees removed. The jobs' files, the evaluator's reports and the report stay in the
-run's folder.
+limit. When the trainer can't read a job's state three times in a row, the owner is asked "Try
+again" or "Stop"; when it can't cancel a job, the run stops there. When the run ends, however it
+ends, its jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees
+removed. A job the trainer won't show ended keeps its record, and the cleanup fails, so the run
+pauses for the owner. As with a ticket's run, a hypothesis step that fails keeps no record of its
+worktree, so that worktree is left for the owner. The jobs' files, the evaluator's reports and the
+report stay in the run's folder.
 
 What a maintainer could get wrong:
 

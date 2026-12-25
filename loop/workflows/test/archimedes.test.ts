@@ -81,6 +81,16 @@ describe("the evaluator's report", () => {
     });
   });
 
+  it("checks the checksum over the file's bytes, whatever characters they make", () => {
+    // Written as UTF-8 and read as latin1, as the workflow reads the file.
+    const utf8 = body(accepted.with(3, "verdict insufficient evidence gain ≥ 0 — too few"));
+    const file = `${utf8}checksum ${sha256(utf8)}\n`;
+    expect(readReport(Buffer.from(file, "utf8").toString("latin1"))).toMatchObject({
+      kind: "accepted",
+      verdict: "insufficient",
+    });
+  });
+
   it("refuses a damaged report, another split's, or one with no verdict", () => {
     expect(readReport(signed(body(accepted), "checksum").replace("few", "many"))).toMatchObject({
       kind: "invalid",

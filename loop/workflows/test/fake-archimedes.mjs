@@ -94,6 +94,7 @@ const trainer = () => {
     return show(job, now);
   }
   if (command === "cancel") {
+    if (script.damagedCancel === true) fail(1, `job file ${job.job} is damaged`);
     const at = course(job, now);
     if (job.cancelledAt === undefined && (at.state === "queued" || at.state === "running")) {
       job.cancelledAt = now;
@@ -104,6 +105,7 @@ const trainer = () => {
   if (command === "result") {
     if (job.deleted || course(job, now).state !== "done" || job.fault === "no-result")
       fail(3, "the job isn't done");
+    if (job.fault === "damaged-result") fail(1, `job file ${job.job} is damaged`);
     const file = NodePath.join(dir, `${job.job}.ckpt`);
     const body = [
       "archimedes-trainer-checkpoint 1",

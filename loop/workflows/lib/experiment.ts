@@ -29,6 +29,11 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 const PolicyName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
 /** The CI suite allows each candidate ten looks at the dev split, and a round is one. */
 const MAX_ROUNDS = 10;
+/** A round whose job the run stopped before the trainer showed it ended. */
+const UNREAD = "unread";
+/** Reads of a job's state that find it unreadable in a row before the owner is asked. */
+const UNREAD_TRIES = 3;
+const ENDED_STATES: ReadonlySet<archimedes.JobState> = new Set(["done", "failed", "cancelled"]);
 /** Paired seeds per task: the evaluator's own default, above the protocol's minimum of three. */
 const SEED_COUNT = 5;
 
@@ -56,7 +61,8 @@ export const ExperimentRun = Schema.Struct({
 export type ExperimentRun = typeof ExperimentRun.Type;
 
 const Experiment = Schema.Struct({
-  change: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  // One line of printable text, so it can't pass for a line of the report.
+  change: Schema.String.check(Schema.isPattern(/^[\x20-\x7e]{1,500}$/)),
   candidate: Schema.String,
   predicted_gain: Schema.Number.check(
     Schema.isInt(),
@@ -260,7 +266,7 @@ const reportOf = (
     `- Limits: ${payload.limits.time_seconds} seconds, ${payload.limits.rounds} rounds, ${payload.limits.money_micros} micro-dollars, patience ${payload.limits.patience_rounds} rounds, evidence at most ${payload.limits.max_evidence_age_seconds} seconds old`,
     `- Evaluator seeds ${prepared.seedFirst}:${SEED_COUNT}, on the dev split`,
     `- Stopped: ${stopped}`,
-    `- Spent on the stand-in trainer: ${spent} micro-dollars`,
+    `- Spent on the stand-in trainer: ${rounds.some((one) => one.ended === UNREAD) ? "at least " : ""}${spent} micro-dollars`,
     "",
     ...rounds.flatMap((one) => [
       `## Round ${one.round}`,
@@ -268,7 +274,9 @@ const reportOf = (
       `- Change tried: ${one.experiment.change}`,
       `- Candidate: ${one.experiment.candidate}, predicted gain ${one.experiment.predicted_gain} millionths`,
       `- Job ${one.job.job} (request ${one.job.request}): seed ${one.job.seed}, ${one.job.steps} steps at ${one.job.stepCost}, cost limit ${one.job.costLimit}`,
-      `- Job ended ${one.ended} after ${one.stepsDone} steps, charged ${one.charged} micro-dollars`,
+      one.ended === UNREAD
+        ? `- Job's end unknown: at its last read, ${one.stepsDone} steps and ${one.charged} micro-dollars charged`
+        : `- Job ended ${one.ended} after ${one.stepsDone} steps, charged ${one.charged} micro-dollars`,
       `- Checkpoint: ${one.checkpoint}`,
       `- Evaluation: ${one.evidence}`,
       ...(one.decision === undefined
@@ -288,40 +296,59 @@ const evidenceText = (evidence: Evidence | undefined, checked: string) =>
         : `no evidence: ${evidence.why}`;
 
 /** Ends the run's jobs, removes their checkpoints, its boxes and its agents' worktrees. */
-const cleanup = Effect.fn("experiment.cleanup")(function* (
-  payload: ExperimentRun,
-  end: { readonly id: string },
+/** Ends a run's jobs and removes their checkpoints, forgetting only jobs the trainer shows ended. */
+const endJobs = Effect.fn("experiment.endJobs")(function* (
+  runId: string,
+  settings: Archimedes | undefined,
 ) {
-  const recorded = jobsOf(end.id);
+  const recorded = jobsOf(runId);
   const jobs = Option.getOrElse(yield* recorded.get, () => []);
-  const machine = yield* Effect.try({ try: loadMachine, catch: failure });
-  const settings = machine?.archimedes;
-  if (jobs.length > 0) {
-    if (settings === undefined)
-      return yield* Effect.fail(new Error("projects.json names no archimedes, so its jobs stay"));
-    const { trainer } = programs(settings.checkout);
-    const dir = NodePath.join(folderOf(settings, end.id), "jobs");
-    yield* Effect.tryPromise({
-      try: async () => {
-        for (const job of jobs) {
-          const now = await archimedes.status(trainer, dir, job.job, seconds());
-          if (now.kind === "read" && (now.state === "queued" || now.state === "running")) {
-            await archimedes.cancel(trainer, dir, job.job, seconds());
-          }
-          if (now.kind !== "missing") await archimedes.remove(trainer, dir, job.job);
-        }
-      },
-      catch: failure,
-    });
+  if (jobs.length === 0) return;
+  if (settings === undefined) {
+    return yield* Effect.fail(new Error("projects.json names no archimedes, so its jobs stay"));
   }
+  const { trainer } = programs(settings.checkout);
+  const dir = NodePath.join(folderOf(settings, runId), "jobs");
+  yield* Effect.tryPromise({
+    try: async () => {
+      // A job is done with once the trainer shows it ended, or has no such job (its submit never
+      // landed); otherwise the cleanup fails and keeps the record for another try.
+      for (const job of jobs) {
+        let now = await archimedes.status(trainer, dir, job.job, seconds());
+        if (now.kind === "missing") continue;
+        if (now.kind === "read" && !ENDED_STATES.has(now.state)) {
+          now = await archimedes.cancel(trainer, dir, job.job, seconds());
+        }
+        if (now.kind !== "read" || !ENDED_STATES.has(now.state)) {
+          const why =
+            now.kind === "read"
+              ? `it is still ${now.state}`
+              : now.kind === "missing"
+                ? "it went missing"
+                : now.why;
+          throw new Error(`Couldn't end job ${job.job}: ${why}`);
+        }
+        await archimedes.remove(trainer, dir, job.job);
+      }
+    },
+    catch: failure,
+  });
   yield* recorded.delete;
-  const project = machine?.projects[payload.project];
-  const worktrees = worktreesOf(end.id);
+});
+
+/** Removes the run's boxes and the worktrees the server made for its agents. */
+const removeBoxes = Effect.fn("experiment.removeBoxes")(function* (
+  runId: string,
+  machine: NonNullable<ReturnType<typeof loadMachine>>,
+  projectName: string,
+) {
+  const project = machine.projects[projectName];
+  const worktrees = worktreesOf(runId);
   const paths = Option.getOrElse(yield* worktrees.get, () => []);
-  if (machine === undefined || project === undefined) return;
+  if (project === undefined) return;
   if (machine.boxes !== undefined) {
     const boxes = machine.boxes;
-    yield* Effect.tryPromise({ try: () => exec(boxes, ["clean", end.id]), catch: failure });
+    yield* Effect.tryPromise({ try: () => exec(boxes, ["clean", runId]), catch: failure });
   }
   const { checkout, worktrees: folder } = project;
   if (checkout !== undefined && folder !== undefined && paths.length > 0) {
@@ -344,6 +371,20 @@ const cleanup = Effect.fn("experiment.cleanup")(function* (
     });
   }
   yield* worktrees.delete;
+});
+
+/** Ends the run's jobs, then removes its boxes and worktrees, whichever part fails. */
+const cleanup = Effect.fn("experiment.cleanup")(function* (
+  payload: ExperimentRun,
+  end: { readonly id: string },
+) {
+  const machine = yield* Effect.try({ try: loadMachine, catch: failure });
+  const ended = yield* Effect.result(endJobs(end.id, machine?.archimedes));
+  const removed = yield* Effect.result(
+    machine === undefined ? Effect.void : removeBoxes(end.id, machine, payload.project),
+  );
+  if (ended._tag === "Failure") return yield* Effect.fail(ended.failure);
+  if (removed._tag === "Failure") return yield* Effect.fail(removed.failure);
 });
 
 export const experimentWorkflow = (loop: Loop) =>
@@ -476,11 +517,15 @@ export const experimentWorkflow = (loop: Loop) =>
         return yield* finish(`the ${first.stop} limit, before any round`);
 
       for (let round = 1; ; round++) {
+        // The controller stops at the rounds limit; the run holds it too, as the dev split allows
+        // no more looks.
+        if (round > limits.rounds)
+          return yield* finish(`the rounds limit, after round ${round - 1}`);
         const tried = rounds.map((one) => one.experiment);
         const proposed = yield* agent(`hypothesis/${round}`, {
           role: "dispatch",
           project: p.project,
-          model: p.dispatch ?? p.builder,
+          ...(p.dispatch === undefined ? {} : { model: p.dispatch }),
           workspace: { type: "worktree", baseRef: p.base, startFromOrigin: true },
           brief: briefOf(payload, rounds, round),
           returns: proposalOf(payload.candidates, tried),
@@ -555,6 +600,7 @@ export const experimentWorkflow = (loop: Loop) =>
         let stopReason: string | undefined;
         if (submitted.kind === "taken") {
           const deadline = submitted.at + job.steps + 1 + 2 * payload.poll_seconds;
+          let unread = 0;
           for (let poll = 1; ; poll++) {
             const status = yield* step(
               `status/${round}/${poll}`,
@@ -578,7 +624,14 @@ export const experimentWorkflow = (loop: Loop) =>
                 catch: failure,
               }),
             );
+            if (status.kind !== "read" && ++unread < UNREAD_TRIES) {
+              yield* sleep(`status/${round}/${poll}/wait`, `${payload.poll_seconds} seconds`, {
+                label: { title: "Reading the training job again", ...kept },
+              });
+              continue;
+            }
             if (status.kind !== "read") {
+              unread = 0;
               const why = status.kind === "missing" ? "the trainer has no such job" : status.why;
               const answer = yield* ask(`trainer/${round}/${poll}`, {
                 kind: "trainer",
@@ -594,13 +647,10 @@ export const experimentWorkflow = (loop: Loop) =>
               stopReason = `the trainer couldn't read job ${job.job}: ${why}`;
               break;
             }
+            unread = 0;
             stepsDone = status.steps;
             charged = status.charged;
-            if (
-              status.state === "done" ||
-              status.state === "failed" ||
-              status.state === "cancelled"
-            ) {
+            if (ENDED_STATES.has(status.state)) {
               ended = status.state;
               break;
             }
@@ -624,14 +674,39 @@ export const experimentWorkflow = (loop: Loop) =>
                   catch: failure,
                 }),
               );
-              if (cancelled.kind === "read") {
-                stepsDone = cancelled.steps;
-                charged = cancelled.charged;
+              // Only a job the trainer shows ended leaves its charge known: else the run stops,
+              // and its cleanup tries again.
+              if (cancelled.kind !== "read" || !ENDED_STATES.has(cancelled.state)) {
+                const why =
+                  cancelled.kind === "read"
+                    ? `it is still ${cancelled.state}`
+                    : cancelled.kind === "missing"
+                      ? "the trainer has no such job"
+                      : cancelled.why;
+                stopReason = `the trainer couldn't cancel job ${job.job}: ${why}`;
+                break;
               }
-              ended = overTime ? "cancelled at the time limit" : "cancelled past its deadline";
+              stepsDone = cancelled.steps;
+              charged = cancelled.charged;
+              // A job that ended before the cancel reached it ended as it did.
+              ended =
+                cancelled.state !== "cancelled"
+                  ? cancelled.state
+                  : overTime
+                    ? "cancelled at the time limit"
+                    : "cancelled past its deadline";
               break;
             }
-            yield* sleep(`status/${round}/${poll}/wait`, `${payload.poll_seconds} seconds`, {
+            // Never past the time limit or the deadline, so a job is cancelled at either.
+            const wait = Math.max(
+              1,
+              Math.min(
+                payload.poll_seconds,
+                prepared.startedAt + limits.time_seconds - status.now,
+                deadline - status.now,
+              ),
+            );
+            yield* sleep(`status/${round}/${poll}/wait`, `${wait} seconds`, {
               label: { title: "Waiting for the training job", ...kept },
             });
           }
@@ -660,7 +735,7 @@ export const experimentWorkflow = (loop: Loop) =>
             round,
             experiment: chosen,
             job,
-            ended: "unread",
+            ended: UNREAD,
             stepsDone,
             charged,
             checkpoint: "unread",

@@ -53,6 +53,9 @@ export const errorLine = (exit: Exit) => {
 };
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+/** The digest of a file's bytes, read as latin1 so each character is one of its bytes. */
+const sha256Bytes = (latin1: string) =>
+  NodeCrypto.createHash("sha256").update(latin1, "latin1").digest("hex");
 
 const WHOLE = /^(0|[1-9][0-9]*)$/;
 /** A plain decimal whole number a JavaScript number holds exactly, or undefined. */
@@ -187,14 +190,17 @@ export type Checkpoint =
 
 const CHECKPOINT_MAX = 64 * 1024;
 
-/** Why a checkpoint's text isn't the one `job` should have left, or undefined when it is. */
+/**
+ * Why a checkpoint's text, read as latin1, isn't the one `job` should have left, or undefined when
+ * it is.
+ */
 export const checkpointProblem = (text: string, job: JobRequest & { readonly job: string }) => {
   const lines = text.split("\n");
   if (lines.at(-1) !== "") return "it doesn't end with a newline";
   const last = lines.at(-2) ?? "";
   const sum = /^sha256 ([0-9a-f]{64})$/.exec(last);
   if (sum === null) return "its last line isn't its checksum";
-  if (sha256(text.slice(0, text.length - last.length - 1)) !== sum[1]) {
+  if (sha256Bytes(text.slice(0, text.length - last.length - 1)) !== sum[1]) {
     return "its checksum doesn't match: it was damaged";
   }
   const want = [
@@ -216,7 +222,8 @@ export const result = async (
   now: number,
 ): Promise<Checkpoint> => {
   const exit = await exec(trainer, [dir, "result", job.job, "--now", `${now}`], dir, TRAINER_MS);
-  if (exit.code === 3 || exit.code === 4) {
+  // 1 is a damaged folder, 3 a job not done and 4 no such job: none of them is a result.
+  if (exit.code === 1 || exit.code === 3 || exit.code === 4) {
     return { kind: "invalid", why: `the trainer gave no result: ${errorLine(exit)}` };
   }
   if (exit.code !== 0) throw new Error(`The trainer's result ${errorLine(exit)}`);
@@ -231,7 +238,7 @@ export const result = async (
   const text = NodeFS.readFileSync(file, "latin1");
   const problem = checkpointProblem(text, job);
   return problem === undefined
-    ? { kind: "valid", sha256: sha256(text) }
+    ? { kind: "valid", sha256: sha256Bytes(text) }
     : { kind: "invalid", why: `the checkpoint is invalid: ${problem}` };
 };
 
@@ -367,12 +374,12 @@ const REPORT_VERDICTS: ReadonlyArray<readonly [string, Verdict]> = [
   ["insufficient evidence", "insufficient"],
 ];
 
-/** What a report says, read only once its checksum line holds. */
+/** What a report, read as latin1, says, read only once its checksum line holds. */
 export const readReport = (text: string): Evidence => {
   const sum = /(?:^|\n)checksum ([0-9a-f]{64})\n$/.exec(text);
   if (sum === null) return { kind: "invalid", why: "the report has no checksum line" };
   const body = text.slice(0, text.length - "checksum \n".length - 64);
-  if (sha256(body) !== sum[1])
+  if (sha256Bytes(body) !== sum[1])
     return { kind: "invalid", why: "the report's checksum doesn't match" };
   const lines = body.split("\n");
   const status = lines.find((line) => line.startsWith("status "));
@@ -403,7 +410,8 @@ const REPORT_MAX = 1 << 20;
 
 /**
  * Evaluates on the dev split, in `<folder>/<n>`: the evaluator makes that folder and refuses one
- * that is there, so a step run again reads the first folder whose report holds, or uses a new one.
+ * that is there, so a step run again evaluates afresh in a new one. A report an interrupted try
+ * left isn't used: its exit status is unknown, and its evidence would read as new.
  */
 export const evaluate = async (
   evaluator: string,
@@ -419,10 +427,7 @@ export const evaluate = async (
     return readReport(NodeFS.readFileSync(file, "latin1"));
   };
   let n = 1;
-  for (; NodeFS.existsSync(NodePath.join(folder, `${n}`)); n++) {
-    const earlier = read(NodePath.join(folder, `${n}`));
-    if (earlier !== undefined && earlier.kind !== "invalid") return earlier;
-  }
+  while (NodeFS.existsSync(NodePath.join(folder, `${n}`))) n++;
   const out = NodePath.join(folder, `${n}`);
   const exit = await exec(
     evaluator,

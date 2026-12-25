@@ -47,7 +47,10 @@ export interface Scenario {
     readonly instant?: boolean;
     readonly faults?: Record<string, string>;
     readonly verdicts?: Record<string, string>;
+    /** How many status reads in a row fail as damaged before one works. */
     readonly damagedStatus?: number;
+    /** Every cancel fails as damaged. */
+    readonly damagedCancel?: boolean;
   };
   /** The hypothesis agent's answer to each turn; by default two different experiments. */
   readonly agent?: (turn: Turn) => unknown;
@@ -345,13 +348,17 @@ export const runExperiment = async (scenario: Scenario) => {
     const jobsDir = NodePath.join(runFolder, "jobs");
     const read = (file: string) =>
       NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
+    const report = read(NodePath.join(runFolder, "report.md"));
+    const everything = JSON.stringify({ ...ended, turns, report });
+    // Every run checks that the evaluator's task key reached no step, agent, store or report.
+    if (everything.includes(KEY)) throw new Error("The task key reached the run");
     return {
       ...ended,
       turns,
       answered,
       calls: callsIn(fake.build),
       commit: fake.commit,
-      report: read(NodePath.join(runFolder, "report.md")),
+      report,
       jobs: NodeFS.existsSync(jobsDir)
         ? NodeFS.readdirSync(jobsDir)
             .filter((file) => file.endsWith(".job"))
@@ -367,7 +374,7 @@ export const runExperiment = async (scenario: Scenario) => {
         ? NodeFS.readdirSync(jobsDir).filter((file) => file.endsWith(".ckpt"))
         : [],
       boxes: read(boxesLog)?.trim().split("\n") ?? [],
-      everything: JSON.stringify({ steps: ended.steps, turns }),
+      everything,
     };
   } finally {
     NodeFS.rmSync(folder, { recursive: true, force: true });
