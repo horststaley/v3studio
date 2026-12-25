@@ -59,6 +59,8 @@ export interface Scenario {
     readonly cancelFails?: number;
     /** The rounds whose jobs' deletes fail as damaged. */
     readonly failDelete?: ReadonlyArray<string>;
+    /** The controller's file versions: the input it reads and the decision it writes, 2 each by default. */
+    readonly controller?: { readonly reads?: number; readonly writes?: number };
   };
   /** The hypothesis agent's answer to each turn; by default two different experiments. */
   readonly agent?: (turn: Turn) => unknown;

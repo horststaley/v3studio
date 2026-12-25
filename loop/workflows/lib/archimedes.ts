@@ -262,6 +262,24 @@ export const result = async (
 
 // The controller: `archimedes-controller FILE`, an input file in, its decision on standard output.
 
+/** The version of the controller's input and decision files this workflow writes and reads. */
+const CONTROLLER_VERSION = 2;
+
+/** Plain words for the workflow and the pinned Archimedes commit speaking another file version. */
+const mismatch = (tool: string, ours: number, theirs: string) =>
+  `the workflow and the pinned Archimedes commit don't match: the workflow speaks version ${ours} of the ${tool}'s files, and the ${tool} at the pinned commit speaks version ${theirs}`;
+
+const REFUSED_VERSION = /format version [0-9]+; this reader reads version ([0-9]+) only/;
+
+/** Plain words for a tool's exit 2 over the file version `ours`, or undefined for any other exit. */
+export const versionRefusal = (tool: string, exit: Exit, ours: number) => {
+  if (exit.code !== 2) return undefined;
+  const theirs = REFUSED_VERSION.exec(errorLine(exit))?.[1];
+  if (theirs === undefined) return undefined;
+  const words = mismatch(tool, ours, theirs);
+  return `${words[0]!.toUpperCase()}${words.slice(1)}`;
+};
+
 export const VERDICTS = ["improvement", "regression", "equivalence", "insufficient"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 export const STOPS = ["continue", "time", "rounds", "money", "no_improvement"] as const;
@@ -300,12 +318,12 @@ export interface ControllerInput {
 /** The input file. The examples and the reward penalty aren't used: none, and nothing. */
 export const inputFile = (input: ControllerInput) =>
   [
-    "archimedes-controller 1 input",
+    `archimedes-controller ${CONTROLLER_VERSION} input`,
     `run ${input.run}`,
     `now ${input.now}`,
     `max_evidence_age ${input.maxEvidenceAge}`,
     "max_tokens 1",
-    "penalty_per_micro 0",
+    "penalty_per_dollar 0",
     `remaining_micros ${input.remainingMicros}`,
     `remaining_seconds ${input.remainingSeconds}`,
     `spend_limit_micros ${input.spendLimitMicros}`,
@@ -340,7 +358,11 @@ export interface Decision {
 /** The decision file's `next`, `stop` and `candidate`, or why it doesn't read as one for `run`. */
 export const readDecision = (text: string, run: number): Decision | string => {
   const lines = text.split("\n");
-  if (lines[0] !== "archimedes-controller 1 decision") return "it isn't a decision file";
+  const version = /^archimedes-controller ([0-9]+) decision$/.exec(lines[0] ?? "")?.[1];
+  if (version === undefined) return "it isn't a decision file";
+  if (version !== `${CONTROLLER_VERSION}`) {
+    return mismatch("controller", CONTROLLER_VERSION, version);
+  }
   if (lines[1] !== `run ${run}`) return "it is for another run";
   if (lines.at(-1) !== "" || lines.at(-2) !== "end") return "it was cut short";
   const said = new Map<string, string>();
@@ -372,7 +394,10 @@ export const decide = async (
   const file = NodePath.join(folder, `${name}.input`);
   NodeFS.writeFileSync(file, inputFile(input));
   const exit = await exec(controller, [file], folder, 60_000);
-  if (exit.code !== 0) throw new Error(`The controller ${errorLine(exit)}`);
+  if (exit.code !== 0) {
+    const refused = versionRefusal("controller", exit, CONTROLLER_VERSION);
+    throw new Error(refused ?? `The controller ${errorLine(exit)}`);
+  }
   const decision = readDecision(exit.stdout, input.run);
   if (typeof decision === "string") throw new Error(`The controller's decision: ${decision}`);
   return decision;

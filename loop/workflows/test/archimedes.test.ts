@@ -11,6 +11,7 @@ import {
   readDecision,
   readReport,
   status,
+  versionRefusal,
 } from "../lib/archimedes.ts";
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -36,16 +37,37 @@ describe("the controller's files", () => {
       experiments: [{ id: 1, gain: -5, costMicros: 250, evidenceTime: 100, seconds: 3 }],
       candidate: { verdict: "improvement", evidenceTime: 90, spentMicros: 500 },
     });
-    expect(text.split("\n").slice(0, 2)).toEqual(["archimedes-controller 1 input", "run 7"]);
-    expect(text).toContain("\nexperiment 1 -5 250 100 3\n");
-    expect(text).toContain("\ncandidate 7 improvement exploration 90 500\n");
-    expect(text.endsWith("\nend\n")).toBe(true);
+    expect(text).toBe(
+      [
+        "archimedes-controller 2 input",
+        "run 7",
+        "now 100",
+        "max_evidence_age 60",
+        "max_tokens 1",
+        "penalty_per_dollar 0",
+        "remaining_micros 500",
+        "remaining_seconds 30",
+        "spend_limit_micros 1000",
+        "elapsed_seconds 10",
+        "time_limit_seconds 40",
+        "rounds_done 1",
+        "round_limit 2",
+        "rounds_without_improvement 0",
+        "patience_rounds 3",
+        "spent_micros 500",
+        "money_limit_micros 1000",
+        "experiment 1 -5 250 100 3",
+        "candidate 7 improvement exploration 90 500",
+        "end",
+        "",
+      ].join("\n"),
+    );
   });
 
   it("reads a decision only whole, for this run", () => {
     const decision = (lines: ReadonlyArray<string>) => `${lines.join("\n")}\n`;
     const good = [
-      "archimedes-controller 1 decision",
+      "archimedes-controller 2 decision",
       "run 7",
       "example 3 ineligible",
       "next 2",
@@ -59,6 +81,12 @@ describe("the controller's files", () => {
       candidate: "none",
     });
     expect(readDecision(decision(good.with(3, "next none")), 7)).toMatchObject({ next: null });
+    expect(readDecision(decision(good.with(0, "archimedes-controller 1 decision")), 7)).toBe(
+      "the workflow and the pinned Archimedes commit don't match: the workflow speaks version 2 of the controller's files, and the controller at the pinned commit speaks version 1",
+    );
+    expect(readDecision(decision(good.with(0, "archimedes-controller 2 input")), 7)).toBe(
+      "it isn't a decision file",
+    );
     expect(readDecision(decision(good), 8)).toBe("it is for another run");
     expect(readDecision(decision(good.slice(0, -1)), 7)).toBe("it was cut short");
     expect(readDecision(decision(good.with(4, "stop later")), 7)).toBe(
@@ -67,6 +95,28 @@ describe("the controller's files", () => {
     expect(readDecision(decision([...good.slice(0, 4), "next 3", ...good.slice(4)]), 7)).toMatch(
       /^it has a line it shouldn't/,
     );
+  });
+});
+
+describe("a tool's exit over its format version", () => {
+  const exit = (code: number, stderr: string) => ({ code, stdout: "", stderr });
+
+  it("says in plain words which version the workflow and the pinned commit speak", () => {
+    expect(
+      versionRefusal(
+        "controller",
+        exit(2, "archimedes-controller: format version 2; this reader reads version 3 only\n"),
+        2,
+      ),
+    ).toBe(
+      "The workflow and the pinned Archimedes commit don't match: the workflow speaks version 2 of the controller's files, and the controller at the pinned commit speaks version 3",
+    );
+  });
+
+  it("is nothing for another exit or another refusal", () => {
+    const words = "format version 2; this reader reads version 3 only";
+    expect(versionRefusal("controller", exit(1, words), 2)).toBeUndefined();
+    expect(versionRefusal("controller", exit(2, "no such file"), 2)).toBeUndefined();
   });
 });
 
