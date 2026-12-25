@@ -11,12 +11,11 @@ import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
-import { workflowPushReadyAtom, workflowPushTarget } from "./WorkflowPushCoordinator";
+import { workflowPushReadyAtom } from "./WorkflowPushCoordinator";
 
 /** The phone's switch for workflow question notifications, sent by each server through Apple. */
 export function WorkflowPushSettings() {
@@ -27,7 +26,6 @@ export function WorkflowPushSettings() {
   const ready = useAtomValue(workflowPushReadyAtom);
   const { environments } = useEnvironments();
   const save = useAtomCommand(saveMobilePreferences);
-  const unregister = useAtomCommand(serverEnvironment.unregisterPush, { reportFailure: false });
   const [busy, setBusy] = useState(false);
 
   const turnOn = async () => {
@@ -50,13 +48,7 @@ export function WorkflowPushSettings() {
 
   const turnOff = async () => {
     await save({ workflowPushEnabled: false });
-    // Each server it reached forgets the token; one that is offline drops it when it next fails.
-    const target = await workflowPushTarget().catch(() => null);
-    if (target !== null) {
-      for (const environmentId of ready.keys()) {
-        await unregister({ environmentId, input: { token: target.token } });
-      }
-    }
+    // WorkflowPushCoordinator has each server forget the token, an offline one once it connects.
     appAtomRegistry.set(workflowPushReadyAtom, new Map<EnvironmentId, boolean>());
   };
 

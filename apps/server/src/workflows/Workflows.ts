@@ -214,7 +214,8 @@ export class Workflows extends Context.Service<
     readonly counts: Stream.Stream<WorkflowCounts>;
     /**
      * Every open question, of every run and not only the listed ones: now, and again whenever
-     * which askings are open changes. A read that fails is skipped.
+     * which askings are open changes. A read that fails is skipped, and with workflows off it
+     * stays silent.
      */
     readonly openQuestions: Stream.Stream<ReadonlyArray<WorkflowQuestion>>;
     /**
@@ -265,7 +266,8 @@ export const disabled = Workflows.of({
   storeDelete: refuse,
   watch: Stream.concat(Stream.make({ workflows: [], runs: [], questions: [] }), Stream.never),
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
-  openQuestions: Stream.concat(Stream.make([]), Stream.never),
+  // Workflows off answers none of their questions: it says nothing, rather than that none is open.
+  openQuestions: Stream.never,
   sweep: Effect.void,
 });
 export const layerDisabled = Layer.succeed(Workflows, disabled);

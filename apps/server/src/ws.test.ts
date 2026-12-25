@@ -183,6 +183,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as PushNotifier from "./push/PushNotifier.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
@@ -1680,6 +1681,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Workflows.layerDisabled,
+  Layer.mock(PushNotifier.PushNotifier)({}),
   Layer.unwrap(
     Effect.map(PubSub.unbounded<string>(), (changes) =>
       Layer.mock(WorkflowPictures.WorkflowPictures)({

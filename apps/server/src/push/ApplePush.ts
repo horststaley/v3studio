@@ -98,6 +98,13 @@ export function makeApplePush(options?: {
   // A topic-specific key's connection refuses every other key, so each key has its own.
   const sessionFor = (origin: string, key: ApplePushKey) => {
     const id = `${origin} ${key.teamId}:${key.keyId}`;
+    // A key set in place of another: the old one's connections have nothing more to send.
+    for (const [heldId, held] of sessions) {
+      if (!heldId.endsWith(` ${key.teamId}:${key.keyId}`)) {
+        held.close();
+        sessions.delete(heldId);
+      }
+    }
     const held = sessions.get(id);
     if (held !== undefined && !held.closed && !held.destroyed) return held;
     const session = NodeHttp2.connect(origin, options?.ca === undefined ? {} : { ca: options.ca });
@@ -166,7 +173,14 @@ export function makeApplePush(options?: {
         reply = yield* request(key, target, message, true);
       }
       if (reply.status === 200) return "sent" as const;
-      if (reply.status === 410) return "gone" as const;
+      // Unregistered, or a token Apple will never take for this app.
+      if (
+        reply.status === 410 ||
+        (reply.status === 400 &&
+          (reply.reason === "BadDeviceToken" || reply.reason === "DeviceTokenNotForTopic"))
+      ) {
+        return "gone" as const;
+      }
       yield* Effect.logWarning("Apple refused a push", {
         status: reply.status,
         reason: reply.reason,
@@ -185,7 +199,7 @@ export function makeApplePush(options?: {
     sessions.clear();
   });
 
-  return { send, close };
+  return { send, close, connected: () => sessions.size > 0 };
 }
 
 export type ApplePush = ReturnType<typeof makeApplePush>;

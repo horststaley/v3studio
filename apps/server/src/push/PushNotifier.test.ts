@@ -82,9 +82,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => fakeApple.close(() => resolve()));
 });
+// What the workflows say is open when the notifier checks again before a push; unset, unknown.
+let openNow: ReadonlySet<string> | undefined;
 beforeEach(() => {
   received.length = 0;
   replies = [];
+  openNow = undefined;
 });
 
 const question = (asking: string): WorkflowQuestion => ({
@@ -110,6 +113,7 @@ const notifier = (key: Option.Option<ApplePushKey> = Option.some(KEY)) =>
     apple: makeApplePush({ origins: { production: origin }, ca: TLS_CERT }),
     currentKey: Effect.succeed(key),
     bodyOf: () => Effect.succeed("Made-up project"),
+    openNow: Effect.sync(() => Option.fromNullishOr(openNow)),
   });
 
 const phone = { token: TOKEN, topic: "io.example.app", environment: "production" } as const;
@@ -236,5 +240,89 @@ describe("PushNotifier", () => {
       yield* deliver([question("a1")]);
       expect(received).toHaveLength(2);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tells a phone after Apple's outage, even if it registered again meanwhile", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, deliver, retry } = yield* notifier();
+      yield* deliver([]);
+      yield* service.register(SESSION, phone);
+      replies = [{ status: 503, reason: "ServiceUnavailable" }];
+      yield* deliver([question("a1")]);
+      // The app opening registers again; that mustn't count as told.
+      yield* service.register(SESSION, phone);
+      yield* retry;
+      yield* retry;
+      expect(received.map((each) => each.body.body?.asking)).toEqual(["a1", "a1"]);
+      yield* deliver([question("a1")]);
+      expect(received).toHaveLength(2);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("moves a session's phone to its new token", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, deliver } = yield* notifier();
+      yield* deliver([]);
+      yield* service.register(SESSION, phone);
+      yield* deliver([question("a1")]);
+      const rotated = { ...phone, token: "cd".repeat(32) };
+      yield* service.register(SESSION, rotated);
+      yield* deliver([question("a1"), question("a2")]);
+      expect(received.map((each) => [each.path, each.body.body?.asking])).toEqual([
+        [`/3/device/${TOKEN}`, "a1"],
+        [`/3/device/${rotated.token}`, "a2"],
+      ]);
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* sql`SELECT token FROM push_devices`).toEqual([{ token: rotated.token }]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("sends nothing for an asking answered or a session revoked since the pass began", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, deliver } = yield* notifier();
+      yield* deliver([]);
+      yield* service.register(SESSION, phone);
+      openNow = new Set();
+      yield* deliver([question("a1")]);
+      expect(received).toHaveLength(0);
+      openNow = new Set(["a2"]);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE auth_sessions SET revoked_at = '2026-12-25T09:30:00.000Z'`;
+      yield* service.register(SESSION, phone);
+      yield* deliver([question("a1"), question("a2")]);
+      expect(received).toHaveLength(0);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect(
+    "drops a token Apple will never take, and lets go of Apple once the key is cleared",
+    () =>
+      Effect.gen(function* () {
+        yield* signIn();
+        const apple = makeApplePush({ origins: { production: origin }, ca: TLS_CERT });
+        let key: Option.Option<ApplePushKey> = Option.some(KEY);
+        const { service, deliver, retry } = yield* makeNotifier({
+          apple,
+          currentKey: Effect.sync(() => key),
+          bodyOf: () => Effect.succeed("Made-up project"),
+          openNow: Effect.succeedNone,
+        });
+        yield* deliver([]);
+        yield* service.register(SESSION, phone);
+        yield* deliver([question("a1")]);
+        expect(apple.connected()).toBe(true);
+        key = Option.none();
+        yield* retry;
+        expect(apple.connected()).toBe(false);
+
+        key = Option.some(KEY);
+        replies = [{ status: 400, reason: "BadDeviceToken" }];
+        yield* deliver([question("a1"), question("a2")]);
+        const sql = yield* SqlClient.SqlClient;
+        expect(yield* sql`SELECT token FROM push_devices`).toEqual([]);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
