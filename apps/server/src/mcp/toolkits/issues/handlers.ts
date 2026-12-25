@@ -89,13 +89,18 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
-  /** A project's dispatcher reads only its own project's tickets, however it names another's. */
+  /**
+   * A project's dispatcher reads only its own project's tickets, however it names another's: by
+   * key or scope, only its project's own trackers; by URL, only one in its project's own scope,
+   * never another repository or team its project's account merely can read (`ownScope` false).
+   */
   const heldToOwnProject = Effect.fn("IssuesToolkit.heldToOwnProject")(function* (
     projectId: ProjectId,
+    ownScope = true,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("issues");
     if (scope.thread?.workflowRole !== "dispatcher") return;
-    if ((yield* callerThread())?.projectId !== projectId) {
+    if (!ownScope || (yield* callerThread())?.projectId !== projectId) {
       return yield* new IssueProjectNotFoundError({ projectId });
     }
   });
@@ -129,7 +134,8 @@ const make = Effect.gen(function* () {
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
-      yield* heldToOwnProject(resolved.projectId);
+      // `writable` is a link in the resolving project's own scope, not one it only lends to.
+      yield* heldToOwnProject(resolved.projectId, resolved.writable);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();

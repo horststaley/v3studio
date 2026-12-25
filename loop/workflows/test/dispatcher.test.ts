@@ -76,7 +76,7 @@ describe("a project's dispatcher", () => {
             yield* w.restsAt("events/2");
             yield* w.ticket("fail", "GEN-1300 Break the build");
             yield* w.watch;
-            yield* w.restsAt("sleep cap/2");
+            yield* w.restsAt("sleep held/2/cap");
           }),
         );
       }),
@@ -213,7 +213,7 @@ describe("a project's dispatcher", () => {
     expect(w.starts.filter((step) => step.startsWith("wake/2"))).toEqual(["wake/2/0"]);
   });
 
-  it("starts a thread in the new project when its entry moves, and tells it what waited", async () => {
+  it("starts a thread in the new project when its entry moves, and tells it what came after", async () => {
     const w = world({ runs: 3, wakes: 6 });
     await w.run(
       Effect.gen(function* () {
@@ -229,6 +229,8 @@ describe("a project's dispatcher", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
+            // A first look in the new project, which tells nothing of what was before.
+            yield* w.watch;
             yield* w.ticket("end", "GEN-1700 Add a search box");
             yield* w.watch;
             // Woken, the run finds its entry moved and ends without sending.
@@ -252,5 +254,82 @@ describe("a project's dispatcher", () => {
       ["wake/1/0", "thread-2"],
     ]);
     expect(after?.[1]?.prompt).toContain('The run "GEN-1700 Add a search box" ended.');
+  });
+  it("doesn't send again a wake whose started turn failed, even with words a busy thread's have", async () => {
+    const w = world(
+      { runs: 1, wakes: 6 },
+      { failed: new Map([["wake/2/0", "The provider said a turn is still queued or running"]]) },
+    );
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("end", "GEN-1670 Sort the orders");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    // The engine's own one more try of a turn that died is the only second send.
+    expect(w.starts.filter((step) => step.startsWith("wake/2"))).toEqual(["wake/2/0", "wake/2/0"]);
+  });
+
+  it("reads every run going, past a page of them", async () => {
+    const w = world({ runs: 6, wakes: 6 }, { newest: 2 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("ask", "GEN-1680 Show the invoices");
+            yield* w.ticket("ask", "GEN-1681 Show the refunds");
+            yield* w.ticket("ask", "GEN-1682 Show the payouts");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns).at(-1)?.prompt ?? "";
+    for (const title of ["GEN-1680", "GEN-1681", "GEN-1682"]) expect(told).toContain(title);
+    expect(told).toContain("Runs going: 3 of 6.");
+  });
+  it("starts again a run cancelled by hand once the settings are saved, in the same thread", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const first = yield* w.dispatcherRun;
+            yield* workflows.cancel(first?.runId ?? "", "Stopped by hand");
+            yield* w.watch;
+            // Cancelled by hand, it stays so while the settings stand.
+            expect((yield* w.dispatcherRun)?.runId).toBe(first?.runId);
+          }),
+        );
+        // Saved again, as turning the dispatcher off and on does: the definitions load again.
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/1");
+          }),
+        );
+      }),
+    );
+    const runs = [...new Set(w.turns.map((turn) => turn.runId))];
+    expect(runs).toHaveLength(2);
+    expect(w.turns.filter((turn) => turn.runId === runs[1]).map((turn) => turn.thread)).toEqual([
+      "thread-1",
+    ]);
   });
 });

@@ -169,14 +169,15 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
             host: "github.com",
             scope: "t3tools/t3code",
           }),
+        // A repository no project here tracks resolves through this one, read-only.
         resolveUrl: (url) =>
           Effect.succeed({
             projectId: PROJECT_ID,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t3tools/t3code",
+            scope: url.includes("/elsewhere/") ? "elsewhere/shop" : "t3tools/t3code",
             key: url.split("/").at(-1)!,
-            writable: true,
+            writable: !url.includes("/elsewhere/"),
           }),
       }),
     Layer.mock(ThreadIssueService.ThreadIssueService)({
@@ -371,6 +372,16 @@ describe("issue toolkit handlers", () => {
         )
         .pipe(Effect.result);
       expect(own._tag).toBe("Success");
+      // Another repository its project's account can read is still not its project's.
+      const lent = yield* harness
+        .call(
+          "read_issue",
+          { url: "https://github.com/elsewhere/shop/issues/12" },
+          ["issues"],
+          "dispatcher",
+        )
+        .pipe(Effect.flip);
+      expect(lent).toMatchObject({ _tag: "IssueProjectNotFoundError" });
     }),
   );
 

@@ -42,10 +42,13 @@ export const world = (
     readonly newest?: number;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
+    /** Steps whose turn fails once it has started, with this detail. */
+    readonly failed?: ReadonlyMap<string, string>;
   } = {},
 ) => {
   const busy = options.busy ?? new Set<string>();
   const stopped = options.stopped ?? new Set<string>();
+  const failed = options.failed ?? new Map<string, string>();
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-dispatcher-"));
   NodeFS.cpSync(NodePath.join(HERE, "..", "briefs.example"), NodePath.join(folder, "briefs"), {
     recursive: true,
@@ -112,10 +115,12 @@ export const world = (
       return yield* Effect.succeed({ threadId: input.thread ?? made, turnId: input.key });
     }),
     result: Effect.fn("test.agents.result")(function* (input) {
-      const ended = stopped.has(stepOfTurn.get(input.turnId) ?? "") ? "stopped" : "completed";
+      const step = stepOfTurn.get(input.turnId) ?? "";
+      const failure = failed.get(step);
+      const ended = failure !== undefined ? "failed" : stopped.has(step) ? "stopped" : "completed";
       return yield* Effect.succeed({
-        ending: ended as "completed" | "stopped",
-        detail: "",
+        ending: ended as "completed" | "failed" | "stopped",
+        detail: failure ?? "",
         reply: "Noted.",
         output: undefined as never,
       });

@@ -12,6 +12,8 @@ export interface Listed {
   readonly updatedAt: string;
   readonly endedAt: string | null;
   readonly pauses: number;
+  /** What it is about: a ticket's run names the ticket, with its V3 Studio project. */
+  readonly subject?: { readonly address: unknown } | null;
   readonly question: {
     readonly name: string;
     readonly title: string | null;
@@ -32,8 +34,20 @@ export const WakeEvent = Schema.Struct({
 });
 export type WakeEvent = typeof WakeEvent.Type;
 
+/** Whether `run` is about a ticket of a V3 Studio project other than `projectId`. */
+export const ofAnotherProject = (run: Listed, projectId: string) => {
+  const address = run.subject?.address;
+  const of =
+    typeof address === "object" && address !== null && !Array.isArray(address)
+      ? (address as { readonly projectId?: unknown }).projectId
+      : undefined;
+  return typeof of === "string" && of !== projectId;
+};
+
 /** What the watcher keeps for a project, in one store key, so each pass changes it at once. */
 export const Watched = Schema.Struct({
+  /** The V3 Studio project the events are about: moved to another, the watcher starts afresh. */
+  project: Schema.NullOr(Schema.String),
   /** The dispatcher's run of this generation; a new one starts after an ended one. */
   generation: Schema.Number,
   /** Ids of the events already queued, of runs still listed. */
@@ -64,6 +78,7 @@ export const Watched = Schema.Struct({
 export type Watched = typeof Watched.Type;
 
 export const fresh = (generation = 0): Watched => ({
+  project: null,
   generation,
   told: [],
   going: [],

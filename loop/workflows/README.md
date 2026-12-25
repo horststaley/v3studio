@@ -286,13 +286,15 @@ What a maintainer could get wrong:
   wake never interrupts a turn.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
-  next run, which continues the same thread. A run stopped or cancelled by hand stays ended until
-  the owner turns the dispatcher off and on. Turning it off cancels the run; with no project's
-  dispatcher on, the run ends itself at its next hourly look instead.
-- Each run checks, whenever it wakes, that its dispatcher is still on and its entry still in the
-  same V3 Studio project. Moved, it ends; the next run starts a thread in the new project and sends
-  what waited. Threads are kept per project, and the settings can name an earlier thread only if a
-  dispatcher run made it in that project.
+  next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
+  loop's settings are next saved or the server starts again (turning the dispatcher off and on
+  saves them); then the next run takes over the thread and what waited. Turning it off cancels the
+  run; with no project's dispatcher on, the run ends itself at its next hourly look instead.
+- Before each message a run checks that its dispatcher is still on and its entry still in the same
+  V3 Studio project, and ends if not. Moved, the watcher starts afresh in the new project, telling
+  nothing of the old one's runs, and the next run starts a thread there. Threads are kept per
+  project, and the settings can name an earlier thread only if a dispatcher run made it in that
+  project.
 
 Before a project turns it on, the server's machine needs:
 

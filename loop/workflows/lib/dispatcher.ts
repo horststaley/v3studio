@@ -13,6 +13,7 @@ import {
   capDelay,
   going,
   type Listed,
+  ofAnotherProject,
   sentAt,
   take,
   type WakeEvent,
@@ -75,19 +76,45 @@ export const dispatcherWorkflow = (
   /** How many of the newest ticket runs a look reads; fewer in tests. */
   newest = 500,
 ) => {
-  /** A project's ticket runs: the newest, and every one going, however old. */
-  const ticketRunsOf = (name: string) =>
+  /** Every run of the project's with `status`, a page at a time. */
+  const allWith = Effect.fn("allWith")(function* (
+    name: string,
+    status: "running" | "waiting" | "paused",
+  ) {
+    const found: Array<Listed> = [];
+    let before: string | undefined;
+    for (;;) {
+      const page: ReadonlyArray<Listed> = yield* T3.runs({
+        workflow: ticketWorkflow,
+        keyPrefix: keys.ticketRuns(name),
+        status,
+        limit: newest,
+        ...(before === undefined ? {} : { before }),
+      });
+      found.push(...page);
+      before = page[page.length - 1]?.id;
+      if (page.length < newest || before === undefined) return found;
+    }
+  });
+  /**
+   * A project entry's ticket runs: the newest, and every one going, however old or many. Only
+   * those of V3 Studio project `projectId`: an entry moved to another leaves its old runs behind.
+   */
+  const ticketRunsOf = (name: string, projectId: string) =>
     Effect.map(
-      Effect.forEach([undefined, "running", "waiting", "paused"] as const, (status) =>
-        T3.runs({
-          workflow: ticketWorkflow,
-          keyPrefix: keys.ticketRuns(name),
-          limit: newest,
-          ...(status === undefined ? {} : { status }),
-        }),
-      ),
+      Effect.all([
+        T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRuns(name), limit: newest }),
+        allWith(name, "running"),
+        allWith(name, "waiting"),
+        allWith(name, "paused"),
+      ]),
       (lists): ReadonlyArray<Listed> => [
-        ...new Map(lists.flat().map((one) => [one.id, one])).values(),
+        ...new Map(
+          lists
+            .flat()
+            .filter((one) => !ofAnotherProject(one, projectId))
+            .map((one) => [one.id, one]),
+        ).values(),
       ],
     );
   const dispatcher = workflow(
@@ -165,6 +192,20 @@ export const dispatcherWorkflow = (
             };
           }),
         );
+      /**
+       * Waits until the hourly cap lets a message go, as the settings have it when each wait
+       * ends: `name` names the steps, the first wait's `<name>/cap`, a later one's
+       * `<name>/again/<j>/cap`.
+       */
+      const underCap = Effect.fn("underCap")(function* (name: string) {
+        for (let j = 0; ; j++) {
+          const at = j === 0 ? name : `${name}/again/${j}`;
+          const clock = yield* clockAt(`${at}/clock`);
+          const hold = capDelay(clock.sent, clock.now, clock.wakes);
+          if (hold === 0) return;
+          yield* sleep(`${at}/cap`, Duration.millis(hold));
+        }
+      });
       /** Counts a message sent into the thread, and the events of batch `n` with it as sent. */
       const sentNow = (stepName: string, n?: number) =>
         step(
@@ -182,36 +223,56 @@ export const dispatcherWorkflow = (
           }),
         );
 
+      /**
+       * Whether the dispatcher is still on and its entry still in this run's project, read
+       * before each message: turned off, or moved to another project, the run ends without it.
+       */
+      const stillHere = (stepName: string) =>
+        step(
+          stepName,
+          { returns: Schema.Literals(["on", "off", "moved"]), label: kept },
+          Effect.sync(() => {
+            const entry = dispatchersOf(loop)[name];
+            if (entry?.on !== true) return "off" as const;
+            return entry.project === d.project ? ("on" as const) : ("moved" as const);
+          }),
+        );
+
       let threadId: string;
       if (earlier.thread === null) {
+        const now = yield* stillHere("thread/still");
+        if (now !== "on") return { threadId: null, ended: now };
         threadId = (yield* agent("thread", fresh)).thread.threadId;
       } else {
-        // Going on in the thread is a message into it, so the hourly cap holds it too.
-        const clock = yield* clockAt("thread/clock");
-        const hold = capDelay(clock.sent, clock.now, clock.wakes);
-        if (hold > 0) yield* sleep("thread/cap", Duration.millis(hold));
-        // A busy thread is waited for; one that can't go on (archived, deleted) gives way to a
-        // new one.
-        let taken: { readonly outcome: string; readonly thread?: { readonly threadId: string } } = {
-          outcome: "failed",
-        };
+        // Going on in the thread is a message into it, so the hourly cap holds it too, and a
+        // busy thread is waited for. One that can't go on (archived, deleted) gives way to a new
+        // one, whose brief the cap counts as well.
+        let went: string | undefined;
         for (let k = 0; k < BUSY_TRIES; k++) {
-          const tried = yield* agent.try(k === 0 ? "thread" : `thread/${k}`, {
+          const named = k === 0 ? "thread" : `thread/${k}`;
+          yield* underCap(named);
+          const now = yield* stillHere(`${named}/still`);
+          if (now !== "on") return { threadId: null, ended: now };
+          const tried = yield* agent.try(named, {
             role,
             thread: { threadId: earlier.thread },
             brief,
             label: { title: "Going on in the dispatcher's thread" },
           });
-          taken = tried;
-          if (tried.outcome === "done" || !BUSY.test(tried.reason)) break;
-          yield* sleep(`thread/${k}/busy`, "1 minute");
+          // A turn that started took the thread, even one that then failed or was stopped.
+          if (tried.outcome === "done" || tried.thread !== undefined) {
+            went = tried.thread?.threadId;
+            break;
+          }
+          if (!BUSY.test(tried.reason)) break;
+          yield* sleep(`${named}/busy`, "1 minute");
         }
-        if (taken.outcome === "done" && taken.thread !== undefined) {
-          threadId = taken.thread.threadId;
-          yield* sentNow("thread/sent");
-        } else {
-          threadId = (yield* agent("thread/new", fresh)).thread.threadId;
+        if (went === undefined) {
+          const now = yield* stillHere("thread/new/still");
+          if (now !== "on") return { threadId: null, ended: now };
         }
+        threadId = went ?? (yield* agent("thread/new", fresh)).thread.threadId;
+        yield* sentNow("thread/sent");
       }
       yield* step(
         "thread/kept",
@@ -240,20 +301,10 @@ export const dispatcherWorkflow = (
         // Turned off with no project's on, no watcher cancels it, so it ends itself within the
         // hour. Moved to another V3 Studio project, it ends so the next run starts a thread there;
         // what is queued waits for that run.
-        const still = yield* step(
-          `still/${n}`,
-          { returns: Schema.Literals(["on", "off", "moved"]), label: kept },
-          Effect.sync(() => {
-            const entry = dispatchersOf(loop)[name];
-            if (entry?.on !== true) return "off" as const;
-            return entry.project === d.project ? ("on" as const) : ("moved" as const);
-          }),
-        );
+        const still = yield* stillHere(`still/${n}`);
         if (still !== "on") return { threadId, ended: still };
-        // When the last wakes went, of this run or the ones before it, which the cap counts.
-        const clock = yield* clockAt(`clock/${n}`);
-        const hold = capDelay(clock.sent, clock.now, clock.wakes);
-        if (hold > 0) yield* sleep(`cap/${n}`, Duration.millis(hold));
+        // Waits out the cap before taking the batch, so what comes meanwhile goes in it.
+        yield* underCap(`held/${n}`);
         const batch = yield* step(
           `batch/${n}`,
           { returns: Batch, label: kept },
@@ -265,7 +316,7 @@ export const dispatcherWorkflow = (
               events = taken.events;
               return taken.state;
             });
-            const listed = yield* ticketRunsOf(name);
+            const listed = yield* ticketRunsOf(name, d.project);
             return {
               count: events.length,
               text: wakeText(name, events, { going: listed.filter(going).length, number: d.runs }),
@@ -275,6 +326,10 @@ export const dispatcherWorkflow = (
         if (batch.count === 0) continue;
         let delivered = false;
         for (let k = 0; k < BUSY_TRIES && !delivered; k++) {
+          // The cap again: the setting may have been lowered while this waited.
+          yield* underCap(`wake/${n}/${k}`);
+          const now = yield* stillHere(`wake/${n}/${k}/still`);
+          if (now !== "on") return { threadId, ended: now };
           // Each step that continues the thread names the role: without one it gets every tool.
           const tried = yield* agent.try(`wake/${n}/${k}`, {
             role,
@@ -282,17 +337,16 @@ export const dispatcherWorkflow = (
             brief: batch.text,
             label: { title: "Waking the dispatcher", ...kept },
           });
-          if (tried.outcome === "done") delivered = true;
+          // A turn that started, then failed or was stopped, left the message in the thread: it
+          // isn't sent again, whatever its failure says.
+          if (tried.outcome === "done" || tried.thread !== undefined) delivered = true;
           else if (BUSY.test(tried.reason)) yield* sleep(`wake/${n}/${k}/busy`, "1 minute");
-          else {
-            // A turn that started, then failed or was stopped, left the message in the thread:
-            // it isn't sent again.
-            delivered = tried.thread !== undefined;
-            break;
-          }
+          else break;
         }
         // A thread that can't take the wake pauses the run for the owner; resuming tries again.
         if (!delivered) {
+          const now = yield* stillHere(`wake/${n}/still`);
+          if (now !== "on") return { threadId, ended: now };
           yield* agent(`wake/${n}`, {
             role,
             thread: { threadId },
@@ -312,6 +366,8 @@ export const dispatcherWorkflow = (
    * it when it has news.
    */
   const anyOn = Object.values(dispatchersOf(loop)).some((entry) => entry.on);
+  /** When these definitions loaded: after the loop's settings were last saved, or the server started. */
+  const loadedAt = Date.now();
   workflow(
     "loop-dispatch-watch",
     {
@@ -356,7 +412,7 @@ export const dispatcherWorkflow = (
             }
             // Taken before the runs are read: a run that ends while they are is newer than it.
             const now = yield* Effect.sync(Date.now);
-            const listedNow = yield* ticketRunsOf(name);
+            const listedNow = yield* ticketRunsOf(name, entry.project);
             // A run going at the last look and listed nowhere now has ended out of the newest:
             // read it by its key, so its end is told.
             const seen = new Set(listedNow.map((one) => one.key));
@@ -364,7 +420,10 @@ export const dispatcherWorkflow = (
               (before?.going ?? []).filter((key) => !seen.has(key)),
               (key) => T3.runs({ workflow: ticketWorkflow, keyPrefix: key, limit: 1 }),
             );
-            const listed: ReadonlyArray<Listed> = [...listedNow, ...ended.flat()];
+            const listed: ReadonlyArray<Listed> = [
+              ...listedNow,
+              ...ended.flat().filter((one) => !ofAnotherProject(one, entry.project)),
+            ];
             const short = listed.filter(going).length < entry.runs;
             const due = before === undefined || now - before.checked >= TRACKER_EVERY;
             const idle = !short
@@ -374,19 +433,37 @@ export const dispatcherWorkflow = (
                 : undefined;
             let queuedHere = 0;
             const after = yield* watched.update((state) => {
-              const pass = watchRuns(Option.getOrUndefined(state), listed, idle, now);
+              const was = Option.getOrUndefined(state);
+              // Moved to another V3 Studio project: a first look there, which tells nothing of
+              // the old project's runs and drops what was queued about them.
+              const moved =
+                was !== undefined && was.project !== null && was.project !== entry.project;
+              const pass = watchRuns(moved ? undefined : was, listed, idle, now);
               queuedHere = pass.queued;
-              return pass.state;
+              return {
+                ...pass.state,
+                ...(moved ? { generation: was.generation, sent: was.sent } : {}),
+                project: entry.project,
+              };
             });
             told += queuedHere;
-            // A run that handed its thread on is followed by the next; one stopped or cancelled
-            // by hand stays ended until the owner turns the dispatcher off and on.
+            // A run that handed its thread on, or ended itself, is followed by the next. One
+            // cancelled, stopped or paused stays so until the loop's settings are next saved or
+            // the server starts again (turning the dispatcher off and on saves them): then the
+            // next run takes over the thread and what waited.
+            const stale =
+              current !== undefined &&
+              ["cancelled", "stopped", "paused"].includes(current.status) &&
+              Date.parse(current.updatedAt) < loadedAt;
             let started = false;
             let live = generation;
             if (current === undefined) {
               yield* start(dispatcher, { project: name }, { key });
               started = true;
-            } else if (current.status === "completed") {
+            } else if (current.status === "completed" || stale) {
+              if (going(current)) {
+                yield* T3.cancel(current.id, "A new run takes over its project's dispatcher");
+              }
               live = generation + 1;
               yield* nextGeneration;
               yield* start(
