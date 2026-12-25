@@ -81,10 +81,10 @@ export const Pull = Schema.Struct({
 });
 export type Pull = typeof Pull.Type;
 
-/** Where CI stands on a PR's head. */
+/** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */
 export const Ci = Schema.Struct({
   head: CommitId,
-  state: Schema.Literals(["pending", "passing", "failing", "closed"]),
+  state: Schema.Literals(["pending", "passing", "failing", "closed", "conflict"]),
   failing: Schema.Array(Schema.String),
 });
 export type Ci = typeof Ci.Type;

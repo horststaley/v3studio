@@ -197,12 +197,20 @@ const readPullWith = async (
 export const readPull = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
 
-/** Where CI stands on the PR's head now: its check runs and the latest status of each context. */
+/**
+ * Where CI stands on the PR's head now: its check runs and the latest status of each context.
+ * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.
+ * GitHub works that out a moment after a push: until it has, CI just reads as pending.
+ */
 export const ciOn = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call): Promise<Ci> => {
-    const pull = pullOf(await readPullWith(call, number));
+    const json = await readPullWith(call, number);
+    const pull = pullOf(json);
     if (pull.state !== "open") return { head: pull.head, state: "closed", failing: [] };
-    return ciAt(call, pull.head);
+    const ci = await ciAt(call, pull.head);
+    return ci.state === "pending" && json.mergeable_state === "dirty"
+      ? { ...ci, state: "conflict" }
+      : ci;
   });
 
 const ciAt = async (
