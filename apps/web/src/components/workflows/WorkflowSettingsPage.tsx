@@ -701,16 +701,22 @@ function OptionSelect({
 }: {
   readonly field: WorkflowSettingsField;
   readonly value: Json | undefined;
-  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  /** Null while the list is coming, or when it could not be read. */
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }> | null;
   readonly disabled: boolean;
   readonly problem?: string | null;
   readonly onChange: (value: Json | undefined) => void;
 }) {
   const gt = useGT();
   const saved = typeof value === "string" ? value : null;
-  const missing = saved !== null && !options.some((option) => option.value === saved);
+  // Only a list that was read can say a saved value is no longer among its choices.
+  const known = problem == null ? options : null;
+  const listed = known ?? [];
+  const unread = saved !== null && known === null;
+  const missing =
+    saved !== null && known !== null && !known.some((option) => option.value === saved);
   const label =
-    saved === null ? gt`None` : (options.find((option) => option.value === saved)?.label ?? saved);
+    saved === null ? gt`None` : (listed.find((option) => option.value === saved)?.label ?? saved);
   return (
     <div className="space-y-1">
       <Select
@@ -737,14 +743,15 @@ function OptionSelect({
               </T>
             </SelectItem>
           ) : null}
-          {options.map((option) => (
+          {unread ? <SelectItem value={saved}>{saved}</SelectItem> : null}
+          {listed.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}
             </SelectItem>
           ))}
         </SelectPopup>
       </Select>
-      {missing && problem == null ? (
+      {missing ? (
         <p className="text-xs text-warning-foreground">
           <T>The saved value is not among the choices now. It stays until you pick another.</T>
         </p>
@@ -914,7 +921,7 @@ function RepoChoice({ environmentId, field, value, project, disabled, onChange }
     <OptionSelect
       field={field}
       value={value}
-      options={choices.data?.choices ?? []}
+      options={choices.data?.choices ?? null}
       disabled={disabled}
       problem={problem}
       onChange={onChange}
@@ -941,7 +948,7 @@ function TrackerChoice({ environmentId, field, value, project, disabled, onChang
     <OptionSelect
       field={field}
       value={value}
-      options={choices.data?.choices ?? []}
+      options={choices.data?.choices ?? null}
       disabled={disabled}
       problem={choices.data === null && choices.error === null && project != null ? null : problem}
       onChange={onChange}

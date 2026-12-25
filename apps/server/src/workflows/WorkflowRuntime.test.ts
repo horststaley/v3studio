@@ -728,6 +728,54 @@ it.effect("a file's settings are listed, a save reaches its runs and loads it ag
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a touched file loads again, so its settings read the files they come from again", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* fileSystem.writeFileString(at("who.json"), JSON.stringify({ who: "first" }));
+    yield* fileSystem.writeFileString(
+      at("seeded.ts"),
+      `import * as NodeFS from "node:fs";
+const from = ${JSON.stringify(at("who.json"))};
+T3.settings("seeded", {
+  title: "Seeded",
+  shared: { who: { kind: "text", title: "Who", confirm: true } },
+  seed: () => ({ from: "who.json", values: { shared: JSON.parse(NodeFS.readFileSync(from, "utf8")) } }),
+});
+T3.workflow("seededflow", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const settings = yield* WorkflowSettings.WorkflowSettings;
+      const who = settings.list.pipe(
+        Effect.map((listed) => listed.groups[0]?.values.shared["who"]),
+      );
+      assert.strictEqual(yield* who, "first");
+      // The file the settings come from changes, then the workflow file is touched.
+      yield* fileSystem.writeFileString(at("who.json"), JSON.stringify({ who: "second" }));
+      // Seconds since 1970: a time in 2100, later than any the file had.
+      yield* fileSystem.utimes(at("seeded.ts"), 4_102_444_800, 4_102_444_800);
+      yield* Queue.offer(changed, { _tag: "Update", path: at("seeded.ts") });
+      assert.strictEqual(
+        yield* who.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("200 millis"),
+            until: (now) => now === "second",
+          }),
+        ),
+        "second",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a file removed before the reload its settings save asked for lets its settings go", () =>
   Effect.gen(function* () {
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();

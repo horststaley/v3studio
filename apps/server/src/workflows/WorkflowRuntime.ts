@@ -389,12 +389,20 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const again = new Set<string>();
   /** The local files each file imported when it last loaded. */
   const helpers = new Map<string, ReadonlyArray<string>>();
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
+  const snapshot = (source: string, files: ReadonlyArray<string>, modified: number | null) =>
     Effect.map(
       Effect.forEach(files, (file) =>
         fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
       ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
+      (contents) =>
+        JSON.stringify([source, modified, ...files.map((file, at) => [file, contents[at]])]),
+    );
+  // A file touched loads again though its text is the same: what its settings read from other
+  // files (the loop's projects.json and briefs) is read again then.
+  const modifiedAt = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map((info) => Option.getOrNull(Option.map(info.mtime, (at) => at.getTime()))),
+      Effect.orElseSucceed(() => null),
     );
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
@@ -586,7 +594,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
+      const modified = yield* modifiedAt(file);
+      const unchanged =
+        seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? [], modified));
       if (unchanged && !clashing.has(name) && !retried.has(name) && !again.has(name)) continue;
       changed = true;
       again.delete(name);
@@ -601,7 +611,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         retried.has(name) ? awaiting : undefined,
       );
       helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      seen.set(name, yield* snapshot(source.value, loaded.helpers, modified));
       if ("clashed" in loaded && !retried.has(name)) {
         retried.add(name);
         awaiting.add(name);
