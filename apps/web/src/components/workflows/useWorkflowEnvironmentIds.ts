@@ -14,7 +14,7 @@ import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { environmentStarting } from "./workflowsStartup.logic";
 
-const workflowEnvironmentIdsAtom = Atom.make((get) => {
+export const workflowEnvironmentIdsAtom = Atom.make((get) => {
   const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
   const configs = get(environmentPresentations.serverConfigsAtom);
   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);

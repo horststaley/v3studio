@@ -23669,5 +23669,22 @@
   "d8007cf19d4f0a9e": "Bevor es laufen kann",
   "36fd0d2015ef155d": "Erledigt",
   "529164e82fbd355e": "Offen",
-  "c960fec0d47e6536": "Auf dem Server prüfen"
+  "c960fec0d47e6536": "Auf dem Server prüfen",
+  "985cb9b4cadc73c1": "„Braucht dich“ öffnen",
+  "a069b8e067b76254": "Wartet auf dich",
+  "e52ff4d88ae278ab": "Die geöffnete Karte",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Genehmigung",
+  "4063e95b7405a5b2": "Eingabe",
+  "703b05c595a6ff1e": "Wartet auf deine Genehmigung",
+  "5d535e73a72f02ae": "Wartet auf deine Antwort",
+  "782a38c756719220": "Braucht dich",
+  "ad5d0ff0c5b4309a": "Gerade braucht dich nichts.",
+  "312568973a8e0cbc": "Braucht dich",
+  "022900589d616a01": "Die Antwort konnte nicht gesendet werden.",
+  "b0c9e883d8069750": ["Antwort auf ", ["header"]],
+  "24054138f13bba1b": "Oder schreib deine eigene Antwort",
+  "5708eea1701027b1": "Dieser Thread wartet auf dich. Seine Anfrage wird im Thread beantwortet.",
+  "5536b6ffc0e02e95": "Antwort senden",
+  "ce5255daa2d6b367": ["Braucht dich, ", ["count"], " wartend"]
 }

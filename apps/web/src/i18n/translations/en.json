@@ -23287,5 +23287,22 @@
   "d8007cf19d4f0a9e": "Before it can run",
   "36fd0d2015ef155d": "Done",
   "529164e82fbd355e": "To do",
-  "c960fec0d47e6536": "Check on the server"
+  "c960fec0d47e6536": "Check on the server",
+  "985cb9b4cadc73c1": "Open Needs you",
+  "a069b8e067b76254": "Waiting for you",
+  "e52ff4d88ae278ab": "The open card",
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Approval",
+  "4063e95b7405a5b2": "Input",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
+  "782a38c756719220": "Needs you",
+  "ad5d0ff0c5b4309a": "Nothing needs you right now.",
+  "312568973a8e0cbc": "Needs you",
+  "022900589d616a01": "Could not send the answer.",
+  "b0c9e883d8069750": ["Answer to ", ["header"]],
+  "24054138f13bba1b": "Or write your own answer",
+  "5708eea1701027b1": "This thread waits for you. Its request is answered in the thread.",
+  "5536b6ffc0e02e95": "Send answer",
+  "ce5255daa2d6b367": ["Needs you, ", ["count"], " waiting"]
 }
