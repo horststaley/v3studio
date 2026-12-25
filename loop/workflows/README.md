@@ -207,7 +207,12 @@ trainer answer fails a step: one the trainer doesn't give (a hang, a crash, an e
 meaning for) is an unreadable one, so the run always reaches its limits. When the trainer can't
 read a job's state three times in a row, the owner is asked "Try again" or "Stop", until the time
 limit or the job's deadline; when it gives no answer to a submit after three tries, or can't
-cancel a job, the run stops there, and its cleanup, the one place that ends jobs, ends it. When the run ends, however it ends, its
+cancel a job, the run stops there, and its cleanup, the one place that ends jobs, ends it. A limit
+is acted on at the run's next check, each judged by the clock when the check is made, so a job can
+end up to about a minute past its limit: a read can hang up to the trainer's one-minute timeout,
+and an unanswered question closes at the engine's next sweep, up to 15 seconds late. Money is held
+to each job's cost limit by the trainer; only a real provider's own cost cap (GEN-116) bounds it
+exactly. When the run ends, however it ends, its
 jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees removed. A job the
 trainer won't show ended keeps its record, and the cleanup fails: a stopped run pauses for the
 owner, and a cancelled one stays cancelled while the server retries its cleanup a few times. As

@@ -674,10 +674,12 @@ export const experimentWorkflow = (loop: Loop) =>
                     s.kind === "read" && (s.state === "queued" || s.state === "running"),
                 },
               },
-              Effect.promise(async () => {
-                const now = seconds();
-                return { ...(await archimedes.status(tools.trainer, jobsDir, job.job, now)), now };
-              }),
+              // The limits are judged at the read's end, not its start: a read can take up to
+              // the trainer's timeout.
+              Effect.promise(async () => ({
+                ...(await archimedes.status(tools.trainer, jobsDir, job.job, seconds())),
+                now: seconds(),
+              })),
             );
             if (status.kind === "read") {
               unread = 0;

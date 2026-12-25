@@ -51,6 +51,8 @@ export interface Scenario {
     readonly damagedStatus?: number;
     /** The exit code of those failed reads: 1, a damaged folder, by default. */
     readonly statusExit?: number;
+    /** The status read, counted from 1, that takes this many seconds before it answers. */
+    readonly slowStatus?: { readonly read: number; readonly seconds: number };
     /** Every cancel fails as damaged. */
     readonly damagedCancel?: boolean;
     /** How many cancels first exit 7, a code the trainer gives no meaning. */

@@ -83,6 +83,16 @@ const trainer = () => {
   }
   const job = read(rest[0]);
   if (command === "status") {
+    const reads = NodePath.join(build, "status-reads");
+    const count = NodeFS.existsSync(reads) ? Number(NodeFS.readFileSync(reads, "utf8")) + 1 : 1;
+    NodeFS.writeFileSync(reads, `${count}`);
+    if (script.slowStatus?.read === count)
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        script.slowStatus.seconds * 1000,
+      );
     const damaged = NodePath.join(build, "damaged-left");
     const left = NodeFS.existsSync(damaged)
       ? Number(NodeFS.readFileSync(damaged, "utf8"))

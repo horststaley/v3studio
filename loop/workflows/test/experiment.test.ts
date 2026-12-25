@@ -289,6 +289,20 @@ describe("the Archimedes experiment", () => {
     expect(ended.run.status).toBe("completed");
   });
 
+  it("cancels at the time limit on a slow read's answer, not at the next read", async () => {
+    const ended = await runExperiment({
+      // The second read starts before the time limit (the engine's sleeps can wake late) and
+      // answers after it; the deadline, 15 + 1 + 2 polls after the record, is never before it.
+      script: { faults: { "1": "overrun" }, slowStatus: { read: 2, seconds: 25 } },
+      payload: { poll_seconds: 2 },
+      limits: { time_seconds: 20 },
+      agent: () => ({ experiments: [experiment("Fifteen steps", "baseline", 15)] }),
+    });
+    expect(ended.report).toContain("Job ended cancelled at the time limit");
+    expect(ended.steps.filter((one) => /^status\/1\/\d+$/.test(one.name))).toHaveLength(2);
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+  });
+
   it("stops at a cancel that fails, and its cleanup ends the job", async () => {
     const ended = await runExperiment({
       script: { faults: { "1": "overrun" }, cancelFails: 1 },
