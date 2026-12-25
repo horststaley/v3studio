@@ -1,7 +1,17 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
 import { answersTo, inline, point, type SendBack } from "./briefs.ts";
-import type { Answer, Ci, Finding, Fixed, Gate, Landed, Pull, Verdict } from "./schemas.ts";
+import type {
+  Answer,
+  Ci,
+  Finding,
+  Fixed,
+  Gate,
+  Landed,
+  PicturesCheck,
+  Pull,
+  Verdict,
+} from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -168,6 +178,16 @@ export const ciOutcome = (ci: Ci) =>
 
 export const gateOutcome = (gated: Gate) =>
   gated.allow ? "The gate passed" : { text: "The gate refused", points: gated.reasons };
+
+/** Whether the head's screens were seen, with a line for each reviewer. */
+export const picturesOutcome = (checked: PicturesCheck) =>
+  checked.moved
+    ? "A new commit came in before the screens were checked"
+    : checked.hold !== null
+      ? { text: checked.hold, points: checked.points }
+      : checked.points.length === 0
+        ? "It changes no screen"
+        : { text: "A reviewer who can read images looked at the screens", points: checked.points };
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {

@@ -13801,5 +13801,11 @@
   ],
   "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
   "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
-  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même."
+  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même.",
+  "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
+  "008e855a5df2d382": "Images de l'exécution",
+  "f896c412b1f4ca11": "Prise à un commit inconnu",
+  "45c74031b8664ea2": ["Prise à un commit antérieur, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Prise pendant la construction",
+  "a5a5dca20b8eb559": ["Prise pendant la correction des points du tour ", { "i": 1, "v": "v" }]
 }

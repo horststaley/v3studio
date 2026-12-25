@@ -13617,5 +13617,11 @@
   ],
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
-  "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna."
+  "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder",
+  "f896c412b1f4ca11": "Tagen vid en okänd commit",
+  "45c74031b8664ea2": ["Tagen vid en äldre commit, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Tagen medan den byggdes",
+  "a5a5dca20b8eb559": ["Tagen medan punkterna från omgång ", { "i": 1, "v": "v" }, " åtgärdades"]
 }

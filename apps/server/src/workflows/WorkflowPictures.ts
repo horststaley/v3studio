@@ -11,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -61,6 +62,17 @@ export interface PictureUploadResult {
   readonly text: string;
 }
 
+/** What a run's pictures are, for the run itself to decide on: who took each, and who looked. */
+export interface PicturesSeen {
+  readonly pictures: ReadonlyArray<{
+    readonly step: string;
+    readonly role: string;
+    readonly commit: string | null;
+  }>;
+  /** The steps that were shown at least one of the run's pictures, by `t3_pictures_view`. */
+  readonly viewed: ReadonlyArray<string>;
+}
+
 /** A kept picture with its step and its bytes, for a reviewer to look at. */
 export interface PictureToView extends WorkflowStepPicture {
   readonly step: string;
@@ -105,6 +117,12 @@ export class WorkflowPictures extends Context.Service<
       readonly total: number;
       readonly pictures: ReadonlyArray<PictureToView>;
     }>;
+    /** Notes that `step` was shown at least one of its run's pictures. */
+    readonly viewed: (runId: string, step: string) => Effect.Effect<void>;
+    /** The run's pictures and the steps shown them, as the run reads them. */
+    readonly seen: (runId: string) => Effect.Effect<PicturesSeen>;
+    /** The run of each picture kept or refused, as it happens, so a page showing it reads it again. */
+    readonly changes: PubSub.PubSub<string>;
     /** Removes the pictures of runs that ended over 30 days ago or are gone, and spent slots. */
     readonly sweep: Effect.Effect<void>;
   }
@@ -263,6 +281,14 @@ export const make = Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS workflow_picture_refusals_run
     ON workflow_picture_refusals (run_id, step)
   `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_picture_views (
+      run_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      PRIMARY KEY (run_id, step)
+    )
+  `.pipe(Effect.orDie);
+  const changes = yield* PubSub.unbounded<string>();
 
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const counts = (runId: string, step: string) =>
@@ -329,6 +355,7 @@ export const make = Effect.gen(function* () {
         VALUES (${slot.run_id}, ${slot.step}, ${reason}, ${measured.bytes ?? null},
           ${measured.width ?? null}, ${measured.height ?? null}, ${yield* now})
       `.pipe(Effect.orDie);
+      yield* PubSub.publish(changes, slot.run_id);
     }
     const words = refusalWords(reason, [
       {
@@ -382,6 +409,7 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.remove(path, { force: true });
       return yield* refuse(slot, over);
     }
+    yield* PubSub.publish(changes, slot.run_id);
     return {
       status: 201,
       text: `Kept "${slot.caption}" (${checked.width}×${checked.height}).\n`,
@@ -487,6 +515,26 @@ export const make = Effect.gen(function* () {
     return { total: rows.length, pictures: shown.flat() };
   });
 
+  const viewed = Effect.fn("WorkflowPictures.viewed")(function* (runId: string, step: string) {
+    yield* sql`
+      INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
+    `;
+  }, Effect.orDie);
+
+  const seen = Effect.fn("WorkflowPictures.seen")(function* (runId: string) {
+    const pictures = yield* sql<Pick<PictureRow, "step" | "role" | "commit_sha">>`
+      SELECT step, role, commit_sha FROM workflow_pictures
+      WHERE run_id = ${runId} ORDER BY taken_at, rowid
+    `;
+    const views = yield* sql<{ readonly step: string }>`
+      SELECT step FROM workflow_picture_views WHERE run_id = ${runId} ORDER BY step
+    `;
+    return {
+      pictures: pictures.map((row) => ({ step: row.step, role: row.role, commit: row.commit_sha })),
+      viewed: views.map((row) => row.step),
+    } satisfies PicturesSeen;
+  }, Effect.orDie);
+
   const sweep = Effect.gen(function* () {
     const at = yield* DateTime.now;
     const before = DateTime.formatIso(DateTime.subtractDuration(at, PICTURES_KEPT));
@@ -495,6 +543,7 @@ export const make = Effect.gen(function* () {
       SELECT run_id FROM (
         SELECT DISTINCT run_id FROM workflow_pictures
         UNION SELECT DISTINCT run_id FROM workflow_picture_refusals
+        UNION SELECT DISTINCT run_id FROM workflow_picture_views
       ) AS kept
       WHERE NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.run_id = kept.run_id)
         OR EXISTS (
@@ -513,6 +562,7 @@ export const make = Effect.gen(function* () {
       }
       yield* sql`DELETE FROM workflow_pictures WHERE run_id = ${run_id}`.pipe(Effect.orDie);
       yield* sql`DELETE FROM workflow_picture_refusals WHERE run_id = ${run_id}`.pipe(Effect.orDie);
+      yield* sql`DELETE FROM workflow_picture_views WHERE run_id = ${run_id}`.pipe(Effect.orDie);
     }
     // Kept a day past their expiry, so a late upload is still told it came too late.
     yield* sql`
@@ -524,7 +574,7 @@ export const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Workflow pictures weren't swept.", { cause })),
   );
 
-  return WorkflowPictures.of({ slots, upload, ofRun, toView, sweep });
+  return WorkflowPictures.of({ slots, upload, ofRun, toView, viewed, seen, changes, sweep });
 });
 
 export const layer = Layer.effect(

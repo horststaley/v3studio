@@ -23,6 +23,7 @@ import {
   branchOf,
   movesToStarted,
   notOurs,
+  picturesHold,
   prName,
 } from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
@@ -44,6 +45,7 @@ import {
   Fixed,
   Gate,
   Landed,
+  PicturesCheck,
   Pull,
   Reviewed,
   TicketFacts,
@@ -64,6 +66,7 @@ const {
   start,
   store,
   issues,
+  pictures,
   every,
   Issue,
   Tick,
@@ -405,7 +408,7 @@ export const ticket = workflow(
     }
 
     const branch = branchOf(issue);
-    const build = { ...at, branch, plan: dispatch.value.plan };
+    const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
@@ -530,14 +533,117 @@ export const ticket = workflow(
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
+    /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
+    const askMerge = Effect.fn(function* (round: number, head: string, why: string) {
+      askedHeads.add(head);
+      const answer = yield* cards.merge(
+        {
+          pr,
+          base: p.base,
+          head,
+          ticket: facts.displayKey,
+          why,
+          timeout: span(p.timeouts.question),
+        },
+        { title: "Asks you whether to merge", group: words.round(round) },
+      );
+      if (answer === "unaskable") {
+        return yield* stopWith(
+          `${pr} can't be named in a merge question the apps show as written`,
+          `merge/${round}`,
+        );
+      }
+      if (answer === "hold") return yield* stopWith("the owner held the merge", `merge/${round}`);
+    });
+    /**
+     * Whether the head's screens were seen, for a project that names its screens: why the owner
+     * is asked before the gate, or null. `moved` when the PR's head is no longer `head`.
+     */
+    const screensSeen = Effect.fn(function* (round: number, head: string) {
+      const screens = p.pictures;
+      if (screens === undefined) return null;
+      const checked = yield* step(
+        `pictures/${round}`,
+        {
+          returns: PicturesCheck,
+          label: {
+            title: "Checking who saw the screens",
+            group: words.round(round),
+            outcome: words.picturesOutcome,
+            bookkeeping: (read) => !read.moved && read.hold === null && read.points.length === 0,
+          },
+        },
+        Effect.gen(function* () {
+          const changed = yield* github.changedFiles(p.github, p.repo, number, head);
+          const seen = yield* pictures;
+          return {
+            moved: changed.moved,
+            ...picturesHold({
+              files: changed.changed,
+              complete: !changed.cut,
+              paths: screens.paths,
+              phone: screens.phone ?? [],
+              pictures: seen.pictures.length,
+              viewed: seen.viewed,
+              reviewers: p.reviewers.map((reviewer) => reviewer.name),
+              seeing: screens.seeing ?? [],
+              round,
+              who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
+            }),
+          };
+        }),
+      );
+      return checked.moved ? ("moved" as const) : checked.hold;
+    });
     // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
     const waitedHeads = new Set<string>();
+    /**
+     * The PR read again before the owner is asked or the gate again: a closed or retargeted PR
+     * stops the run, and `moved` when its head is no longer `head`.
+     */
+    const recheck = Effect.fn(function* (name: string, round: number, head: string) {
+      const now = yield* step(
+        name,
+        {
+          returns: Pull,
+          label: {
+            title: "Reading the pull request again",
+            group: words.round(round),
+            outcome: words.headOutcome(head),
+            bookkeeping: (read) => read.head === head,
+          },
+        },
+        github.readPull(p.github, p.repo, number),
+      );
+      if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
+      if (now.head !== head) return "moved" as const;
+      if (now.base !== p.base) {
+        return yield* stopWith(`${pr} now merges into ${now.base}, not ${p.base}`, name);
+      }
+      return null;
+    });
     /**
      * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
      * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
      * stops.
      */
-    const gateAndLand = Effect.fn(function* (round: number, head: string, small: number) {
+    const gateAndLand = Effect.fn(function* (
+      round: number,
+      head: string,
+      held: string | null,
+      small: number,
+    ) {
+      // Screens no one who can see looked at: the owner decides before the gate is asked.
+      if (held !== null && !askedHeads.has(head)) {
+        if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
+          return "moved" as const;
+        }
+        yield* askMerge(
+          round,
+          head,
+          proving.mergeWhy(proofs, head, `${held}${words.smallPoints(small)}`),
+        );
+      }
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
           `gate/${round}/${attempt}`,
@@ -603,53 +709,20 @@ export const ticket = workflow(
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
         // round's to take up, and no answer or gate again can pass it.
-        const now = yield* step(
-          `recheck/${round}/${attempt}`,
-          {
-            returns: Pull,
-            label: {
-              title: "Reading the pull request again",
-              group: words.round(round),
-              outcome: words.headOutcome(head),
-              bookkeeping: (read) => read.head === head,
-            },
-          },
-          github.readPull(p.github, p.repo, number),
-        );
-        if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
-        if (now.head !== head) return "moved" as const;
-        if (now.base !== p.base) {
-          return yield* stopWith(
-            `${pr} now merges into ${now.base}, not ${p.base}`,
-            `recheck/${round}/${attempt}`,
-          );
+        if ((yield* recheck(`recheck/${round}/${attempt}`, round, head)) === "moved") {
+          return "moved" as const;
         }
         if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
-          askedHeads.add(head);
-          const answer = yield* cards.merge(
-            {
-              pr,
-              base: p.base,
+          yield* askMerge(
+            round,
+            head,
+            proving.mergeWhy(
+              proofs,
               head,
-              ticket: facts.displayKey,
-              why: proving.mergeWhy(
-                proofs,
-                head,
-                `The gate needs your answer.${words.smallPoints(small)}`,
-              ),
-              timeout: span(p.timeouts.question),
-            },
-            { title: "Asks you whether to merge", group: words.round(round) },
+              `The gate needs your answer.${words.smallPoints(small)}`,
+            ),
           );
-          if (answer === "unaskable") {
-            return yield* stopWith(
-              `${pr} can't be named in a merge question the apps show as written`,
-              `merge/${round}`,
-            );
-          }
-          if (answer === "hold")
-            return yield* stopWith("the owner held the merge", `merge/${round}`);
           continue;
         }
         const again = yield* cards.refused(
@@ -721,7 +794,15 @@ export const ticket = workflow(
               brief: reviewerBrief(
                 p.templates,
                 ticketText,
-                { ...at, branch, pr: number, head, round },
+                {
+                  ...at,
+                  branch,
+                  pr: number,
+                  head,
+                  round,
+                  screens: p.pictures?.paths,
+                  seesImages: p.pictures?.seeing?.includes(reviewer.name),
+                },
                 earlier,
                 instructions,
               ),
@@ -858,7 +939,12 @@ export const ticket = workflow(
           }),
         );
       }
-      const landed = yield* gateAndLand(round, head, small.length);
+      const held = yield* screensSeen(round, head);
+      if (held === "moved") {
+        pending = "moved";
+        continue;
+      }
+      const landed = yield* gateAndLand(round, head, held, small.length);
       if (landed === "moved") {
         pending = "moved";
         continue;

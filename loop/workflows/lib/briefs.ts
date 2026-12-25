@@ -95,7 +95,11 @@ export interface Build {
   readonly base: string;
   readonly branch: string;
   readonly plan: string;
+  /** The project's screens, as globs, when it names them. */
+  readonly screens?: ReadonlyArray<string> | undefined;
 }
+
+const globs = (screens: ReadonlyArray<string>) => screens.map((glob) => `\`${glob}\``).join(", ");
 
 export const builderBrief = (
   templates: Templates,
@@ -115,6 +119,11 @@ export const builderBrief = (
     "If an earlier try already opened a pull request from it, push to that one and submit it: never open a second.",
     "Never merge it, mark it ready, or push to any other branch.",
     "Then submit `pr` (its number) and `head` (the full commit id you pushed: `git rev-parse HEAD`).",
+    ...(build.screens === undefined
+      ? []
+      : [
+          `This project's screens are ${globs(build.screens)}. If your change touches one, start the app in your box and take pictures of each screen it touches with \`box-browser\`, wide and narrow, light and dark, in the states that matter. Send them with \`t3_picture_slots\`, as the box-browser skill says, and say in your result which you couldn't show.`,
+        ]),
   ]);
 
 /** A finding on one line: where it is, if it says, then what it is. */
@@ -185,6 +194,9 @@ export interface Review {
   readonly pr: number;
   readonly head: string;
   readonly round: number;
+  /** The project's screens, as globs, when it names them, and whether this reviewer reads images. */
+  readonly screens?: ReadonlyArray<string> | undefined;
+  readonly seesImages?: boolean | undefined;
 }
 
 /** A round whose findings went back to the builder, and the builder's answers to them. */
@@ -308,4 +320,11 @@ export const reviewerBrief = (
     "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
     "With `approve`, you may still list small points that don't hold the merge as `findings`: the owner sees them beside the merge question and in the pull request's description.",
     "Submit `head`, the full commit id you reviewed.",
+    ...(review.screens === undefined
+      ? []
+      : [
+          review.seesImages === true
+            ? `This project's screens are ${globs(review.screens)}. If the change touches one, look at the run's pictures with \`t3_pictures_view\` against the diff, and take your own of this head when they look off or don't show what changed. The run counts you as having looked once you were shown them.`
+            : `This project's screens are ${globs(review.screens)}. Your model is declared unable to read images, so the run doesn't count you as having looked at them.`,
+        ]),
   ]);
