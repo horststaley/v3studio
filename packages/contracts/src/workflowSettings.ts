@@ -50,6 +50,11 @@ export const WorkflowSettingsField = Schema.Struct({
    * app can ask for that, such a field is shown and never changed here.
    */
   confirm: Schema.Boolean,
+  /**
+   * Model slots whose names, and so how many there are, come from the workflow's files as a
+   * `confirm` field's value does. The app changes each slot's model and its options.
+   */
+  fixedNames: Schema.optionalKey(Schema.Boolean),
   min: Schema.optional(Schema.Number),
   max: Schema.optional(Schema.Number),
   options: Schema.optional(Schema.Array(WorkflowSettingsOption)),

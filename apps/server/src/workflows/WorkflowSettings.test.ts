@@ -184,6 +184,11 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   // A typo must not leave a protected field writable.
   wrong(shared({ kind: "switch", confirm: "true" }), `field "a"'s confirm is true or false`);
   wrong(shared({ kind: "switch", optional: 1 }), `field "a"'s optional is true or false`);
+  wrong(shared({ kind: "model", fixedNames: true }), "only model slots have fixedNames");
+  wrong(
+    shared({ kind: "model-slots", fixedNames: "yes" }),
+    `field "a"'s fixedNames is true or false`,
+  );
   wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
 });
@@ -1234,5 +1239,143 @@ it.effect("a project with no GitHub remote is typed, and one that can't be read 
     );
     assert.isUndefined(broken.typed);
     assert.include(broken.problem ?? "", "not a git repository");
+  }),
+);
+
+/** The loop with reviewers whose names come from the files and whose models the app changes. */
+const fixedLoop = (
+  reviewers: () => ReadonlyArray<{ readonly name: string; readonly model: string }>,
+) => {
+  const input = loop();
+  return {
+    ...input,
+    fields: {
+      ...input.fields,
+      reviewers: { kind: "model-slots", title: "Reviewers", min: 1, fixedNames: true },
+    },
+    seed: () => {
+      const given = seeded()!()!;
+      const app = given.values.entries!["app"]!;
+      const slots = reviewers().map((slot) => ({ name: slot.name, model: model(slot.model) }));
+      return {
+        ...given,
+        values: { entries: { app: { values: { ...app.values, reviewers: slots } } } },
+      };
+    },
+  } satisfies SettingsInput;
+};
+
+const slotsOf = (values: WorkflowSettingsValues) =>
+  (
+    values.entries["app"]!.values["reviewers"] as ReadonlyArray<{
+      readonly name: string;
+      readonly model: { readonly model: string };
+    }>
+  ).map((slot) => `${slot.name}:${slot.model.model}`);
+
+const withSlots = (values: WorkflowSettingsValues, slots: ReadonlyArray<[string, string]>) =>
+  withEntry(values, "app", {
+    reviewers: slots.map(([name, chosen]) => ({ name, model: model(chosen) })),
+  });
+
+it.effect(
+  "a reviewer's model changes in the app, while its name and number come from the files",
+  () =>
+    Effect.gen(function* () {
+      let files = [
+        { name: "a", model: "gpt" },
+        { name: "b", model: "opus" },
+      ];
+      const { service, load } = yield* loaded(fixedLoop(() => files));
+      const first = valuesOf((yield* service.list).groups[0]!);
+      assert.deepStrictEqual(slotsOf(first), ["a:gpt", "b:opus"]);
+
+      yield* service.save(
+        {
+          name: "loop",
+          baseVersion: 1,
+          values: withSlots(first, [
+            ["a", "kimi"],
+            ["b", "opus"],
+          ]),
+        },
+        app,
+      );
+      const [saved] = (yield* service.list).groups;
+      assert.deepStrictEqual(slotsOf(saved!.values), ["a:kimi", "b:opus"]);
+      assert.deepStrictEqual(
+        saved!.history[0]?.changes.map((change) => [change.entry, change.field]),
+        [["app", "reviewers"]],
+      );
+
+      // Renamed, one more, or one fewer: none saves.
+      for (const slots of [
+        [
+          ["c", "kimi"],
+          ["b", "opus"],
+        ],
+        [
+          ["a", "kimi"],
+          ["b", "opus"],
+          ["c", "glm"],
+        ],
+        [["a", "kimi"]],
+      ] as ReadonlyArray<ReadonlyArray<[string, string]>>) {
+        const refused = yield* service
+          .save({ name: "loop", baseVersion: 2, values: withSlots(saved!.values, slots) }, app)
+          .pipe(Effect.flip);
+        assert.include(
+          refused.message,
+          "The names and number of reviewers come from projects.json on the server: change them there.",
+        );
+      }
+
+      // The files rename b and add c: a keeps its model from the app, the others take the files'.
+      files = [
+        { name: "a", model: "gpt" },
+        { name: "d", model: "opus" },
+        { name: "c", model: "glm" },
+      ];
+      yield* load();
+      const [after] = (yield* service.list).groups;
+      assert.deepStrictEqual(slotsOf(after!.values), ["a:kimi", "d:opus", "c:glm"]);
+    }),
+);
+
+it.effect("undo sets back only the reviewers that version changed", () =>
+  Effect.gen(function* () {
+    const files = [
+      { name: "a", model: "gpt" },
+      { name: "b", model: "opus" },
+    ];
+    const { service } = yield* loaded(fixedLoop(() => files));
+    const first = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 1,
+        values: withSlots(first, [
+          ["a", "kimi"],
+          ["b", "opus"],
+        ]),
+      },
+      app,
+    );
+    const second = valuesOf((yield* service.list).groups[0]!);
+    yield* service.save(
+      {
+        name: "loop",
+        baseVersion: 2,
+        values: withSlots(second, [
+          ["a", "kimi"],
+          ["b", "glm"],
+        ]),
+      },
+      app,
+    );
+    yield* service.undo({ name: "loop", baseVersion: 3, version: 2 }, app);
+    const [group] = (yield* service.list).groups;
+    assert.strictEqual(group?.version, 4);
+    assert.deepStrictEqual(slotsOf(group!.values), ["a:gpt", "b:glm"]);
   }),
 );
