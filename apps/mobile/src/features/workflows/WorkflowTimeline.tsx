@@ -5,6 +5,7 @@ import {
   workflowWithdrawal,
   workflowFailureCause,
   workflowOneLine,
+  workflowRunDetail,
   workflowRunNow,
   workflowBeatText,
   workflowFeedHeadings,
@@ -612,7 +613,7 @@ export function WorkflowTimeline(props: {
                 ? gt({ context: "how a workflow run ended" })`Skipped`
                 : gt({ context: "how a workflow run ended" })`Cancelled`
           }
-          aside={run.detail}
+          aside={workflowRunDetail(run)}
           verb={null}
           time={null}
         />

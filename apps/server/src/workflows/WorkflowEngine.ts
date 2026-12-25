@@ -409,7 +409,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      yield* store.runStarted({
+      // Two starts under one key at once both find no run: only the one whose row lands made it.
+      const inserted = yield* store.runStarted({
         runId,
         workflow: definition.name,
         version: definition.version,
@@ -438,7 +439,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           });
         }
       }
-      return { runId, created: earlier === undefined };
+      return { runId, created: inserted };
     },
   );
 

@@ -1,12 +1,19 @@
-import type { WorkflowRun, WorkflowStep, WorkflowSummary } from "@t3tools/contracts";
+import type {
+  WorkflowQuestion,
+  WorkflowRun,
+  WorkflowStep,
+  WorkflowSummary,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  readWorkflowQuestion,
   workflowBeatText,
   workflowNameLabel,
   workflowResultLines,
+  workflowRunDetail,
   workflowRunOutcome,
   workflowRunTitle,
   workflowShownResult,
@@ -77,11 +84,20 @@ const gateReply = (merge: string) => ({
  * Everything a person reads of a run before "Show details": its name, and each row and card of
  * its steps, among all steps and not, with what its result shows as words.
  */
-const shownText = (shown: WorkflowRun, steps: ReadonlyArray<WorkflowStep>) => {
+const shownText = (
+  shown: WorkflowRun,
+  steps: ReadonlyArray<WorkflowStep>,
+  questions: ReadonlyArray<WorkflowQuestion> = [],
+) => {
   const lines = [
     workflowRunTitle(shown, workflows, "en-US"),
     workflowNameLabel(shown.workflow, workflows),
     workflowRunOutcome(shown) ?? "",
+    workflowRunDetail(shown) ?? "",
+    ...questions.flatMap((question) => {
+      const view = readWorkflowQuestion(question);
+      return [view.title, view.body ?? ""];
+    }),
   ];
   for (const all of [false, true]) {
     const timeline = buildWorkflowTimeline({ run: shown, steps, children: [], nowMs: 0, all });
@@ -134,6 +150,14 @@ describe("a run's name", () => {
     expect(
       workflowRunTitle(run({ title: "loop-ticket 1b2c3d4e-key" }), workflows, "en-US"),
     ).toMatch(/^Ticket · /);
+    // A run started by hand is named by the server after its workflow's id, which reads as its name.
+    expect(
+      workflowRunTitle(
+        run({ title: "loop-ticket, started by hand at 2026-12-25 05:43 UTC" }),
+        workflows,
+        "en-US",
+      ),
+    ).toBe("Ticket, started by hand at 2026-12-25 05:43 UTC");
     // A name of its own with spaces is kept, even after its workflow's name.
     expect(workflowRunTitle(run({ title: "loop-ticket for ACME-41" }), workflows, "en-US")).toBe(
       "loop-ticket for ACME-41",
@@ -241,6 +265,46 @@ describe("the gate of a run made before its workflow worded it", () => {
     });
     expect(beatOf([other], "ci/1")).toMatchObject({ outcome: "The gate refused" });
   });
+
+  it("reads the warden's having no required check as the checks stopping it", () => {
+    const none = step("gate/1/1", "step", 5, {
+      outcome: "The gate refused",
+      result: {
+        ...gateReply("holds, the owner answered merge"),
+        reasons: [
+          `head: holds, ${COMMIT} is the open PR's head`,
+          "checks: refused, no check is required, so none can say the head is green",
+          "reviews: holds, round 1's 2 reviews approve it",
+          "merge: holds, the owner answered merge",
+        ],
+      },
+    });
+    expect(beatOf([none], "gate/1/1")).toMatchObject({
+      outcome: "Not merged: its checks, a hold or the branch's rules stop it",
+    });
+  });
+
+  it("words the reason it was stopped, and the question that asked to gate again", () => {
+    const lines = [
+      `head: holds, ${COMMIT} is the open PR's head`,
+      "checks: refused, Test Web 2 is completed/failure; Lint is in_progress/none",
+      "reviews: holds, round 2's 2 reviews approve it",
+      "merge: refused, forbid acme.cedar#5: the repo is frozen",
+    ].join("; ");
+    expect(workflowRunDetail(run({ status: "stopped", detail: `not merged: ${lines}` }))).toBe(
+      "not merged: 3 things stop it. The check “Test Web 2” failed. The check “Lint” is still running. A rule refuses the merge. The rule says: the repo is frozen",
+    );
+    expect(workflowRunDetail(run({ status: "stopped", detail: "not merged: closed" }))).toBe(
+      "not merged: closed",
+    );
+    const asked = {
+      name: "refused/2/1",
+      request: { title: "ACME-41's PR wasn't merged. Try again?", data: { body: lines } },
+    } as unknown as WorkflowQuestion;
+    expect(readWorkflowQuestion(asked).body).toBe(
+      "3 things stop it. The check “Test Web 2” failed. The check “Lint” is still running. A rule refuses the merge. The rule says: the repo is frozen",
+    );
+  });
 });
 
 describe('what a person reads before "Show details"', () => {
@@ -337,16 +401,32 @@ describe('what a person reads before "Show details"', () => {
     );
   });
 
-  it("holds none for an old run's refused gate, nor for a cancelled run", () => {
+  it("holds none for an old run's refusal, its untitled steps, nor for a cancelled run", () => {
+    const refused = gateReply("refused, forbid acme.cedar#3: merging needs the owner");
+    const why = refused.reasons.join("; ");
     expectPlain(
-      shownText(run({ status: "stopped", detail: "not merged" }), [
-        step("gate/2/1", "step", 0, {
-          title: "Asking the warden's gate",
-          outcome: "The gate refused",
-          points: gateReply("refused, forbid acme.cedar#3: merging needs the owner").reasons,
-          result: gateReply("refused, forbid acme.cedar#3: merging needs the owner"),
-        }),
-      ]),
+      shownText(
+        run({ status: "stopped", detail: `not merged: ${why}` }),
+        [
+          // Steps an old run's workflow didn't title yet.
+          step("dispatch/kept", "step", 0, { bookkeeping: true }),
+          step("kept/review/1/kimi", "step", 1, { bookkeeping: true }),
+          step("proof/1/watch/1/wait", "sleep", 2, { bookkeeping: true }),
+          step(`merge/${COMMIT}`, "ask", 3, { result: { choice: "Merge" } }),
+          step("gate/2/1", "step", 4, {
+            title: "Asking the warden's gate",
+            outcome: "The gate refused",
+            points: refused.reasons,
+            result: refused,
+          }),
+        ],
+        [
+          {
+            name: "refused/2/1",
+            request: { title: "ACME-41's PR wasn't merged. Try again?", data: { body: why } },
+          } as unknown as WorkflowQuestion,
+        ],
+      ),
     );
     expectPlain(
       shownText(

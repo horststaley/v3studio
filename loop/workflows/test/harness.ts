@@ -12,6 +12,7 @@ import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { IssueDetail } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -177,8 +178,11 @@ export interface Scenario {
   readonly project?: Record<string, unknown>;
   /** The open tickets the tracker lists. */
   readonly listed?: ReadonlyArray<Issue>;
-  /** Started by two sweeps, not directly. */
-  readonly sweep?: boolean;
+  /**
+   * Started by two sweeps, not directly. `"retried"`: the second is due when the first was, as the
+   * first's step tried again would be.
+   */
+  readonly sweep?: boolean | "retried";
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -687,11 +691,15 @@ let lifetimes = 0;
 const sweepTwice = Effect.fn("test.sweepTwice")(function* (
   workflows: Workflows.Workflows["Service"],
   world: World,
+  retried: boolean,
 ) {
+  let due: string | undefined;
   for (const key of ["sweep-1", "sweep-2"]) {
+    // Each sweep is due when it starts, as its trigger's would be.
+    due = retried && due !== undefined ? due : DateTime.formatIso(yield* DateTime.now);
     const { runId } = yield* workflows.start(
       "loop-sweep",
-      { scheduledAt: "2026-12-16T00:00:00.000Z" },
+      { scheduledAt: due },
       { idempotencyKey: key },
     );
     const swept = yield* workflows
@@ -979,7 +987,7 @@ export const runTicket = async (scenario: Scenario) => {
     const startRun = Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       return scenario.sweep
-        ? yield* sweepTwice(workflows, world)
+        ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
         : (yield* workflows.start(
             "loop-ticket",
             { project: "example", issue },

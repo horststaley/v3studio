@@ -190,7 +190,9 @@ const ruleReasons = (why: string) => [
 const checkWords = (part: string) => {
   const unrun = /^(.+) hasn't run(?: from app \d+)?$/.exec(part);
   if (unrun !== null) return `the check “${unrun[1]}” hasn't run`;
-  const state = /^(.+) is (\S+)$/.exec(part);
+  // A check run's `<status>/<conclusion>`, or a commit status's state: "no check is required,
+  // so none can say the head is green" names no check.
+  const state = /^(.+) is ([a-z_]+\/[a-z_]+|pending|failure|error|success)$/.exec(part);
   if (state === null) return null;
   const [status, conclusion] = state[2]!.split("/");
   const how =
@@ -249,6 +251,18 @@ export const gateOutcome = (asked: boolean, reviewers: number) => (gated: Gate) 
         text: `Not merged: ${count(reads.length, "thing stops", "things stop")} it`,
         points: [...reads.map(capitalized), ...rules],
       };
+};
+
+/**
+ * Why the gate refused, in words, for the question that asks to gate again and the detail of a
+ * run stopped on it. The owner was asked by then, so no refusal reads as the yes it waits for.
+ */
+export const gateRefusal = (gated: Gate) => {
+  // A reply that isn't the four lines, such as a read that failed, is the warden's own words.
+  if (conditionsOf(gated.reasons) === null) return gated.reasons.join("; ");
+  const read = gateOutcome(true, 0)(gated);
+  const [text, points] = typeof read === "string" ? [read, []] : [read.text, read.points];
+  return [text.replace(/^Not merged: /, ""), ...points].join(". ");
 };
 
 /** Whether the head's screens were seen, with a line for each reviewer. */

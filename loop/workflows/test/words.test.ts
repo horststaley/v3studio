@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fixOutcome, gateOutcome, knownLimits, picturesOutcome } from "../lib/words.ts";
+import {
+  fixOutcome,
+  gateOutcome,
+  gateRefusal,
+  knownLimits,
+  picturesOutcome,
+} from "../lib/words.ts";
 
 const BEFORE = "a".repeat(40);
 const AFTER = "b".repeat(40);
@@ -173,6 +179,37 @@ describe("the gate's outcome", () => {
       points: ["The rule says: merging needs the owner"],
     });
     expect(JSON.stringify(outcome)).not.toContain("acme.cedar");
+  });
+
+  it("says why it refused for the question to gate again, with no policy name or commit", () => {
+    const why = gateRefusal(
+      gate([
+        holds.head,
+        "checks: refused, Test Web 2 is completed/failure",
+        holds.reviews,
+        "merge: refused, forbid acme.cedar#5: the repo is frozen",
+      ]),
+    );
+    expect(why).toBe(
+      "2 things stop it. The check “Test Web 2” failed. A rule refuses the merge. The rule says: the repo is frozen",
+    );
+    expect(gateRefusal(ownerOnly)).toBe(
+      "a rule refuses the merge. The rule says: merging needs the owner",
+    );
+    expect(why).not.toContain(BEFORE);
+  });
+
+  it("reads no required check as the checks stopping it, not as a failed check", () => {
+    const none = gate([
+      holds.head,
+      "checks: refused, no check is required, so none can say the head is green",
+      holds.reviews,
+      "merge: holds, the owner answered merge",
+    ]);
+    expect(gateOutcome(true, 2)(none)).toEqual({
+      text: "Not merged: its checks, a hold or the branch's rules stop it",
+      points: [],
+    });
   });
 
   it("names the checks that stopped it, in words", () => {

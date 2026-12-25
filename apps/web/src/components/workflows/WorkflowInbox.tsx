@@ -14,8 +14,8 @@ import {
   workflowAnswerInput,
   workflowNameLabel,
   workflowResultWords,
-  workflowStepOutcome,
-  workflowStepText,
+  workflowStepLabel,
+  workflowStepOutcomeAmong,
   workflowPicturedSteps,
   workflowStepTitle,
   workflowRunInvolves,
@@ -363,6 +363,7 @@ export function WorkflowInbox({
     !answered.has(picked.key)
       ? picked
       : null;
+  const listedTitle = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
   const queue = allRuns
     ? workflowInboxRunList(
         workflowInboxRunRows(
@@ -373,11 +374,13 @@ export function WorkflowInbox({
           ),
         ),
         filter.text,
+        listedTitle,
       )
     : workflowInboxQueue(
         open,
         closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
         filter,
+        listedTitle,
       );
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
   // Under Needs you the list moves over answered rows; under All runs every run is a stop.
@@ -2134,7 +2137,7 @@ function Evidence({
       </h4>
       <ul className="mt-1.5 space-y-1 text-xs">
         {steps.map((step) => {
-          const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+          const { outcome } = workflowStepOutcomeAmong(step, all);
           return (
             <li key={step.name} className="flex min-w-0 gap-2">
               <span
@@ -2144,7 +2147,7 @@ function Evidence({
                   step.status === "failed" && "text-destructive-foreground",
                 )}
               >
-                {workflowStepText(step)}
+                {outcome ?? workflowStepLabel(step)}
               </span>
               {outcome !== null ? null : (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">

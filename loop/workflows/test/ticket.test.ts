@@ -1007,6 +1007,17 @@ describe("the ticket run", () => {
       { status: "skipped", title: "loop-sweep sweep-2", detail: "No open ticket needed a run" },
     ]);
   });
+
+  it("is still said to be begun by a sweep whose step is tried again", async () => {
+    // The second sweep is due when the first was: it finds the run its own first try began.
+    const ended = await runTicket(scenario({ sweep: "retried", listed: [issue] }));
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.sweeps[1]).toEqual({
+      status: "completed",
+      title: "Checked for open tickets",
+      detail: `Started ${issue.displayKey}'s run`,
+    });
+  });
 });
 
 /** `ticket.ts` as it was before it had the `started` step, beside a copy of `lib`. */

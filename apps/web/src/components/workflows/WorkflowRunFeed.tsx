@@ -82,6 +82,7 @@ import {
   workflowResultLines,
   workflowRunNowMs,
   workflowRunNow,
+  workflowRunDetail,
   workflowRunOutcome,
   workflowRunState,
   workflowShownResult,
@@ -414,11 +415,7 @@ export function WorkflowRunFeed({
   );
   const beatCard = (beat: WorkflowBeat) => {
     if (beat === pausedAt) {
-      const paused = pause(
-        all ? beat.name : beat.label,
-        beat.attempts,
-        workflowPauseDetail(run, beat),
-      );
+      const paused = pause(beat.label, beat.attempts, workflowPauseDetail(run, beat));
       // A step's own card stays when it has a transcript or a run to read before resuming;
       // otherwise it would only say again what the pause says, and only what it adds shows.
       const alone = beat.thread === null && beat.childRun === null;
@@ -455,7 +452,7 @@ export function WorkflowRunFeed({
   const outcome = run.detail?.trim() ?? "";
   // A completed run's detail is the workflow's words, so kept to a plain line; any other end's is
   // the reason it ended, as the server wrote it.
-  const endDetail = run.status === "completed" ? workflowRunOutcome(run) : run.detail;
+  const endDetail = run.status === "completed" ? workflowRunOutcome(run) : workflowRunDetail(run);
   // Outside all steps a result that is words shows as one plain line, when the run's outcome
   // doesn't already say what it came to.
   const resultLines = workflowShownResult(outcome === "" ? result : null);
@@ -597,7 +594,7 @@ export function WorkflowRunFeed({
               onClick={() => onSelect(parent.runId)}
             >
               <T>
-                Part of <Var>{parent.title}</Var>
+                Part of <Var>{workflowRunTitle(parent, workflows, locale)}</Var>
               </T>
             </button>
           )}
@@ -1338,7 +1335,7 @@ function WorkflowTimeline({
           enters={endedMs > openedAtMs}
           draw={false}
           name={end}
-          aside={node.run.detail}
+          aside={workflowRunDetail(node.run)}
           selected={focus === "end"}
           current={current === "end"}
           onPick={() => onPick("end")}
@@ -1368,7 +1365,7 @@ function WorkflowTimeline({
           />
         </div>
       ) : null}
-      {/* Always there: besides bookkeeping, all steps show names and each result's fields. */}
+      {/* Always there: all steps adds the bookkeeping the story leaves out, in the same words. */}
       {allReaches ? (
         <button
           type="button"

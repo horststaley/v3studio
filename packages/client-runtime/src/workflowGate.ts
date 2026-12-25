@@ -36,7 +36,9 @@ const ruleReasons = (why: string) => [
 const checkWords = (part: string) => {
   const unrun = /^(.+) hasn't run(?: from app \d+)?$/.exec(part);
   if (unrun !== null) return `the check “${unrun[1]}” hasn't run`;
-  const state = /^(.+) is (\S+)$/.exec(part);
+  // A check run's `<status>/<conclusion>`, or a commit status's state: "no check is required,
+  // so none can say the head is green" names no check.
+  const state = /^(.+) is ([a-z_]+\/[a-z_]+|pending|failure|error|success)$/.exec(part);
   if (state === null) return null;
   const [status, conclusion] = state[2]!.split("/");
   const how =
@@ -61,20 +63,11 @@ const checksOf = (why: string) => {
 
 const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/**
- * What an old gate step of the loop's reads as, from the warden's reply it kept, or null for any
- * other step. Its merge question, `merge/<commit>`, answered before it means the owner was asked.
- */
-export function oldGateWords(
-  step: Pick<WorkflowStep, "outcome" | "result" | "startedAt">,
-  steps: ReadonlyArray<Pick<WorkflowStep, "name" | "kind" | "endedAt">>,
-): { readonly outcome: string; readonly points: ReadonlyArray<string> } | null {
-  if (step.outcome === undefined || !OLD_WORDS.has(step.outcome)) return null;
-  const result = step.result;
-  if (result === null || typeof result !== "object" || Array.isArray(result)) return null;
-  const { allow, reasons } = result as { readonly allow?: unknown; readonly reasons?: unknown };
-  if (typeof allow !== "boolean" || !Array.isArray(reasons)) return null;
-  if (allow) return { outcome: "Cleared to merge", points: [] };
+/** What a gate reply's lines come to, `asked` being whether the owner was asked about its commit. */
+function gateWords(
+  reasons: ReadonlyArray<unknown>,
+  asked: (head: string | undefined) => boolean,
+): { readonly outcome: string; readonly points: ReadonlyArray<string> } {
   const read = conditionsOf(reasons);
   if (read === null) return { outcome: "Not merged: the warden couldn't check it", points: [] };
   const merge = read.get("merge") ?? null;
@@ -83,14 +76,7 @@ export function oldGateWords(
   const head = reasons
     .map((reason) => /^head: holds, ([0-9a-f]{40}) /.exec(String(reason))?.[1])
     .find((found) => found !== undefined);
-  const asked = steps.some(
-    (other) =>
-      other.kind === "ask" &&
-      other.name === `merge/${head}` &&
-      other.endedAt !== null &&
-      other.endedAt <= step.startedAt,
-  );
-  if (refused.length === 1 && refused[0]!.name === "merge" && !asked) {
+  if (refused.length === 1 && refused[0]!.name === "merge" && !asked(head)) {
     return {
       outcome: "Needs your yes to merge",
       points: [...rules, "Checks passed and every reviewer approved this commit"],
@@ -107,4 +93,47 @@ export function oldGateWords(
         outcome: `Not merged: ${reads.length} things stop it`,
         points: [...reads.map(capitalized), ...rules],
       };
+}
+
+/**
+ * What an old gate step of the loop's reads as, from the warden's reply it kept, or null for any
+ * other step. Its merge question, `merge/<commit>`, answered before it means the owner was asked.
+ */
+export function oldGateWords(
+  step: Pick<WorkflowStep, "outcome" | "result" | "startedAt">,
+  steps: ReadonlyArray<Pick<WorkflowStep, "name" | "kind" | "endedAt">>,
+): { readonly outcome: string; readonly points: ReadonlyArray<string> } | null {
+  if (step.outcome === undefined || !OLD_WORDS.has(step.outcome)) return null;
+  const result = step.result;
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return null;
+  const { allow, reasons } = result as { readonly allow?: unknown; readonly reasons?: unknown };
+  if (typeof allow !== "boolean" || !Array.isArray(reasons)) return null;
+  if (allow) return { outcome: "Cleared to merge", points: [] };
+  return gateWords(reasons, (head) =>
+    steps.some(
+      (other) =>
+        other.kind === "ask" &&
+        other.name === `merge/${head}` &&
+        other.endedAt !== null &&
+        other.endedAt <= step.startedAt,
+    ),
+  );
+}
+
+// Where one of the warden's lines ends and the next begins, in its lines joined by "; ".
+const NEXT_LINE = /; (?=(?:head|checks|reviews|merge): (?:holds|refused), )/;
+
+/**
+ * An old run's words that carry the warden's lines joined, as the loop said why it wasn't merged
+ * before it worded that itself: "not merged: head: holds, …; checks: refused, …". The lines read
+ * as a refusal after the owner was asked; any other text comes back as it is.
+ */
+export function oldGateRefusal(text: string): string {
+  const joined = /^(not merged: )?(head: (?:holds|refused), [\s\S]*)$/.exec(text);
+  if (joined === null) return text;
+  const reasons = joined[2]!.split(NEXT_LINE);
+  if (conditionsOf(reasons) === null) return text;
+  const { outcome, points } = gateWords(reasons, () => true);
+  const why = [outcome.replace(/^Not merged: /, ""), ...points].join(". ");
+  return joined[1] === undefined ? why : `${joined[1]}${why}`;
 }

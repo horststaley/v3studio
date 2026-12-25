@@ -28,7 +28,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex, plainLine } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
-import { oldGateWords } from "./workflowGate.ts";
+import { oldGateRefusal, oldGateWords } from "./workflowGate.ts";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;
@@ -94,7 +94,10 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
             };
           })
       : [],
-    body: text(field(field(question.request, "data"), "body")),
+    body: (() => {
+      const body = text(field(field(question.request, "data"), "body"));
+      return body === null ? null : oldGateRefusal(body);
+    })(),
     links: Array.isArray(links)
       ? links.flatMap((link) => {
           const label = text(field(link, "label"));
@@ -500,6 +503,10 @@ export function workflowRunTitle(
   workflows: ReadonlyArray<Pick<WorkflowSummary, "name" | "title">> | undefined,
   locale?: string,
 ): string {
+  // A run started by hand is titled by the server: "<workflow>, started by hand at <time> UTC".
+  if (run.title.startsWith(`${run.workflow}, started by hand at `)) {
+    return `${workflowNameLabel(run.workflow, workflows)}${run.title.slice(run.workflow.length)}`;
+  }
   const key = run.title.startsWith(`${run.workflow} `)
     ? run.title.slice(run.workflow.length + 1)
     : null;
@@ -540,13 +547,39 @@ export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
 export const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
   workflowText(step.outcome, OUTCOME_SHOWN);
 
+/**
+ * What a step its workflow didn't title reads as, as the loop's untitled steps did before it
+ * titled them: a step that saves the run's place, or a wait, in words; else its name made readable.
+ */
+const untitledStepLabel = (step: Pick<WorkflowStep, "name"> & { readonly kind?: string }) =>
+  step.name.split("/").includes("kept")
+    ? "Saved its place"
+    : step.kind === "sleep" && step.name.endsWith("/wait")
+      ? "Waiting"
+      : readableWorkflowStepName(step.name);
+
 /** What a step reads as on its own row: its title, else its name made readable. */
-export const workflowStepLabel = (step: Pick<WorkflowStep, "name" | "title">) =>
-  workflowStepTitle(step) ?? readableWorkflowStepName(step.name);
+export const workflowStepLabel = (
+  step: Pick<WorkflowStep, "name" | "title"> & { readonly kind?: string },
+) => workflowStepTitle(step) ?? untitledStepLabel(step);
+
+/**
+ * What a step among its run's `steps` came to once it ended, and the points under it: an old
+ * loop gate's in the words its workflow uses now, else as its workflow put it.
+ */
+export function workflowStepOutcomeAmong(
+  step: WorkflowStep,
+  steps: ReadonlyArray<WorkflowStep>,
+): { readonly outcome: string | null; readonly points: ReadonlyArray<string> } {
+  const old = step.status === "completed" ? oldGateWords(step, steps) : null;
+  if (old !== null) return old;
+  const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+  return { outcome, points: outcome === null ? [] : workflowPoints(step.points) };
+}
 
 /** What a step reads as in a line: what it came to once it ended, else its row's words. */
 export const workflowStepText = (
-  step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome">,
+  step: Pick<WorkflowStep, "name" | "title" | "status" | "outcome"> & { readonly kind?: string },
 ) => (step.status === "running" ? null : workflowStepOutcome(step)) ?? workflowStepLabel(step);
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
@@ -770,6 +803,13 @@ export function workflowRunState(
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
+/**
+ * Why a run is where it is, in its workflow's words: its detail, with the warden's raw lines an
+ * old run was stopped on read as words.
+ */
+export const workflowRunDetail = (run: Pick<WorkflowRun, "detail">): string | null =>
+  run.detail === null ? null : oldGateRefusal(run.detail);
+
 /** What a completed run came to, in its workflow's words, kept plain and short; else null. */
 export const workflowRunOutcome = (run: Pick<WorkflowRun, "status" | "detail">) =>
   run.status === "completed" ? workflowText(run.detail, OUTCOME_SHOWN) : null;
@@ -913,7 +953,7 @@ export function workflowPauseAction(
 /** What a run is at right now, as the line under its title, in its workflow's words. */
 export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
   const { run } = node;
-  const detail = run.detail?.trim() ?? "";
+  const detail = workflowRunDetail(run)?.trim() ?? "";
   const asked = node.questions[0];
   if (asked !== undefined) {
     const more = node.questions.length - 1;
@@ -932,7 +972,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "running":
     case "waiting": {
       if (holding !== undefined) {
-        return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
+        return `${workflowRunTitle(holding.run, undefined)}: ${workflowRunNow(holding, resolve)}`;
       }
       const step = run.progress?.step;
       if (run.status === "running") {
@@ -960,7 +1000,7 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
-          ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
+          ? resolve(msg`Runs ${{ run: workflowRunTitle(open[0]!.run, undefined) }}`)
           : resolve(msg`${{ count: open.length }} runs under way`);
       }
       if (detail === "") {
@@ -1215,16 +1255,17 @@ export function buildWorkflowTimeline(input: {
     }
     flush();
     // What it came to once ended: a failure the workflow took as an answer can say so too.
-    const old = step.status === "completed" ? oldGateWords(step, input.steps) : null;
-    const outcome = old?.outcome ?? (step.status === "running" ? null : workflowStepOutcome(step));
+    const { outcome, points } = workflowStepOutcomeAmong(step, input.steps);
     const task = workflowText(step.task, OUTCOME_SHOWN);
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
       name: step.name,
-      label: title ?? childRun?.title ?? readableWorkflowStepName(step.name),
+      label:
+        title ??
+        (childRun === null ? untitledStepLabel(step) : workflowRunTitle(childRun, undefined)),
       titled: title !== null,
       outcome,
-      points: old?.points ?? (outcome === null ? [] : workflowPoints(step.points)),
+      points,
       task,
       taskPoints: task === null ? [] : workflowPoints(step.taskPoints),
       group: workflowText(step.group, GROUP_SHOWN),

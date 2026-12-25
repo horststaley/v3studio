@@ -65,6 +65,7 @@ const {
   stop,
   skip,
   start,
+  runs,
   store,
   issues,
   pictures,
@@ -659,7 +660,8 @@ export const ticket = workflow(
           },
           warden.gate(p.warden, { run: run.id, pr, head }),
         );
-        let why = gated.reasons.join("; ");
+        // The warden's own lines stay in the step's result, behind "Show details".
+        let why = words.gateRefusal(gated);
         if (gated.allow && gated.seq !== null) {
           const seq = gated.seq;
           const landed = yield* step(
@@ -1101,7 +1103,7 @@ workflow(
     payload: Tick,
     triggers: [every(span(sweep))],
   },
-  Effect.fn(function* () {
+  Effect.fn(function* (tick) {
     const swept = yield* step(
       "start",
       {
@@ -1115,6 +1117,8 @@ workflow(
         let started = 0;
         const began: Array<string> = [];
         const refused: Array<string> = [];
+        // Tickets whose run was already there, by the run's key.
+        const found = new Map<string, string>();
         const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
           const open = yield* issues.list({
@@ -1137,8 +1141,19 @@ workflow(
             if (result._tag === "Success") {
               started++;
               if (result.success.created) began.push(issue.displayKey);
+              else found.set(keys.ticketRun(name, issue), issue.displayKey);
             } else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
           }
+        }
+        // A step tried again finds the runs its first try began already there: a run that
+        // started once this sweep was due counts as begun, so the sweep that began it stays listed.
+        if (found.size > 0) {
+          const since = new Set(
+            (yield* runs({ workflow: ticket, limit: 500 }))
+              .filter((one) => one.startedAt >= tick.scheduledAt)
+              .map((one) => one.key),
+          );
+          for (const [key, displayKey] of found) if (since.has(key)) began.push(displayKey);
         }
         return { started, refused, began };
       }),
