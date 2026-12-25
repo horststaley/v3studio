@@ -37,6 +37,16 @@ pub const BUILDER: Permissions = &[
     ("pull_requests", "write"),
 ];
 
+/// A builder's in a project the config's `builders_change_ci` names: `BUILDER` and
+/// `workflows: write`, so its pushes may change the repo's CI files.
+pub const BUILDER_CHANGING_CI: Permissions = &[
+    ("actions", "read"),
+    ("checks", "read"),
+    ("contents", "write"),
+    ("pull_requests", "write"),
+    ("workflows", "write"),
+];
+
 /// A reviewer's: it reads the code, the PR and its checks, and writes nothing. Its verdict goes
 /// to V3 Studio as the step's result, never to GitHub.
 pub const REVIEWER: Permissions = &[
@@ -56,8 +66,12 @@ pub const ROLES: &[(&str, Permissions)] = &[
     ("reviewer", REVIEWER),
 ];
 
-/// The permissions of `role`'s token, if the warden mints one for it.
-pub fn permissions_for(role: &str) -> Option<Permissions> {
+/// The permissions of `role`'s token, if the warden mints one for it; `changes_ci` if the step's
+/// project is one whose builders may change CI files, which no other role's token heeds.
+pub fn permissions_for(role: &str, changes_ci: bool) -> Option<Permissions> {
+    if role == "builder" && changes_ci {
+        return Some(BUILDER_CHANGING_CI);
+    }
     ROLES
         .iter()
         .find(|(name, _)| *name == role)
@@ -280,7 +294,13 @@ impl HttpGitHub {
                 message = ": its message quoted a credential and is withheld".into();
             }
             drop(jwt);
-            let why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
+            let mut why = format!("GitHub refused the token: HTTP {}{message}", answer.status);
+            if answer.status == 422 && permissions.contains(&("workflows", "write")) {
+                why.push_str(
+                    "; a builder that may change CI needs the App to have GitHub's Workflows \
+                     permission, which the owner grants on GitHub",
+                );
+            }
             return Err(match stray {
                 None => why,
                 Some(token) => match self.revoke(&token) {
@@ -804,9 +824,10 @@ mod tests {
     #[test]
     fn the_request_names_one_repo_and_the_fewest_permissions() {
         let repo = RepoName::parse("o/r").unwrap();
-        let asked = |role| token_request_for(&repo, permissions_for(role).unwrap());
+        let asked =
+            |role, changes_ci| token_request_for(&repo, permissions_for(role, changes_ci).unwrap());
         assert_eq!(
-            asked("builder"),
+            asked("builder", false),
             json!({
                 "repositories": ["r"],
                 "permissions": {
@@ -818,40 +839,74 @@ mod tests {
             })
         );
         assert_eq!(
-            asked("reviewer"),
+            asked("reviewer", false),
             json!({
                 "repositories": ["r"],
                 "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
             })
         );
         assert_eq!(
-            asked("dispatch"),
+            asked("dispatch", false),
             json!({"repositories": ["r"], "permissions": {"contents": "read"}})
+        );
+        // A builder in a project whose builders may change CI asks for `workflows` too.
+        assert_eq!(
+            asked("builder", true),
+            json!({
+                "repositories": ["r"],
+                "permissions": {
+                    "actions": "read",
+                    "checks": "read",
+                    "contents": "write",
+                    "pull_requests": "write",
+                    "workflows": "write",
+                },
+            })
         );
     }
 
     #[test]
     fn only_a_builder_writes_and_no_role_touches_what_the_owner_keeps() {
-        for (role, permissions) in ROLES {
+        let lists = ROLES.iter().chain([
+            &("builder", BUILDER_CHANGING_CI),
+            &("gate", GATE_PERMISSIONS),
+        ]);
+        for (role, permissions) in lists {
             for (name, level) in *permissions {
                 assert!(matches!(*level, "read" | "write"), "{role}: {name}");
                 assert!(
-                    *level == "read" || *role == "builder",
+                    *level == "read" || matches!(*role, "builder" | "gate"),
                     "{role} may write {name}"
                 );
-                // Commit statuses (the gate's), the repo's settings and rules, issues and labels,
-                // CI files and secrets are no session's.
+                // The repo's settings and rules, issues and labels, and secrets are no one's.
                 assert!(
-                    !matches!(
-                        *name,
-                        "statuses" | "administration" | "issues" | "workflows" | "secrets"
-                    ),
+                    !matches!(*name, "administration" | "issues" | "secrets"),
+                    "{role}: {name}"
+                );
+                // Commit statuses are the gate's alone, and CI files the chosen builders'.
+                assert!(*name != "statuses" || *role == "gate", "{role}: {name}");
+                assert!(
+                    *name != "workflows" || *permissions == BUILDER_CHANGING_CI,
                     "{role}: {name}"
                 );
             }
         }
-        for role in ["", "Builder", "owner", "admin", "reviewer "] {
-            assert_eq!(permissions_for(role), None, "{role:?}");
+        // The chosen builder's list is the builder's and `workflows: write`, and nothing else.
+        let mut chosen = BUILDER.to_vec();
+        chosen.push(("workflows", "write"));
+        assert_eq!(BUILDER_CHANGING_CI, chosen.as_slice());
+        // No other role's token changes with the setting.
+        for (role, permissions) in ROLES {
+            assert_eq!(permissions_for(role, false), Some(*permissions), "{role}");
+            if *role != "builder" {
+                assert_eq!(permissions_for(role, true), Some(*permissions), "{role}");
+            }
+        }
+        assert_eq!(permissions_for("builder", true), Some(BUILDER_CHANGING_CI));
+        for role in ["", "Builder", "owner", "admin", "reviewer ", "gate"] {
+            for changes_ci in [false, true] {
+                assert_eq!(permissions_for(role, changes_ci), None, "{role:?}");
+            }
         }
     }
 
@@ -886,6 +941,10 @@ mod tests {
             json!({"repositories": []}),
             json!({"permissions": {"administration": "write"}}),
             json!({"permissions": {"checks": "write"}}),
+            // `workflows` that wasn't asked for, as for a builder whose project isn't chosen.
+            json!({"permissions": {"actions": "read", "checks": "read", "contents": "write",
+                                   "metadata": "read", "pull_requests": "write",
+                                   "workflows": "write"}}),
             json!({"permissions": {"contents": "write", "metadata": "read"}}),
             json!({"permissions": {}}),
             json!({"permissions": null}),
@@ -911,6 +970,36 @@ mod tests {
             assert!(token.is_none());
             assert!(!why.contains("ghs_test"));
         }
+    }
+
+    #[test]
+    fn a_chosen_builders_token_is_the_grant_asked_for() {
+        let repo = RepoName::parse("o/r").unwrap();
+        let now = parse_utc("2026-12-14T12:00:00Z").unwrap();
+        let chosen = |permissions: Value| {
+            check_token_for(
+                &answer(json!({ "permissions": permissions })),
+                &repo,
+                BUILDER_CHANGING_CI,
+                now,
+            )
+        };
+        let minted = chosen(json!({
+            "actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+            "pull_requests": "write", "workflows": "write",
+        }))
+        .unwrap();
+        assert_eq!(
+            minted.permissions.get("workflows").map(String::as_str),
+            Some("write")
+        );
+        // Without `workflows`, it isn't the grant asked for.
+        let (_, token) = chosen(json!({
+            "actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+            "pull_requests": "write",
+        }))
+        .unwrap_err();
+        assert!(token.is_some());
     }
 
     #[test]
