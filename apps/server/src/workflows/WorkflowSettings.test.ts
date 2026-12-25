@@ -154,6 +154,32 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   // A span list is checked whether or not the field has a default.
   wrong(shared({ kind: "span", spans: ["soon"] }), `field "a"'s spans: A is a length of time`);
   wrong(shared({ kind: "span", spans: "1 hour" }), `field "a"'s spans are a list`);
+  // A selector offers the default among its spans, in order of length.
+  const spansOf = (field: Readonly<Record<string, unknown>>) =>
+    declare("loop", shared(field)).declaration.shared[0]?.spans;
+  assert.deepStrictEqual(spansOf({ kind: "span", default: "6 hours" }), [
+    "5 minutes",
+    "15 minutes",
+    "30 minutes",
+    "1 hour",
+    "2 hours",
+    "4 hours",
+    "6 hours",
+    "8 hours",
+    "1 day",
+    "7 days",
+  ]);
+  assert.deepStrictEqual(spansOf({ kind: "span", spans: ["1 minute"], default: "1 hour" }), [
+    "1 minute",
+    "1 hour",
+  ]);
+  assert.deepStrictEqual(
+    spansOf({ kind: "span", spans: ["1 hour", "2 days"], default: "500 millis" }),
+    ["500 millis", "1 hour", "2 days"],
+  );
+  assert.deepStrictEqual(spansOf({ kind: "span", spans: ["1 hour"], default: "1 hour" }), [
+    "1 hour",
+  ]);
   wrong(shared({ kind: "switch" }, "constructor"), "name a field with letters");
   // A typo must not leave a protected field writable.
   wrong(shared({ kind: "switch", confirm: "true" }), `field "a"'s confirm is true or false`);

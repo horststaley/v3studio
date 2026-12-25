@@ -26,6 +26,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
@@ -337,6 +338,7 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
+  const navigation = useNavigation();
   const { environments, isReady } = useEnvironments();
   const configs = useServerConfigs();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
@@ -500,6 +502,38 @@ export function WorkflowsScreen() {
       )}
       {/* Here whether or not there are runs: the first run must not remount it mid-start. */}
       {starts}
+      {sections.some(({ off, snapshot }) => !off && snapshot !== null) ? (
+        <View className="pt-5">
+          {sections.flatMap(({ environment, off, snapshot }) =>
+            off || snapshot === null
+              ? []
+              : [
+                  <Pressable
+                    key={`settings:${environment.environmentId}`}
+                    accessibilityRole="button"
+                    className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+                    onPress={() =>
+                      navigation.navigate("WorkflowSettings", {
+                        environmentId: environment.environmentId,
+                      })
+                    }
+                  >
+                    <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
+                      {environments.length > 1
+                        ? gt`Settings on ${{ environment: environment.label }}`
+                        : gt({ context: "row opening the workflows' settings" })`Settings`}
+                    </Text>
+                    <SymbolView
+                      name="chevron.right"
+                      size={14}
+                      tintColorClassName="accent-chevron"
+                      type="monochrome"
+                    />
+                  </Pressable>,
+                ],
+          )}
+        </View>
+      ) : null}
     </ScreenScrollView>
   );
 }

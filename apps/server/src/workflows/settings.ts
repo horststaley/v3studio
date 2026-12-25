@@ -102,6 +102,26 @@ export interface Declared {
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SPAN = /^(\d+) (millis|seconds?|minutes?|hours?|days?|weeks?)$/;
+const SPAN_MILLIS: Readonly<Record<string, number>> = {
+  millis: 1,
+  second: 1_000,
+  minute: 60_000,
+  hour: 3_600_000,
+  day: 86_400_000,
+  week: 604_800_000,
+};
+const spanLength = (span: string) => {
+  const match = SPAN.exec(span);
+  if (match === null) return Number.POSITIVE_INFINITY;
+  const unit = match[2] === "millis" ? "millis" : (match[2] ?? "").replace(/s$/, "");
+  return Number(match[1]) * (SPAN_MILLIS[unit] ?? Number.POSITIVE_INFINITY);
+};
+/** A span field's choices with its default among them, by length, so a selector offers it. */
+const withDefaultSpan = (spans: ReadonlyArray<string>, fallback: string) => {
+  if (spans.includes(fallback)) return spans;
+  const at = spans.findIndex((span) => spanLength(span) > spanLength(fallback));
+  return at === -1 ? [...spans, fallback] : [...spans.slice(0, at), fallback, ...spans.slice(at)];
+};
 const FIELD_OPTIONS = [
   "kind",
   "title",
@@ -340,7 +360,13 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (input.default !== undefined) {
     const wrong = valueProblem(field, input.default);
     if (wrong !== undefined) throw new Error(`${at}'s default: ${wrong}`);
-    return { ...field, default: input.default as Schema.Json };
+    return {
+      ...field,
+      ...(field.spans !== undefined && typeof input.default === "string"
+        ? { spans: withDefaultSpan(field.spans, input.default) }
+        : {}),
+      default: input.default as Schema.Json,
+    };
   }
   return field;
 };

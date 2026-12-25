@@ -152,6 +152,12 @@ import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
+import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
+import {
+  WorkflowSettingsBranchRouteScreen,
+  WorkflowSettingsChoicesRouteScreen,
+  WorkflowSettingsModelRouteScreen,
+} from "./features/workflows/settings/WorkflowSettingsPickers";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -226,6 +232,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  WorkflowSettings: msg("Workflow settings"),
+  WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
+  WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -821,6 +830,22 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStart: createNativeStackScreen({
       screen: WorkflowStartSheet,
       options: sheetRoute({ detent: 0.6, androidFit: true }),
+    }),
+    WorkflowSettings: createNativeStackScreen({
+      screen: WorkflowSettingsRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsModel: createNativeStackScreen({
+      screen: WorkflowSettingsModelRouteScreen,
+      options: THREAD_SETTINGS_ROUTE,
+    }),
+    WorkflowSettingsBranch: createNativeStackScreen({
+      screen: WorkflowSettingsBranchRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsChoices: createNativeStackScreen({
+      screen: WorkflowSettingsChoicesRouteScreen,
+      options: settingsPage(),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

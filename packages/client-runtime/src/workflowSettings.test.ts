@@ -5,12 +5,15 @@ import {
   changedCount,
   fieldGroups,
   formKey,
+  pickedEntry,
   problemsAt,
   branchNames,
   spanParts,
   spanText,
   valueText,
-} from "./workflowSettings.logic.ts";
+  withEntry,
+  withValue,
+} from "./workflowSettings.ts";
 
 const field = (
   key: string,
@@ -155,5 +158,30 @@ describe("formKey", () => {
         values: { shared: { a: 1, b: 2 }, entries: {} },
       }),
     ).not.toBe(key);
+  });
+});
+
+describe("editing a draft", () => {
+  it("sets a value, and takes it out when it becomes undefined, leaving the others", () => {
+    expect(withValue({ a: 1, b: 2 }, "a", 3)).toEqual({ a: 3, b: 2 });
+    expect(withValue({ a: 1, b: 2 }, "a", undefined)).toEqual({ b: 2 });
+    expect(withValue({ b: 2 }, "a", "x")).toEqual({ b: 2, a: "x" });
+  });
+
+  it("changes only an entry that is there", () => {
+    const draft = { shared: {}, entries: { app: { on: true, values: { rounds: 3 } } } };
+    expect(withEntry(draft, "app", (entry) => ({ ...entry, on: false })).entries.app?.on).toBe(
+      false,
+    );
+    expect(withEntry(draft, "gone", (entry) => ({ ...entry, on: false }))).toBe(draft);
+  });
+
+  it("shows the entry asked for, the shared fields for an empty name, else the first entry", () => {
+    expect(pickedEntry(["api", "app"], "app", true)).toBe("app");
+    expect(pickedEntry(["api", "app"], "", true)).toBeNull();
+    expect(pickedEntry(["api", "app"], "", false)).toBe("api");
+    expect(pickedEntry(["api", "app"], "gone", true)).toBe("api");
+    expect(pickedEntry(["api", "app"], null, true)).toBe("api");
+    expect(pickedEntry([], null, true)).toBeNull();
   });
 });

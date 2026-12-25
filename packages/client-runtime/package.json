@@ -74,6 +74,10 @@
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
     },
+    "./workflow-settings": {
+      "types": "./src/workflowSettings.ts",
+      "default": "./src/workflowSettings.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"

@@ -1,0 +1,38 @@
+import type { WorkflowSettingsGroup } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { settled } from "./settingsDraft";
+
+const group = (version: number, rounds: number): WorkflowSettingsGroup => ({
+  declaration: {
+    name: "loop",
+    title: "Loop",
+    shared: [],
+    fields: [{ key: "rounds", kind: "number", title: "Rounds", optional: false, confirm: false }],
+  },
+  version,
+  values: { shared: {}, entries: { app: { on: true, values: { rounds } } } },
+  history: [],
+  runsUnderWay: 0,
+});
+
+describe("a settings form on the phone", () => {
+  it("keeps its edits while the server has the values it started from", () => {
+    const fresh = settled(undefined, group(2, 3));
+    expect(fresh).toMatchObject({ made: null, entry: null, saving: false, problems: [] });
+    const edited = {
+      ...fresh,
+      values: { shared: {}, entries: { app: { on: true, values: { rounds: 5 } } } },
+      saving: true,
+    };
+    expect(settled(edited, group(2, 3))).toBe(edited);
+  });
+
+  it("starts again from a new version or new values, keeping the entry shown", () => {
+    const before = { ...settled(undefined, group(2, 3)), entry: "app", made: 3, saving: true };
+    const next = settled(before, group(3, 4));
+    expect(next.values.entries.app?.values.rounds).toBe(4);
+    expect(next).toMatchObject({ entry: "app", made: null, saving: false, problems: [] });
+    expect(settled(before, group(2, 9)).values.entries.app?.values.rounds).toBe(9);
+  });
+});
