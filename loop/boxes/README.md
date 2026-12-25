@@ -493,8 +493,17 @@ podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
   box is the wall, as it is for everything else the agent runs: a page that took over the
   renderer would hold what the agent holds already, the box's user, its checkout, no key and no
   network. Nothing of the box is loosened for it.
-- **Pictures** stay in the box, where the agent reads them. A picture over 4 MB isn't written,
-  and a whole page is cut at 4,096 px wide and 16,384 px tall, which is what a run will keep.
+- **Pictures** stay in the box, where the agent reads them, until it sends them to V3 Studio. A
+  picture over 4 MB isn't written, and a whole page is cut at 4,096 px wide and 16,384 px tall,
+  which is what a run will keep. The agent asks `t3_picture_slots` for one-time upload addresses
+  under the MCP endpoint's path (`/mcp/pictures/<token>`), which the proxy already passes, and
+  posts each PNG to one with `curl`. V3 Studio checks each by its bytes (a whole PNG, every
+  chunk's CRC, its image data inflated in full, the limits above, 24 a step and 120 a run),
+  keeps only the image's own chunks, and shows it on the step with who took it, the commit the
+  step's checkout started at and when; it refuses the rest and says so on the step. It keeps
+  them among its attachments for 30 days after the run ends, served only by the short-lived
+  signed links its other attachments use; never in a guest share, never on GitHub. A reviewer
+  reads the run's other steps' pictures with `t3_pictures_view`.
 - `box-browser selftest` serves a page on the box's loopback, drives and pictures it, and checks
   that its outside requests are refused. `tests/browser-vm.sh` builds both images in a podman
   store of its own on the machine that runs the boxes, and runs it in a box with the launcher's

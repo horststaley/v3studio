@@ -25,6 +25,14 @@ proxy's.
   `--theme` and `--full` (the whole page, up to 4,096 by 16,384 px) narrow or widen it. Look at each
   with your Read tool before you say what it shows. A picture over 4 MB isn't kept: take a
   smaller one. If the scheme doesn't change, the app reads it only at load: open the page again.
+- **Show them to the owner:** call `t3_picture_slots` with a caption and view for each picture
+  to keep; it gives one address each, used once, within 10 minutes. Send each file to its own:
+  `curl -sS --fail-with-body --data-binary @$HOME/pictures/<file>.png '<url>'`. It answers
+  what it kept, or why it refused it (not a whole PNG, over 4 MB or 4,096 by 16,384 px, past the
+  24 a step or 120 a run keeps); say in your result which didn't go. The owner sees them on your
+  step, with your role, the commit your checkout started at and when, never on GitHub.
+  `t3_pictures_view` shows the pictures the run's other steps took; one over 2,000 px on a side
+  is listed but not shown, so take a page that long in parts if an agent should see it.
 - **What a picture is:** your word, not proof. Take one of each screen your change touches, in
   the states that matter (empty, full, an error), and say what each shows. When you are given
   another agent's pictures and they look off, or don't show what the diff changes, take your own.

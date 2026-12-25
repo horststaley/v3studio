@@ -13636,5 +13636,24 @@
     ["origin"],
     " enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar."
   ],
-  "d70d73dfa2d0c16e": "A página saiu deste site enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar."
+  "d70d73dfa2d0c16e": "A página saiu deste site enquanto era preenchida, então os valores foram apagados. Confira o que ela recebeu antes de continuar.",
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · tirada por ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · tirada por ",
+    { "i": 2, "v": "v" },
+    " em",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

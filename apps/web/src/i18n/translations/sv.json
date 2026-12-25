@@ -23256,5 +23256,7 @@
   "1e93ad8292ff962d": "Återuppta startar körningen igen där den stannade; det som blev klart behålls.",
   "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
   "c037a1ccf18eab47": [["step"], " · misslyckades"],
-  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]]
+  "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]],
+  "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]]
 }

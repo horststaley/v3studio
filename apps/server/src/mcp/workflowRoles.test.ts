@@ -20,6 +20,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { HtmlToolkit } from "./toolkits/html/tools.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { PictureSlotsToolkit, PicturesViewToolkit } from "./toolkits/pictures/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -47,6 +48,8 @@ const declared: Record<string, Tool.Any> = {
   ...HtmlToolkit.tools,
   ...IssuesToolkit.tools,
   ...OrchestratorToolkit.tools,
+  ...PictureSlotsToolkit.tools,
+  ...PicturesViewToolkit.tools,
   ...PreviewControlsToolkit.tools,
   ...PreviewToolkit.tools,
   ...ProjectToolkit.tools,

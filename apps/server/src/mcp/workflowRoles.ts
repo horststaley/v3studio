@@ -20,6 +20,9 @@ import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
  */
 export const ROLE_TOOLS: ReadonlySet<string> = new Set([
   "t3_submit_output",
+  // Pictures from the step's loop box, and the run's other steps' pictures.
+  "t3_picture_slots",
+  "t3_pictures_view",
   "orchestrator_capabilities",
   "t3_background_wait",
   TOOL_SEARCH,

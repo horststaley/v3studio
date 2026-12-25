@@ -14740,5 +14740,24 @@
     ["origin"],
     ", więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała."
   ],
-  "d70d73dfa2d0c16e": "Podczas wypełniania strona opuściła tę witrynę, więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała."
+  "d70d73dfa2d0c16e": "Podczas wypełniania strona opuściła tę witrynę, więc wartości zostały wyczyszczone. Zanim przejdziesz dalej, sprawdź, co otrzymała.",
+  "a291786720fb9cd5": [
+    { "i": 1, "v": "v" },
+    " · zrobione przez ",
+    { "i": 2, "v": "v" },
+    ",",
+    " ",
+    { "i": 3, "v": "v" }
+  ],
+  "cd0b2d704f78975b": [
+    { "i": 1, "v": "v" },
+    " · zrobione przez ",
+    { "i": 2, "v": "v" },
+    " przy",
+    " ",
+    { "i": 3, "v": "v" },
+    ",",
+    " ",
+    { "i": 4, "v": "v" }
+  ]
 }

@@ -40,6 +40,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useAssetUrls } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -1750,7 +1751,70 @@ function WorkflowBeatCard(props: {
           ))}
         </div>
       )}
+      <WorkflowStepPictures environmentId={props.environmentId} beat={beat} />
     </>
+  );
+}
+
+/**
+ * The pictures a step's agent took in its box, each with what the server recorded: who took it,
+ * the commit its checkout started at and when. Then one line on any refused.
+ */
+function WorkflowStepPictures(props: {
+  readonly environmentId: EnvironmentId;
+  readonly beat: WorkflowBeat;
+}) {
+  const gt = useGT();
+  const nowMs = useNowMs();
+  const { pictures, picturesRefused } = props.beat;
+  const urls = useAssetUrls(
+    props.environmentId,
+    pictures.map((picture) => ({
+      _tag: "attachment" as const,
+      attachmentId: picture.attachmentId,
+      mimeType: "image/png",
+    })),
+  );
+  if (pictures.length === 0 && picturesRefused === null) return null;
+  return (
+    <div className="mt-3 space-y-2">
+      {pictures.length === 0 ? null : (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {pictures.map((picture, index) => {
+            const url = urls[index] ?? null;
+            const when = formatRelativeTimeLabel(picture.takenAt, nowMs);
+            return (
+              <figure key={picture.attachmentId} className="min-w-0">
+                {url === null ? (
+                  <div className="aspect-video rounded-md border bg-muted" />
+                ) : (
+                  <a href={url} target="_blank" rel="noreferrer" className="block">
+                    <img
+                      src={url}
+                      alt={picture.caption}
+                      width={picture.width}
+                      height={picture.height}
+                      decoding="async"
+                      loading="lazy"
+                      className="aspect-video w-full rounded-md border object-cover object-top"
+                    />
+                  </a>
+                )}
+                <figcaption className="mt-1 text-xs break-words">{picture.caption}</figcaption>
+                <p className="text-xs break-words text-muted-foreground">
+                  {picture.commit === null
+                    ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
+                    : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
+                </p>
+              </figure>
+            );
+          })}
+        </div>
+      )}
+      {picturesRefused === null ? null : (
+        <p className="text-xs break-words text-muted-foreground">{picturesRefused}</p>
+      )}
+    </div>
   );
 }
 

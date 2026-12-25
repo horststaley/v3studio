@@ -54,6 +54,8 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import { PICTURE_MAX_BYTES } from "./workflows/picturePng.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 
 const STRICT_HTML_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'self'";
@@ -389,6 +391,87 @@ describe("browser trace export", () => {
       ),
     ),
   );
+});
+
+describe("workflow picture uploads", () => {
+  it("keeps at most a byte past the limit, and reads every body to its end before answering", async () => {
+    const seen: Array<{ token: string; declared: number | undefined; read: number | null }> = [];
+    const refused = "cd".repeat(32);
+    const layer = ServerHttp.layerWorkflowPictureUploadRoute.pipe(
+      Layer.provideMerge(
+        Layer.mock(WorkflowPictures.WorkflowPictures, {
+          upload: (token, declared, read) =>
+            // One token is refused before its body is read, as a used one or too big a one is.
+            token === refused
+              ? Effect.succeed({ status: 413, text: "Refused.\n" })
+              : read.pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((bytes) => {
+                    seen.push({ token, declared, read: bytes?.length ?? null });
+                    return { status: 201, text: "Kept.\n" };
+                  }),
+                ),
+        }),
+      ),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const token = "ab".repeat(32);
+    const big = PICTURE_MAX_BYTES * 2;
+    // In pieces, as a socket gives it; `left` says how many the route never read.
+    const post = (path: string, size: number) => {
+      const pieces = Array.from(
+        { length: Math.ceil(size / 65536) },
+        (_, i) => new Uint8Array(Math.min(65536, size - i * 65536)),
+      );
+      const response = handler(
+        new Request(`http://127.0.0.1:3773${path}`, {
+          method: "POST",
+          headers: { "content-length": String(size) },
+          body: new ReadableStream({
+            pull: (controller) => {
+              const piece = pieces.shift();
+              if (piece === undefined) controller.close();
+              else controller.enqueue(piece);
+            },
+          }),
+          duplex: "half",
+        } as RequestInit),
+      );
+      return response.then((answer) => ({ answer, left: pieces.length }));
+    };
+    try {
+      const kept = await post(`/mcp/pictures/${token}`, 3);
+      expect(kept.answer.status).toBe(201);
+      expect(await kept.answer.text()).toBe("Kept.\n");
+      const streamed = await post(`/mcp/pictures/${token}`, big);
+      expect(streamed).toMatchObject({ left: 0 });
+      expect(streamed.answer.status).toBe(201);
+      // One large piece is cut to a byte past the limit, not kept whole.
+      const whole = await handler(
+        new Request(`http://127.0.0.1:3773/mcp/pictures/${token}`, {
+          method: "POST",
+          headers: { "content-length": String(big) },
+          body: new Uint8Array(big),
+        }),
+      );
+      expect(whole.status).toBe(201);
+      const early = await post(`/mcp/pictures/${refused}`, big);
+      expect(early).toMatchObject({ left: 0 });
+      expect(await early.answer.text()).toBe("Refused.\n");
+      for (const path of ["/mcp/pictures/short", `/mcp/pictures/${token}/more`]) {
+        const answer = await post(path, big);
+        expect(answer).toMatchObject({ left: 0 });
+        expect(answer.answer.status).toBe(404);
+      }
+      expect(seen).toEqual([
+        { token, declared: 3, read: 3 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
+        { token, declared: big, read: PICTURE_MAX_BYTES + 1 },
+      ]);
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 describe("desktop readiness proof", () => {
@@ -1487,8 +1570,10 @@ describe("assetResponseHeaders", () => {
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       );
     }
-    expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
+    // An image opened on its own gets a policy too, one that runs nothing.
+    expect(assetResponseHeaders("/workspace/photo.png")).toHaveProperty(
       "Content-Security-Policy",
+      "default-src 'none'; sandbox",
     );
   });
 
