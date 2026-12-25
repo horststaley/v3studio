@@ -27,16 +27,22 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
 }
 
 /**
- * The host a linked pull request lives on. A git host's tracker shares its own; a standalone
- * tracker's issue host is the tracker, so the pull request's address names its git host.
+ * Where the app opens a linked pull request, or null when only its address can show it. A git
+ * host's tracker shares its own host; a standalone tracker's issue host is the tracker, so the
+ * pull request opens on the git host its address names, when that is the project's own.
  */
-export function linkedPullRequestHost(
+export function linkedPullRequestTarget(
   tracker: IssueTrackerKind | string,
   issueHost: string | undefined,
   url: string,
-): string | undefined {
-  if (sourceControlClients.find(tracker) !== undefined) return issueHost;
-  return sourceControlClients.parseChangeRequestUrl(url)?.link.host;
+  projectRepository: string | undefined,
+): { readonly host?: string } | null {
+  if (sourceControlClients.find(tracker) !== undefined) {
+    return issueHost === undefined ? {} : { host: issueHost };
+  }
+  const host = sourceControlClients.parseChangeRequestUrl(url)?.link.host;
+  const projectHost = projectRepository?.split("/")[0]?.toLowerCase();
+  return host !== undefined && host === projectHost ? { host } : null;
 }
 
 /**

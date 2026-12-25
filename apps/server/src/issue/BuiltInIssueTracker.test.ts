@@ -162,6 +162,39 @@ describe("BuiltInIssueTracker", () => {
     ),
   );
 
+  it.effect("opens on the newest comments and pages back to the oldest", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const open = yield* database;
+        const { detail, older, past } = yield* open((tracker) =>
+          Effect.gen(function* () {
+            const { key } = yield* as(owner)(create(tracker, "Busy"));
+            for (let index = 1; index <= 103; index += 1) {
+              yield* as(loop)(tracker.comment!({ ...at, key, body: `Comment ${index}` }));
+            }
+            const detail = yield* tracker.getIssue({ ...at, key });
+            const older = yield* tracker.getComments({
+              ...at,
+              key,
+              cursor: detail.commentsCursor!,
+            });
+            const past = yield* tracker.getComments({ ...at, key, cursor: "1" });
+            return { detail, older, past };
+          }),
+        );
+        assert.strictEqual(detail.comments.length, 100);
+        assert.strictEqual(detail.comments[0]?.body, "Comment 4");
+        assert.strictEqual(detail.comments.at(-1)?.body, "Comment 103");
+        assert.deepStrictEqual(
+          older.comments.map((comment) => comment.body),
+          ["Comment 1", "Comment 2", "Comment 3"],
+        );
+        assert.strictEqual(older.nextCursor, null);
+        assert.deepStrictEqual(past, { comments: [], nextCursor: null });
+      }),
+    ),
+  );
+
   it.effect("names who made each change in the history and on comments", () =>
     withFiles(
       Effect.gen(function* () {

@@ -187,6 +187,15 @@ const toComment = (row: CommentRow): IssueComment => ({
   url: null,
 });
 
+/** The newest page of comments, oldest first, and the cursor to the ones before it. */
+const newestPage = (rows: ReadonlyArray<CommentRow>) => {
+  const shown = rows.slice(-COMMENTS_PAGE);
+  return {
+    comments: shown.map(toComment),
+    nextCursor: rows.length > COMMENTS_PAGE && shown[0] ? String(shown[0].id) : null,
+  };
+};
+
 interface HistoryRow extends WriterColumns {
   readonly id: number;
   readonly kind: string;
@@ -465,19 +474,18 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const commentsPage = (prefix: string, number: number, offset: number) =>
+  /**
+   * The detail carries the newest comments and each page walks back from there, as the shared
+   * pager reads them: a cursor is the id of the oldest comment already shown.
+   */
+  const commentsPage = (prefix: string, number: number, before: number) =>
     sql<CommentRow>`
       SELECT id, body, actor_kind, actor_name, actor_ref, created_at
       FROM builtin_issue_comments
-      WHERE prefix = ${prefix} AND number = ${number}
-      ORDER BY id
-      LIMIT ${COMMENTS_PAGE + 1} OFFSET ${offset}
-    `.pipe(
-      Effect.map((rows) => ({
-        comments: rows.slice(0, COMMENTS_PAGE).map(toComment),
-        nextCursor: rows.length > COMMENTS_PAGE ? String(offset + COMMENTS_PAGE) : null,
-      })),
-    );
+      WHERE prefix = ${prefix} AND number = ${number} AND id < ${before}
+      ORDER BY id DESC
+      LIMIT ${COMMENTS_PAGE + 1}
+    `.pipe(Effect.map((rows) => newestPage(rows.toReversed())));
 
   const api: StandaloneIssueTrackerApi = {
     kind: KIND,
@@ -575,7 +583,7 @@ export const make = Effect.gen(function* () {
           WHERE prefix = ${input.scope} AND number = ${number}
           ORDER BY id
         `,
-        // Every comment, since any of them may name a pull request; the first page is shown.
+        // Every comment, since any of them may name a pull request; the newest page is shown.
         sql<CommentRow>`
           SELECT id, body, actor_kind, actor_name, actor_ref, created_at
           FROM builtin_issue_comments
@@ -583,14 +591,15 @@ export const make = Effect.gen(function* () {
           ORDER BY id
         `,
       ]).pipe(Effect.mapError(sqlFailed("getIssue")));
+      const page = newestPage(comments);
       return {
         ...toSummary(row),
         body: row.body,
         viewer: OWNER_LOGIN,
         viewerPermissions: EVERYTHING,
         states: allStates,
-        comments: comments.slice(0, COMMENTS_PAGE).map(toComment),
-        commentsCursor: comments.length > COMMENTS_PAGE ? String(COMMENTS_PAGE) : null,
+        comments: page.comments,
+        commentsCursor: page.nextCursor,
         events: toEvents(history),
         linkedPullRequests: linkedPullRequests([row.body, ...comments.map((c) => c.body)]),
       };
@@ -605,8 +614,8 @@ export const make = Effect.gen(function* () {
 
     getComments: Effect.fn("BuiltInIssueTracker.getComments")(function* (input) {
       const number = yield* numberOf("getComments", input.scope, input.key);
-      const offset = /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
-      return yield* commentsPage(input.scope, number, offset).pipe(
+      const before = /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
+      return yield* commentsPage(input.scope, number, before).pipe(
         Effect.mapError(sqlFailed("getComments")),
       );
     }),

@@ -90,7 +90,7 @@ import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavail
 import {
   issueTrackerPresentation,
   issueStatePresentation,
-  linkedPullRequestHost,
+  linkedPullRequestTarget,
 } from "./issuePresentation";
 
 function IssueReactionBar({
@@ -470,9 +470,10 @@ export function IssueDetailPanel({
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
-  const cwd =
-    projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
-      ?.workspaceRoot ?? "";
+  const project = projects.find(
+    (p) => p.environmentId === environmentId && p.id === reference.projectId,
+  );
+  const cwd = project?.workspaceRoot ?? "";
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
@@ -954,18 +955,23 @@ export function IssueDetailPanel({
           >
             <div className="flex flex-col gap-1">
               {detail.linkedPullRequests.map((link) => {
-                const host = linkedPullRequestHost(detail.tracker, reference.host, link.url);
+                const target = linkedPullRequestTarget(
+                  detail.tracker,
+                  reference.host,
+                  link.url,
+                  project?.repositoryIdentity?.canonicalKey,
+                );
                 return (
                   <LinkedPullRequestRow
-                    key={`${link.repository}#${link.number}`}
+                    key={link.url}
                     link={link}
                     scope={detail.scope}
                     onSelect={
-                      onSelectPullRequest
+                      onSelectPullRequest && target !== null
                         ? () =>
                             onSelectPullRequest({
                               projectId: reference.projectId,
-                              ...(host === undefined ? {} : { host }),
+                              ...target,
                               repository: link.repository,
                               number: link.number,
                             })
