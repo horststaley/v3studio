@@ -13655,5 +13655,11 @@
       }
     ]
   ],
-  "0f05272be6e2e20e": "Redigera ett ärende"
+  "0f05272be6e2e20e": "Redigera ett ärende",
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder",
+  "f896c412b1f4ca11": "Tagen vid en okänd commit",
+  "45c74031b8664ea2": ["Tagen vid en äldre commit, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Tagen medan den byggdes",
+  "a5a5dca20b8eb559": ["Tagen medan punkterna från omgång ", { "i": 1, "v": "v" }, " åtgärdades"]
 }

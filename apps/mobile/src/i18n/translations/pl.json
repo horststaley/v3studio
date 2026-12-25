@@ -14894,5 +14894,11 @@
       }
     ]
   ],
-  "0f05272be6e2e20e": "Edytuj zgłoszenie"
+  "0f05272be6e2e20e": "Edytuj zgłoszenie",
+  "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
+  "008e855a5df2d382": "Zdjęcia przebiegu",
+  "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",
+  "45c74031b8664ea2": ["Zrobione przy starszym commicie, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Zrobione podczas budowania",
+  "a5a5dca20b8eb559": ["Zrobione podczas poprawiania uwag z rundy ", { "i": 1, "v": "v" }]
 }

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -310,6 +311,37 @@ it.effect("shows a reviewer the run's other steps' pictures, newest first", () =
       );
     }),
   ),
+);
+
+it.effect(
+  "tells a run which steps were shown its pictures, and its watchers of each kept or refused",
+  () =>
+    withPictures(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const pictures = yield* WorkflowPictures.WorkflowPictures;
+          const told = yield* PubSub.subscribe(pictures.changes);
+          yield* send(yield* slot(), makePng(1, 1));
+          yield* send(yield* slot({ runId: "run-2" }), Buffer.from("GIF89a"));
+          // An address no one gave changes nothing.
+          yield* send("f".repeat(64), makePng(1, 1));
+          assert.deepStrictEqual(yield* PubSub.takeUpTo(told, 10), ["run-1", "run-2"]);
+          yield* pictures.viewed("run-1", "review/1/kimi");
+          yield* pictures.viewed("run-1", "review/1/kimi");
+          yield* pictures.viewed("run-2", "review/1/glm");
+          assert.deepStrictEqual(yield* pictures.seen("run-1"), {
+            pictures: [{ step: "build", role: "builder", commit: COMMIT }],
+            viewed: ["review/1/kimi"],
+          });
+          // Gone with its run, like its pictures.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM workflow_runs WHERE run_id = 'run-1'`;
+          yield* pictures.sweep;
+          assert.deepStrictEqual(yield* pictures.seen("run-1"), { pictures: [], viewed: [] });
+          assert.deepStrictEqual((yield* pictures.seen("run-2")).viewed, ["review/1/glm"]);
+        }),
+      ),
+    ),
 );
 
 it.effect("removes a run's pictures 30 days after it ends, or once it is gone", () =>

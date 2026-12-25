@@ -112,6 +112,16 @@ export const TicketFacts = Schema.Struct({
 });
 export type TicketFacts = typeof TicketFacts.Type;
 
+/**
+ * Whether the head's screens were seen: why the owner is asked before the gate (`hold`), or null,
+ * with a line for each reviewer. `moved` when the PR's head was no longer the one checked.
+ */
+export const PicturesCheck = Schema.Struct({
+  moved: Schema.Boolean,
+  hold: Schema.NullOr(Schema.String),
+  points: Schema.Array(Schema.String),
+});
+export type PicturesCheck = typeof PicturesCheck.Type;
 /** The builder's answer to whether an approved PR has a part worth proving. */
 export const Offer = Schema.Struct({
   worth: Schema.Boolean,
