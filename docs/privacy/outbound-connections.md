@@ -156,7 +156,7 @@ Connections the user asked for: model providers they configured
 ([C7](#c7-source-control-and-issue-trackers)),
 OTLP export to their own collector ([C13](#c13-otlp-export-to-a-users-collector)), event
 webhooks for outside MCP clients they authorized ([C16](#c16-mcp-event-webhooks)), and the
-downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C20). T3 Connect
+downloads and lookups behind features they use (C5 to C12, C14, C15, C18 to C21). T3 Connect
 ([C1](#c1-t3-connect)), its agent activity publishing
 ([C3](#c3-agent-activity-publishing-and-push-notifications)) and its webhook forwarding
 ([C17](#c17-scheduled-task-webhooks-through-the-relay)) were here too, until GEN-33 removed T3
@@ -948,6 +948,10 @@ its destination; entries don't repeat that.
   service, not Firebase), with nothing that asks for permission or registers. Leaving it out there
   too is a follow-up, and Fork CI builds no iOS app, so the iOS side of this change wasn't built.
 
+  **GEN-182** uses `expo-notifications` on iOS again, for workflow questions sent by the user's own
+  server, not a relay ([C21](#c21-workflow-question-notifications-through-apple)): the app asks for
+  permission and fetches a device token only when the user turns that switch on.
+
 #### C4. Model providers
 
 - **Component:** server and provider packages; the provider CLIs and SDKs it runs
@@ -1714,6 +1718,36 @@ its destination; entries don't repeat that.
   approved. Plain HTTP leaves the frontend's source visible on that network, which the user
   guide warns about.
 - **Recommendation:** keep (came with upstream under GEN-98).
+
+#### C21. Workflow question notifications through Apple
+
+- **Component:** server, iOS app.
+- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:160` (`send`), called from
+  `apps/server/src/push/PushNotifier.ts:156` (`deliver`, payload `:194`), which reads the key with
+  `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
+  `apps/server/src/cli/push.ts:46`); phone registration
+  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:30` (the device token) and `:82`
+  (`push.register`, `apps/server/src/ws.ts:3103`).
+- **Destination:** Apple Push Notification service, `api.push.apple.com` (TestFlight and App Store
+  builds) or `api.sandbox.push.apple.com` (development builds), straight from the user's own server
+  over HTTP/2. No relay is involved.
+- **Trigger:** the server's owner has stored an Apple push key on it (`v3studio push set-key`), and
+  an iPhone or iPad paired with it has turned on Settings → Notifications → Notify me when a
+  workflow needs my answer. Then a workflow question that opens sends one notification to each such
+  phone, and one silent badge update when it is answered. With no key stored, the server connects
+  to nothing (the phone's setting says the server can't send notifications yet). Questions already
+  open when a phone turns it on aren't sent.
+- **Data sent:** to Apple: a token signed with the owner's key (key ID and team ID), the phone's
+  device token and the app's bundle ID; the text "Needs your answer", the project's name (or the
+  server's name when the question has no project), the number of open questions as the badge, and
+  the question's random ID. Never the question, its answers, the workflow, the thread or the ticket.
+- **User's control:** the phone's switch and its notification permission; the server's owner adds
+  or removes the key (`v3studio push set-key`, `push clear-key`). Signing out a phone's session
+  stops its notifications.
+- **Category:** user-requested service.
+- **Risk:** low: a project name and a random ID go to Apple, only after both the owner and the phone
+  opt in.
+- **Recommendation:** keep (added under GEN-182).
 
 #### O1. Hosted web app links
 

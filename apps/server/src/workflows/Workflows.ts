@@ -213,6 +213,11 @@ export class Workflows extends Context.Service<
     /** How much is going on, now and again whenever a count changes. */
     readonly counts: Stream.Stream<WorkflowCounts>;
     /**
+     * Every open question, of every run and not only the listed ones: now, and again whenever
+     * which askings are open changes. A read that fails is skipped.
+     */
+    readonly openQuestions: Stream.Stream<ReadonlyArray<WorkflowQuestion>>;
+    /**
      * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
      * whose rest is over. Runs by itself every few seconds.
      */
@@ -260,6 +265,7 @@ export const disabled = Workflows.of({
   storeDelete: refuse,
   watch: Stream.concat(Stream.make({ workflows: [], runs: [], questions: [] }), Stream.never),
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
+  openQuestions: Stream.concat(Stream.make([]), Stream.never),
   sweep: Effect.void,
 });
 export const layerDisabled = Layer.succeed(Workflows, disabled);
