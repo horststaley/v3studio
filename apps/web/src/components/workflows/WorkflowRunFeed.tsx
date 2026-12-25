@@ -103,6 +103,10 @@ import {
   workflowStepTitle,
   workflowTogetherName,
   workflowOneLine,
+  type WorkflowPictureMark,
+  type WorkflowPicturedStep,
+  workflowPictureMark,
+  workflowPicturedSteps,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowQuestionChoice,
@@ -707,6 +711,7 @@ export function WorkflowRunFeed({
                 environmentId={environmentId}
                 question={question}
                 stepTitle={stepTitleOf(question.name)}
+                pictured={workflowPicturedSteps(steps)}
                 onOpenThread={onOpenThread}
               />
             ) : (
@@ -1762,7 +1767,9 @@ function WorkflowBeatCard(props: {
  */
 function WorkflowStepPictures(props: {
   readonly environmentId: EnvironmentId;
-  readonly beat: WorkflowBeat;
+  readonly beat: Pick<WorkflowPicturedStep, "name" | "pictures" | "picturesRefused">;
+  /** The commit a question asks about: a picture taken at another is marked. */
+  readonly at?: string | null | undefined;
 }) {
   const gt = useGT();
   const nowMs = useNowMs();
@@ -1806,6 +1813,13 @@ function WorkflowStepPictures(props: {
                     ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
                     : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
                 </p>
+                <WorkflowPictureMarkLine
+                  mark={
+                    props.at === undefined
+                      ? null
+                      : workflowPictureMark(picture, props.beat.name, props.at)
+                  }
+                />
               </figure>
             );
           })}
@@ -1814,6 +1828,58 @@ function WorkflowStepPictures(props: {
       {picturesRefused === null ? null : (
         <p className="text-xs break-words text-muted-foreground">{picturesRefused}</p>
       )}
+    </div>
+  );
+}
+
+/** What a question says of a picture not taken at the commit it asks about. */
+function WorkflowPictureMarkLine({ mark }: { readonly mark: WorkflowPictureMark | null }) {
+  const gt = useGT();
+  if (mark === null) return null;
+  // A builder's picture is told by its step, which is no warning; another commit's is.
+  if (mark.kind === "built" || mark.kind === "fixing") {
+    return (
+      <p className="text-xs break-words text-muted-foreground">
+        {mark.kind === "built"
+          ? gt`Taken while it was being built`
+          : gt`Taken while round ${{ round: mark.round }}'s points were being fixed`}
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs font-medium break-words text-warning-foreground">
+      {mark.kind === "unknown"
+        ? gt`Taken at an unknown commit`
+        : gt`Taken at an older commit, ${{ commit: workflowShortCommit(mark.commit) }}`}
+    </p>
+  );
+}
+
+/**
+ * The run's pictures on a question, newest step first, each marked against the commit `at` it
+ * asks about. Nothing until the run's steps are read.
+ */
+export function WorkflowQuestionPictures(props: {
+  readonly environmentId: EnvironmentId;
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
+  readonly at: string | null;
+}) {
+  if (props.pictured === null) return null;
+  return (
+    <div className="mt-3 border-t pt-2">
+      <p className="text-xs text-muted-foreground">
+        {props.pictured.length === 0 ? (
+          <T>No step of this run took a picture.</T>
+        ) : (
+          <T>The run's pictures</T>
+        )}
+      </p>
+      {props.pictured.map((step) => (
+        <div key={step.name} className="mt-2">
+          <p className="text-xs font-medium break-words">{step.label}</p>
+          <WorkflowStepPictures environmentId={props.environmentId} beat={step} at={props.at} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -2313,12 +2379,15 @@ function WorkflowQuestionCard({
   environmentId,
   question,
   stepTitle,
+  pictured,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
   /** Its step's title, which can say where the run stands. */
   readonly stepTitle: string | null;
+  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
@@ -2383,6 +2452,13 @@ function WorkflowQuestionCard({
       {view.body ? (
         <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
       ) : null}
+      {view.pictures === null ? null : (
+        <WorkflowQuestionPictures
+          environmentId={environmentId}
+          pictured={pictured}
+          at={view.pictures.at}
+        />
+      )}
       {view.links.length === 0 ? null : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {view.links.map((link) => (

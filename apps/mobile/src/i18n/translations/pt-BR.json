@@ -13744,6 +13744,16 @@
   "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
   "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
   "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
+  "a9a3344f015d0be8": "Nenhuma etapa desta execução tirou uma imagem.",
+  "008e855a5df2d382": "Imagens da execução",
+  "f896c412b1f4ca11": "Tirada em um commit desconhecido",
+  "45c74031b8664ea2": ["Tirada em um commit anterior, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Tirada enquanto era construído",
+  "a5a5dca20b8eb559": [
+    "Tirada enquanto os pontos da rodada ",
+    { "i": 1, "v": "v" },
+    " eram corrigidos"
+  ],
   "8f884f76c9a89ee7": "Começar a partir de",
   "154e77071bbb9c81": "Os valores padrão",
   "89e9e7823936e2fb": ["Uma cópia de ", ["from"]],

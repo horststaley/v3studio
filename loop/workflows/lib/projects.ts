@@ -1,6 +1,6 @@
 // The loop's settings: each project's rounds, models, time limits, labels, states, merge method
 // and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps what stays
-// on the machine (the warden, GitHub, keys, boxes, folders) and, until the warden can confirm
+// on the machine (the warden, GitHub, keys, boxes, folders, screens) and, until the warden can confirm
 // such a change, the reviewers and the reviewer's brief. `projects.example.json` shows it all.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -56,6 +56,18 @@ const Entry = Schema.Struct({
   builder: Model,
   /** Two or more, on different models. Each name is one the warden's gate config lists. */
   reviewers: Reviewers,
+  /**
+   * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
+   * (whose model reads images) looked at, or the owner is asked. A change to a `phone` path,
+   * which no box can run, always asks. Unset, no change needs pictures.
+   */
+  pictures: Schema.optional(
+    Schema.Struct({
+      paths: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+      phone: Schema.optional(Schema.Array(Schema.String)),
+      seeing: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
   /** Review rounds before the run asks whether to go on. */
   rounds: Positive,
   merge_method: Schema.Literals(["merge", "squash", "rebase"]),
@@ -609,6 +621,7 @@ export const readProject = (loop: Loop, name: string) =>
         ci: { poll: fields.ci_poll, polls: fields.ci_polls },
         ...(entry.checkout === undefined ? {} : { checkout: entry.checkout }),
         ...(entry.worktrees === undefined ? {} : { worktrees: entry.worktrees }),
+        ...(entry.pictures === undefined ? {} : { pictures: entry.pictures }),
         name,
         warden: machine.warden,
         github: machine.github,

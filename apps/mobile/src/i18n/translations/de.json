@@ -13790,6 +13790,16 @@
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
+  "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
+  "008e855a5df2d382": "Bilder des Laufs",
+  "f896c412b1f4ca11": "Bei einem unbekannten Commit aufgenommen",
+  "45c74031b8664ea2": ["Bei einem älteren Commit aufgenommen, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Aufgenommen, während es gebaut wurde",
+  "a5a5dca20b8eb559": [
+    "Aufgenommen, während die Punkte aus Runde ",
+    { "i": 1, "v": "v" },
+    " behoben wurden"
+  ],
   "8f884f76c9a89ee7": "Ausgehen von",
   "154e77071bbb9c81": "Standardwerte",
   "89e9e7823936e2fb": ["Eine Kopie von ", ["from"]],

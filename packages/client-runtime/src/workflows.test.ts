@@ -26,6 +26,8 @@ import {
   workflowRunChildren,
   workflowRunState,
   workflowOneLine,
+  workflowPictureMark,
+  workflowPicturedSteps,
   workflowSaidStart,
   workflowStartInput,
   workflowStartDrafts,
@@ -407,13 +409,27 @@ describe("readWorkflowQuestion", () => {
       choices: [{ value: "yes", description: null, requireReason: false }],
       body: "Diff is small.",
       links: [],
+      pictures: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
       links: [],
+      pictures: null,
     });
+  });
+
+  it("reads the commit a question's pictures are marked against, when it asks for them", () => {
+    const read = (pictures: unknown) =>
+      readWorkflowQuestion(question("r", { title: "Merge?", choices: [], data: { pictures } }))
+        .pictures;
+    expect(read({ at: "abc123" })).toEqual({ at: "abc123" });
+    expect(read({ at: 5 })).toEqual({ at: null });
+    expect(read({})).toEqual({ at: null });
+    expect(read(["abc123"])).toBeNull();
+    expect(read("abc123")).toBeNull();
+    expect(read(undefined)).toBeNull();
   });
 
   it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
@@ -442,10 +458,73 @@ describe("readWorkflowQuestion", () => {
         ],
         body: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
+        pictures: null,
       });
     } finally {
       URL.parse = parse;
     }
+  });
+});
+
+describe("a question's pictures", () => {
+  const picture = (role: string, commit: string | null) => ({
+    attachmentId: `${role}-${commit}`,
+    caption: "The page",
+    view: "wide light",
+    role,
+    commit,
+    takenAt: at(2),
+    width: 1440,
+    height: 900,
+  });
+
+  it("lists the steps with pictures or a refused line, newest first, and nothing before the steps are read", () => {
+    expect(workflowPicturedSteps(undefined)).toBeNull();
+    expect(workflowPicturedSteps([])).toEqual([]);
+    const built = picture("builder", "b".repeat(40));
+    expect(
+      workflowPicturedSteps([
+        step("build", "agent", at(1), at(2), { title: "Building", pictures: [built] }),
+        step("review/1/first", "agent", at(2), at(3), { picturesRefused: "1 picture refused" }),
+        step("pictures/1", "step", at(3), at(4)),
+      ]),
+    ).toEqual([
+      {
+        name: "review/1/first",
+        label: "Review 1 · first",
+        pictures: [],
+        picturesRefused: "1 picture refused",
+      },
+      { name: "build", label: "Building", pictures: [built], picturesRefused: null },
+    ]);
+  });
+
+  it("tells a builder's picture by its step, and marks another commit's or an unknown one", () => {
+    const head = "a".repeat(40);
+    const older = "c".repeat(40);
+    expect(workflowPictureMark(picture("reviewer", head), "review/2/first", head)).toBeNull();
+    expect(workflowPictureMark(picture("builder", older), "build", head)).toEqual({
+      kind: "built",
+    });
+    expect(workflowPictureMark(picture("builder", older), "fix/2", head)).toEqual({
+      kind: "fixing",
+      round: 2,
+    });
+    expect(workflowPictureMark(picture("builder", null), "fix/3", head)).toEqual({
+      kind: "fixing",
+      round: 3,
+    });
+    expect(workflowPictureMark(picture("reviewer", older), "review/1/first", head)).toEqual({
+      kind: "older",
+      commit: older,
+    });
+    expect(workflowPictureMark(picture("builder", older), "other", head)).toEqual({
+      kind: "older",
+      commit: older,
+    });
+    expect(workflowPictureMark(picture("reviewer", null), "review/2/first", head)).toEqual({
+      kind: "unknown",
+    });
   });
 });
 
