@@ -357,17 +357,41 @@ export const comment = (
  * `description` with `lines` between the marks `start` and `end`: in place of what they held,
  * else under the description's own Known limits heading, else under a new one at its end.
  */
-export const withKnownLimits = (description: string, lines: string, start: string, end: string) => {
+export const withKnownLimits = (
+  description: string,
+  lines: string,
+  start: string,
+  end: string,
+): string => {
   const block = `${start}\n${lines}\n${end}`;
   const from = description.indexOf(start);
   const to = from === -1 ? -1 : description.indexOf(end, from);
   if (to !== -1) return description.slice(0, from) + block + description.slice(to + end.length);
-  // The heading outside any fenced block, where an example could show one.
-  let fenced = false;
+  // A start whose end someone removed is dropped, so no later update spans from it.
+  if (from !== -1) {
+    return withKnownLimits(
+      description.slice(0, from) + description.slice(from + start.length).replace(/^\n/, ""),
+      lines,
+      start,
+      end,
+    );
+  }
+  // The heading outside any fenced block, where an example could show one. A fence closes only
+  // on a line of its own character, at least as long, as Markdown has it.
+  let fence: string | undefined;
   let at = 0;
   for (const line of description.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    else if (!fenced && /^#{1,6} Known limits[ \t]*$/i.test(line)) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence === undefined && mark !== null) fence = mark[1];
+    else if (
+      fence !== undefined &&
+      mark !== null &&
+      mark[1]![0] === fence[0] &&
+      mark[1]!.length >= fence.length &&
+      mark[2]!.trim() === ""
+    )
+      fence = undefined;
+    else if (fence === undefined && /^#{1,6} Known limits[ \t]*$/i.test(line)) {
       const after = at + line.length;
       return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
     }

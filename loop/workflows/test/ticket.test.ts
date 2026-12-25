@@ -1390,6 +1390,28 @@ describe("when reviews don't settle", () => {
     expect(merges(ended.world)).toEqual([{ number: 7, sha: many[5], method: "squash" }]);
   });
 
+  it("leaves an approval the run went on past out of the count", async () => {
+    const points = [6, 5, 4, 3, 0, 1, 0];
+    const base = pointing((round) => points[round - 1]!);
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          // Round 5 approves, but the base moves under it before the merge.
+          if (turn.step === "review/5/second") world.github.pulls.get(7)!.conflicted = true;
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).toContain("fix/5");
+    // Counting round 5 as no points would make round 6's one point look like a rise.
+    expect(ended.world.answered).toEqual([]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
+  });
+
   it("asks when the points come back, and stops on the owner's word", async () => {
     const points = [6, 5, 4, 3, 5];
     const ended = await runTicket(

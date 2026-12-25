@@ -742,7 +742,8 @@ export const ticket = workflow(
     const earlier: Array<Earlier> = [];
     // What the round before left for this one to review, which the rounds' question says.
     let pending: "fix" | "moved" | undefined;
-    // How many points each reviewed round raised, and the round the run last asked to go on in.
+    // How many points each round that asked for changes raised, and the round the run last asked
+    // to go on in.
     const tally: Array<{ round: number; points: number }> = [];
     let asked: number | undefined;
     for (let round = 1; ; round++) {
@@ -867,8 +868,9 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
-      tally.push({ round, points: next.kind === "changes" ? next.findings.length : 0 });
       if (next.kind === "changes") {
+        // Only rounds that asked for changes count: an approval the run went on past isn't one.
+        tally.push({ round, points: next.findings.length });
         last = next.findings
           .map(
             (finding) =>

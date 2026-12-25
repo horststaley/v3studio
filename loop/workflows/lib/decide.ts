@@ -253,8 +253,8 @@ export const ASK_AGAIN = 5;
 
 /**
  * Whether round `round`, whose reviews just asked for changes, asks the owner whether to go on:
- * from `ASK_FROM` on, when the last three reviewed rounds' points aren't each fewer than the
- * round's before, and `ASK_AGAIN` rounds after the run last asked, in `asked`, if it did.
+ * from `ASK_FROM` on, when the last three rounds that asked for changes didn't each raise fewer
+ * points than the one before, and `ASK_AGAIN` rounds after the run last asked, in `asked`, if it did.
  */
 export const asksSooner = (
   round: number,

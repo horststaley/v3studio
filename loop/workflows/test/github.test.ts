@@ -379,10 +379,24 @@ describe("withKnownLimits", () => {
     expect(withKnownLimits(again, "- b", start, end)).toBe(again);
   });
 
+  it("drops a start mark whose end was removed, and keeps the text after it", () => {
+    const description = "Intro\n\n<!-- s -->\n- old\n\n## Known limits\n\n- Owner note";
+    const first = withKnownLimits(description, "- a", start, end);
+    expect(first).toBe(
+      "Intro\n\n- old\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Owner note",
+    );
+    expect(withKnownLimits(first, "- b", start, end)).toBe(first.replace("- a", "- b"));
+  });
+
   it("passes over a Known limits heading in a fenced example", () => {
     const description = "Adds it.\n\n```md\n## Known limits\n```";
     expect(withKnownLimits(description, "- a", start, end)).toBe(
       `${description}\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n`,
+    );
+    // A shorter or other fence inside a longer one is the example's text.
+    const nested = "Adds it.\n\n````md\n```\n~~~~\n## Known limits\n````";
+    expect(withKnownLimits(nested, "- a", start, end)).toBe(
+      `${nested}\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n`,
     );
   });
 });
