@@ -17053,7 +17053,6 @@
     " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
   ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
-  "08cbda46f4044edb": "Not bound",
   "de1ce76602af2a2d": "Another account",
   "27bc969b35a90c51": ["Connect a second ", ["tracker"], " workspace or user."],
   "88800e359e197493": ["For the new ", ["tracker"], " account."],
@@ -23223,17 +23222,6 @@
   "0d20e4ad54010fe6": "Pick a model",
   "dba53c16b76c885d": [["view"], " · taken by the ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]],
-  "256c301edfd84456": "Kept on this server · no projects linked yet. Link a project to a prefix to list its issues.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kept on this server · ", ["count"], " project linked"],
-        "other": ["Kept on this server · ", ["count"], " projects linked"]
-      }
-    ]
-  ],
   "75ff4f50ae6b9bf4": "New issue",
   "64b5c14d5a8933cd": "The issue could not be filed.",
   "0985c6476cce7d11": ["Filed in ", ["target"], "."],
@@ -23330,5 +23318,38 @@
   "bcddd54f1e4f7f4d": "Hide runs with nothing to do",
   "161ab1fed5798949": ["Show ", ["count"], " with nothing to do"],
   "b98c20b1d8015a9d": "Hide details",
-  "5faa5776ef150126": "Show details"
+  "5faa5776ef150126": "Show details",
+  "d509c491ab2fdf1c": "Tickets kept on this server. No project uses them yet.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets kept on this server. ", ["count"], " project uses them."],
+        "other": ["Tickets kept on this server. ", ["count"], " projects use them."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], " tickets"],
+  "49b8de7bdfa92248": "Uses another tracker",
+  "87a9651794cab027": ["Uses ", ["tracker"]],
+  "4a147e7e40cad2c2": "Don't use",
+  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Move ", ["project"], " from another tracker to ", ["to"], "?"],
+  "b341d46985ce0223": "Its tickets there stay, but the app and its workflows stop reading them.",
+  "b44e3cd358628687": ["Move ", ["project"], " from ", ["from"], " to ", ["to"], "?"],
+  "eb01d63420830579": "Its tickets stay on this server, but the app and its workflows stop reading them.",
+  "457b4902f7c65322": [
+    "Its ",
+    ["tracker"],
+    " tickets stay in ",
+    ["place"],
+    ", but the app and its workflows stop reading them."
+  ],
+  "284c4a2bdbe49ac0": "Move",
+  "40be9b1c063318b9": [
+    "Choose which projects keep their tickets in ",
+    ["tracker"],
+    ". The prefix starts each ticket's number, such as GEN-1000."
+  ]
 }

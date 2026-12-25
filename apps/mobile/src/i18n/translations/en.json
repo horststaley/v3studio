@@ -2719,7 +2719,6 @@
   "ff4857d648aecb3d": "Connect",
   "dfee3fb99d0ae924": "Create one",
   "c692c133fd042255": "Disconnect",
-  "08cbda46f4044edb": "Not bound",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "50ae0e89d9005c59": [
     "Pick one or more ",
@@ -13542,17 +13541,6 @@
   "6d755253c0ceca98": "A change applies to runs that start after you save. Runs keep what they started with.",
   "d77efea1b84e0574": "Turned off: no new runs start for it. Its settings are kept.",
   "e017d356bebc3fe0": "Nothing was saved yet. The settings shown are the workflow's own.",
-  "256c301edfd84456": "Kept on this server · no projects linked yet. Link a project to a prefix to list its issues.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kept on this server · ", ["count"], " project linked"],
-        "other": ["Kept on this server · ", ["count"], " projects linked"]
-      }
-    ]
-  ],
   "64b5c14d5a8933cd": "The issue could not be filed.",
   "4c2cd9cc5b2f23ed": "New issue",
   "0985c6476cce7d11": ["Filed in ", ["target"], "."],
@@ -13648,5 +13636,39 @@
   "88520f583bd9918c": "Hide details",
   "97040363f1f62ee7": "Show details",
   "bcddd54f1e4f7f4d": "Hide runs with nothing to do",
-  "161ab1fed5798949": ["Show ", ["count"], " with nothing to do"]
+  "161ab1fed5798949": ["Show ", ["count"], " with nothing to do"],
+  "d509c491ab2fdf1c": "Tickets kept on this server. No project uses them yet.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets kept on this server. ", ["count"], " project uses them."],
+        "other": ["Tickets kept on this server. ", ["count"], " projects use them."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], " tickets"],
+  "49b8de7bdfa92248": "Uses another tracker",
+  "87a9651794cab027": ["Uses ", ["tracker"]],
+  "b585750ca136f35d": "Not linked",
+  "4a147e7e40cad2c2": "Don't use",
+  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Move ", ["project"], " from another tracker to ", ["to"], "?"],
+  "b341d46985ce0223": "Its tickets there stay, but the app and its workflows stop reading them.",
+  "b44e3cd358628687": ["Move ", ["project"], " from ", ["from"], " to ", ["to"], "?"],
+  "eb01d63420830579": "Its tickets stay on this server, but the app and its workflows stop reading them.",
+  "457b4902f7c65322": [
+    "Its ",
+    ["tracker"],
+    " tickets stay in ",
+    ["place"],
+    ", but the app and its workflows stop reading them."
+  ],
+  "40be9b1c063318b9": [
+    "Choose which projects keep their tickets in ",
+    ["tracker"],
+    ". The prefix starts each ticket's number, such as GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Move"
 }
