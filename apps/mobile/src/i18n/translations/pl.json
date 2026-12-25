@@ -14863,5 +14863,11 @@
         "other": ["Przechowywane na tym serwerze · ", ["count"], " połączonego projektu"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
+  "4c2cd9cc5b2f23ed": "Nowe zgłoszenie",
+  "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
+  "a4c844c64cf011ca": "Tworzenie…",
+  "cf52c8d1ae0fb151": "Utwórz zgłoszenie",
+  "35746e918201e730": "Etykiety, oddzielone przecinkami"
 }

@@ -13755,5 +13755,11 @@
         "other": ["Guardado neste servidor · ", ["count"], " projetos vinculados"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "Não foi possível criar a issue.",
+  "4c2cd9cc5b2f23ed": "Nova issue",
+  "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
+  "a4c844c64cf011ca": "Criando…",
+  "cf52c8d1ae0fb151": "Criar issue",
+  "35746e918201e730": "Rótulos, separados por vírgulas"
 }

@@ -15,6 +15,8 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueLabelNames,
+  newIssueTargets,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -253,5 +255,75 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+});
+
+describe("newIssueTargets", () => {
+  const capabilities = (create: boolean) =>
+    ({ create, labels: true }) as unknown as NonNullable<IssueTrackerSummary["capabilities"]>;
+  const tracker = (kind: string, host: string, create: boolean): IssueTrackerSummary => ({
+    tracker: kind as IssueTrackerKind,
+    host,
+    projectCount: 1,
+    capabilities: capabilities(create),
+    configured: true,
+    detail: null,
+  });
+  const answer = (
+    trackers: IssueTrackerSummary[],
+    scopes: NonNullable<IssueListResult["scopes"]>,
+  ): IssueListResult => ({
+    viewers: {},
+    trackers,
+    entries: [],
+    errors: [],
+    nextCursors: {},
+    scopes,
+  });
+
+  it("offers each scope whose tracker files issues, once per project, under a project's title", () => {
+    const web = "web" as ProjectId;
+    const listing = answer(
+      [tracker("v3studio", "v3studio", true), tracker("github", "github.com", false)],
+      [
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: web, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        {
+          projectId: api,
+          tracker: "github" as IssueTrackerKind,
+          host: "github.com",
+          scope: "acme/api",
+        },
+        { projectId: "gone" as ProjectId, tracker: "v3studio" as IssueTrackerKind, scope: "OPS" },
+      ],
+    );
+    const titles: Record<string, string> = { api: "API", web: "Web" };
+    expect(
+      newIssueTargets([[environmentId, listing]], (_, projectId) => titles[projectId]),
+    ).toEqual([
+      {
+        environmentId,
+        projectId: api,
+        projectTitle: "API",
+        tracker: "v3studio",
+        host: "v3studio",
+        scope: "GEN",
+        labels: true,
+      },
+      {
+        environmentId,
+        projectId: web,
+        projectTitle: "Web",
+        tracker: "v3studio",
+        host: "v3studio",
+        scope: "GEN",
+        labels: true,
+      },
+    ]);
+  });
+
+  it("reads label names from one field, trimmed and each once", () => {
+    expect(issueLabelNames(" loop, bug ,, loop,")).toEqual(["loop", "bug"]);
   });
 });

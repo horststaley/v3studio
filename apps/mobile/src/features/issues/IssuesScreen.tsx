@@ -9,6 +9,7 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   createIssuePageRereader,
+  newIssueTargets,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
@@ -277,6 +278,13 @@ export function IssuesScreen(
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
+  const creatable = newIssueTargets(
+    [...held.entries()].map(([environmentId, page]) => [environmentId, page.answer] as const),
+    (environmentId, projectId) =>
+      projects.find(
+        (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
+      )?.title,
+  );
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
     selectDetail({
@@ -455,6 +463,15 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
+              {creatable.length > 0 ? (
+                <Chip
+                  label={gt`New issue`}
+                  icon="plus"
+                  glass
+                  colorScheme={themeAppearance}
+                  onPress={() => navigation.navigate("IssueNew", { targets: creatable })}
+                />
+              ) : null}
               <SavedViewsMenu<IssueSavedViewScope>
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}

@@ -13812,5 +13812,11 @@
         "other": ["Conservé sur ce serveur · ", ["count"], " projets liés"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
+  "4c2cd9cc5b2f23ed": "Nouveau ticket",
+  "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
+  "a4c844c64cf011ca": "Création…",
+  "cf52c8d1ae0fb151": "Créer le ticket",
+  "35746e918201e730": "Libellés, séparés par des virgules"
 }

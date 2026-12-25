@@ -6,6 +6,7 @@ import type {
   IssueListResult,
   IssueListSort,
   IssueScopeRef,
+  IssueTrackerKind,
   IssueTrackerSummary,
   ProjectId,
   SourceControlProviderKind,
@@ -432,3 +433,57 @@ export function issueSearchQuery(typed: string): string {
   const trimmed = typed.trim();
   return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }
+
+/** Somewhere a new issue can be filed: one project's scope on a tracker that files issues. */
+export interface NewIssueTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectTitle: string;
+  readonly tracker: IssueTrackerKind;
+  readonly host: string | undefined;
+  readonly scope: string;
+  readonly labels: boolean;
+}
+
+/** Each scope a listing covers whose tracker can file issues, once per project and scope. */
+export function newIssueTargets(
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  projectTitle: (environmentId: EnvironmentId, projectId: ProjectId) => string | undefined,
+): NewIssueTarget[] {
+  const seen = new Set<string>();
+  return answers.flatMap(([environmentId, answer]) =>
+    (answer.scopes ?? []).flatMap((scope) => {
+      const tracker = answer.trackers.find(
+        (candidate) =>
+          candidate.tracker === scope.tracker &&
+          (scope.host === undefined || candidate.host === scope.host),
+      );
+      const title = projectTitle(environmentId, scope.projectId);
+      const key = JSON.stringify([environmentId, scope.projectId, scope.tracker, scope.scope]);
+      if (tracker?.capabilities?.create !== true || title === undefined || seen.has(key)) return [];
+      seen.add(key);
+      return [
+        {
+          environmentId,
+          projectId: scope.projectId,
+          projectTitle: title,
+          tracker: scope.tracker,
+          host: scope.host ?? tracker.host,
+          scope: scope.scope,
+          labels: tracker.capabilities.labels,
+        },
+      ];
+    }),
+  );
+}
+
+/** Label names typed into one field, separated by commas. */
+export const issueLabelNames = (text: string) =>
+  [
+    ...new Set(
+      text
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name !== ""),
+    ),
+  ].slice(0, 50);

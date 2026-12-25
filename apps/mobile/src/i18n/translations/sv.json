@@ -13628,5 +13628,11 @@
         "other": ["Sparas på den här servern · ", ["count"], " projekt kopplade"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
+  "4c2cd9cc5b2f23ed": "Nytt ärende",
+  "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
+  "a4c844c64cf011ca": "Skapar…",
+  "cf52c8d1ae0fb151": "Skapa ärende",
+  "35746e918201e730": "Etiketter, separerade med kommatecken"
 }

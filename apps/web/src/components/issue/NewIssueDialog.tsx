@@ -1,9 +1,4 @@
-import type {
-  EnvironmentId,
-  IssueListResult,
-  IssueTrackerKind,
-  ProjectId,
-} from "@t3tools/contracts";
+import { issueLabelNames, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
@@ -26,63 +21,10 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 
-/** Somewhere a new issue can be filed: one project's scope on a tracker that files issues. */
-interface NewIssueTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly projectTitle: string;
-  readonly tracker: IssueTrackerKind;
-  readonly host: string | undefined;
-  readonly scope: string;
-  readonly labels: boolean;
-}
-
 type CreatedIssue = Pick<
   NewIssueTarget,
   "environmentId" | "projectId" | "tracker" | "host" | "scope"
 > & { readonly key: string; readonly url: string };
-
-/** Each scope a listing covers whose tracker can file issues, once per project and scope. */
-export function newIssueTargets(
-  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
-  projectTitle: (environmentId: EnvironmentId, projectId: ProjectId) => string | undefined,
-): NewIssueTarget[] {
-  const seen = new Set<string>();
-  return answers.flatMap(([environmentId, answer]) =>
-    (answer.scopes ?? []).flatMap((scope) => {
-      const tracker = answer.trackers.find(
-        (candidate) =>
-          candidate.tracker === scope.tracker &&
-          (scope.host === undefined || candidate.host === scope.host),
-      );
-      const title = projectTitle(environmentId, scope.projectId);
-      const key = JSON.stringify([environmentId, scope.projectId, scope.tracker, scope.scope]);
-      if (tracker?.capabilities?.create !== true || title === undefined || seen.has(key)) return [];
-      seen.add(key);
-      return [
-        {
-          environmentId,
-          projectId: scope.projectId,
-          projectTitle: title,
-          tracker: scope.tracker,
-          host: scope.host ?? tracker.host,
-          scope: scope.scope,
-          labels: tracker.capabilities.labels,
-        },
-      ];
-    }),
-  );
-}
-
-const labelNames = (text: string) =>
-  [
-    ...new Set(
-      text
-        .split(",")
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ].slice(0, 50);
 
 /** Files an issue in one of `targets`: a title, a description, and labels where the tracker has them. */
 export function NewIssueDialog({
@@ -119,7 +61,7 @@ export function NewIssueDialog({
         scope: target.scope,
         title: title.trim(),
         body,
-        labels: target.labels ? labelNames(labels) : [],
+        labels: target.labels ? issueLabelNames(labels) : [],
         assignees: [],
       },
     });

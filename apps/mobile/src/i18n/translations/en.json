@@ -13555,5 +13555,11 @@
         "other": ["Kept on this server · ", ["count"], " projects linked"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "The issue could not be filed.",
+  "4c2cd9cc5b2f23ed": "New issue",
+  "0985c6476cce7d11": ["Filed in ", ["target"], "."],
+  "a4c844c64cf011ca": "Filing…",
+  "cf52c8d1ae0fb151": "Create issue",
+  "35746e918201e730": "Labels, separated by commas"
 }

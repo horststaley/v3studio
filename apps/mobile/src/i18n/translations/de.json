@@ -13801,5 +13801,11 @@
         "other": ["Auf diesem Server gespeichert · ", ["count"], " Projekte verknüpft"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
+  "4c2cd9cc5b2f23ed": "Neues Issue",
+  "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
+  "a4c844c64cf011ca": "Wird angelegt…",
+  "cf52c8d1ae0fb151": "Issue anlegen",
+  "35746e918201e730": "Labels, durch Kommas getrennt"
 }

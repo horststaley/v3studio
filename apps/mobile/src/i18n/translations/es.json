@@ -13767,5 +13767,11 @@
         "other": ["Guardado en este servidor · ", ["count"], " proyectos vinculados"]
       }
     ]
-  ]
+  ],
+  "64b5c14d5a8933cd": "No se pudo crear la incidencia.",
+  "4c2cd9cc5b2f23ed": "Nueva incidencia",
+  "0985c6476cce7d11": ["Se creará en ", ["target"], "."],
+  "a4c844c64cf011ca": "Creando…",
+  "cf52c8d1ae0fb151": "Crear incidencia",
+  "35746e918201e730": "Etiquetas, separadas por comas"
 }
