@@ -8,7 +8,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { needsYouItems, needsYouQuestionKey, needsYouThreadKey } from "./needsYou.ts";
+import {
+  needsYouItems,
+  needsYouQuestionKey,
+  needsYouThreadKey,
+  needsYouUnlisted,
+} from "./needsYou.ts";
 
 const studio = EnvironmentId.make("env-studio");
 const laptop = EnvironmentId.make("env-laptop");
@@ -169,5 +174,20 @@ describe("needsYouItems", () => {
     expect(
       needsYouItems({ workflows: [{ environmentId: studio, snapshot: undefined }], threads: [] }),
     ).toEqual([]);
+  });
+});
+
+describe("needsYouUnlisted", () => {
+  it("counts the open questions each server leaves out of its list", () => {
+    expect(
+      needsYouUnlisted([
+        {
+          environmentId: studio,
+          snapshot: { workflows: [], runs: [], questions: [], unlisted: { runs: 4, questions: 3 } },
+        },
+        { environmentId: laptop, snapshot: { workflows: [], runs: [], questions: [] } },
+        { environmentId: laptop, snapshot: undefined },
+      ]),
+    ).toBe(3);
   });
 });

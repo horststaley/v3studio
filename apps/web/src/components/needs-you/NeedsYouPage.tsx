@@ -11,6 +11,7 @@ import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon, PanelsTopLeftIcon } from "lucide-react";
 
 import { isElectron } from "~/env";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needsYou";
@@ -133,16 +134,20 @@ export function NeedsYouPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/_chat/needs-you" });
   const items = useAtomValue(needsYou.itemsAtom);
+  const unlisted = useAtomValue(needsYou.unlistedAtom);
   const { presentationById } = useEnvironments();
   const servers = new Set(items.map((item) => item.environmentId));
   const picked = items.find((item) => item.key === search.item);
   // Wide, the first card is open; narrow, the list shows until a row is picked.
+  const wide = useMediaQuery("md");
   const open = picked ?? items[0];
   const select = (key: string | undefined) =>
     void navigate({ to: "/needs-you", search: key === undefined ? {} : { item: key } });
   const listProps = {
     items,
-    openKey: open?.key,
+    unlisted,
+    // A row is marked open only while its card shows beside it.
+    openKey: picked?.key ?? (wide ? open?.key : undefined),
     project: projectOf,
     serverLabel: (item: NeedsYouItem) =>
       servers.size > 1

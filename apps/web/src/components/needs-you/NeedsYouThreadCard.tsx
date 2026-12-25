@@ -12,7 +12,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  seedUserInputDraftAnswers,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -52,7 +55,10 @@ export function NeedsYouThreadCard({
   if (approval !== undefined) {
     return (
       <div className="space-y-3">
-        <ThreadApprovalCard entry={{ thread: ref, title: item.thread.title, approval }} />
+        <ThreadApprovalCard
+          key={approval.requestId}
+          entry={{ thread: ref, title: item.thread.title, approval }}
+        />
         {openThread}
       </div>
     );
@@ -63,7 +69,10 @@ export function NeedsYouThreadCard({
     input.responseCapability === "live" &&
     input.responseMode === undefined
   ) {
-    return <UserInputForm item={item} input={input} openThread={openThread} />;
+    // Keyed by request: the next question may reuse this one's question ids, never its drafts.
+    return (
+      <UserInputForm key={input.requestId} item={item} input={input} openThread={openThread} />
+    );
   }
   return (
     <div className="space-y-3">
@@ -87,7 +96,10 @@ function UserInputForm({
   const gt = useGT();
   const canRespond = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
-  const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>({});
+  // A question that comes with an answer filled in, such as an editor's text, starts from it.
+  const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
+    seedUserInputDraftAnswers(input.questions, {}),
+  );
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answers = buildPendingUserInputAnswers(input.questions, drafts);

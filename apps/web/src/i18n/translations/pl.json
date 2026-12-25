@@ -25258,5 +25258,10 @@
   "24054138f13bba1b": "Albo napisz własną odpowiedź",
   "5708eea1701027b1": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
   "5536b6ffc0e02e95": "Wyślij odpowiedź",
-  "ce5255daa2d6b367": ["Potrzebuje Ciebie, czeka: ", ["count"]]
+  "ce5255daa2d6b367": ["Potrzebuje Ciebie, czeka: ", ["count"]],
+  "6d58a7e61ff15120": [
+    "Czeka jeszcze ",
+    ["count"],
+    " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+  ]
 }

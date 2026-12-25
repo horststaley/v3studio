@@ -23613,5 +23613,10 @@
   "24054138f13bba1b": "Ou escreva sua própria resposta",
   "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
   "5536b6ffc0e02e95": "Enviar resposta",
-  "ce5255daa2d6b367": ["Precisam de você, ", ["count"], " esperando"]
+  "ce5255daa2d6b367": ["Precisam de você, ", ["count"], " esperando"],
+  "6d58a7e61ff15120": [
+    "Mais ",
+    ["count"],
+    " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+  ]
 }

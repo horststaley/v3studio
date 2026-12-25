@@ -82,11 +82,17 @@ const inputItem: NeedsYouItem = {
 
 function list(
   items: ReadonlyArray<NeedsYouItem>,
-  props: { openKey?: string; onSelect?: (key: string) => void; server?: string } = {},
+  props: {
+    openKey?: string;
+    unlisted?: number;
+    onSelect?: (key: string) => void;
+    server?: string;
+  } = {},
 ) {
   return (
     <NeedsYouList
       items={items}
+      unlisted={props.unlisted ?? 0}
       openKey={props.openKey}
       project={() => "Lumen"}
       serverLabel={() => props.server ?? null}
@@ -100,6 +106,16 @@ describe("NeedsYouList", () => {
     await using screen = await render(list([]));
     await expect.element(screen.getByText("Nothing needs you right now.")).toBeVisible();
     expect(screen.getByRole("list").query()).toBeNull();
+  });
+
+  it("tells of the questions a server leaves out, instead of saying nothing waits", async () => {
+    await using screen = await render(list([], { unlisted: 3 }));
+    await expect
+      .element(
+        screen.getByText("3 more workflow questions wait that the server leaves out of this list."),
+      )
+      .toBeVisible();
+    expect(screen.getByText("Nothing needs you right now.").query()).toBeNull();
   });
 
   it("shows each kind of wait in the order it is given and marks the open card", async () => {

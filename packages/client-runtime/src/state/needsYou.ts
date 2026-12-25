@@ -154,8 +154,20 @@ export function needsYouItems(input: {
   );
 }
 
+/** Open workflow questions a server leaves out of its list, which only holds its newest waiting runs. */
+export function needsYouUnlisted(workflows: ReadonlyArray<NeedsYouWorkflows>): number {
+  return workflows.reduce((sum, { snapshot }) => sum + (snapshot?.unlisted?.questions ?? 0), 0);
+}
+
 function sameItem(left: NeedsYouItem, right: NeedsYouItem): boolean {
-  if (left.key !== right.key || left.since !== right.since) return false;
+  if (
+    left.key !== right.key ||
+    left.since !== right.since ||
+    left.projectId !== right.projectId ||
+    left.projectEnvironmentId !== right.projectEnvironmentId
+  ) {
+    return false;
+  }
   if (left.kind === "thread") return right.kind === "thread" && left.thread === right.thread;
   return right.kind === "question" && left.question === right.question && left.run === right.run;
 }
@@ -166,7 +178,8 @@ function sameItems(left: ReadonlyArray<NeedsYouItem>, right: ReadonlyArray<Needs
 
 /**
  * The list and its count for one app. `workflowEnvironmentIdsAtom` names the servers with
- * workflows turned on; threads come from every connected server.
+ * workflows turned on, reconnecting ones among them, whose last list stays until they are back;
+ * threads come from every server the app follows.
  */
 export function createNeedsYouAtoms(input: {
   readonly workflowEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
@@ -178,21 +191,24 @@ export function createNeedsYouAtoms(input: {
   >;
   readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
 }) {
-  const itemsAtom = Atom.make((get) => {
+  const workflowsAtom = Atom.make((get): ReadonlyArray<NeedsYouWorkflows> => {
     const environmentIds = get(input.workflowEnvironmentIdsAtom);
-    const workflows =
-      environmentIds.length === 0
-        ? []
-        : get(input.workflowsLiveAcross(JSON.stringify(environmentIds))).map(
-            ({ environmentId, result }) => ({
-              environmentId,
-              snapshot: Option.getOrUndefined(AsyncResult.value(result)),
-            }),
-          );
-    return needsYouItems({ workflows, threads: get(input.threadShellsAtom) });
-  }).pipe(Atom.withEquality(sameItems), Atom.withLabel("needs-you:items"));
-  const countAtom = Atom.make((get) => get(itemsAtom).length).pipe(
+    if (environmentIds.length === 0) return [];
+    return get(input.workflowsLiveAcross(JSON.stringify(environmentIds))).map(
+      ({ environmentId, result }) => ({
+        environmentId,
+        snapshot: Option.getOrUndefined(AsyncResult.value(result)),
+      }),
+    );
+  }).pipe(Atom.withLabel("needs-you:workflows"));
+  const itemsAtom = Atom.make((get) =>
+    needsYouItems({ workflows: get(workflowsAtom), threads: get(input.threadShellsAtom) }),
+  ).pipe(Atom.withEquality(sameItems), Atom.withLabel("needs-you:items"));
+  const unlistedAtom = Atom.make((get) => needsYouUnlisted(get(workflowsAtom))).pipe(
+    Atom.withLabel("needs-you:unlisted"),
+  );
+  const countAtom = Atom.make((get) => get(itemsAtom).length + get(unlistedAtom)).pipe(
     Atom.withLabel("needs-you:count"),
   );
-  return { itemsAtom, countAtom };
+  return { itemsAtom, unlistedAtom, countAtom };
 }

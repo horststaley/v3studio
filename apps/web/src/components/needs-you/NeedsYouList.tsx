@@ -46,8 +46,9 @@ function ItemRow({
         aria-current={selected ? "true" : undefined}
         onClick={onSelect}
         className={cn(
-          "flex w-full cursor-pointer flex-col gap-0.5 border-b px-4 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-          selected && "border-s-2 border-s-primary bg-accent",
+          // Every row keeps the edge, so the picked one's text stays where it was.
+          "flex w-full cursor-pointer flex-col gap-0.5 border-b border-s-2 border-s-transparent px-4 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+          selected && "border-s-primary bg-accent",
         )}
       >
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -90,18 +91,28 @@ function ItemRow({
  */
 export function NeedsYouList({
   items,
+  unlisted,
   openKey,
   project,
   serverLabel,
   onSelect,
 }: {
   readonly items: ReadonlyArray<NeedsYouItem>;
+  /** Open workflow questions the servers leave out of their lists. */
+  readonly unlisted: number;
   readonly openKey: string | undefined;
   readonly project: (item: NeedsYouItem) => ReactNode;
   readonly serverLabel: (item: NeedsYouItem) => string | null;
   readonly onSelect: (key: string) => void;
 }) {
   const gt = useGT();
+  const more =
+    unlisted === 0 ? null : (
+      <p className="px-4 py-3 text-xs text-muted-foreground">
+        {gt`${{ count: unlisted }} more workflow questions wait that the server leaves out of this list.`}
+      </p>
+    );
+  if (items.length === 0 && more !== null) return more;
   if (items.length === 0) {
     return (
       <p className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -110,17 +121,20 @@ export function NeedsYouList({
     );
   }
   return (
-    <ul aria-label={gt`Waiting for you`}>
-      {items.map((item) => (
-        <ItemRow
-          key={item.key}
-          item={item}
-          selected={item.key === openKey}
-          project={project(item)}
-          serverLabel={serverLabel(item)}
-          onSelect={() => onSelect(item.key)}
-        />
-      ))}
-    </ul>
+    <>
+      <ul aria-label={gt`Waiting for you`}>
+        {items.map((item) => (
+          <ItemRow
+            key={item.key}
+            item={item}
+            selected={item.key === openKey}
+            project={project(item)}
+            serverLabel={serverLabel(item)}
+            onSelect={() => onSelect(item.key)}
+          />
+        ))}
+      </ul>
+      {more}
+    </>
   );
 }

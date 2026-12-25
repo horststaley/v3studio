@@ -23686,5 +23686,9 @@
   "24054138f13bba1b": "Oder schreib deine eigene Antwort",
   "5708eea1701027b1": "Dieser Thread wartet auf dich. Seine Anfrage wird im Thread beantwortet.",
   "5536b6ffc0e02e95": "Antwort senden",
-  "ce5255daa2d6b367": ["Braucht dich, ", ["count"], " wartend"]
+  "ce5255daa2d6b367": ["Braucht dich, ", ["count"], " wartend"],
+  "6d58a7e61ff15120": [
+    ["count"],
+    " weitere Workflow-Fragen warten, die der Server nicht in diese Liste aufnimmt."
+  ]
 }
