@@ -23,7 +23,7 @@ export function useWorkflowSettingsOpener(
   if (others.length === 0) return () => open(first.environmentId);
   return () =>
     Dialog.choose(
-      gt`Workflow settings on`,
+      gt`Workflow settings on which server?`,
       servers.map(({ environmentId, label }) => ({
         text: label,
         onPress: () => open(environmentId),

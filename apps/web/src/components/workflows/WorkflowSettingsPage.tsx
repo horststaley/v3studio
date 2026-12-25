@@ -112,6 +112,13 @@ const NONE = "\u0000none";
 const CUSTOM = "\u0000custom";
 const isSettingsError = Schema.is(WorkflowSettingsError);
 
+/**
+ * A save or undo not answered yet, then the version it made. Until the server lists that version
+ * (the file loads again first), the form waits: a save over the old one would be refused, and
+ * edits made meanwhile lost when the new version starts the form again.
+ */
+type PendingSave = "saving" | number;
+
 type FailedToast = ReturnType<typeof toastManager.add>;
 
 /** A long text's address: its settings' name and its key. */
@@ -140,7 +147,7 @@ export function WorkflowSettingsPage({
   // Held above the forms, which start again whenever the server has new values.
   const [edit, setEdit] = useState<BriefEdit | null>(null);
   const [carried, setCarried] = useState<Readonly<Record<string, CarriedEdits | null>>>({});
-  const [made, setMade] = useState<Readonly<Record<string, number>>>({});
+  const [pending, setPending] = useState<Readonly<Record<string, PendingSave | null>>>({});
   const failedRef = useRef<FailedToast | null>(null);
   const returnToRef = useRef<string | null>(null);
   const unsaved = edit !== null && edit.made === null && (edit.saving || edit.text !== edit.base);
@@ -214,9 +221,9 @@ export function WorkflowSettingsPage({
           onCarry={(edits) =>
             setCarried((current) => ({ ...current, [group.declaration.name]: edits }))
           }
-          made={made[group.declaration.name] ?? null}
-          onMade={(version) =>
-            setMade((current) => ({ ...current, [group.declaration.name]: version }))
+          pending={pending[group.declaration.name] ?? null}
+          onPending={(next) =>
+            setPending((current) => ({ ...current, [group.declaration.name]: next }))
           }
           failedRef={failedRef}
           returnToRef={returnToRef}
@@ -242,8 +249,8 @@ function GroupEditor({
   onEdit,
   carried,
   onCarry,
-  made,
-  onMade,
+  pending,
+  onPending,
   failedRef,
   returnToRef,
   onPickEntry,
@@ -260,13 +267,8 @@ function GroupEditor({
   ) => void;
   readonly carried: CarriedEdits | null;
   readonly onCarry: (edits: CarriedEdits | null) => void;
-  /**
-   * The version a save or undo made. Until the server lists it (the file loads again first),
-   * the form waits: a save over the old version would be refused, and edits made meanwhile lost
-   * when the new version starts the form again.
-   */
-  readonly made: number | null;
-  readonly onMade: (version: number) => void;
+  readonly pending: PendingSave | null;
+  readonly onPending: (next: PendingSave | null) => void;
   /** The last "Nothing was saved" message, taken down by the next good save or undo. */
   readonly failedRef: RefObject<FailedToast | null>;
   /** The text a page was opened for, whose row is shown again on the way back. */
@@ -283,8 +285,7 @@ function GroupEditor({
     setForm(next);
   };
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
-  const [saving, setSaving] = useState(false);
-  const busy = saving || (made !== null && group.version < made);
+  const busy = pending === "saving" || (pending !== null && group.version < pending);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
   const canSave = useAtomValue(
@@ -321,19 +322,18 @@ function GroupEditor({
   };
   const saveNow = async () => {
     if (busy || changed === 0) return;
-    setSaving(true);
+    onPending("saving");
     onCarry(null);
     const result = await save({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values: draft },
     });
-    setSaving(false);
+    onPending(result._tag === "Success" ? result.value.version : null);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
     clearFailed();
-    onMade(result.value.version);
     setProblems([]);
   };
   // One text saved on its own page: the server's values with it, and none of the form's other
@@ -347,7 +347,7 @@ function GroupEditor({
       return;
     }
     const { values, carried: edits } = savedAlone(group, draft, at, field.key, text);
-    setSaving(true);
+    onPending("saving");
     // By the time the save answers, another text may be open: only this edit hears of it.
     const sent: BriefEdit = { ...edit, saving: true };
     const answered = (change: Partial<BriefEdit>) =>
@@ -359,7 +359,7 @@ function GroupEditor({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values },
     });
-    setSaving(false);
+    onPending(result._tag === "Success" ? result.value.version : null);
     if (result._tag === "Failure") {
       answered({});
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
@@ -367,21 +367,19 @@ function GroupEditor({
     }
     clearFailed();
     setProblems([]);
-    onMade(result.value.version);
     answered({ made: result.value.version });
   };
   const undoNow = async (version: number) => {
     if (busy) return;
-    setSaving(true);
+    onPending("saving");
     onCarry(null);
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
     });
-    setSaving(false);
+    onPending(result._tag === "Success" ? result.value.version : null);
     if (result._tag === "Success") {
       clearFailed();
-      onMade(result.value.version);
     } else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
   };
 

@@ -122,7 +122,7 @@ function Brief({
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { draft, update } = useSettingsDraft(environmentId, group);
+  const { draft, update, answer } = useSettingsDraft(environmentId, group);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   const canSave = useAtomValue(
@@ -182,14 +182,14 @@ function Brief({
     acting.current = false;
     if (result._tag === "Success") {
       const made = result.value.version;
-      update((current) => ({ ...current, saving: false, made, problems: [] }));
+      answer((current) => ({ ...current, saving: false, made, problems: [] }));
       setEdit((current) => (current === null ? null : { ...current, saving: false, made }));
       return;
     }
     setEdit((current) => (current === null ? null : { ...current, saving: false }));
     const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
     // Still carried: another device's save may have made this one fail, and restarts the form.
-    update((current) => ({
+    answer((current) => ({
       ...current,
       saving: false,
       ...(isSettingsError(error) ? { problems: error.problems } : {}),

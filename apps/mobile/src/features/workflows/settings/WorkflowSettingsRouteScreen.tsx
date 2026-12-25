@@ -147,7 +147,7 @@ function GroupForm({
   const gt = useGT();
   const navigation = useNavigation();
   const { declaration } = group;
-  const { draft, update } = useSettingsDraft(environmentId, group);
+  const { draft, update, answer } = useSettingsDraft(environmentId, group);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
   // Taken in the handler itself: a second tap can land before the busy state renders.
@@ -173,7 +173,7 @@ function GroupForm({
 
   const fail = (error: unknown) => {
     if (isSettingsError(error)) {
-      update((current) => ({ ...current, problems: error.problems }));
+      answer((current) => ({ ...current, problems: error.problems }));
       Dialog.alert(gt`Nothing was saved`, error.message);
       return;
     }
@@ -189,11 +189,11 @@ function GroupForm({
     });
     acting.current = false;
     if (result._tag === "Failure") {
-      update((current) => ({ ...current, saving: false }));
+      answer((current) => ({ ...current, saving: false }));
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
-    update((current) => ({ ...current, saving: false, made: result.value.version, problems: [] }));
+    answer((current) => ({ ...current, saving: false, made: result.value.version, problems: [] }));
   };
   const undoNow = async (version: number) => {
     if (acting.current || busy) return;
@@ -204,7 +204,7 @@ function GroupForm({
       input: { name: declaration.name, baseVersion: group.version, version },
     });
     acting.current = false;
-    update((current) => ({
+    answer((current) => ({
       ...current,
       saving: false,
       ...(result._tag === "Success" ? { made: result.value.version } : {}),

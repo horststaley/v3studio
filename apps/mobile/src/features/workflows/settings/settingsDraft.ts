@@ -43,7 +43,7 @@ export const busyOf = (draft: SettingsDraft, group: WorkflowSettingsGroup) =>
   draft.saving || (draft.made !== null && group.version < draft.made);
 
 // New values on the server, a version or what the files give, start the form again, as the
-// web page's form remounts. The entry shown stays, and so does the wait for a version not listed yet.
+// web page's form remounts. The entry shown stays, and so does the wait for a save or its version.
 export const settled = (
   stored: SettingsDraft | undefined,
   group: WorkflowSettingsGroup,
@@ -58,7 +58,7 @@ export const settled = (
         values: startingValues(group, carried),
         made: made !== null && group.version < made ? made : null,
         entry: stored?.entry ?? null,
-        saving: false,
+        saving: stored?.saving ?? false,
         problems: [],
         carried,
       };
@@ -86,7 +86,18 @@ export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSe
       [environmentId]: { ...mine, [name]: applied(mine[name], group, change) },
     });
   };
-  return { draft, update };
+  // A save's answer goes to the form as it is by then: the group known here is the one that save
+  // began from, and settling on it would undo what came since.
+  const answer = (change: (draft: SettingsDraft) => SettingsDraft) => {
+    const all = appAtomRegistry.get(draftsAtom);
+    const stored = all[environmentId]?.[name];
+    if (stored === undefined) return;
+    appAtomRegistry.set(draftsAtom, {
+      ...all,
+      [environmentId]: { ...all[environmentId], [name]: change(stored) },
+    });
+  };
+  return { draft, update, answer };
 }
 
 /** What leaving the screen would cost: a save under way, or changes not saved. */
