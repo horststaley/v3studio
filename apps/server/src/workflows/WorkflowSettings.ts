@@ -620,42 +620,34 @@ export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(funct
     choices: states.map((state) => ({ value: state.name, label: state.name })),
     problem: states.length === 0 ? "The tracker gives no states for this project." : null,
   });
-  return yield* issues.projectScope(projectId).pipe(
+  return yield* Effect.gen(function* () {
+    const own = yield* issues.projectScope(projectId);
     // A project bound to a tracker also lists its git host's issues, whose states are not the
     // ones the loop moves its tickets through; read them from the project's own tracker.
-    Effect.flatMap((own) =>
-      issues.list({ state: "all", projectId, host: own.host, limit: 1 }).pipe(
-        Effect.flatMap((listed) => {
-          const first = listed.entries.find(
-            (entry) => entry.tracker === own.tracker && entry.scope === own.scope,
-          );
-          if (first !== undefined) {
-            return issues
-              .detail({
-                projectId: first.projectId,
-                tracker: first.tracker,
-                host: first.host,
-                scope: first.scope,
-                key: first.key,
-              })
-              .pipe(Effect.map((detail) => offer(detail.states)));
-          }
-          // No ticket yet: a tracker that keeps its states apart from its tickets still names them.
-          return issues.candidates(own).pipe(
-            Effect.map((candidates) => candidates.states),
-            Effect.orElseSucceed(() => undefined),
-            Effect.map((states) =>
-              states === undefined
-                ? {
-                    choices: [],
-                    problem: "The project has no tickets yet to read its tracker's states from.",
-                  }
-                : offer(states),
-            ),
-          );
-        }),
-      ),
-    ),
-    Effect.catch((error) => Effect.succeed(why(error))),
-  );
+    const listed = yield* issues.list({ state: "all", projectId, host: own.host, limit: 1 });
+    const first = listed.entries.find(
+      (entry) => entry.tracker === own.tracker && entry.scope === own.scope,
+    );
+    if (first !== undefined) {
+      const detail = yield* issues.detail({
+        projectId: first.projectId,
+        tracker: first.tracker,
+        host: first.host,
+        scope: first.scope,
+        key: first.key,
+      });
+      return offer(detail.states);
+    }
+    // No ticket yet: a tracker that keeps its states apart from its tickets still names them.
+    const states = yield* issues.candidates(own).pipe(
+      Effect.map((candidates) => candidates.states),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return states === undefined
+      ? {
+          choices: [],
+          problem: "The project has no tickets yet to read its tracker's states from.",
+        }
+      : offer(states);
+  }).pipe(Effect.catch((error) => Effect.succeed(why(error))));
 });

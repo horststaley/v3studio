@@ -36,7 +36,7 @@ export function linkedPullRequestHost(
   url: string,
 ): string | undefined {
   if (sourceControlClients.find(tracker) !== undefined) return issueHost;
-  return /^https?:\/\/([^/?#]+)/i.exec(url)?.[1]?.toLowerCase();
+  return sourceControlClients.parseChangeRequestUrl(url)?.link.host;
 }
 
 /**

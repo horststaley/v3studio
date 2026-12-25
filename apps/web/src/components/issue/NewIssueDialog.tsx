@@ -10,6 +10,7 @@ import { useId, useState } from "react";
 
 import { issueEnvironment } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -36,15 +37,10 @@ interface NewIssueTarget {
   readonly labels: boolean;
 }
 
-interface CreatedIssue {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly tracker: IssueTrackerKind;
-  readonly host: string | undefined;
-  readonly scope: string;
-  readonly key: string;
-  readonly url: string;
-}
+type CreatedIssue = Pick<
+  NewIssueTarget,
+  "environmentId" | "projectId" | "tracker" | "host" | "scope"
+> & { readonly key: string; readonly url: string };
 
 /** Each scope a listing covers whose tracker can file issues, once per project and scope. */
 export function newIssueTargets(
@@ -130,7 +126,7 @@ export function NewIssueDialog({
     setBusy(false);
     if (result._tag !== "Success") {
       const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : gt`The issue could not be filed.`);
+      setError(readableFailure(failure, gt`The issue could not be filed.`));
       return;
     }
     onCreated({

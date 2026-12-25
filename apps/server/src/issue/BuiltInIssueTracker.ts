@@ -138,6 +138,16 @@ interface IssueRow extends WriterColumns {
   readonly labels_json: string;
 }
 
+const toState = (
+  name: string,
+  category: string | null,
+  closeReason: string | null,
+): IssueState => ({
+  category: category === "closed" ? "closed" : "open",
+  name,
+  ...(closeReason === null ? {} : { closeReason }),
+});
+
 function toSummary(row: IssueRow): TrackerIssueSummary {
   const key = `${row.prefix}-${row.number}`;
   const labels = (JSON.parse(row.labels_json) as Array<IssueLabel | null>).flatMap((label) =>
@@ -150,11 +160,7 @@ function toSummary(row: IssueRow): TrackerIssueSummary {
     title: row.title,
     url: issueUrl(key),
     author: toActor(row),
-    state: {
-      category: closed ? "closed" : "open",
-      name: row.state,
-      ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
-    },
+    state: toState(row.state, row.category, row.close_reason),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     closedAt: closed ? row.closed_at : null,
@@ -230,6 +236,12 @@ function linkedPullRequests(texts: ReadonlyArray<string>): IssueLinkedPullReques
   }
   return [...seen.values()];
 }
+
+/** The number of `key` within `scope`, or null when the key names no issue under that prefix. */
+const keyNumber = (scope: string, key: string) => {
+  const match = KEY.exec(key.trim().toUpperCase());
+  return match === null || match[1] !== scope ? null : Number(match[2]);
+};
 
 const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 
@@ -348,24 +360,11 @@ export const make = Effect.gen(function* () {
   });
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
 
-  const requireScope = (operation: string, prefix: string) =>
-    sql<{ readonly prefix: string }>`
-      SELECT prefix FROM builtin_issue_scopes WHERE prefix = ${prefix}
-    `.pipe(
-      Effect.mapError(sqlFailed(operation)),
-      Effect.flatMap((rows) =>
-        rows.length === 0
-          ? Effect.fail(fail(operation, "not-found", `V3 Studio has no prefix ${prefix}.`))
-          : Effect.void,
-      ),
-    );
-
-  /** The number of `key` within `scope`; a key under another prefix names no issue here. */
   const numberOf = (operation: string, scope: string, key: string) => {
-    const match = KEY.exec(key.trim().toUpperCase());
-    return match === null || match[1] !== scope
+    const number = keyNumber(scope, key);
+    return number === null
       ? Effect.fail(fail(operation, "not-found", `${key} is not a ${scope} issue.`))
-      : Effect.succeed(Number(match[2]));
+      : Effect.succeed(number);
   };
 
   const states = (prefix: string) =>
@@ -374,13 +373,7 @@ export const make = Effect.gen(function* () {
       WHERE prefix = ${prefix}
       ORDER BY position, name
     `.pipe(
-      Effect.map((rows) =>
-        rows.map((row): IssueState => ({
-          category: row.category === "closed" ? "closed" : "open",
-          name: row.name,
-          ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
-        })),
-      ),
+      Effect.map((rows) => rows.map((row) => toState(row.name, row.category, row.close_reason))),
     );
 
   const issueColumns = sql`
@@ -552,10 +545,7 @@ export const make = Effect.gen(function* () {
     }),
 
     getIssueSummaries: Effect.fn("BuiltInIssueTracker.getIssueSummaries")(function* (input) {
-      const numbers = input.keys.flatMap((key) => {
-        const match = KEY.exec(key.trim().toUpperCase());
-        return match === null || match[1] !== input.scope ? [] : [Number(match[2])];
-      });
+      const numbers = input.keys.flatMap((key) => keyNumber(input.scope, key) ?? []);
       if (numbers.length === 0) return [];
       const rows = yield* sql<IssueRow>`
         SELECT ${issueColumns} FROM ${issueFrom}
@@ -567,17 +557,18 @@ export const make = Effect.gen(function* () {
     getIssue: Effect.fn("BuiltInIssueTracker.getIssue")(function* (input) {
       const number = yield* numberOf("getIssue", input.scope, input.key);
       const row = yield* readIssue("getIssue", input.scope, number);
-      const [allStates, page, history, allComments] = yield* Effect.all([
+      const [allStates, history, comments] = yield* Effect.all([
         states(input.scope),
-        commentsPage(input.scope, number, 0),
         sql<HistoryRow>`
           SELECT id, kind, detail, actor_kind, actor_name, actor_ref, created_at
           FROM builtin_issue_history
           WHERE prefix = ${input.scope} AND number = ${number}
           ORDER BY id
         `,
-        sql<{ readonly body: string }>`
-          SELECT body FROM builtin_issue_comments
+        // Every comment, since any of them may name a pull request; the first page is shown.
+        sql<CommentRow>`
+          SELECT id, body, actor_kind, actor_name, actor_ref, created_at
+          FROM builtin_issue_comments
           WHERE prefix = ${input.scope} AND number = ${number}
           ORDER BY id
         `,
@@ -588,10 +579,10 @@ export const make = Effect.gen(function* () {
         viewer: OWNER_LOGIN,
         viewerPermissions: EVERYTHING,
         states: allStates,
-        comments: page.comments,
-        commentsCursor: page.nextCursor,
+        comments: comments.slice(0, COMMENTS_PAGE).map(toComment),
+        commentsCursor: comments.length > COMMENTS_PAGE ? String(COMMENTS_PAGE) : null,
         events: toEvents(history),
-        linkedPullRequests: linkedPullRequests([row.body, ...allComments.map((c) => c.body)]),
+        linkedPullRequests: linkedPullRequests([row.body, ...comments.map((c) => c.body)]),
       };
     }),
 
@@ -611,7 +602,6 @@ export const make = Effect.gen(function* () {
     }),
 
     create: Effect.fn("BuiltInIssueTracker.create")(function* (input) {
-      yield* requireScope("create", input.scope);
       const by = yield* IssueWriterRef;
       const number = yield* sql
         .withTransaction(
@@ -629,7 +619,10 @@ export const make = Effect.gen(function* () {
               WHERE prefix = ${input.scope} AND category = 'open'
               ORDER BY position, name LIMIT 1
             `;
-            if (taken === undefined || first === undefined) {
+            if (taken === undefined) {
+              return yield* fail("create", "not-found", `V3 Studio has no prefix ${input.scope}.`);
+            }
+            if (first === undefined) {
               return yield* fail(
                 "create",
                 "not-found",

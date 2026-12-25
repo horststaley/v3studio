@@ -2,6 +2,7 @@ import type { IssueListEntry } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
+import { isWebUrl } from "~/browser/webUrl";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
@@ -40,7 +41,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
               {seed.scope}
             </span>
-            {/^https?:/i.test(seed.url) ? (
+            {isWebUrl(seed.url) ? (
               <Button
                 size="icon-xs"
                 variant="ghost"

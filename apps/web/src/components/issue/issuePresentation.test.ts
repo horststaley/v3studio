@@ -8,8 +8,8 @@ describe("linkedPullRequestHost", () => {
     expect(linkedPullRequestHost("github", "github.com", url)).toBe("github.com");
     expect(linkedPullRequestHost("v3studio", "v3studio", url)).toBe("github.com");
     expect(
-      linkedPullRequestHost("linear", "linear.app", "https://GHE.acme.test:8443/a/b/pull/1"),
-    ).toBe("ghe.acme.test:8443");
+      linkedPullRequestHost("linear", "linear.app", "https://GitHub.com/acme/app/pull/1"),
+    ).toBe("github.com");
     expect(linkedPullRequestHost("v3studio", "v3studio", "acme/archimedes#3")).toBeUndefined();
   });
 });

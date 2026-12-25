@@ -49,6 +49,7 @@ import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { isWebUrl } from "~/browser/webUrl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
@@ -696,7 +697,7 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            {/^https?:/i.test(detail.url) ? (
+            {isWebUrl(detail.url) ? (
               <InlineButton
                 className={cn("shrink-0 font-medium", currentState.toneClassName)}
                 aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
