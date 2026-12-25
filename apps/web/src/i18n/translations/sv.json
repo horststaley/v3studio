@@ -23498,5 +23498,7 @@
     "Välj vilka projekt som har sina ärenden i ",
     ["tracker"],
     ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Behöver ditt svar",
+  "0c74d1bfbb308dbd": "Svara"
 }

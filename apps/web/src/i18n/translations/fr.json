@@ -23759,5 +23759,7 @@
     "Choisissez quels projets gardent leurs tickets dans ",
     ["tracker"],
     ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Attend votre réponse",
+  "0c74d1bfbb308dbd": "Répondre"
 }
