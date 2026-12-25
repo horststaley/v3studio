@@ -206,6 +206,8 @@ import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
+import * as WorkflowSettings from "../src/workflows/WorkflowSettings.ts";
+import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as WorkflowPictures from "../src/workflows/WorkflowPictures.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
 // oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
@@ -1378,6 +1380,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Workflows.layerDisabled,
         Layer.mock(WorkflowPictures.WorkflowPictures)({}),
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+        Layer.mock(WorkflowSettings.WorkflowSettings)({}),
+        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),

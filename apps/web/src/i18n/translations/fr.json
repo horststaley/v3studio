@@ -23521,6 +23521,116 @@
   "42473bd332ae2a3b": "Elle réessaie d’elle-même, ou Reprendre réessaie maintenant.",
   "c037a1ccf18eab47": [["step"], " · échec"],
   "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]],
+  "5c61461850239a1a": "Impossible de lire les paramètres du workflow",
+  "27dbf61897f2a0f6": "Aucun workflow n'a de paramètres",
+  "ad22a0e4e5000e69": "Un fichier de workflow qui déclare des paramètres avec T3.settings a son formulaire ici.",
+  "1ce275e97ca6fa95": "Rien n'a été enregistré",
+  "985af7dd147add05": "Paramètres à afficher",
+  "cc059f86f0920d11": "Partagé",
+  "2ca81cf2edfbd163": "Lance des exécutions",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Enregistrer",
+        "one": ["Enregistrer ", ["changed"], " modification"],
+        "other": ["Enregistrer ", ["changed"], " modifications"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "secondes",
+  "3079611f0353811f": "minutes",
+  "54cfc941ce5eb384": "heures",
+  "aba3f673b73d9a9a": "jours",
+  "ac3140520860ff19": "semaines",
+  "420d6223a90d1083": "Unité",
+  "81d6edcfb8f05e58": "Choisissez d'abord le projet.",
+  "4eca866525b47030": "Utiliser la valeur par défaut du serveur",
+  "83557aa9b4d1c4a9": [["where"], "désactivé"],
+  "25778e90bcffb8c0": [["where"], "ajouté"],
+  "cf578c48e354b003": [["where"], "supprimé"],
+  "204a6ec18895c1dd": [["where"], "activé"],
+  "a81c3a40131de70c": [["where"], ["title"], " modifié"],
+  "33f26ea7b031bbfb": "aucun",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historique",
+  "2975b2af3046e1bc": "Chargement des paramètres du workflow…",
+  "012f2f5b52c0cbed": "Partagé",
+  "d7b0942fd3dc9dd3": "Désactivé",
+  "3c3c91aede4cf36f": "Activé",
+  "645cda4bd651e224": [
+    "Les exécutions en cours (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") gardent les paramètres avec lesquels elles ont démarré. Une modification s'applique aux exécutions lancées après l'enregistrement."
+  ],
+  "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
+  "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
+  "05f187fb9e8beda0": "Modifié",
+  "58eedc0166d16a3e": "Lecture seule",
+  "dfed4e8836eb9516": "Une modification ici assouplit une vérification : elle attend donc votre confirmation auprès du warden. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
+  "ff2b1b3f373a3e9e": [
+    "Par défaut : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Par défaut : activé",
+  "b1e72993a30d6743": "Par défaut : désactivé",
+  "a87212dee280b4c9": "Aucun",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (introuvable)"
+  ],
+  "b22deab3a031b37c": "La valeur enregistrée ne figure plus parmi les choix. Elle reste jusqu'à ce que vous en choisissiez une autre.",
+  "746590dd269a274e": "Aucune étiquette",
+  "99425b3c1e3bc56c": "Une étiquette enregistrée que le tracker ne liste plus reste jusqu'à ce que vous la retiriez.",
+  "2681d6a48e7ed226": "Le projet n'est pas sur ce serveur, ses branches ne peuvent donc pas être listées.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est plus une branche du projet. Elle reste jusqu'à ce que vous en choisissiez une autre."
+  ],
+  "52907942889a7b58": "Aucun modèle n'est défini.",
+  "588086943b6ac521": "Utiliser la valeur par défaut du serveur · Choisir un modèle",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n'est pas sur ce serveur (introuvable)"
+  ],
+  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Annuler",
+  "b7a7d242d3a3f32f": "Paramètres",
+  "26d5e12afe2aea35": "Paramètres",
+  "82148bd9b30f6361": "millisecondes",
+  "e082466cc5345dcf": "Aucun résultat",
+  "89f3894a3a93c33b": "Un choix enregistré que ce champ ne propose plus reste jusqu'à ce que vous le retiriez.",
+  "4bdcd7a7e0a60909": "activé",
+  "709c52f644d0a54d": "désactivé",
+  "0d20e4ad54010fe6": "Choisir un modèle",
   "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]]
 }

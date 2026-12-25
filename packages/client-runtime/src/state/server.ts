@@ -2213,6 +2213,19 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    // A save loads its file again, so the revision moves on and the settings are read again.
+    workflowSettings: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:settings",
+      tag: WS_METHODS.workflowSettingsGet,
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) => snapshot(get)?.definition?.revision);
+      },
+    }),
+    workflowSettingsChoices: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:settings-choices",
+      tag: WS_METHODS.workflowSettingsChoices,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
@@ -2635,6 +2648,19 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteWorkflowDefinition: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:delete-definition",
       tag: WS_METHODS.workflowsDeleteDefinition,
+      scheduler: workflowDefinitionScheduler,
+      concurrency: workflowDefinitionConcurrency,
+    }),
+    // One settings' saves and undos go one after another: each names the version it edited.
+    saveWorkflowSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:save-settings",
+      tag: WS_METHODS.workflowSettingsSave,
+      scheduler: workflowDefinitionScheduler,
+      concurrency: workflowDefinitionConcurrency,
+    }),
+    undoWorkflowSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:undo-settings",
+      tag: WS_METHODS.workflowSettingsUndo,
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),

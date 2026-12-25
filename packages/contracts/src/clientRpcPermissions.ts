@@ -100,6 +100,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  // The server also refuses a save from anything but a signed-in app: an MCP client holds this too.
+  [WS_METHODS.workflowSettingsSave]: AuthSettingsWriteScope,
+  [WS_METHODS.workflowSettingsUndo]: AuthSettingsWriteScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

@@ -23257,6 +23257,116 @@
   "42473bd332ae2a3b": "Den försöker igen av sig själv, eller så försöker Återuppta nu.",
   "c037a1ccf18eab47": [["step"], " · misslyckades"],
   "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]],
+  "5c61461850239a1a": "Arbetsflödets inställningar kunde inte läsas",
+  "27dbf61897f2a0f6": "Inget arbetsflöde har inställningar",
+  "ad22a0e4e5000e69": "En arbetsflödesfil som deklarerar inställningar med T3.settings får sitt formulär här.",
+  "1ce275e97ca6fa95": "Inget sparades",
+  "985af7dd147add05": "Inställningar att visa",
+  "cc059f86f0920d11": "Gemensamt",
+  "2ca81cf2edfbd163": "Startar körningar",
+  "b7e4ca98517d552d": [
+    [
+      "changed",
+      "plural",
+      {
+        "=0": "Spara",
+        "one": ["Spara ", ["changed"], " ändring"],
+        "other": ["Spara ", ["changed"], " ändringar"]
+      }
+    ]
+  ],
+  "4f1bf962db0f6499": "sekunder",
+  "3079611f0353811f": "minuter",
+  "54cfc941ce5eb384": "timmar",
+  "aba3f673b73d9a9a": "dagar",
+  "ac3140520860ff19": "veckor",
+  "420d6223a90d1083": "Enhet",
+  "81d6edcfb8f05e58": "Välj projektet först.",
+  "4eca866525b47030": "Använd serverns standard",
+  "83557aa9b4d1c4a9": [["where"], "avstängd"],
+  "25778e90bcffb8c0": [["where"], "tillagd"],
+  "cf578c48e354b003": [["where"], "borttagen"],
+  "204a6ec18895c1dd": [["where"], "påslagen"],
+  "a81c3a40131de70c": [["where"], ["title"], " redigerad"],
+  "33f26ea7b031bbfb": "ingen",
+  "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
+  "297f415036fbc412": "Historik",
+  "2975b2af3046e1bc": "Läser in arbetsflödets inställningar…",
+  "012f2f5b52c0cbed": "Gemensamt",
+  "d7b0942fd3dc9dd3": "Av",
+  "3c3c91aede4cf36f": "På",
+  "645cda4bd651e224": [
+    "Pågående körningar (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
+  ],
+  "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
+  "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
+  "05f187fb9e8beda0": "Ändrad",
+  "58eedc0166d16a3e": "Endast läsning",
+  "dfed4e8836eb9516": "En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
+  "ff2b1b3f373a3e9e": [
+    "Standard: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a9f06989b24bbb83": "Standard: på",
+  "b1e72993a30d6743": "Standard: av",
+  "a87212dee280b4c9": "Ingen",
+  "68551e5e2191524b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (hittades inte)"
+  ],
+  "b22deab3a031b37c": "Det sparade värdet finns inte bland valen nu. Det står kvar tills du väljer ett annat.",
+  "746590dd269a274e": "Inga etiketter",
+  "99425b3c1e3bc56c": "En sparad etikett som trackern inte längre listar står kvar tills du tar bort den.",
+  "2681d6a48e7ed226": "Projektet finns inte på den här servern, så dess grenar kan inte listas.",
+  "33316a402bd9e927": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte en gren i projektet nu. Den står kvar tills du väljer en annan."
+  ],
+  "52907942889a7b58": "Ingen modell är vald.",
+  "588086943b6ac521": "Använd serverns standard · Välj en modell",
+  "5fd07b52c386807b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finns inte på den här servern (hittades inte)"
+  ],
+  "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
+  "bb54549f70c0fa56": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6b18f46755830664": "Ångra",
+  "b7a7d242d3a3f32f": "Inställningar",
+  "26d5e12afe2aea35": "Inställningar",
+  "82148bd9b30f6361": "millisekunder",
+  "e082466cc5345dcf": "Inga träffar",
+  "89f3894a3a93c33b": "Ett sparat val som fältet inte längre erbjuder står kvar tills du tar bort det.",
+  "4bdcd7a7e0a60909": "på",
+  "709c52f644d0a54d": "av",
+  "0d20e4ad54010fe6": "Välj en modell",
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]]
 }

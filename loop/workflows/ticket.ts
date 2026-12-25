@@ -20,11 +20,12 @@ import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as proving from "./lib/proving.ts";
 import {
-  loadSettings,
+  LOOP,
+  loadMachine,
   type Project,
   Project as ProjectSchema,
+  projectsOn,
   readProject,
-  type Settings,
   span,
 } from "./lib/projects.ts";
 import {
@@ -63,8 +64,8 @@ const kept = { bookkeeping: true } as const;
 
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
-const settings = loadSettings();
-const entries = Object.entries(settings?.projects ?? {});
+const loop = T3.settings("loop", LOOP);
+const entries = Object.entries(projectsOn(loop));
 
 const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
 
@@ -72,7 +73,7 @@ const TicketRun = Schema.Struct({ project: Schema.String, issue: Issue });
  * The one project entry a ticket is for: the first whose V3 Studio project and labels it has.
  * Intake and the sweep both pick by it, so no ticket gets a run under two entries.
  */
-const entryFor = (projects: Settings["projects"], issue: Issue) => {
+const entryFor = (projects: ReturnType<typeof projectsOn>, issue: Issue) => {
   const labels = new Set(issue.labels.map((label) => label.name));
   return Object.entries(projects).find(
     ([, entry]) =>
@@ -144,7 +145,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
   const kept = worktreesOf(end.id);
   const paths = Option.getOrElse(yield* kept.get, () => []);
-  const read = yield* Effect.result(Effect.try({ try: loadSettings, catch: failure }));
+  const read = yield* Effect.result(Effect.try({ try: loadMachine, catch: failure }));
   const settings = read._tag === "Success" ? read.success : undefined;
   const project = settings?.projects[payload.project];
   // Settings that can't be read keep the record, for a cleanup by hand.
@@ -226,7 +227,7 @@ export const ticket = workflow(
     const p = yield* step(
       "project",
       { returns: ProjectSchema, label: { title: "Reading the project's settings", ...kept } },
-      readProject(name),
+      readProject(loop, name),
     );
     const facts = yield* step(
       "ticket",
@@ -852,7 +853,7 @@ workflow(
         },
       },
       Effect.gen(function* () {
-        const name = entryFor(loadSettings()?.projects ?? {}, issue);
+        const name = entryFor(projectsOn(loop), issue);
         if (name === undefined) return null;
         const { runId } = yield* start(
           ticket,
@@ -867,7 +868,7 @@ workflow(
   }),
 );
 
-const sweep = settings?.sweep ?? "15 minutes";
+const sweep = String(loop.now().shared["sweep"] ?? "15 minutes");
 
 /** What a sweep came to: each open ticket it saw to, and those the engine wouldn't start. */
 const sweptOutcome = (swept: {
@@ -902,7 +903,7 @@ workflow(
       Effect.gen(function* () {
         let started = 0;
         const refused: Array<string> = [];
-        const projects = loadSettings()?.projects ?? {};
+        const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
           const open = yield* issues.list({
             project: entry.project,

@@ -3,7 +3,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { FileCode2Icon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -31,6 +31,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WorkflowSettingsPage } from "./WorkflowSettingsPage";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
 import { WorkflowStartMenu } from "./WorkflowStartMenu";
@@ -51,6 +52,9 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string | undefined;
+  /** Show the workflows' settings instead of the runs, at `entry` when it names one. */
+  readonly settings?: boolean;
+  readonly entry?: string | undefined;
   /** Only what needs you, worked through as a queue, instead of every run. */
   readonly view?: "queue";
   /** The picked question's run shows in place of the question. */
@@ -99,7 +103,8 @@ export function WorkflowsPage() {
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
-  const editing = search.definitions === true || search.file !== undefined;
+  const settingsOpen = search.settings === true && search.definitions !== true;
+  const editing = search.definitions === true || search.file !== undefined || settingsOpen;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
   const runOpen = search.detail === "run";
@@ -189,6 +194,13 @@ export function WorkflowsPage() {
   // The run stays in the address, so the breadcrumb back to the runs reopens it.
   const openDefinitions = (file: string | null) =>
     go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
+  const openSettings = (entry: string | null) =>
+    (search.settings === true ? select : go)({
+      ...env,
+      ...run,
+      settings: true,
+      ...(entry === null ? {} : { entry }),
+    });
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
     environmentId === null || editing || search.pane === undefined
@@ -245,7 +257,11 @@ export function WorkflowsPage() {
                     <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                   </WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbItem current={search.file === undefined}>
-                    {search.file === undefined ? (
+                    {settingsOpen ? (
+                      <h1 className="truncate">
+                        <T context="a workflow's settings">Settings</T>
+                      </h1>
+                    ) : search.file === undefined ? (
                       <h1 className="truncate">
                         <T context="workflow definition files">Definitions</T>
                       </h1>
@@ -344,6 +360,19 @@ export function WorkflowsPage() {
               <Button
                 size="sm"
                 variant="outline"
+                aria-label={gt({ context: "a workflow's settings" })`Settings`}
+                onClick={() => openSettings(null)}
+              >
+                <SlidersHorizontalIcon />
+                <span className="hidden sm:inline">
+                  <T context="a workflow's settings">Settings</T>
+                </span>
+              </Button>
+            )}
+            {environmentId === null || editing ? null : (
+              <Button
+                size="sm"
+                variant="outline"
                 aria-label={gt({ context: "workflow definition files" })`Definitions`}
                 onClick={() => openDefinitions(null)}
               >
@@ -354,7 +383,14 @@ export function WorkflowsPage() {
               </Button>
             )}
           </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
+          {settingsOpen && environmentId !== null ? (
+            <WorkflowSettingsPage
+              key={environmentId}
+              environmentId={environmentId}
+              entry={search.entry ?? null}
+              onPickEntry={openSettings}
+            />
+          ) : editing && !settingsOpen && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
                 <p className="p-6 text-sm text-muted-foreground" role="status">
