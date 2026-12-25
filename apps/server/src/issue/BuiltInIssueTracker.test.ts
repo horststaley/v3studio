@@ -266,5 +266,10 @@ describe("BuiltInIssueTracker", () => {
       BuiltInIssueTracker.parseBuiltInIssueUrl(new URL("https://linear.app/x/issue/GEN-1")),
       null,
     );
+    // A malformed escape is no address, not a crash.
+    assert.strictEqual(
+      BuiltInIssueTracker.parseBuiltInIssueUrl(new URL("v3studio://tickets/%ZZ")),
+      null,
+    );
   });
 });

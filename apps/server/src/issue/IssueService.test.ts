@@ -799,8 +799,23 @@ describe("IssueService with a standalone tracker", () => {
     Effect.gen(function* () {
       const tracker = yield* BuiltInIssueTracker.make;
       const service = yield* makeService({
-        projects: [project({ id: "archimedes" })],
-        trackers: [tracker],
+        // The checkout is on GitHub too, whose newest issue was touched after any ticket here.
+        projects: [project({ id: "archimedes", repository: "acme/archimedes" })],
+        trackers: [
+          tracker,
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.succeed({
+                items: (input.labels?.length ?? 0) > 0 ? [] : [issue("7", "2099-01-01T00:00:00Z")],
+                nextCursor: null,
+              }),
+            getIssue: (input) =>
+              Effect.succeed({
+                ...issue(input.key),
+                states: [{ category: "open" as const, name: "Open" }],
+              }),
+          }),
+        ],
         bindings: { archimedes: { tracker: BuiltInIssueTracker.KIND, scope: "GEN" } },
       });
       const projectId = "archimedes" as ProjectId;

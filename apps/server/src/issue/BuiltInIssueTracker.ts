@@ -84,7 +84,8 @@ const issueUrl = (key: string) => `${URL_PREFIX}${key}`;
 /** `v3studio://tickets/GEN-1000`, the address every built-in issue carries. */
 export function parseBuiltInIssueUrl(url: URL) {
   if (url.href.slice(0, URL_PREFIX.length).toLowerCase() !== URL_PREFIX) return null;
-  const key = decodeURIComponent(url.href.slice(URL_PREFIX.length));
+  // A key is letters, digits and a dash, so nothing in it is escaped.
+  const key = url.href.slice(URL_PREFIX.length);
   const match = KEY.exec(key);
   return match === null ? null : { host: HOST, workspace: HOST, scope: match[1]!, key };
 }

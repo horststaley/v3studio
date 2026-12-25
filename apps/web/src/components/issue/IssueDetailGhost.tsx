@@ -40,14 +40,16 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
               {seed.scope}
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
-              render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
-            >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
-            </Button>
+            {/^https?:/i.test(seed.url) ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
+                render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <ExternalLinkIcon aria-hidden className="size-3.5" />
+              </Button>
+            ) : null}
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
           <h2 className="pr-7 text-base font-semibold leading-snug">{seed.title}</h2>

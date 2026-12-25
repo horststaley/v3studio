@@ -615,9 +615,21 @@ export const trackerChoices = Effect.fn("WorkflowSettings.trackerChoices")(funct
       Effect.catch((error) => Effect.succeed(why(error))),
     );
   }
-  return yield* issues.list({ state: "all", projectId, limit: 1 }).pipe(
-    Effect.flatMap((listed) => {
-      const first = listed.entries[0];
+  return yield* issues.projectScope(projectId).pipe(
+    // A project bound to a tracker also lists its git host's issues, whose states are not the
+    // ones the loop moves its tickets through; read them from the project's own tracker.
+    Effect.flatMap((own) =>
+      issues
+        .list({ state: "all", projectId, host: own.host, limit: 1 })
+        .pipe(
+          Effect.map((listed) =>
+            listed.entries.find(
+              (entry) => entry.tracker === own.tracker && entry.scope === own.scope,
+            ),
+          ),
+        ),
+    ),
+    Effect.flatMap((first) => {
       if (first === undefined) {
         return Effect.succeed({
           choices: [],
