@@ -200,7 +200,8 @@ refused, missing or damaged evaluation gives the controller no evidence. The run
 written by the workflow, not an agent, both as the run's result and as `report.md` in the run's
 folder. Each limit in the payload is required. The controller decides on them; the run also cancels
 a job past the time limit or its own deadline, and gives each job the money left as its cost
-limit. When the trainer can't read a job's state three times in a row, the owner is asked "Try
+limit, whether or not the trainer can read the job then. When the trainer can't read a job's
+state three times in a row, the owner is asked "Try
 again" or "Stop"; when it can't cancel a job, the run stops there. When the run ends, however it
 ends, its jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees
 removed. A job the trainer won't show ended keeps its record, and the cleanup fails, so the run
@@ -212,7 +213,8 @@ What a maintainer could get wrong:
 
 - Archimedes' programs run in steps on this machine, outside every box, with an environment built
   from nothing. The evaluator holds the task keys, so nothing it prints is kept, not even its first
-  line of errors. Only the fields the workflow reads from its report reach the run.
+  line of errors. Only the fields the workflow reads from its report reach the run: its status,
+  split and verdict's name, never the verdict's reason, which is the evaluator's own words.
 - `projects.json` names the checkout, the commit a run requires, and the folder for the runs'
   files. A run refuses a checkout at any other commit, or with changes, and builds it with `make`.
   No box may mount either folder.

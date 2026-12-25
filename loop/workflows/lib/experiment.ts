@@ -145,7 +145,6 @@ const Evidence = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("accepted"),
     verdict: Schema.Literals(archimedes.VERDICTS),
-    reason: Schema.String,
     at: Count,
   }),
   Schema.Struct({ kind: Schema.Literal("rejected"), at: Count }),
@@ -290,7 +289,7 @@ const evidenceText = (evidence: Evidence | undefined, checked: string) =>
   evidence === undefined
     ? `not evaluated, as ${checked}`
     : evidence.kind === "accepted"
-      ? `${evidence.verdict} (${evidence.reason})`
+      ? evidence.verdict
       : evidence.kind === "rejected"
         ? "the evaluator refused the evidence"
         : `no evidence: ${evidence.why}`;
@@ -625,36 +624,16 @@ export const experimentWorkflow = (loop: Loop) =>
                 catch: failure,
               }),
             );
-            if (status.kind !== "read" && ++unread < UNREAD_TRIES) {
-              yield* sleep(`status/${round}/${poll}/wait`, `${payload.poll_seconds} seconds`, {
-                label: { title: "Reading the training job again", ...kept },
-              });
-              continue;
-            }
-            if (status.kind !== "read") {
+            if (status.kind === "read") {
               unread = 0;
-              const why = status.kind === "missing" ? "the trainer has no such job" : status.why;
-              const answer = yield* ask(`trainer/${round}/${poll}`, {
-                kind: "trainer",
-                title: `The trainer can't say what happened to job ${job.job}. Try again?`,
-                choices: [
-                  { value: "Try again", description: "Read the job's state again." },
-                  { value: "Stop", description: "Stop the run; its cleanup cancels the job." },
-                ],
-                data: { body: why },
-                timeout: span(p.timeouts.question),
-              });
-              if (Option.isSome(answer) && answer.value.choice === "Try again") continue;
-              stopReason = `the trainer couldn't read job ${job.job}: ${why}`;
-              break;
+              stepsDone = status.steps;
+              charged = status.charged;
+              if (ENDED_STATES.has(status.state)) {
+                ended = status.state;
+                break;
+              }
             }
-            unread = 0;
-            stepsDone = status.steps;
-            charged = status.charged;
-            if (ENDED_STATES.has(status.state)) {
-              ended = status.state;
-              break;
-            }
+            // At the time limit or the deadline the job is cancelled, whether or not it read.
             const overTime = status.now - prepared.startedAt >= limits.time_seconds;
             if (overTime || status.now >= deadline) {
               const cancelled = yield* step(
@@ -699,16 +678,41 @@ export const experimentWorkflow = (loop: Loop) =>
               break;
             }
             // Never past the time limit or the deadline, so a job is cancelled at either.
-            const wait = Math.max(
-              1,
-              Math.min(
-                payload.poll_seconds,
-                prepared.startedAt + limits.time_seconds - status.now,
-                deadline - status.now,
-              ),
+            const left = Math.min(
+              prepared.startedAt + limits.time_seconds - status.now,
+              deadline - status.now,
             );
+            const wait = Math.max(1, Math.min(payload.poll_seconds, left));
+            if (status.kind !== "read" && ++unread >= UNREAD_TRIES) {
+              unread = 0;
+              const why = status.kind === "missing" ? "the trainer has no such job" : status.why;
+              // Unanswered by the time limit or the deadline, the run stops and its cleanup
+              // cancels the job.
+              const answer = yield* ask(`trainer/${round}/${poll}`, {
+                kind: "trainer",
+                title: `The trainer can't say what happened to job ${job.job}. Try again?`,
+                choices: [
+                  { value: "Try again", description: "Read the job's state again." },
+                  { value: "Stop", description: "Stop the run; its cleanup cancels the job." },
+                ],
+                data: { body: why },
+                timeout: Duration.min(
+                  Duration.fromInputUnsafe(span(p.timeouts.question)),
+                  Duration.seconds(Math.max(1, left)),
+                ),
+              });
+              if (Option.isSome(answer) && answer.value.choice === "Try again") continue;
+              stopReason = `the trainer couldn't read job ${job.job}: ${why}`;
+              break;
+            }
             yield* sleep(`status/${round}/${poll}/wait`, `${wait} seconds`, {
-              label: { title: "Waiting for the training job", ...kept },
+              label: {
+                title:
+                  status.kind === "read"
+                    ? "Waiting for the training job"
+                    : "Reading the training job again",
+                ...kept,
+              },
             });
           }
           checked = { kind: "invalid", why: `the job ended ${ended}` };

@@ -195,7 +195,7 @@ const evaluator = () => {
     ...(rejected
       ? []
       : [
-          `verdict ${plays === "insufficient" ? "insufficient evidence" : plays} gain at least the minimum useful effect`,
+          `verdict ${plays === "insufficient" ? "insufficient evidence" : plays} gain at least the minimum useful effect ${script.key}`,
         ]),
     "",
   ].join("\n");

@@ -363,7 +363,7 @@ export const decide = async (
 // The evaluator: `evaluator run`, on the dev split, its report in a folder it makes itself.
 
 export type Evidence =
-  | { readonly kind: "accepted"; readonly verdict: Verdict; readonly reason: string }
+  | { readonly kind: "accepted"; readonly verdict: Verdict }
   | { readonly kind: "rejected" }
   | { readonly kind: "invalid"; readonly why: string };
 
@@ -394,8 +394,8 @@ export const readReport = (text: string): Evidence => {
   if (said === undefined || found === undefined) {
     return { kind: "invalid", why: "the report has no verdict" };
   }
-  const reason = said.slice(found[0].length + 1).replace(/[^\x20-\x7e]/g, "?");
-  return { kind: "accepted", verdict: found[1], reason: reason.slice(0, 200) };
+  // Only the verdict's name: its reason is the evaluator's own words, which could carry a task key.
+  return { kind: "accepted", verdict: found[1] };
 };
 
 export interface Evaluation {

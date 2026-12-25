@@ -44,7 +44,7 @@ describe("the Archimedes experiment", () => {
     expect(report).toContain("predicted gain 100000 millionths");
     expect(report).toContain("Limits: 600 seconds, 2 rounds, 1000000 micro-dollars");
     expect(report).toMatch(/seed \d+, 2 steps at 250, cost limit 1000000/);
-    expect(report).toContain("Evaluation: improvement (gain at least the minimum useful effect)");
+    expect(report).toContain("Evaluation: improvement\n");
     expect(report).toContain("Spent on the stand-in trainer: 1000 micro-dollars");
     // The checkpoints go once the run ends; the jobs and their charges stay.
     expect(ended.checkpoints).toEqual([]);
@@ -206,16 +206,33 @@ describe("the Archimedes experiment", () => {
     const ended = await runExperiment({
       script: { instant: true, damagedStatus: 3 },
       limits: { rounds: 1 },
+      // A job long enough that its deadline doesn't come before the third read.
+      agent: () => ({ experiments: [experiment("Thirty steps", "baseline", 30)] }),
       answer: () => "Try again",
     });
     expect(ended.answered).toEqual(["trainer/1/3: Try again"]);
     expect(ended.report).toContain("Evaluation: improvement");
   });
 
+  it("cancels a job it can't read at the time limit", async () => {
+    const ended = await runExperiment({
+      script: { faults: { "1": "overrun" }, damagedStatus: 1000 },
+      payload: { poll_seconds: 2 },
+      limits: { time_seconds: 8 },
+      agent: () => ({ experiments: [experiment("Three steps", "baseline", 3)] }),
+      answer: () => "Try again",
+    });
+    expect(callsOf(ended, "trainer", "cancel")).toHaveLength(1);
+    expect(ended.report).toContain("Job ended cancelled at the time limit");
+    expect(callsOf(ended, "evaluator")).toEqual([]);
+  });
+
   it("stops when the owner says so after three unreadable reads", async () => {
     const ended = await runExperiment({
       script: { instant: true, damagedStatus: 3 },
       limits: { rounds: 1 },
+      // A job long enough that its deadline doesn't come before the third read.
+      agent: () => ({ experiments: [experiment("Thirty steps", "baseline", 30)] }),
       answer: () => "Stop",
     });
     expect(stopped(ended)).toMatch(/^the trainer couldn't read job job-[0-9a-f]{16}: exited 1/);

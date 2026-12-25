@@ -70,11 +70,11 @@ describe("the evaluator's report", () => {
     "verdict insufficient evidence too few tasks",
   ];
 
-  it("reads the verdict and its reason once the checksum holds", () => {
+  it("reads the verdict once the checksum holds", () => {
+    // Not the reason: it is the evaluator's own words.
     expect(readReport(signed(body(accepted), "checksum"))).toEqual({
       kind: "accepted",
       verdict: "insufficient",
-      reason: "too few tasks",
     });
     expect(readReport(signed(body(accepted.with(1, "status rejected")), "checksum"))).toEqual({
       kind: "rejected",
