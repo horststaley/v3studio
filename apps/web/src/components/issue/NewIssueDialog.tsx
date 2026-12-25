@@ -1,4 +1,4 @@
-import { issueLabelNames, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
+import { newIssueInput, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
@@ -53,16 +53,7 @@ export function NewIssueDialog({
     setError(null);
     const result = await create({
       environmentId: target.environmentId,
-      input: {
-        projectId: target.projectId,
-        tracker: target.tracker,
-        ...(target.host === undefined ? {} : { host: target.host }),
-        scope: target.scope,
-        title: title.trim(),
-        body,
-        labels: target.labels ? issueLabelNames(labels) : [],
-        assignees: [],
-      },
+      input: newIssueInput(target, { title, body, labels }),
     });
     setBusy(false);
     if (result._tag !== "Success") {

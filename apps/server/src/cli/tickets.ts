@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Argument from "effect/cli/Argument";
@@ -33,10 +33,7 @@ const withTicketDatabase = Effect.fn("tickets.withTicketDatabase")(function* <A>
   // Logs stay quiet: an export without a file goes to stdout.
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
   return yield* run.pipe(
-    Effect.catchTags({
-      TicketBackupError: (error) => Effect.fail(new CliError.UserError({ cause: error.message })),
-      PlatformError: (error) => Effect.fail(new CliError.UserError({ cause: error.message })),
-    }),
+    Effect.mapError((error) => new CliError.UserError({ cause: error.message })),
     Effect.provide(
       SqlitePersistence.layerCliConfig.pipe(
         Layer.provideMerge(ServerConfig.layer(config)),

@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueLabelNames, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
+import { newIssueInput, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -38,16 +38,7 @@ export function IssueNewScreen({
     setError(null);
     const result = await create({
       environmentId: target.environmentId,
-      input: {
-        projectId: target.projectId,
-        tracker: target.tracker,
-        ...(target.host === undefined ? {} : { host: target.host }),
-        scope: target.scope,
-        title: title.trim(),
-        body,
-        labels: target.labels ? issueLabelNames(labels) : [],
-        assignees: [],
-      },
+      input: newIssueInput(target, { title, body, labels }),
     });
     inFlight.current = false;
     setBusy(false);

@@ -11,6 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import * as ServerConfig from "../config.ts";
 import * as BuiltInIssueTracker from "./BuiltInIssueTracker.ts";
@@ -83,7 +85,7 @@ const sqlFailed = (cause: unknown) =>
   new TicketBackupError({ detail: "The ticket database could not be read or written.", cause });
 
 const decodeBackup = Schema.decodeUnknownEffect(Schema.fromJsonString(TicketBackup));
-const encodeBackup = Schema.encodeEffect(Schema.fromJsonString(TicketBackup));
+const encodeBackup = Schema.encodeEffect(fromJsonStringPretty(TicketBackup));
 
 /** The file's text, read back into a backup, or why it is not one. */
 export const parseTicketBackup = (text: string) =>
@@ -99,7 +101,7 @@ export const parseTicketBackup = (text: string) =>
 
 export const formatTicketBackup = (backup: TicketBackup) =>
   encodeBackup(backup).pipe(
-    Effect.map((text) => `${JSON.stringify(JSON.parse(text), null, 2)}\n`),
+    Effect.map((text) => `${text}\n`),
     Effect.mapError(
       (cause) => new TicketBackupError({ detail: "The backup could not be written.", cause }),
     ),
@@ -115,14 +117,10 @@ const writer = (row: WriterRow) => ({
   name: row.actor_name,
   ref: row.actor_ref,
 });
-const groupBy = <R extends { readonly prefix: string; readonly number: number }>(
+const byTicket = <R extends { readonly prefix: string; readonly number: number }>(
   rows: ReadonlyArray<R>,
 ) => {
-  const groups = new Map<string, R[]>();
-  for (const row of rows) {
-    const key = `${row.prefix}-${row.number}`;
-    groups.set(key, [...(groups.get(key) ?? []), row]);
-  }
+  const groups = Map.groupBy(rows, (row) => `${row.prefix}-${row.number}`);
   return (prefix: string, number: number) => groups.get(`${prefix}-${number}`) ?? [];
 };
 
@@ -164,12 +162,12 @@ export const exportTickets = Effect.gen(function* () {
           readonly closed_at: string | null;
         }
       >`SELECT * FROM builtin_issues ORDER BY prefix, number`;
-      const links = groupBy(
+      const links = byTicket(
         yield* sql<{ readonly prefix: string; readonly number: number; readonly label: string }>`
           SELECT prefix, number, label FROM builtin_issue_label_links ORDER BY prefix, number, label
         `,
       );
-      const comments = groupBy(
+      const comments = byTicket(
         yield* sql<
           WriterRow & {
             readonly prefix: string;
@@ -179,7 +177,7 @@ export const exportTickets = Effect.gen(function* () {
           }
         >`SELECT * FROM builtin_issue_comments ORDER BY id`,
       );
-      const history = groupBy(
+      const history = byTicket(
         yield* sql<
           WriterRow & {
             readonly prefix: string;
@@ -190,7 +188,9 @@ export const exportTickets = Effect.gen(function* () {
           }
         >`SELECT * FROM builtin_issue_history ORDER BY id`,
       );
-      const backup: TicketBackup = {
+      const statesOf = Map.groupBy(states, (state) => state.prefix);
+      const labelsOf = Map.groupBy(labels, (label) => label.prefix);
+      return {
         format: FORMAT,
         version: 1,
         exportedAt,
@@ -198,16 +198,15 @@ export const exportTickets = Effect.gen(function* () {
           prefix: scope.prefix,
           nextNumber: scope.next_number,
           createdAt: scope.created_at,
-          states: states
-            .filter((state) => state.prefix === scope.prefix)
-            .map((state) => ({
-              name: state.name,
-              category: state.category,
-              closeReason: state.close_reason,
-            })),
-          labels: labels
-            .filter((label) => label.prefix === scope.prefix)
-            .map((label) => ({ name: label.name, color: label.color })),
+          states: (statesOf.get(scope.prefix) ?? []).map((state) => ({
+            name: state.name,
+            category: state.category,
+            closeReason: state.close_reason,
+          })),
+          labels: (labelsOf.get(scope.prefix) ?? []).map((label) => ({
+            name: label.name,
+            color: label.color,
+          })),
         })),
         issues: issues.map((issue) => ({
           prefix: issue.prefix,
@@ -232,8 +231,7 @@ export const exportTickets = Effect.gen(function* () {
             createdAt: change.created_at,
           })),
         })),
-      };
-      return backup;
+      } satisfies TicketBackup;
     }),
   );
 }).pipe(Effect.mapError(sqlFailed), Effect.withSpan("BuiltInIssueBackup.exportTickets"));
@@ -361,14 +359,14 @@ export const importTickets = Effect.fn("BuiltInIssueBackup.importTickets")(funct
 
 /** `backups/tickets` beside the server's database. */
 export const backupDirectory = Effect.gen(function* () {
-  const { dbPath } = yield* ServerConfig.ServerConfig;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
-  return path.join(path.dirname(dbPath), "backups", "tickets");
+  return path.join(stateDir, "backups", "tickets");
 });
 
 /**
- * Writes today's file unless it is there, then keeps the newest 30 daily files. The file is
- * written beside its final name and renamed, so a half-written one is never kept.
+ * Writes today's file unless it is there, then keeps the newest 30 daily files. The write is
+ * atomic, so a half-written file is never kept.
  */
 export const writeDailyBackup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -384,10 +382,7 @@ export const writeDailyBackup = Effect.gen(function* () {
   if (yield* fs.exists(target).pipe(Effect.mapError(fileFailed))) return null;
   const text = yield* formatTicketBackup(yield* exportTickets);
   yield* Effect.gen(function* () {
-    yield* fs.makeDirectory(directory, { recursive: true });
-    const partial = `${target}.partial`;
-    yield* fs.writeFileString(partial, text);
-    yield* fs.rename(partial, target);
+    yield* writeFileStringAtomically({ filePath: target, contents: text });
     // The file just written stays, even when the clock was set back past the others.
     const daily = (yield* fs.readDirectory(directory)).filter(
       (name) => DAILY_FILE.test(name) && name !== path.basename(target),

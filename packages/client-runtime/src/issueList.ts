@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  IssueCreateInput,
   IssueListCursors,
   IssueListEntry,
   IssueListProjectError,
@@ -438,7 +439,6 @@ export function issueSearchQuery(typed: string): string {
 export interface NewIssueTarget {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly projectTitle: string;
   readonly tracker: IssueTrackerKind;
   readonly host: string | undefined;
   readonly scope: string;
@@ -454,7 +454,7 @@ const STANDALONE_TRACKER_NAMES: Partial<Record<string, string>> = {
 };
 
 /** A tracker's name as people know it: "GitHub", "Linear", "V3 Studio". */
-const issueTrackerName = (tracker: string) =>
+export const issueTrackerName = (tracker: string) =>
   sourceControlClients.find(tracker)?.label ?? STANDALONE_TRACKER_NAMES[tracker] ?? tracker;
 
 /** Adds `more` to each label another label still matches, so every choice reads apart. */
@@ -470,6 +470,7 @@ export function newIssueTargets(
   environmentLabel: (environmentId: EnvironmentId) => string | undefined = () => undefined,
 ): NewIssueTarget[] {
   const seen = new Set<string>();
+  const projectScopes: string[] = [];
   const targets = answers.flatMap(([environmentId, answer]) =>
     (answer.scopes ?? []).flatMap((scope) => {
       const tracker = answer.trackers.find(
@@ -481,11 +482,11 @@ export function newIssueTargets(
       const key = JSON.stringify([environmentId, scope.projectId, scope.tracker, scope.scope]);
       if (tracker?.capabilities?.create !== true || title === undefined || seen.has(key)) return [];
       seen.add(key);
+      projectScopes.push(`${title} · ${scope.scope}`);
       return [
         {
           environmentId,
           projectId: scope.projectId,
-          projectTitle: title,
           tracker: scope.tracker,
           host: scope.host ?? tracker.host,
           scope: scope.scope,
@@ -494,9 +495,8 @@ export function newIssueTargets(
       ];
     }),
   );
-  const withTracker = tellApart(
-    targets.map((target) => `${target.projectTitle} · ${target.scope}`),
-    (index) => issueTrackerName(targets[index]!.tracker),
+  const withTracker = tellApart(projectScopes, (index) =>
+    issueTrackerName(targets[index]!.tracker),
   );
   const labels = tellApart(withTracker, (index) => {
     const environmentId = targets[index]!.environmentId;
@@ -506,7 +506,7 @@ export function newIssueTargets(
 }
 
 /** Label names typed into one field, separated by commas. */
-export const issueLabelNames = (text: string) =>
+const issueLabelNames = (text: string) =>
   [
     ...new Set(
       text
@@ -515,3 +515,18 @@ export const issueLabelNames = (text: string) =>
         .filter((name) => name !== ""),
     ),
   ].slice(0, 50);
+
+/** What a new issue in `target` is filed with; labels are typed into one field, comma-separated. */
+export const newIssueInput = (
+  target: NewIssueTarget,
+  fields: { readonly title: string; readonly body: string; readonly labels: string },
+): IssueCreateInput => ({
+  projectId: target.projectId,
+  tracker: target.tracker,
+  ...(target.host === undefined ? {} : { host: target.host }),
+  scope: target.scope,
+  title: fields.title.trim(),
+  body: fields.body,
+  labels: target.labels ? issueLabelNames(fields.labels) : [],
+  assignees: [],
+});

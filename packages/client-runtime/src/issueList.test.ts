@@ -15,7 +15,7 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
-  issueLabelNames,
+  newIssueInput,
   newIssueTargets,
   rereadIssuePage,
 } from "./issueList.ts";
@@ -305,7 +305,6 @@ describe("newIssueTargets", () => {
       {
         environmentId,
         projectId: api,
-        projectTitle: "API",
         tracker: "v3studio",
         host: "v3studio",
         scope: "GEN",
@@ -315,7 +314,6 @@ describe("newIssueTargets", () => {
       {
         environmentId,
         projectId: web,
-        projectTitle: "Web",
         tracker: "v3studio",
         host: "v3studio",
         scope: "GEN",
@@ -355,7 +353,28 @@ describe("newIssueTargets", () => {
     ]);
   });
 
-  it("reads label names from one field, trimmed and each once", () => {
-    expect(issueLabelNames(" loop, bug ,, loop,")).toEqual(["loop", "bug"]);
+  it("files a new issue with the label names typed, trimmed and each once", () => {
+    const target = {
+      environmentId: "env-1" as EnvironmentId,
+      projectId: "api" as ProjectId,
+      tracker: "v3studio" as IssueTrackerKind,
+      host: undefined,
+      scope: "GEN",
+      labels: true,
+      label: "API · GEN",
+    };
+    const fields = { title: " Fix it ", body: "Body", labels: " loop, bug ,, loop," };
+    expect(newIssueInput(target, fields)).toEqual({
+      projectId: "api",
+      tracker: "v3studio",
+      scope: "GEN",
+      title: "Fix it",
+      body: "Body",
+      labels: ["loop", "bug"],
+      assignees: [],
+    });
+    expect(newIssueInput({ ...target, host: "jira.example", labels: false }, fields)).toMatchObject(
+      { host: "jira.example", labels: [] },
+    );
   });
 });
