@@ -401,6 +401,13 @@ describe("withKnownLimits", () => {
     expect(withKnownLimits(first, "- b", start, end)).toBe(first.replace("- a", "- b"));
   });
 
+  it("takes a line of inline code in triple backticks for no fence", () => {
+    const description = "Run ```vp`check``` first.\n```vp`check```\n\n## Known limits\n\n- Slow.";
+    expect(withKnownLimits(description, "- a", start, end)).toBe(
+      "Run ```vp`check``` first.\n```vp`check```\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
+    );
+  });
+
   it("passes over a Known limits heading in a fenced example", () => {
     const description = "Adds it.\n\n```md\n## Known limits\n```";
     expect(withKnownLimits(description, "- a", start, end)).toBe(

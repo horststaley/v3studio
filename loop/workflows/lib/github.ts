@@ -377,14 +377,16 @@ export const withKnownLimits = (
     );
   }
   // The heading outside any fenced block, where an example could show one. A fence closes only
-  // on a line of its own character, at least as long, as Markdown has it. GitHub's editor saves
+  // on a line of its own character, at least as long, as Markdown has it, and a line of
+  // backticks with a backtick after them is inline code, which opens none. GitHub's editor saves
   // a description with CRLF line ends, whose CR stays at each line's end here.
   let fence: string | undefined;
   let at = 0;
   for (const line of description.split("\n")) {
     const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence === undefined && mark !== null) fence = mark[1];
-    else if (
+    if (fence === undefined && mark !== null) {
+      if (mark[1]![0] === "~" || !mark[2]!.includes("`")) fence = mark[1];
+    } else if (
       fence !== undefined &&
       mark !== null &&
       mark[1]![0] === fence[0] &&
