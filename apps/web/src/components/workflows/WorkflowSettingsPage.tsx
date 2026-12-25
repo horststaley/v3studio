@@ -16,10 +16,12 @@ import {
   WorkflowSettingsError,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { plural, part, T, useGT, useMessages, Var } from "gt-react";
 import {
   ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleHelpIcon,
@@ -30,8 +32,9 @@ import {
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type RefObject, type SetStateAction, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -77,51 +80,108 @@ import {
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import {
   branchNames,
+  type CarriedEdits,
   changedCount,
   fieldGroups,
+  firstLine,
   formKey,
   newEntry,
   newEntryProblem,
   pickedEntry,
   problemsAt,
   sameValue,
+  savedAlone,
   SPAN_UNITS,
   type SpanUnit,
   spanParts,
   spanText,
+  startingValues,
   valueText,
   waitingEntries,
   withEntry,
-  withValue,
+  withField,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
+import { type BriefEdit, WorkflowSettingsBriefPage } from "./WorkflowSettingsBriefPage";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 const NONE = "\u0000none";
 const CUSTOM = "\u0000custom";
 const isSettingsError = Schema.is(WorkflowSettingsError);
 
+/**
+ * A save or undo not answered yet, then the version it made. Until the server lists that version
+ * (the file loads again first), the form waits: a save over the old one would be refused, and
+ * edits made meanwhile lost when the new version starts the form again.
+ */
+type PendingSave = "saving" | number;
+
+type FailedToast = ReturnType<typeof toastManager.add>;
+
+/** A long text's address: its settings' name and its key. */
+const briefId = (name: string, field: WorkflowSettingsField) => `${name}/${field.key}`;
+const isBrief = (field: WorkflowSettingsField) => field.kind === "long-text";
+
 /** The settings the workflow files on a server declare, each drawn as a form from its fields. */
 export function WorkflowSettingsPage({
   environmentId,
   entry,
+  brief,
+  away,
   onPickEntry,
+  onOpenBrief,
 }: {
   readonly environmentId: EnvironmentId;
   readonly entry: string | null;
+  /** The long text open on its own page, as `briefId` names it. */
+  readonly brief: string | null;
+  /** The server's name while it is not connected. */
+  readonly away: string | null;
   readonly onPickEntry: (entry: string | null) => void;
+  readonly onOpenBrief: (entry: string, brief: string | null) => void;
 }) {
   const gt = useGT();
+  // Held above the forms, which start again whenever the server has new values.
+  const [edit, setEdit] = useState<BriefEdit | null>(null);
+  const [carried, setCarried] = useState<Readonly<Record<string, CarriedEdits | null>>>({});
+  const [pending, setPending] = useState<Readonly<Record<string, PendingSave | null>>>({});
+  const failedRef = useRef<FailedToast | null>(null);
+  const returnToRef = useRef<string | null>(null);
+  const unsaved = edit !== null && edit.made === null && (edit.saving || edit.text !== edit.base);
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (!unsaved) return false;
+      if (edit.saving) {
+        toastManager.add({
+          type: "info",
+          title: gt`Saving settings`,
+          description: gt`Wait for the settings to finish saving before leaving.`,
+        });
+        return true;
+      }
+      const leave = await (requestConfirmDialog(
+        gt`Leave without saving? Your changes to this text are lost.`,
+        { variant: "destructive" },
+      ) ?? Promise.resolve(false));
+      if (leave) setEdit(null);
+      return !leave;
+    },
+    enableBeforeUnload: () => unsaved,
+  });
   const query = useEnvironmentQuery(
     serverEnvironment.workflowSettings({ environmentId, input: {} }),
     useMessages(),
   );
   if (query.data === null) {
-    return query.error === null ? (
+    return away !== null ? (
+      <WorkflowsEmpty
+        title={gt`${{ name: away }} is not connected`}
+        description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
+      />
+    ) : query.error === null ? (
       <p className="p-6 text-sm text-muted-foreground" role="status">
         <T>Loading workflow settings…</T>
       </p>
@@ -137,6 +197,13 @@ export function WorkflowSettingsPage({
       />
     );
   }
+  const briefIds = query.data.groups.flatMap(({ declaration }) =>
+    [...declaration.shared, ...declaration.fields]
+      .filter(isBrief)
+      .map((field) => briefId(declaration.name, field)),
+  );
+  // An address naming a text no form has any more shows the forms.
+  const shownBrief = brief !== null && briefIds.includes(brief) ? brief : null;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {query.data.groups.map((group) => (
@@ -146,7 +213,26 @@ export function WorkflowSettingsPage({
           environmentId={environmentId}
           group={group}
           entry={entry}
+          brief={shownBrief}
+          away={away}
+          edit={edit?.name === group.declaration.name ? edit : null}
+          onEdit={setEdit}
+          carried={carried[group.declaration.name] ?? null}
+          onCarry={(edits) =>
+            setCarried((current) => ({ ...current, [group.declaration.name]: edits }))
+          }
+          pending={pending[group.declaration.name] ?? null}
+          onPending={(next) =>
+            setPending((current) => ({ ...current, [group.declaration.name]: next }))
+          }
+          failedRef={failedRef}
+          returnToRef={returnToRef}
           onPickEntry={onPickEntry}
+          onOpenBrief={(at, opened) => {
+            // An edit nothing was typed in doesn't wait for the next visit.
+            if (edit?.made === null && !unsaved) setEdit(null);
+            onOpenBrief(at, opened);
+          }}
         />
       ))}
     </div>
@@ -157,23 +243,49 @@ function GroupEditor({
   environmentId,
   group,
   entry,
+  brief,
+  away,
+  edit,
+  onEdit,
+  carried,
+  onCarry,
+  pending,
+  onPending,
+  failedRef,
+  returnToRef,
   onPickEntry,
+  onOpenBrief,
 }: {
   readonly environmentId: EnvironmentId;
   readonly group: WorkflowSettingsGroup;
   readonly entry: string | null;
+  readonly brief: string | null;
+  readonly away: string | null;
+  readonly edit: BriefEdit | null;
+  readonly onEdit: (
+    next: BriefEdit | null | ((edit: BriefEdit | null) => BriefEdit | null),
+  ) => void;
+  readonly carried: CarriedEdits | null;
+  readonly onCarry: (edits: CarriedEdits | null) => void;
+  readonly pending: PendingSave | null;
+  readonly onPending: (next: PendingSave | null) => void;
+  /** The last "Nothing was saved" message, taken down by the next good save or undo. */
+  readonly failedRef: RefObject<FailedToast | null>;
+  /** The text a page was opened for, whose row is shown again on the way back. */
+  readonly returnToRef: RefObject<string | null>;
   readonly onPickEntry: (entry: string | null) => void;
+  readonly onOpenBrief: (entry: string, brief: string | null) => void;
 }) {
   const gt = useGT();
   const { declaration } = group;
-  const [draft, setDraft] = useState<WorkflowSettingsValues>(group.values);
+  const [draft, setForm] = useState<WorkflowSettingsValues>(() => startingValues(group, carried));
+  // A new edit in the form outdates the carried ones.
+  const setDraft = (next: SetStateAction<WorkflowSettingsValues>) => {
+    if (carried !== null) onCarry(null);
+    setForm(next);
+  };
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
-  const [saving, setSaving] = useState(false);
-  // The version a save or undo made. Until the server lists it (the file loads again first),
-  // the form waits: a save over the old version would be refused, and edits made meanwhile lost
-  // when the new version starts the form again.
-  const [made, setMade] = useState<number | null>(null);
-  const busy = saving || (made !== null && group.version < made);
+  const busy = pending === "saving" || (pending !== null && group.version < pending);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
   const canSave = useAtomValue(
@@ -195,13 +307,14 @@ function GroupEditor({
   const waiting = waitingEntries(group, draft);
   const [adding, setAdding] = useState(false);
 
+  const clearFailed = () => {
+    if (failedRef.current !== null) toastManager.close(failedRef.current);
+    failedRef.current = null;
+  };
   const fail = (error: unknown) => {
-    if (isSettingsError(error)) {
-      setProblems(error.problems);
-      toastManager.add({ type: "error", title: gt`Nothing was saved`, description: error.message });
-      return;
-    }
-    toastManager.add({
+    clearFailed();
+    if (isSettingsError(error)) setProblems(error.problems);
+    failedRef.current = toastManager.add({
       type: "error",
       title: gt`Nothing was saved`,
       description: error instanceof Error ? error.message : String(error),
@@ -209,33 +322,67 @@ function GroupEditor({
   };
   const saveNow = async () => {
     if (busy || changed === 0) return;
-    setSaving(true);
+    onPending("saving");
+    onCarry(null);
     const result = await save({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values: draft },
     });
-    setSaving(false);
+    onPending(result._tag === "Success" ? result.value.version : null);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
-    setMade(result.value.version);
+    clearFailed();
     setProblems([]);
+  };
+  // One text saved on its own page: the server's values with it, and none of the form's other
+  // edits, which are made again on the version this save makes.
+  const saveBrief = async (field: WorkflowSettingsField, text: string) => {
+    if (busy || edit === null) return;
+    const at = shownShared ? null : picked;
+    if (at !== null && group.values.entries[at] === undefined) {
+      setDraft((current) => withField(current, at, field.key, text));
+      onEdit(null);
+      return;
+    }
+    const { values, carried: edits } = savedAlone(group, draft, at, field.key, text);
+    onPending("saving");
+    // By the time the save answers, another text may be open: only this edit hears of it.
+    const sent: BriefEdit = { ...edit, saving: true };
+    const answered = (change: Partial<BriefEdit>) =>
+      onEdit((current) => (current === sent ? { ...sent, saving: false, ...change } : current));
+    onEdit(sent);
+    // Before the save: the new version can be listed before the save answers.
+    onCarry(edits);
+    const result = await save({
+      environmentId,
+      input: { name: declaration.name, baseVersion: group.version, values },
+    });
+    onPending(result._tag === "Success" ? result.value.version : null);
+    if (result._tag === "Failure") {
+      answered({});
+      if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
+      return;
+    }
+    clearFailed();
+    setProblems([]);
+    answered({ made: result.value.version });
   };
   const undoNow = async (version: number) => {
     if (busy) return;
-    setSaving(true);
+    onPending("saving");
+    onCarry(null);
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
     });
-    setSaving(false);
-    if (result._tag === "Success") setMade(result.value.version);
-    else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
+    onPending(result._tag === "Success" ? result.value.version : null);
+    if (result._tag === "Success") {
+      clearFailed();
+    } else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
   };
 
-  const setShared = (key: string, value: Json | undefined) =>
-    setDraft((current) => ({ ...current, shared: withValue(current.shared, key, value) }));
   const setEntry = (
     name: string,
     change: (entry: WorkflowSettingsEntry) => WorkflowSettingsEntry,
@@ -287,6 +434,63 @@ function GroupEditor({
     const project = field.project === undefined ? undefined : values[field.project];
     return typeof project === "string" ? (project as ProjectId) : null;
   };
+  const setValue = (key: string, value: Json | undefined) =>
+    setDraft((current) => withField(current, picked, key, value));
+
+  // A new entry's text kept in the form is unsaved too: leaving the settings asks first.
+  const keptText = names.some(
+    (name) =>
+      group.values.entries[name] === undefined &&
+      declaration.fields.some(
+        (field) =>
+          isBrief(field) &&
+          !field.confirm &&
+          !sameValue(draft.entries[name]?.values[field.key], field.default),
+      ),
+  );
+  useBlocker({
+    shouldBlockFn: async ({ next }) =>
+      keptText &&
+      !(next.pathname === "/workflows" && "settings" in next.search) &&
+      !(await (requestConfirmDialog(gt`Leave without saving? Your changes to this text are lost.`, {
+        variant: "destructive",
+      }) ?? Promise.resolve(false))),
+    enableBeforeUnload: () => keptText,
+  });
+
+  const openField =
+    brief === null || (picked ?? "") !== (entry ?? "")
+      ? undefined
+      : fields.find((field) => isBrief(field) && briefId(declaration.name, field) === brief);
+  if (openField !== undefined) {
+    const saved = values[openField.key];
+    // Over once the server lists the version its save made.
+    const shownEdit =
+      edit !== null &&
+      edit.entry === picked &&
+      edit.field === openField.key &&
+      (edit.made === null || group.version < edit.made)
+        ? edit
+        : null;
+    return (
+      <WorkflowSettingsBriefPage
+        entry={picked}
+        field={openField}
+        saved={typeof saved === "string" ? saved : ""}
+        edit={shownEdit}
+        unsavedEntry={picked !== null && savedEntry === undefined}
+        locked={!canSave || busy}
+        away={away}
+        problems={problemsAt(problems, picked, openField.key).map((problem) => problem.message)}
+        readOnly={openField.confirm ? <ReadOnlyNote /> : null}
+        onBack={() => onOpenBrief(picked ?? "", null)}
+        onEdit={(next) => onEdit(next === null ? null : { ...next, name: declaration.name })}
+        onSave={(text) => void saveBrief(openField, text)}
+      />
+    );
+  }
+  // Another settings' text has the page to itself; this form keeps its edits meanwhile.
+  if (brief !== null && !brief.startsWith(`${declaration.name}/`)) return null;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-6">
@@ -473,33 +677,44 @@ function GroupEditor({
               </p>
             ))}
 
-          {fieldGroups(fields).map(({ group: title, fields: grouped }) => (
-            <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
-              {grouped.map((field) => (
-                <FieldRow
-                  // Per entry, so a control's own state never carries over to another entry.
-                  key={`${discards}/${shownShared ? "" : picked}/${field.key}`}
-                  field={field}
-                  value={values[field.key]}
-                  saved={savedValues[field.key]}
-                  problems={problemsAt(problems, shownShared ? null : picked, field.key)}
-                >
-                  <FieldControl
-                    environmentId={environmentId}
+          {fieldGroups(fields.filter((field) => !isBrief(field))).map(
+            ({ group: title, fields: grouped }) => (
+              <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
+                {grouped.map((field) => (
+                  <FieldRow
+                    // Per entry, so a control's own state never carries over to another entry.
+                    key={`${discards}/${shownShared ? "" : picked}/${field.key}`}
                     field={field}
                     value={values[field.key]}
-                    project={projectOf(field)}
-                    disabled={!canSave || busy || field.confirm}
-                    onChange={(value) =>
-                      shownShared
-                        ? setShared(field.key, value)
-                        : setEntry(picked, (current) => ({
-                            ...current,
-                            values: withValue(current.values, field.key, value),
-                          }))
-                    }
-                  />
-                </FieldRow>
+                    saved={savedValues[field.key]}
+                    problems={problemsAt(problems, shownShared ? null : picked, field.key)}
+                  >
+                    <FieldControl
+                      environmentId={environmentId}
+                      field={field}
+                      value={values[field.key]}
+                      project={projectOf(field)}
+                      disabled={!canSave || busy || field.confirm}
+                      onChange={(value) => setValue(field.key, value)}
+                    />
+                  </FieldRow>
+                ))}
+              </SettingsSection>
+            ),
+          )}
+          {fieldGroups(fields.filter(isBrief)).map(({ group: title, fields: grouped }) => (
+            <SettingsSection key={title ?? ""} title={title ?? declaration.title}>
+              {grouped.map((field) => (
+                <BriefRow
+                  key={field.key}
+                  id={briefId(declaration.name, field)}
+                  field={field}
+                  value={values[field.key]}
+                  changed={!sameValue(values[field.key], savedValues[field.key])}
+                  problems={problemsAt(problems, picked, field.key)}
+                  returnToRef={returnToRef}
+                  onOpen={(id) => onOpenBrief(picked ?? "", id)}
+                />
               ))}
             </SettingsSection>
           ))}
@@ -714,6 +929,88 @@ function Outside({
   );
 }
 
+function ReadOnlyNote() {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <T>
+        A change here loosens a check, so it waits for your confirmation at the warden. Until the
+        app can ask for that, change it in the workflow's files on the server.
+      </T>
+    </p>
+  );
+}
+
+/** A long text as one row: its name, what it is for and its first line. It opens on its own page. */
+function BriefRow({
+  id,
+  field,
+  value,
+  changed,
+  problems,
+  returnToRef,
+  onOpen,
+}: {
+  readonly id: string;
+  readonly field: WorkflowSettingsField;
+  readonly value: Json | undefined;
+  readonly changed: boolean;
+  readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
+  readonly returnToRef: RefObject<string | null>;
+  readonly onOpen: (id: string) => void;
+}) {
+  const line = firstLine(value);
+  return (
+    <button
+      type="button"
+      // Back from its page, the row is where the eye and the keyboard left it.
+      ref={(row) => {
+        if (row === null || returnToRef.current !== id) return;
+        returnToRef.current = null;
+        row.scrollIntoView({ block: "center" });
+        row.focus({ preventScroll: true });
+      }}
+      onClick={() => {
+        returnToRef.current = id;
+        onOpen(id);
+      }}
+      className="flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4"
+    >
+      <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">{field.title}</span>
+          {changed ? (
+            <Badge variant="warning">
+              <T context="a setting edited and not saved yet">Changed</T>
+            </Badge>
+          ) : null}
+          {field.confirm ? (
+            <Badge variant="outline">
+              <LockIcon />
+              <T context="a setting the app cannot change">Read only</T>
+            </Badge>
+          ) : null}
+        </span>
+        {field.help ? (
+          <span className="block text-xs text-muted-foreground">{field.help}</span>
+        ) : null}
+        <span className="block truncate text-sm text-muted-foreground">
+          {line === "" ? <T context="a long text with nothing in it">Empty</T> : line}
+        </span>
+        {problems.map((problem) => (
+          <span
+            key={problem.message}
+            className="block text-xs text-destructive-foreground"
+            role="alert"
+          >
+            {problem.message}
+          </span>
+        ))}
+      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
 function FieldRow({
   field,
   value,
@@ -747,15 +1044,8 @@ function FieldRow({
           ) : null}
         </div>
         {field.help ? <p className="text-xs text-muted-foreground">{field.help}</p> : null}
-        {field.confirm ? (
-          <p className="text-xs text-muted-foreground">
-            <T>
-              A change here loosens a check, so it waits for your confirmation at the warden. Until
-              the app can ask for that, change it in the workflow's files on the server.
-            </T>
-          </p>
-        ) : null}
-        {shownDefault !== null && field.kind !== "long-text" ? (
+        {field.confirm ? <ReadOnlyNote /> : null}
+        {shownDefault !== null ? (
           <p className="text-xs text-muted-foreground">
             <T>
               Default: <Var>{shownDefault}</Var>
@@ -772,9 +1062,7 @@ function FieldRow({
           </p>
         ))}
       </div>
-      <div className={field.kind === "long-text" ? "w-full md:w-[28rem]" : "w-full md:w-72"}>
-        {children}
-      </div>
+      <div className="w-full md:w-72">{children}</div>
     </div>
   );
 }
@@ -958,18 +1246,9 @@ function FieldControl({
           }
         />
       );
+    // Drawn as a BriefRow, which opens it on its own page.
     case "long-text":
-      return (
-        <Textarea
-          className="max-h-96 overflow-y-auto"
-          rows={8}
-          value={typeof value === "string" ? value : ""}
-          readOnly={disabled}
-          aria-label={field.title}
-          placeholder={gt`Empty`}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      );
+      return null;
   }
 }
 

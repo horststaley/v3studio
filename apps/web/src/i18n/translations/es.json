@@ -21169,6 +21169,7 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
+  "2d4542093559e164": "flujo de trabajo workflow ajustes proyectos modelos instrucciones revisores ejecuciones",
   "b626808fb60dc6ad": "html renderizar vista previa cdn scripts estilos fuentes imágenes bloquear privacidad incrustar",
   "dfe998438f4bbf31": "chrome for testing headless shell instalar descargar google storage renderizar",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
@@ -22676,6 +22677,29 @@
     " necesita un motivo."
   ],
   "5b89593fcd070edf": "puede estar atascado",
+  "1e99d2ded339d734": "¿Descartar tus cambios en este texto?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "¿Guardar sin este marcador?",
+        "other": ["¿Guardar sin estos ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Tu texto omite esto, así que el agente no lo sabrá:",
+  "482a43e2349044b5": "Guardar de todos modos",
+  "12385de315b73dba": "Marcadores que rellena la app",
+  "58fea0f43e194bb3": "Escribe uno en el texto y cada ejecución pondrá ahí su propio contenido.",
+  "d8d7cef1907577d1": "Ajustes",
+  "d4bcd303dc164ab1": "Conservar texto",
+  "1bffaf4c4dd55e03": "Guardar",
+  "13aa942f138b3f01": "Editar",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " aún no se ha guardado. Este texto se conserva en el formulario y se guarda con él."
+  ],
   "16f1a3f1b6ae2035": "Este hilo ya no existe.",
   "4963c6955bddfb92": "Cargando el hilo…",
   "11dd359b78813cb2": "Ruta de navegación de flujos de trabajo",
@@ -23460,6 +23484,15 @@
     ") conservan los ajustes con los que empezaron. Un cambio se aplica a las ejecuciones que empiecen después de guardar."
   ],
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " no está conectado. Tu texto se queda aquí hasta que lo esté."
+  ],
+  "9c0c1f026274ec40": "Este texto cambió en el servidor mientras lo editabas. Guardar reemplaza ese cambio; Cancelar lo muestra.",
+  "3e8b97d38d2c6ced": "Vacío",
+  "d0c9adcdd0c84f44": "Guardando los ajustes",
+  "cdfa2c6d628d2e67": "Espera a que se terminen de guardar los ajustes antes de salir.",
+  "f5d18d40a77209f1": "¿Salir sin guardar? Se perderán tus cambios en este texto.",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
   "05f187fb9e8beda0": "Cambiado",
   "58eedc0166d16a3e": "Solo lectura",

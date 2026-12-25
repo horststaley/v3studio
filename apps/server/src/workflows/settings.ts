@@ -3,6 +3,7 @@
 // them through. The values live in the server's own table (`WorkflowSettings.ts`), never in the
 // store, which agents can write.
 import type {
+  WorkflowSettingsBlank,
   WorkflowSettingsChange,
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
@@ -38,6 +39,8 @@ export interface FieldInput {
   readonly from?: WorkflowSettingsSource;
   readonly project?: string;
   readonly spans?: ReadonlyArray<string>;
+  /** For long text: the blanks the workflow fills in, `{{name}}` in the text, and what each becomes. */
+  readonly blanks?: ReadonlyArray<WorkflowSettingsBlank>;
 }
 
 export type ProblemInput =
@@ -116,6 +119,7 @@ export interface Declared {
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BLANK = /^[A-Za-z][\w.]*$/;
 const SPAN = /^(\d+) (millis|seconds?|minutes?|hours?|days?|weeks?)$/;
 // Read as the run reads a span; the declaration's spans are checked before this runs.
 const spanLength = (span: string) =>
@@ -141,6 +145,7 @@ const FIELD_OPTIONS = [
   "from",
   "project",
   "spans",
+  "blanks",
 ];
 const SOURCES: Readonly<Record<string, ReadonlyArray<WorkflowSettingsSource>>> = {
   choice: ["projects", "repos", "branches", "tracker-states"],
@@ -363,6 +368,23 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (input.spans !== undefined && !Array.isArray(input.spans)) {
     throw new Error(`${at}'s spans are a list, as in ["5 minutes", "1 hour"].`);
   }
+  if (input.blanks !== undefined && input.kind !== "long-text") {
+    throw new Error(`${at}: only a long-text field takes \`blanks\`.`);
+  }
+  if (input.blanks !== undefined && !Array.isArray(input.blanks)) {
+    throw new Error(`${at}'s blanks are a list of { name, becomes }.`);
+  }
+  const blanks = input.blanks?.map((blank) => {
+    if (
+      !isRecord(blank) ||
+      typeof blank.name !== "string" ||
+      !BLANK.test(blank.name) ||
+      typeof blank.becomes !== "string"
+    ) {
+      throw new Error(`${at}'s blanks are each { name, becomes }, as in { name: "ticket.title" }.`);
+    }
+    return { name: blank.name, becomes: blank.becomes };
+  });
   const options = input.options?.map((option) => {
     const made = typeof option === "string" ? { value: option, label: option } : option;
     if (!isRecord(made) || typeof made.value !== "string" || typeof made.label !== "string") {
@@ -385,6 +407,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.from === undefined ? {} : { from: input.from }),
     ...(input.project === undefined ? {} : { project: input.project }),
     ...(input.kind === "span" ? { spans: input.spans ?? DEFAULT_SPANS } : {}),
+    ...(blanks === undefined ? {} : { blanks }),
   };
   for (const span of field.spans ?? []) {
     const bad = valueProblem(field, span);

@@ -2572,6 +2572,7 @@
   "6422aaf10e826a7a": "Impede que o computador entre em repouso enquanto os agentes trabalham. Fechar a tampa do notebook ainda o coloca em repouso.",
   "b35682794f0edef1": "Conexões",
   "e629567149ce1724": "Conta T3",
+  "b43641ed4dc3539a": "Workflows",
   "d29aa6295b2ed960": "entrar",
   "15368ca423bc9cd5": "sair",
   "d84e696bb1658803": "login",
@@ -2668,6 +2669,12 @@
   "d35062d3bf8aee3b": "atualizações de provedores",
   "231fe0fdc5cf87a1": "reiniciar",
   "75ae5b22718a4133": "gerenciar ambientes",
+  "5f7021677afdbfe7": "configurações do fluxo de trabalho",
+  "c18bf1cc241b9f4a": "instruções",
+  "564b15b4714cef8f": "revisores",
+  "5a4824588f511bd9": "modelos",
+  "ba6805312b0f0622": "projetos",
+  "08d8265599e385e6": "execuções",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "ambientes vinculados",
@@ -3694,6 +3701,7 @@
   "ae256243ff39801c": "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um no seu computador, em Workflows e depois Definições.",
   "4a5656545d7afcc7": "Todos os tipos",
   "4ac409f8bf70ce6e": "Outras",
+  "e9d379e782a2a9a5": "Configurações do fluxo de trabalho de qual servidor?",
   "3abbdc3094b1008f": "Guia de revisão",
   "05b8028688fb47d5": "Reconecte ou peça a alguém com acesso de escrita para tentar novamente.",
   "3fecff5649026a6e": "Escrever um guia exige conexão e acesso de escrita.",
@@ -13654,11 +13662,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Configurações do fluxo de trabalho",
+  "3df2e56fc246af72": "Instruções",
   "e297ea9f42f1cde6": "Branch",
   "40454d4efae95caa": "Escolhas",
-  "14dec6b00c100151": ["Configurações em ", ["environment"]],
-  "aa0937fd21569dcb": "Configurações",
-  "414e3f6e0e5b0df9": "Vazio",
   "82148bd9b30f6361": "milissegundos",
   "4f1bf962db0f6499": "segundos",
   "3079611f0353811f": "minutos",
@@ -13683,6 +13689,7 @@
     " não é um branch do projeto agora. Ele fica até você escolher outro."
   ],
   "52907942889a7b58": "Nenhum modelo definido.",
+  "5c07d8f2e865bc06": "Indisponível",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " não está neste servidor (não encontrado)"],
   "764e4eda5359cb6c": "Usar o padrão do servidor",
   "4573ce0bfd2c892f": "O projeto não está neste servidor, então seus branches não podem ser listados.",
@@ -13697,6 +13704,21 @@
   "27dbf61897f2a0f6": "Nenhum fluxo de trabalho tem configurações",
   "ad22a0e4e5000e69": "Um arquivo de fluxo de trabalho que declara configurações com T3.settings tem seu formulário aqui.",
   "1ce275e97ca6fa95": "Nada foi salvo",
+  "217692f6867e124d": "Esta configuração não está mais no formulário. Volte às configurações.",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Salvar sem este marcador?",
+        "other": ["Salvar sem estes ", ["count"], " marcadores?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Seu texto deixa isto de fora, então o agente não será informado:",
+  "482a43e2349044b5": "Salvar mesmo assim",
+  "b92d2b0e82ff4001": "Manter texto",
+  "9997e7130ebb9b78": "Salvar",
   "ffff0edf7a09cc98": "Configurações de",
   "cc059f86f0920d11": "Compartilhado",
   "d2ed399c49f37145": [["name"], " (desativado)"],
@@ -13717,6 +13739,19 @@
   "0d090926f151eed5": "Desfazer",
   "f2b33d6152a1e2bb": "Alterado",
   "af2c9663141e8b97": "Somente leitura. Uma alteração aqui afrouxa uma verificação, então ela aguarda sua confirmação no warden. Até o app poder pedir isso, altere nos arquivos do fluxo de trabalho no servidor.",
+  "f480d45a2686f5a3": "Editar",
+  "12385de315b73dba": "Marcadores que o app preenche",
+  "58fea0f43e194bb3": "Escreva um no texto e cada execução coloca ali o próprio conteúdo.",
+  "72036b12d3314ae8": "Esta configuração não está mais aqui. Volte para ver as configurações atuais.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " não está conectado. Seu texto fica aqui até que esteja."
+  ],
+  "9c0c1f026274ec40": "Este texto foi alterado no servidor enquanto você editava. Salvar substitui essa alteração; Cancelar a mostra.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " ainda não foi salvo. Este texto fica no formulário e é salvo com ele."
+  ],
   "9084b2a2c6b50f15": ["Padrão: ", ["value"]],
   "0e328ee93d34b41d": "Padrão: ativado",
   "a0682509427745f6": "Padrão: desativado",
@@ -13739,6 +13774,7 @@
     ") mantêm as configurações com que começaram. Uma alteração vale para as execuções iniciadas depois de salvar."
   ],
   "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
+  "3e8b97d38d2c6ced": "Vazio",
   "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
   "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
   "64b5c14d5a8933cd": "Não foi possível criar a issue.",
@@ -13795,6 +13831,8 @@
     " no servidor o liste. Suas configurações somente leitura também vêm de lá."
   ],
   "4c069cfee965a908": "Salve para ver o que ele precisa no servidor.",
+  "05f187fb9e8beda0": "Alterado",
+  "58eedc0166d16a3e": "Somente leitura",
   "325e7764724adb29": "Precisam de você",
   "022900589d616a01": "Não foi possível enviar a resposta.",
   "b0c9e883d8069750": ["Resposta para ", ["header"]],

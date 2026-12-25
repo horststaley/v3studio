@@ -33,6 +33,7 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SmartphoneIcon,
+  WorkflowIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -72,6 +73,7 @@ import {
   useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
@@ -116,6 +118,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
+  "/settings/workflows": WorkflowIcon,
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
@@ -132,6 +135,9 @@ const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
+
+/** Workflows opens its own page, and Back returns from it to Settings. */
+const leavesSettings = (to: SettingsPath) => to === "/settings/workflows";
 
 function scrollResultIntoView(row: HTMLElement | null) {
   row?.scrollIntoView({ block: "nearest" });
@@ -163,6 +169,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
+    useWorkflowEnvironmentIds().length > 0,
   );
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
@@ -224,7 +231,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     void navigate({
       to,
       hash: "",
-      replace: true,
+      replace: !leavesSettings(to),
       hashScrollIntoView: false,
     });
   };
@@ -247,7 +254,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     void navigate({
       to: item.to,
       hash: targetId,
-      replace: true,
+      replace: !leavesSettings(item.to),
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });

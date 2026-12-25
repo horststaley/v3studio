@@ -95,7 +95,7 @@ describe("searchSettings", () => {
 
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(false, enabled, false).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "mcp",
         filterAvailableSettingsSearchItems({
@@ -110,6 +110,26 @@ describe("searchSettings", () => {
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/tools")).toBe(enabled);
       expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+    }
+  });
+
+  it("shows Workflows in nav and search only when an environment has workflows on", () => {
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
+      const searchPaths = searchSettings(
+        "workflows",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasWorkflowEnvironment: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/workflows")).toBe(enabled);
+      expect(searchPaths.includes("/settings/workflows")).toBe(enabled);
     }
   });
 

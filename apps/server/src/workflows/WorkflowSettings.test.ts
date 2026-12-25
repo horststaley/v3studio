@@ -181,6 +181,16 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
     "1 hour",
   ]);
   wrong(shared({ kind: "switch" }, "constructor"), "name a field with letters");
+  // A long text's blanks reach the app as declared.
+  const blanks = [{ name: "ticket.title", becomes: "The ticket's title" }];
+  assert.deepStrictEqual(
+    declare("loop", shared({ kind: "long-text", blanks })).declaration.shared[0]?.blanks,
+    blanks,
+  );
+  wrong(shared({ kind: "text", blanks }), "only a long-text field takes `blanks`");
+  wrong(shared({ kind: "long-text", blanks: "ticket" }), `field "a"'s blanks are a list`);
+  wrong(shared({ kind: "long-text", blanks: [{ name: "a b", becomes: "x" }] }), "blanks are each");
+  wrong(shared({ kind: "long-text", blanks: [{ name: "a" }] }), "blanks are each");
   // A typo must not leave a protected field writable.
   wrong(shared({ kind: "switch", confirm: "true" }), `field "a"'s confirm is true or false`);
   wrong(shared({ kind: "switch", optional: 1 }), `field "a"'s optional is true or false`);

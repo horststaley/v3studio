@@ -21297,6 +21297,7 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
+  "2d4542093559e164": "workflow paramètres projets modèles consignes relecteurs exécutions",
   "b626808fb60dc6ad": "html rendu aperçu cdn scripts styles polices images bloquer confidentialité intégrer",
   "dfe998438f4bbf31": "chrome for testing headless shell installer télécharger google storage rendu",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
@@ -22791,6 +22792,29 @@
     " nécessite une raison."
   ],
   "5b89593fcd070edf": "peut-être bloquée",
+  "1e99d2ded339d734": "Abandonner vos modifications de ce texte ?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Enregistrer sans cet espace réservé ?",
+        "other": ["Enregistrer sans ces ", ["count"], " espaces réservés ?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Votre texte omet ceci, l'agent n'en sera donc pas informé :",
+  "482a43e2349044b5": "Enregistrer quand même",
+  "12385de315b73dba": "Espaces réservés remplis par l'app",
+  "58fea0f43e194bb3": "Écrivez-en un dans le texte et chaque exécution y met son propre contenu.",
+  "d8d7cef1907577d1": "Paramètres",
+  "d4bcd303dc164ab1": "Garder le texte",
+  "1bffaf4c4dd55e03": "Enregistrer",
+  "13aa942f138b3f01": "Modifier",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " n'est pas encore enregistré. Ce texte est gardé dans le formulaire et enregistré avec lui."
+  ],
   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
   "4963c6955bddfb92": "Chargement du fil…",
   "11dd359b78813cb2": "Fil d’Ariane des workflows",
@@ -23565,6 +23589,15 @@
     ") gardent les paramètres avec lesquels elles ont démarré. Une modification s'applique aux exécutions lancées après l'enregistrement."
   ],
   "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " n'est pas connecté. Votre texte reste ici jusqu'à ce qu'il le soit."
+  ],
+  "9c0c1f026274ec40": "Ce texte a été modifié sur le serveur pendant que vous l'éditiez. Enregistrer remplace cette modification ; Annuler l'affiche.",
+  "3e8b97d38d2c6ced": "Vide",
+  "d0c9adcdd0c84f44": "Enregistrement des paramètres",
+  "cdfa2c6d628d2e67": "Attendez la fin de l'enregistrement des paramètres avant de quitter.",
+  "f5d18d40a77209f1": "Quitter sans enregistrer ? Vos modifications de ce texte seront perdues.",
   "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
   "05f187fb9e8beda0": "Modifié",
   "58eedc0166d16a3e": "Lecture seule",

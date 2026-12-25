@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  BLANKS,
   builderBrief,
+  dispatchBrief,
   EARLIER_LIMIT,
   type Earlier,
   earlierRounds,
@@ -32,6 +34,40 @@ describe("fill", () => {
   });
   it("throws on a name the brief has no value for", () => {
     expect(() => fill("{{nope}}", { a: "x" })).toThrow(/names \{\{nope\}\}/);
+  });
+});
+
+describe("the blanks the settings page lists", () => {
+  /** The names a template may use, as the error for one it may not lists them. */
+  const taken = (brief: (template: string) => string) => {
+    try {
+      brief("{{nope}}");
+    } catch (error) {
+      return String(error).split("one of: ")[1]?.replace(/\.$/, "").split(", ");
+    }
+    return undefined;
+  };
+  it("are the ones each brief is filled in with, no more and no fewer", () => {
+    const names = (blanks: ReadonlyArray<{ readonly name: string }>) =>
+      blanks.map(({ name }) => name).toSorted();
+    const at = { repo: "owner/repo", base: "main" };
+    expect(
+      taken((dispatch) => dispatchBrief({ ...templates, dispatch }, ticket, at))?.toSorted(),
+    ).toEqual(names(BLANKS.dispatch));
+    expect(
+      taken((builder) => builderBrief({ ...templates, builder }, ticket, build))?.toSorted(),
+    ).toEqual(names(BLANKS.builder));
+    expect(
+      taken((reviewer) =>
+        reviewerBrief({ ...templates, reviewer }, ticket, {
+          ...at,
+          branch: "loop/gen-1",
+          pr: 7,
+          head: HEAD,
+          round: 1,
+        }),
+      )?.toSorted(),
+    ).toEqual(names(BLANKS.reviewer));
   });
 });
 

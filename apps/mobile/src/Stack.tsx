@@ -154,6 +154,7 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
+import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
 import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
 import {
   WorkflowSettingsBranchRouteScreen,
@@ -236,6 +237,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   WorkflowSettings: msg("Workflow settings"),
+  WorkflowSettingsBrief: msg({ context: "noun, page title for one brief's text" })`Brief`,
   WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
   WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
   SettingsLegal: msg("Legal"),
@@ -845,6 +847,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     WorkflowSettings: createNativeStackScreen({
       screen: WorkflowSettingsRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsBrief: createNativeStackScreen({
+      screen: WorkflowSettingsBriefRouteScreen,
       options: settingsPage(),
     }),
     WorkflowSettingsModel: createNativeStackScreen({

@@ -23,17 +23,18 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { use, useState } from "react";
+import { use, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -46,6 +47,7 @@ import { serverEnvironment } from "../../state/server";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { reportFailure } from "./WorkflowStepCard";
+import { useWorkflowSettingsOpener } from "./useWorkflowSettingsOpener";
 import { workflowStartSections } from "./workflowStart.logic";
 import { startDrafts } from "./workflowStartDrafts";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
@@ -342,9 +344,40 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
     )["needs-you"],
   }));
 
-/** The Workflows tab: what waits on you first, in every environment this device is connected to. */
-export function WorkflowsScreen() {
+/** The Workflows tab: its header, with the settings, over the runs. */
+export function WorkflowsScreen(props: { readonly headerTrailing?: ReactNode }) {
+  const gt = useGT();
   const navigation = useNavigation();
+  // The native tab bar draws a tab's header before the tab is opened, and none of its body.
+  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const openSettings = useWorkflowSettingsOpener((environmentId) =>
+    navigation.navigate("WorkflowSettings", { environmentId }),
+  );
+  return (
+    <View collapsable={false} className="flex-1">
+      <AppBar
+        title={gt`Workflows`}
+        actions={
+          openSettings === null
+            ? undefined
+            : [
+                {
+                  accessibilityLabel: gt`Workflow settings`,
+                  icon: "slider.horizontal.3",
+                  onPress: openSettings,
+                },
+              ]
+        }
+        trailing={props.headerTrailing}
+        hideBottomBorder
+      />
+      <ScreenContent surface="screen">{headerOnly ? null : <WorkflowRuns />}</ScreenContent>
+    </View>
+  );
+}
+
+/** What waits on you first, in every environment this device is connected to. */
+function WorkflowRuns() {
   const { environments, isReady } = useEnvironments();
   const configs = useServerConfigs();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
@@ -388,7 +421,6 @@ export function WorkflowsScreen() {
       />
     );
   }
-  const withSettings = sections.filter(({ off, snapshot }) => !off && snapshot !== null);
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
@@ -509,34 +541,6 @@ export function WorkflowsScreen() {
       )}
       {/* Here whether or not there are runs: the first run must not remount it mid-start. */}
       {starts}
-      {withSettings.length > 0 ? (
-        <View className="pt-5">
-          {withSettings.map(({ environment }) => (
-            <Pressable
-              key={`settings:${environment.environmentId}`}
-              accessibilityRole="button"
-              className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:bg-subtle"
-              onPress={() =>
-                navigation.navigate("WorkflowSettings", {
-                  environmentId: environment.environmentId,
-                })
-              }
-            >
-              <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
-                {environments.length > 1
-                  ? gt`Settings on ${{ environment: environment.label }}`
-                  : gt({ context: "row opening the workflows' settings" })`Settings`}
-              </Text>
-              <SymbolView
-                name="chevron.right"
-                size={14}
-                tintColorClassName="accent-chevron"
-                type="monochrome"
-              />
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
     </ScreenScrollView>
   );
 }

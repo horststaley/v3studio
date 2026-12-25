@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
+import { BLANKS } from "./briefs.ts";
 import { type WardenRead, wardenView } from "./outside.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
@@ -449,7 +450,7 @@ export const LOOP = {
     },
     dispatch: {
       kind: "model",
-      title: "Dispatcher",
+      title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
       optional: true,
       group: AGENTS,
@@ -457,7 +458,7 @@ export const LOOP = {
     timeout_dispatch: {
       kind: "span",
       title: "Planning",
-      help: "Longest the dispatcher may take",
+      help: "Longest the planner may take",
       default: "30 minutes",
       group: LIMITS,
     },
@@ -508,20 +509,23 @@ export const LOOP = {
     },
     brief_dispatch: {
       kind: "long-text",
-      title: "Dispatcher's brief",
-      help: "The template the dispatcher's prompt is filled in from",
+      title: "Planner's brief",
+      help: "Tells the agent that plans each ticket, or turns it down, what to do",
+      blanks: BLANKS.dispatch,
       group: BRIEFS,
     },
     brief_builder: {
       kind: "long-text",
       title: "Builder's brief",
-      help: "The template the builder's prompt is filled in from",
+      help: "Tells the agent that builds each change what to do",
+      blanks: BLANKS.builder,
       group: BRIEFS,
     },
     brief_reviewer: {
       kind: "long-text",
       title: "Reviewer's brief",
-      help: "The template each reviewer's prompt is filled in from",
+      help: "Tells each agent that reviews a pull request what to do",
+      blanks: BLANKS.reviewer,
       confirm: true,
       group: BRIEFS,
     },
@@ -587,10 +591,10 @@ export const LOOP = {
     },
     brief_dispatcher: {
       kind: "long-text",
-      title: "Its brief",
-      help: "What it is for and how to work, in your words; none gives the default",
+      title: "Project dispatcher's brief",
+      help: "Tells the project's own dispatcher thread what to do; empty gives it the default",
       optional: true,
-      group: DISPATCHER,
+      group: BRIEFS,
     },
   },
   check: problems,

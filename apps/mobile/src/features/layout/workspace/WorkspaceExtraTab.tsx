@@ -15,7 +15,7 @@ export function WorkspaceExtraTab(props: {
       {props.tab === "needsYou" ? (
         <NeedsYouScreen />
       ) : props.tab === "workflows" ? (
-        <WorkflowsScreen />
+        <WorkflowsScreen headerTrailing={props.headerTrailing} />
       ) : (
         <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}
