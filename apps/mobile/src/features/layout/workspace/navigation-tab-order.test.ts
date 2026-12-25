@@ -17,52 +17,73 @@ describe("navigation tab order", () => {
       "threads",
       "pullRequests",
     );
-    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "workflows", "issues"]);
+    expect(visibleNavigationTabs(undefined, hidden)).toEqual([
+      "threads",
+      "needsYou",
+      "workflows",
+      "issues",
+    ]);
     const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");
     expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([
       "threads",
+      "needsYou",
       "workflows",
       "pullRequests",
-      "usage",
     ]);
     expect(
       visibleNavigationTabs(
         undefined,
         effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),
       ),
-    ).toEqual(["threads", "workflows", "usage"]);
+    ).toEqual(["threads", "needsYou", "workflows", "usage"]);
     expect(
       visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
-    ).toEqual(["threads", "workflows", "issues", "usage"]);
+    ).toEqual(["threads", "needsYou", "workflows", "issues"]);
   });
 
-  it("shows Chats, Workflows, PRs and Usage by default", () => {
+  it("shows Chats, Needs you, Workflows and PRs by default, with Usage under More", () => {
     const hidden = effectiveHiddenNavigationTabs(undefined, "threads", undefined);
     expect(visibleNavigationTabs(undefined, hidden)).toEqual([
       "threads",
+      "needsYou",
       "workflows",
       "pullRequests",
-      "usage",
     ]);
-    expect(navigationCustomizationAvailable()).toBe(false);
+    expect(selectedNavigationTab(undefined, "usage", false, hidden)).toBe("settings");
+    expect(navigationCustomizationAvailable()).toBe(true);
   });
 
-  it("adds Workflows to the end of an order saved before it was listed, and shows it", () => {
+  it("puts Needs you second in an order saved before it was listed, and adds the rest last", () => {
     const saved = ["usage", "threads", "issues", "pullRequests"];
-    expect(resolveNavigationTabOrder(saved)).toEqual([...saved, "workflows"]);
-    const hidden = effectiveHiddenNavigationTabs([], "workflows", "pullRequests");
-    expect(visibleNavigationTabs(saved, hidden)).toEqual([
+    expect(resolveNavigationTabOrder(saved)).toEqual([
       "usage",
+      "needsYou",
       "threads",
+      "issues",
       "pullRequests",
       "workflows",
     ]);
-    expect(selectedNavigationTab(saved, "workflows", false, hidden)).toBe("workflows");
+    const hidden = effectiveHiddenNavigationTabs([], "needsYou", "pullRequests");
+    expect(selectedNavigationTab(saved, "needsYou", false, hidden)).toBe("needsYou");
+    // Once saved with it, wherever the user put it, it stays there.
+    expect(resolveNavigationTabOrder(["workflows", "needsYou"])).toEqual([
+      "workflows",
+      "needsYou",
+      "threads",
+      "pullRequests",
+      "issues",
+      "usage",
+    ]);
   });
 
   it("leaves Workflows out once it's hidden", () => {
     const hidden = effectiveHiddenNavigationTabs(["workflows"], "threads", undefined);
-    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "pullRequests", "usage"]);
+    expect(visibleNavigationTabs(undefined, hidden)).toEqual([
+      "threads",
+      "needsYou",
+      "pullRequests",
+      "usage",
+    ]);
     expect(resolveSelectedNavigationTab(undefined, hidden, "workflows")).toBe("threads");
   });
 
@@ -79,6 +100,7 @@ describe("navigation tab order", () => {
           effectiveHiddenNavigationTabs([], selected, last),
         );
         expect(visible).toHaveLength(4);
+        expect(visible).toContain("needsYou");
         expect(visible).toContain("workflows");
         expect(visible.filter((tab) => tab === "pullRequests" || tab === "issues")).toHaveLength(1);
       }

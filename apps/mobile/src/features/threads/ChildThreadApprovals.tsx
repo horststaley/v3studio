@@ -15,7 +15,8 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+/** One thread's pending approval, answered in place: in its parent thread, or in Needs you. */
+export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -77,7 +78,7 @@ export function ChildThreadApprovals({
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
         {approvals.map((entry) => (
-          <ChildApproval
+          <ThreadApprovalCard
             key={JSON.stringify([
               entry.thread.environmentId,
               entry.thread.threadId,

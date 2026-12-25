@@ -13861,5 +13861,37 @@
     { "i": 1, "v": "v" },
     " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
   ],
-  "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur."
+  "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur.",
+  "325e7764724adb29": "Vous attendent",
+  "022900589d616a01": "Impossible d’envoyer la réponse.",
+  "b0c9e883d8069750": ["Réponse à ", ["header"]],
+  "24054138f13bba1b": "Ou écrivez votre propre réponse",
+  "e72fde0355deef79": "Envoyer la réponse",
+  "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
+  "5708eea1701027b1": "Ce fil vous attend. Sa demande se traite dans le fil.",
+  "3255e953a18d87d6": "Plus rien n’attend ici",
+  "f87517b38bc083cf": "On y a répondu, ici ou ailleurs, ou cela n’attend plus.",
+  "ffa8fb0b937b12d6": "Attend votre approbation",
+  "ef5edd2b47698b04": "Attend votre réponse",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " autre question de workflow attend, que le serveur laisse hors de cette liste."
+        ],
+        "other": [
+          ["count"],
+          " autres questions de workflow attendent, que le serveur laisse hors de cette liste."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Approbation",
+  "4063e95b7405a5b2": "Réponse",
+  "ad5d0ff0c5b4309a": "Rien ne vous attend pour l’instant.",
+  "e819ae540fca65f8": "Vous attendent"
 }

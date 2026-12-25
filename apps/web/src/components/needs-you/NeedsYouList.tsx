@@ -1,5 +1,5 @@
 import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
-import { T, useGT } from "gt-react";
+import { T, part, plural, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -106,10 +106,17 @@ export function NeedsYouList({
   readonly onSelect: (key: string) => void;
 }) {
   const gt = useGT();
+  const count = unlisted;
   const more =
-    unlisted === 0 ? null : (
+    count === 0 ? null : (
       <p className="px-4 py-3 text-xs text-muted-foreground">
-        {gt`${{ count: unlisted }} more workflow questions wait that the server leaves out of this list.`}
+        {gt`${plural(
+          { count },
+          {
+            one: part`${{ count }} more workflow question waits that the server leaves out of this list.`,
+            other: part`${{ count }} more workflow questions wait that the server leaves out of this list.`,
+          },
+        )}`}
       </p>
     );
   if (items.length === 0 && more !== null) return more;

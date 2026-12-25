@@ -1,0 +1,159 @@
+import {
+  readWorkflowQuestion,
+  workflowAnswerInput,
+  type WorkflowBeat,
+  type WorkflowPicturedStep,
+  type WorkflowQuestionChoice,
+} from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
+import { T, Var, useGT } from "gt-react-native";
+import { useState } from "react";
+import { View } from "react-native";
+
+import { RelativeTime } from "../../components/RelativeTime";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Card, plain, reportFailure } from "./WorkflowStepCard";
+import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
+
+// Opened by a choice the server refuses without a reason; it goes with the answer sent next.
+export type WorkflowQuestionReason = { readonly for: string; readonly text: string };
+
+/** A workflow question answered in place: on its run's page, and in Needs you. */
+export function WorkflowQuestionCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly question: WorkflowQuestion;
+  readonly canAnswer: boolean;
+  /** Null where this device cannot open the question's thread. */
+  readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
+  /** Under its step in the timeline, which already says that it asks. */
+  readonly inline?: boolean;
+  /** Its step's title, which can say where the run stands. */
+  readonly stepTitle?: string | null;
+  /** Under its step's own row, which already says the step in its words. */
+  readonly stepNamed?: boolean;
+  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
+  /** Held by the run: the card is made again under its step once the steps load. */
+  readonly reason: WorkflowQuestionReason | null;
+  readonly onReason: (reason: WorkflowQuestionReason) => void;
+}) {
+  const { question, reason, onReason: setReason } = props;
+  const view = readWorkflowQuestion(question);
+  const gt = useGT();
+  const [busy, setBusy] = useState<string | null>(null);
+  const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
+    label: "workflow answer",
+    reportFailure: false,
+  });
+  const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
+    if (busy !== null) return;
+    const given = reason?.text.trim() ?? "";
+    if (requireReason && given === "") {
+      setReason({ for: choice, text: reason?.text ?? "" });
+      return;
+    }
+    setBusy(choice);
+    const result = await answer({
+      environmentId: props.environmentId,
+      input: workflowAnswerInput(question, choice, given),
+    });
+    setBusy(null);
+    reportFailure(gt`Could not send the answer`, result);
+  };
+  const thread = question.thread;
+  return (
+    <Card tone="input">
+      {props.inline === true ? null : (
+        <View className="flex-row items-center gap-2">
+          <Text className="font-t3-medium text-xs text-warning-foreground">
+            {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
+          </Text>
+          <Text className="text-xs text-foreground-muted">
+            <T>
+              asked{" "}
+              <Var>
+                <RelativeTime timestamp={question.askedAt} />
+              </Var>
+            </T>
+          </Text>
+        </View>
+      )}
+      <Text className="font-t3-medium text-base text-foreground">{view.title}</Text>
+      {props.stepNamed === true ||
+      props.stepTitle == null ||
+      props.stepTitle === view.title ? null : (
+        <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
+      )}
+      {view.body === null ? null : (
+        <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
+      )}
+      {view.pictures === null ? null : (
+        <WorkflowQuestionPictures
+          pictured={props.pictured}
+          environmentId={props.environmentId}
+          at={view.pictures.at}
+        />
+      )}
+      {view.links.map((link) => (
+        <Button
+          key={`${link.label}:${link.url}`}
+          tone="text"
+          label={link.label}
+          onPress={() => void tryOpenExternalUrl(link.url)}
+        />
+      ))}
+      <View className="gap-2 pt-1">
+        {view.choices.map((choice, index) => (
+          <View key={choice.value} className="gap-1">
+            <Button
+              label={choice.value}
+              tone={index === 0 ? "primary" : "secondary"}
+              fullWidth
+              disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
+              loading={busy === choice.value}
+              onPress={() => void choose(choice)}
+            />
+            {choice.description === null ? null : (
+              <Text className="text-xs text-foreground-muted">{choice.description}</Text>
+            )}
+          </View>
+        ))}
+        {reason === null ? null : (
+          <View className="gap-1">
+            <TextInput
+              autoFocus
+              value={reason.text}
+              editable={busy === null && props.canAnswer}
+              accessibilityLabel={gt`Reason for ${{ title: view.title }}`}
+              placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
+              onChangeText={(text) => setReason({ for: reason.for, text })}
+            />
+            {reason.text.trim() !== "" ? null : (
+              <Text className="text-xs text-foreground-muted">
+                <T>
+                  <Var>{reason.for}</Var> needs a reason.
+                </T>
+              </Text>
+            )}
+          </View>
+        )}
+        {thread === null || props.onOpenThread === null ? null : (
+          <Button
+            tone="text"
+            label={gt`Ask the agent first`}
+            onPress={() => props.onOpenThread?.(thread)}
+          />
+        )}
+      </View>
+      {props.canAnswer ? null : (
+        <Text className="text-xs text-foreground-muted">
+          <T>This connection can read runs but not answer them.</T>
+        </Text>
+      )}
+    </Card>
+  );
+}
