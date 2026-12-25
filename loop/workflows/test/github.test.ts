@@ -379,6 +379,19 @@ describe("withKnownLimits", () => {
     expect(withKnownLimits(again, "- b", start, end)).toBe(again);
   });
 
+  it("finds its heading in a description saved with CRLF line ends", () => {
+    const description = "Intro\r\n\r\n## Known limits\r\n\r\n- Owner note";
+    const first = withKnownLimits(description, "- a", start, end);
+    expect(first).toBe(
+      "Intro\r\n\r\n## Known limits\r\n\n<!-- s -->\n- a\n<!-- e -->\n\r\n- Owner note",
+    );
+    // Saved again in the editor, the whole description has CRLF line ends; the block is replaced.
+    const saved = first.replaceAll(/\r?\n/g, "\r\n");
+    expect(withKnownLimits(saved, "- b", start, end)).toBe(
+      "Intro\r\n\r\n## Known limits\r\n\r\n<!-- s -->\n- b\n<!-- e -->\r\n\r\n- Owner note",
+    );
+  });
+
   it("drops a start mark whose end was removed, and keeps the text after it", () => {
     const description = "Intro\n\n<!-- s -->\n- old\n\n## Known limits\n\n- Owner note";
     const first = withKnownLimits(description, "- a", start, end);

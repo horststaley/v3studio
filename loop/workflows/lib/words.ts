@@ -229,7 +229,7 @@ export const stuckBody = (pending: "fix" | "moved" | undefined, last: string) =>
     ? last
     : `${pending === "fix" ? "Before the latest fix" : "Before the newest commit"}:\n\n${last}`;
 
-/** How many points each reviewed round raised, oldest first: "round 3: 7, round 4: 8". */
+/** How many points each round that asked for changes raised, oldest first: "round 3: 7, round 4: 8". */
 const perRound = (tally: ReadonlyArray<{ readonly round: number; readonly points: number }>) =>
   tally.map((one) => `round ${one.round}: ${one.points}`).join(", ");
 

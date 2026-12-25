@@ -370,14 +370,15 @@ export const withKnownLimits = (
   // A start whose end someone removed is dropped, so no later update spans from it.
   if (from !== -1) {
     return withKnownLimits(
-      description.slice(0, from) + description.slice(from + start.length).replace(/^\n/, ""),
+      description.slice(0, from) + description.slice(from + start.length).replace(/^\r?\n/, ""),
       lines,
       start,
       end,
     );
   }
   // The heading outside any fenced block, where an example could show one. A fence closes only
-  // on a line of its own character, at least as long, as Markdown has it.
+  // on a line of its own character, at least as long, as Markdown has it. GitHub's editor saves
+  // a description with CRLF line ends, whose CR stays at each line's end here.
   let fence: string | undefined;
   let at = 0;
   for (const line of description.split("\n")) {
@@ -391,7 +392,7 @@ export const withKnownLimits = (
       mark[2]!.trim() === ""
     )
       fence = undefined;
-    else if (fence === undefined && /^#{1,6} Known limits[ \t]*$/i.test(line)) {
+    else if (fence === undefined && /^#{1,6} Known limits\s*$/i.test(line)) {
       const after = at + line.length;
       return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
     }
