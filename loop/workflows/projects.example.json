@@ -35,6 +35,7 @@
         { "name": "first", "model": { "instanceId": "claude", "model": "claude-sonnet-5-5" } },
         { "name": "second", "model": { "instanceId": "codex", "model": "gpt-5" } }
       ],
+      "pictures": { "paths": ["apps/web/**"], "phone": ["apps/mobile/**"], "seeing": ["first"] },
       "rounds": 3,
       "merge_method": "squash",
       "timeouts": {

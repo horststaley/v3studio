@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -40,6 +41,8 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import { make as WorkflowPicturesMake, WorkflowPictures } from "./WorkflowPictures.ts";
+import * as ServerConfig from "../config.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1153,6 +1156,7 @@ const harness = Effect.fnUntraced(function* (
   store?: typeof WorkflowStore.layer,
   agentService: (agents: ReturnType<typeof fakeAgents>) => WorkflowAgents["Service"] = (agents) =>
     agents.service,
+  pictures?: WorkflowPictures["Service"],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1198,6 +1202,9 @@ const harness = Effect.fnUntraced(function* (
     WorkflowEngine.layer(registered, store).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
+      Layer.provide(
+        pictures === undefined ? Layer.empty : Layer.succeed(WorkflowPictures, pictures),
+      ),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
     );
@@ -2506,6 +2513,41 @@ it.effect("a watcher is sent the runs again when one changes", () =>
           [runId],
         );
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a watcher is sent the runs again when a picture is kept or refused", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pictures-" });
+    const pictures = yield* WorkflowPicturesMake.pipe(
+      Effect.provide(
+        Layer.merge(
+          NodeSqliteClient.layer({ filename: path.join(directory, "pictures.sqlite") }),
+          ServerConfig.layerTest(directory, path.join(directory, "t3")),
+        ),
+      ),
+    );
+    const { boot } = yield* harness(undefined, undefined, pictures);
+    yield* boot(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          // No run moves here, so only the picture can send the second list.
+          const first = yield* Deferred.make<void>();
+          const lists = yield* workflows.watch.pipe(
+            Stream.tap(() => Deferred.succeed(first, undefined)),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(first);
+          yield* PubSub.publish(pictures.changes, "run-with-a-picture");
+          assert.strictEqual((yield* Fiber.join(lists)).length, 2);
+        }),
+      ),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

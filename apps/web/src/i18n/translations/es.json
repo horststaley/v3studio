@@ -23527,5 +23527,11 @@
   "709c52f644d0a54d": "desactivado",
   "0d20e4ad54010fe6": "Elige un modelo",
   "dba53c16b76c885d": [["view"], " · tomada por ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]],
+  "54c1dec35c84331a": "Tomada en un commit desconocido",
+  "338400b91db413a5": ["Tomada en un commit anterior, ", ["commit"]],
+  "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
+  "008e855a5df2d382": "Imágenes de la ejecución",
+  "a03f4118d6378001": "Tomada mientras se construía",
+  "d1e29b1e2b3d7e01": ["Tomada mientras se corregían los puntos de la ronda ", ["round"]]
 }
