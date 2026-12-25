@@ -1,6 +1,7 @@
 // The dispatcher's workflows beside a stand-in for the ticket workflow, for the dispatcher's tests:
 // each stand-in run ends, fails or asks as its payload says, keyed as a ticket's run is.
 import { dispatcherWorkflow } from "../lib/dispatcher.ts";
+import { dispatcherActions } from "../lib/dispatcherActions.ts";
 import { LOOP } from "../lib/projects.ts";
 
 const loop = T3.settings("loop", LOOP);
@@ -42,3 +43,16 @@ dispatcherWorkflow(
   Number(process.env["LOOP_TEST_NEWEST"] ?? "500"),
   Number(process.env["LOOP_TEST_BATCH"] ?? "50"),
 );
+
+// A stand-in for the ticket workflow as a dispatcher's start runs it: it waits, going, until the
+// test ends it.
+const picked = T3.workflow(
+  "stand-in-picked",
+  { version: 1, payload: Schema.Struct({ project: Schema.String, issue: T3.Issue }) },
+  Effect.fn(function* ({ issue }) {
+    yield* T3.title(`${issue.displayKey} ${issue.title}`);
+    yield* T3.wait("hold", { channel: "hold", returns: Schema.Unknown, timeout: "1 day" });
+    return "picked";
+  }),
+);
+dispatcherActions(loop, picked);

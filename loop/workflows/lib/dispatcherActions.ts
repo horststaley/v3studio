@@ -1,0 +1,339 @@
+// What a project's dispatcher does beyond reading: it proposes a ticket, which the owner says yes
+// or no to on a card, and it starts the run of a ticket the owner said yes to, within the owner's
+// number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
+// V3 Studio project, which is how each finds the project entry it acts for.
+import * as keys from "./keys.ts";
+import { dispatchersOf, type Loop, readProject } from "./projects.ts";
+import { going, ofAnotherProject } from "./wakes.ts";
+import * as warden from "./warden.ts";
+
+const { workflow, step, ask, stop, start, store, issues } = T3;
+type Issue = typeof T3.Issue.Type;
+/** The ticket workflow, which a start runs. */
+type TicketWorkflow = Parameters<
+  typeof start<{ readonly project: string; readonly issue: Issue }>
+>[0];
+
+const kept = { bookkeeping: true } as const;
+/** A ticket as a run's payload names it, from what reading it gave. */
+const asIssue = Schema.decodeEffect(T3.Issue);
+/** The workflow of a dispatcher's proposals, whose ends the watcher tells it of. */
+export const PROPOSALS = "loop-dispatcher-propose";
+/** How long a proposal's card waits for the owner. */
+const PROPOSAL_WAITS = "7 days";
+/** The kind of question a proposal asks, as a workflow's `asks` lists it. */
+export const PROPOSAL_ASKS = { proposal: "Approve a ticket" } as const;
+
+/** The owner's Yes to a ticket's exact text, from an app they signed in to. */
+export const Approval = Schema.Struct({
+  title: Schema.String,
+  body: Schema.String,
+  sessionId: Schema.String,
+  at: Schema.String,
+});
+
+/** The project entry whose live dispatcher run is `dispatcherRun`, with what its actions need. */
+const Acting = Schema.NullOr(
+  Schema.Struct({
+    name: Schema.String,
+    project: Schema.String,
+    labels: Schema.Array(Schema.String),
+    runs: Schema.Number,
+  }),
+);
+
+/**
+ * Whether the ticket still reads as the owner approved it: its title and body exactly. A Yes
+ * covers the text the owner saw, never what the ticket became after.
+ */
+export const approvedAsItReads = (
+  name: string,
+  issue: { readonly scope: string; readonly key: string },
+  now: { readonly title: string; readonly body: string },
+) =>
+  Effect.map(store.entry(keys.dispatcherApproval(name, issue), Approval).get, (approval) =>
+    Option.match(approval, {
+      onNone: () => false,
+      onSome: (yes) => yes.title === now.title && yes.body === now.body,
+    }),
+  );
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/** The ticket's text as the card shows it, and as the approval keeps it. */
+const shown = (text: { readonly title: string; readonly body: string }) =>
+  text.body.trim() === "" ? `# ${text.title}` : `# ${text.title}\n\n${text.body}`;
+
+export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
+  const ticketWorkflow = ticket.name;
+  /**
+   * Finds the entry whose dispatcher is on for V3 Studio project `projectId` and has a run going;
+   * null if none. Two entries on one project are told apart by `dispatcherRun`, the run the
+   * calling thread was started for: a thread a later run took over may still name an earlier one.
+   */
+  const acting = (asked: { readonly projectId: string; readonly dispatcherRun: string }) =>
+    step(
+      "who",
+      { returns: Acting, label: { title: "Finding the dispatcher's project", ...kept } },
+      Effect.gen(function* () {
+        const live: Array<{ readonly found: typeof Acting.Type; readonly named: boolean }> = [];
+        for (const [name, entry] of Object.entries(dispatchersOf(loop))) {
+          if (!entry.on || entry.project !== asked.projectId) continue;
+          const runs = yield* T3.runs({
+            workflow: "loop-dispatcher",
+            keyPrefix: keys.dispatcherRuns(name),
+            limit: 5,
+          });
+          if (!runs.some(going)) continue;
+          live.push({
+            found: { name, project: entry.project, labels: entry.labels, runs: entry.runs },
+            named: runs.some((one) => one.id === asked.dispatcherRun),
+          });
+        }
+        if (live.length === 1) return live[0]!.found;
+        return live.find((one) => one.named)?.found ?? null;
+      }),
+    );
+
+  workflow(
+    PROPOSALS,
+    {
+      version: 1,
+      title: "A dispatcher's proposal",
+      description:
+        "Asks the owner to approve a ticket a project's dispatcher wrote, then files it.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        /** The V3 Studio project of the dispatcher's thread, and the run it was started for. */
+        projectId: Schema.String,
+        dispatcherRun: Schema.String,
+        title: Schema.String,
+        body: Schema.String,
+        /** The ticket to change, by its web address; none files a new one. */
+        ticket: Schema.optional(Schema.String),
+      }),
+      asks: PROPOSAL_ASKS,
+    },
+    Effect.fn(function* (proposal) {
+      yield* T3.title(`Proposal: ${cut(proposal.title, 120)}`);
+      const who = yield* acting(proposal);
+      if (who === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");
+      }
+      const before =
+        proposal.ticket === undefined
+          ? null
+          : yield* step(
+              "before",
+              {
+                returns: Schema.Struct({ displayKey: Schema.String, closed: Schema.Boolean }),
+                label: { title: "Reading the ticket it would change", ...kept },
+              },
+              Effect.map(issues.read({ project: who.project, url: proposal.ticket }), (detail) => ({
+                displayKey: detail.displayKey,
+                closed: detail.state.category === "closed",
+              })),
+            );
+      if (before?.closed === true) return yield* stop(`${before.displayKey} is closed`);
+      const text = { title: proposal.title, body: proposal.body };
+      const answer = yield* ask("proposal", {
+        kind: "proposal",
+        title: cut(
+          before === null
+            ? `File this ticket? ${proposal.title}`
+            : `Change ${before.displayKey} to read like this?`,
+          200,
+        ),
+        choices: [
+          {
+            value: "Yes",
+            description:
+              before === null
+                ? "File it as written; the dispatcher may then start its run."
+                : "Change it as written; the dispatcher may then start its run.",
+          },
+          { value: "No", description: "Leave it; nothing is filed or changed." },
+        ],
+        data: { body: shown(text) },
+        timeout: PROPOSAL_WAITS,
+      });
+      if (Option.isNone(answer)) {
+        return { text: `The owner didn't answer within ${PROPOSAL_WAITS}, so nothing was filed` };
+      }
+      // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
+      // or a thread is no one's.
+      const session = answer.value.answeredBySession;
+      if (answer.value.choice !== "Yes") return { text: "The owner said no" };
+      if (typeof session !== "string" || session === "") {
+        return { text: "Not filed: the Yes came from no app the owner signed in to" };
+      }
+      const written = yield* step(
+        "write",
+        {
+          returns: Schema.Struct({
+            displayKey: Schema.String,
+            scope: Schema.String,
+            key: Schema.String,
+            title: Schema.String,
+            body: Schema.String,
+          }),
+          label: { title: before === null ? "Filing the ticket" : "Changing the ticket" },
+        },
+        Effect.gen(function* () {
+          const url =
+            proposal.ticket ??
+            (yield* issues.create({
+              project: who.project,
+              title: text.title,
+              body: text.body,
+              labels: who.labels,
+            })).url;
+          if (proposal.ticket !== undefined) {
+            yield* issues.update({ project: who.project, url }, text);
+          }
+          // As the tracker keeps it, which is what a start compares with.
+          const detail = yield* issues.read({ project: who.project, url });
+          return {
+            displayKey: detail.displayKey,
+            scope: detail.scope,
+            key: detail.key,
+            title: detail.title,
+            body: detail.body,
+          };
+        }),
+      );
+      // The tracker may trim the text it keeps; anything more and the Yes isn't for what it holds.
+      const asApproved =
+        written.title.trim() === text.title.trim() && written.body.trim() === text.body.trim();
+      yield* step(
+        "approved",
+        { returns: Schema.Void, label: kept },
+        asApproved
+          ? Effect.flatMap(Effect.sync(Date.now), (now) =>
+              store.entry(keys.dispatcherApproval(who.name, written), Approval).set({
+                title: written.title,
+                body: written.body,
+                sessionId: session,
+                at: new Date(now).toISOString(),
+              }),
+            )
+          : Effect.void,
+      );
+      const did = before === null ? "Filed" : "Changed";
+      return {
+        text: asApproved
+          ? `${did} ${written.displayKey}, approved`
+          : `${did} ${written.displayKey}, but it now reads otherwise, so it isn't approved`,
+      };
+    }),
+  );
+
+  workflow(
+    "loop-dispatcher-start",
+    {
+      version: 1,
+      title: "A dispatcher's start",
+      description: "Starts a ticket's run for a project's dispatcher, if the owner allows it.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        projectId: Schema.String,
+        dispatcherRun: Schema.String,
+        /** The ticket, by its web address. */
+        ticket: Schema.String,
+      }),
+      // One at a time, so two starts never both find a place under the owner's number.
+      concurrency: 1,
+    },
+    Effect.fn(function* (asked, run) {
+      const who = yield* acting(asked);
+      if (who === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, starts its runs");
+      }
+      const checked = yield* step(
+        "check",
+        {
+          returns: Schema.Union([
+            Schema.Struct({ issue: T3.Issue }),
+            Schema.Struct({ refused: Schema.String }),
+          ]),
+          label: { title: "Checking the owner allows it", ...kept },
+        },
+        Effect.gen(function* () {
+          const detail = yield* issues.read({ project: who.project, url: asked.ticket });
+          const issue: Issue = yield* asIssue(detail);
+          // Its project's own, read through no other, with the loop's labels the owner set.
+          const labels = new Set(detail.labels.map((label) => label.name));
+          if (
+            detail.projectId !== who.project ||
+            !detail.writable ||
+            !who.labels.every((label) => labels.has(label))
+          ) {
+            return {
+              refused: `${detail.displayKey} isn't one of your project's loop tickets: it needs the labels ${who.labels.join(", ")}`,
+            };
+          }
+          if (detail.state.category === "closed") {
+            return { refused: `${detail.displayKey} is closed` };
+          }
+          const p = yield* readProject(loop, who.name);
+          const approved = yield* approvedAsItReads(who.name, issue, detail);
+          const permitted =
+            approved ||
+            (yield* (
+              warden
+                .allows(p.warden, {
+                  run: run.id,
+                  principal: ticketWorkflow,
+                  action: "run_workflow",
+                  repo: p.repo,
+                })
+                // A warden that can't be asked permits nothing.
+                .pipe(Effect.orElseSucceed(() => false))
+            ));
+          if (!permitted) {
+            return {
+              refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
+            };
+          }
+          const key = keys.ticketRun(who.name, issue);
+          let goingNow = 0;
+          for (const status of ["running", "waiting", "paused"] as const) {
+            const listed = yield* T3.runs({
+              workflow: ticketWorkflow,
+              keyPrefix: keys.ticketRuns(who.name),
+              status,
+              limit: 500,
+            });
+            const own = listed.filter((one) => !ofAnotherProject(one, who.project));
+            if (own.some((one) => one.key === key)) {
+              return { refused: `${detail.displayKey}'s run is already going` };
+            }
+            goingNow += own.length;
+          }
+          if (goingNow >= who.runs) {
+            return {
+              refused: `${goingNow} runs are going, the owner's number is ${who.runs}: wait for one to end`,
+            };
+          }
+          return { issue };
+        }),
+      );
+      if ("refused" in checked) return { text: `Not started: ${checked.refused}` };
+      const { issue } = checked;
+      yield* step(
+        "start",
+        { returns: Schema.String, label: { title: "Starting the ticket's run" } },
+        Effect.map(
+          start(
+            ticket,
+            { project: who.name, issue },
+            { key: keys.ticketRun(who.name, issue), subject: issue },
+          ),
+          (started) => started.runId,
+        ),
+      );
+      return { text: `Started ${issue.displayKey}` };
+    }),
+  );
+};

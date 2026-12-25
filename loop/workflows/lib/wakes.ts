@@ -141,9 +141,12 @@ export const watch = (
   runs: ReadonlyArray<Listed>,
   idle: { readonly now: boolean; readonly number: number } | undefined,
   now: number,
+  /** Runs only whose end is news, which hold no place: the dispatcher's own proposals. */
+  proposals: ReadonlyArray<Listed> = [],
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
-  const events = runs.flatMap((run) => eventOf(run) ?? []);
+  const ended = proposals.filter((run) => !going(run));
+  const events = [...runs, ...ended].flatMap((run) => eventOf(run) ?? []);
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
   // A run that ended before the last look began and wasn't going then was seen ended then, or
@@ -153,7 +156,9 @@ export const watch = (
     !wasGoing.has(run.key) &&
     run.endedAt !== null &&
     Date.parse(run.endedAt) < before.looked;
-  const fresher = new Set(runs.filter((run) => !endedBefore(run)).map((run) => run.id));
+  const fresher = new Set(
+    [...runs, ...ended].filter((run) => !endedBefore(run)).map((run) => run.id),
+  );
   const added =
     state === undefined
       ? []
@@ -164,7 +169,7 @@ export const watch = (
     added.push(idleEvent(idle.number, goingNow, before.next));
   }
   // Ids of runs no longer listed are dropped; their runs won't come back.
-  const listed = new Set(runs.map((run) => run.id));
+  const listed = new Set([...runs, ...proposals].map((run) => run.id));
   const kept = before.told.filter((id) => listed.has(id.slice(0, id.indexOf("/"))));
   const queue = [
     ...before.queue,

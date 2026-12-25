@@ -42,6 +42,7 @@ import {
   WorkflowPictures,
 } from "../../../apps/server/src/workflows/WorkflowPictures.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import * as keys from "../lib/keys.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
@@ -183,6 +184,8 @@ export interface Scenario {
    * first's step tried again would be.
    */
   readonly sweep?: boolean | "retried";
+  /** The owner's Yes to the ticket's text, as a dispatcher's proposal keeps it. */
+  readonly approved?: { readonly title: string; readonly body: string };
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -986,6 +989,13 @@ export const runTicket = async (scenario: Scenario) => {
     });
     const startRun = Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
+      if (scenario.approved !== undefined) {
+        yield* workflows.storeSet(keys.dispatcherApproval("example", issue), {
+          ...scenario.approved,
+          sessionId: OWNER_SESSION,
+          at: "2026-12-16T00:00:00.000Z",
+        });
+      }
       return scenario.sweep
         ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
         : (yield* workflows.start(

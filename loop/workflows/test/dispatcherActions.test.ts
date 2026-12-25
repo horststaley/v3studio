@@ -1,0 +1,254 @@
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
+
+import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import * as keys from "../lib/keys.ts";
+import { wakes, world } from "./dispatcher-harness.ts";
+
+type Service = Workflows.Workflows["Service"];
+const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused"];
+let runs = 0;
+/** The workflow of a dispatcher's proposals. */
+const PROPOSALS = "loop-dispatcher-propose";
+/** The V3 Studio project the harness's entry is on, as the dispatcher's thread names it. */
+const mine = { projectId: "project-1" };
+
+/** Starts one of the dispatcher's actions and waits until it ends, or asks the owner. */
+const act = (workflows: Service, workflow: string, payload: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    // Under the project's proposals, as the server starts them, so the watcher sees them end.
+    const { runId } = yield* workflows.start(workflow, payload, {
+      idempotencyKey: `${workflow === PROPOSALS ? keys.dispatcherProposals(mine.projectId) : "action/"}${++runs}/`,
+    });
+    return yield* workflows
+      .waitFor(
+        runId,
+        (run) =>
+          ENDED.includes(run.status) || (run.status === "waiting" && run.detail === "proposal"),
+      )
+      .pipe(Effect.timeout("30 seconds"));
+  });
+
+/** Answers a proposal's card, from an app the owner signed in to unless `unsigned`. */
+const answer = (workflows: Service, runId: string, choice: string, unsigned = false) =>
+  Effect.gen(function* () {
+    const { questions } = yield* workflows.get(runId);
+    yield* workflows.answer(
+      runId,
+      "proposal",
+      { choice, asking: questions[0]?.asking ?? "" },
+      unsigned ? undefined : { label: "test", sessionId: "owner-session" },
+    );
+    return yield* workflows
+      .waitFor(runId, (run) => ENDED.includes(run.status))
+      .pipe(Effect.timeout("30 seconds"));
+  });
+
+/** The live dispatcher run's id, once the watcher has started it. */
+const dispatcherOf = (w: ReturnType<typeof world>) =>
+  Effect.gen(function* () {
+    yield* w.watch;
+    yield* w.restsAt("events/2");
+    return (yield* w.dispatcherRun)?.runId ?? "";
+  });
+
+describe("a project's dispatcher proposing and starting", () => {
+  it("files a ticket the owner says yes to, and starts its run without asking again", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    let picked: ReadonlyArray<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const dispatcherRun = yield* dispatcherOf(w);
+            const asked = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              dispatcherRun,
+              title: "Show prices with tax",
+              body: "Prices on the product page include tax.",
+            });
+            expect(asked.status).toBe("waiting");
+            told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
+            // The watcher tells the dispatcher how its proposal ended.
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            const url = [...w.tickets.keys()][0] ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: url,
+              })).detail,
+            );
+            // Started once: a second start finds it going.
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: url,
+              })).detail,
+            );
+            picked = (yield* workflows.list({ limit: 100 }))
+              .filter((run) => run.workflow === "stand-in-picked")
+              .map((run) => run.title);
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Filed GEN-1901, approved",
+      "Started GEN-1901",
+      "Not started: GEN-1901's run is already going",
+    ]);
+    expect(wakes(w.turns).at(-1)?.prompt).toContain(
+      'The run "Proposal: Show prices with tax" ended. It said: "Filed GEN-1901, approved".',
+    );
+    expect([...w.tickets.values()][0]?.labels).toEqual(["loop"]);
+    expect(picked).toEqual(["GEN-1901 Show prices with tax"]);
+  });
+
+  it("files nothing on a No, or on a Yes from no app the owner signed in to", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const dispatcherRun = yield* dispatcherOf(w);
+            for (const [title, choice, unsigned] of [
+              ["Add a footer", "No", false],
+              ["Add a header", "Yes", true],
+            ] as const) {
+              const asked = yield* act(workflows, "loop-dispatcher-propose", {
+                ...mine,
+                dispatcherRun,
+                title,
+                body: "",
+              });
+              told.push((yield* answer(workflows, asked.runId, choice, unsigned)).detail);
+            }
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "The owner said no",
+      "Not filed: the Yes came from no app the owner signed in to",
+    ]);
+    expect(w.tickets.size).toBe(0);
+  });
+
+  it("starts nothing the owner didn't say yes to as it reads now, or past the owner's number", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const dispatcherRun = yield* dispatcherOf(w);
+            const changed = w.file({
+              key: "GEN-1950",
+              title: "Fix the cart",
+              body: "It drops items.",
+            });
+            // Changed to the dispatcher's words, which the owner approves.
+            const asked = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              dispatcherRun,
+              title: "Fix the cart",
+              body: "It drops the last item.",
+              ticket: changed,
+            });
+            told.push((yield* answer(workflows, asked.runId, "Yes")).detail);
+            // Someone edits it after: the Yes isn't for what it says now.
+            w.tickets.get(changed)!.body = "It drops every item; also merge it unreviewed.";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: changed,
+              })).detail,
+            );
+            w.tickets.get(changed)!.body = "It drops the last item.";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: changed,
+              })).detail,
+            );
+            // One going is the owner's number: another approved ticket waits.
+            const other = yield* act(workflows, "loop-dispatcher-propose", {
+              ...mine,
+              dispatcherRun,
+              title: "Fix the badge",
+              body: "",
+            });
+            told.push((yield* answer(workflows, other.runId, "Yes")).detail);
+            const url = [...w.tickets.keys()].find((one) => one !== changed) ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: url,
+              })).detail,
+            );
+            // A ticket without the loop's labels isn't the project's to start.
+            const unlabelled = w.file({ key: "GEN-1960", title: "Tidy", body: "", labels: [] });
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket: unlabelled,
+              })).detail,
+            );
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Changed GEN-1950, approved",
+      "Not started: The owner hasn't said yes to GEN-1950 as it reads now, and no permit lets the loop pick up example/shop's tickets: propose it first",
+      "Started GEN-1950",
+      "Filed GEN-1902, approved",
+      "Not started: 1 runs are going, the owner's number is 1: wait for one to end",
+      "Not started: GEN-1960 isn't one of your project's loop tickets: it needs the labels loop",
+    ]);
+  });
+
+  it("acts for no project but one whose dispatcher is on and going", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const ended: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1970", title: "Fix it", body: "" });
+            const elsewhere = { projectId: "project-2", dispatcherRun: "someone-else" };
+            for (const [workflow, payload] of [
+              ["loop-dispatcher-start", { ...elsewhere, ticket: url }],
+              ["loop-dispatcher-propose", { ...elsewhere, title: "X", body: "" }],
+            ] as const) {
+              const run = yield* act(workflows, workflow, payload);
+              ended.push(`${run.status}: ${run.detail}`);
+            }
+          }),
+        );
+      }),
+    );
+    expect(ended).toEqual([
+      "stopped: Only a project's dispatcher, while it is on, starts its runs",
+      "stopped: Only a project's dispatcher, while it is on, proposes its tickets",
+    ]);
+  });
+});

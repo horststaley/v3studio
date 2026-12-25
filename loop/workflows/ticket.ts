@@ -27,6 +27,7 @@ import {
   prName,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
+import { approvedAsItReads, dispatcherActions } from "./lib/dispatcherActions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -302,24 +303,29 @@ export const ticket = workflow(
       return yield* stop(`declined: ${dispatch.value.reason}`);
     }
 
-    // A permit for the workflow on the repo picks the ticket up; without one, the owner does.
+    // Your Yes to the ticket as it reads, given to its dispatcher's proposal, or a permit for the
+    // workflow on the repo picks the ticket up; without either, you do.
     const permitted = yield* step(
       "pickup/check",
       {
         returns: Schema.Boolean,
         label: {
-          title: "Looking for a permit to pick it up",
+          title: "Looking for your Yes or a permit to pick it up",
           outcome: (allowed) =>
-            allowed ? "A permit lets the loop pick it up" : "No permit, so it asks you",
+            allowed ? "Your Yes or a permit lets the loop pick it up" : "No permit, so it asks you",
           ...kept,
         },
       },
-      warden.allows(p.warden, {
-        run: run.id,
-        principal: WORKFLOW,
-        action: "run_workflow",
-        repo: p.repo,
-      }),
+      Effect.flatMap(approvedAsItReads(name, issue, facts), (approved) =>
+        approved
+          ? Effect.succeed(true)
+          : warden.allows(p.warden, {
+              run: run.id,
+              principal: WORKFLOW,
+              action: "run_workflow",
+              repo: p.repo,
+            }),
+      ),
     );
     if (!permitted) {
       const pickup = yield* cards.pickup(
@@ -1180,5 +1186,7 @@ workflow(
 // The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
 experimentWorkflow(loop);
 
-// A project's dispatcher reads its ticket runs, so it is registered where they are.
+// A project's dispatcher reads its ticket runs, so it is registered where they are, beside what
+// it proposes and starts.
 dispatcherWorkflow(loop, WORKFLOW);
+dispatcherActions(loop, ticket);

@@ -842,6 +842,29 @@ describe("the ticket run", () => {
     expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
   });
 
+  it("picks up a ticket the owner said yes to as it reads, without a permit or a question", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        approved: { title: "Add a thing", body: "Please add the thing." },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).not.toContain("pickup");
+  });
+
+  it("asks again when the ticket no longer reads as the owner said yes to", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        approved: { title: "Add a thing", body: "Please add the other thing." },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
   it("stops without building when the owner declines the pickup", async () => {
     const ended = await runTicket(
       scenario({
