@@ -79,6 +79,8 @@ import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
+import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
+import * as DispatchHandlers from "./toolkits/dispatch/handlers.ts";
 import {
   PictureSlotsToolkit,
   PicturesViewTool,
@@ -1357,6 +1359,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
+const layerDispatchToolkit = toolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
 
 const layerPicturesToolkit = Layer.mergeAll(
   toolkitRegistration(PictureSlotsToolkit, PictureHandlers.layerSlots),
@@ -1448,6 +1451,7 @@ export const layerTools = Layer.mergeAll(
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,
+  layerDispatchToolkit,
   layerPicturesToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

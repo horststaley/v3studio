@@ -89,6 +89,17 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
+  /** A project's dispatcher reads only its own project's tickets, however it names another's. */
+  const heldToOwnProject = Effect.fn("IssuesToolkit.heldToOwnProject")(function* (
+    projectId: ProjectId,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    if ((yield* callerThread())?.projectId !== projectId) {
+      return yield* new IssueProjectNotFoundError({ projectId });
+    }
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
@@ -98,6 +109,7 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    yield* heldToOwnProject(projectId);
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
@@ -117,6 +129,7 @@ const make = Effect.gen(function* () {
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
+      yield* heldToOwnProject(resolved.projectId);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();

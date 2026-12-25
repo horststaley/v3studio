@@ -42,6 +42,7 @@ const GITHUB = IssueTrackerKind.make("github");
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  workflowRole?: "dispatcher",
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
@@ -49,6 +50,7 @@ const invocation = (
     threadId: THREAD_ID,
     providerSessionId: "provider-session-1",
     providerInstanceId: ProviderInstanceId.make("codex"),
+    ...(workflowRole === undefined ? {} : { workflowRole }),
   },
   client: undefined,
   capabilities: new Set(capabilities),
@@ -197,6 +199,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    workflowRole?: "dispatcher",
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -204,7 +207,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, workflowRole),
+      ),
       Effect.provide(layerDependencies),
     );
   return { links, call };
@@ -343,6 +349,28 @@ describe("issue toolkit handlers", () => {
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+    }),
+  );
+
+  it.effect("holds a project's dispatcher to its own project's tickets", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const elsewhere = { key: "7", projectId: ProjectId.make("project-2") };
+      const plain = yield* harness.call("read_issue", elsewhere).pipe(Effect.result);
+      expect(plain._tag).toBe("Success");
+      const held = yield* harness
+        .call("read_issue", elsewhere, ["issues"], "dispatcher")
+        .pipe(Effect.flip);
+      expect(held).toMatchObject({ _tag: "IssueProjectNotFoundError", projectId: "project-2" });
+      const own = yield* harness
+        .call(
+          "read_issue",
+          { url: "https://github.com/t3tools/t3code/issues/7" },
+          ["issues"],
+          "dispatcher",
+        )
+        .pipe(Effect.result);
+      expect(own._tag).toBe("Success");
     }),
   );
 

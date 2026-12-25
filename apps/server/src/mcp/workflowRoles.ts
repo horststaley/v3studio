@@ -42,11 +42,23 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_wait",
 ]);
 
+/**
+ * What a project's dispatcher may call besides: reads of its own project's tickets and runs, and
+ * its project file (the handlers hold it to its thread's project). Nothing that merges, answers,
+ * starts or messages.
+ */
+export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
+  ...ROLE_TOOLS,
+  "list_issues",
+  "read_issue",
+  "t3_dispatch",
+]);
+
 const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {
   builder: BUILDER_TOOLS,
   reviewer: ROLE_TOOLS,
   dispatch: ROLE_TOOLS,
-  dispatcher: ROLE_TOOLS,
+  dispatcher: DISPATCHER_TOOLS,
 };
 
 /** Whether a thread with `role` may list and call `tool`. No role is every tool. */
@@ -61,6 +73,14 @@ export const callerRoleAllows = (tool: string): boolean => {
   const scope =
     fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
   return roleAllows(scope?.thread?.workflowRole, tool);
+};
+
+/** `McpSchema.EnabledWhen` for a project dispatcher's own tool: no other thread or client sees it. */
+export const callerIsDispatcher = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return scope?.thread?.workflowRole === "dispatcher";
 };
 
 /** How much a role may do: none is everything, a builder less, a reviewer or dispatcher least. */

@@ -16,6 +16,7 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { DeviceToolkit } from "./toolkits/device/tools.ts";
+import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { HtmlToolkit } from "./toolkits/html/tools.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
@@ -33,6 +34,7 @@ import { TOOL_CALL, TOOL_SEARCH } from "./McpToolExposure.ts";
 import {
   BUILDER_TOOLS,
   callerRunHolds,
+  DISPATCHER_TOOLS,
   credentialStep,
   readOnlyStep,
   ROLE_TOOLS,
@@ -44,6 +46,7 @@ import {
 
 const declared: Record<string, Tool.Any> = {
   ...DeviceToolkit.tools,
+  ...DispatchToolkit.tools,
   ...EnvironmentToolkit.tools,
   ...HtmlToolkit.tools,
   ...IssuesToolkit.tools,
@@ -87,6 +90,28 @@ it("gives a role only the tools it lists, which are real, and refuses every othe
     expect(roleAllows("builder", name), name).toBe(true);
     for (const role of ["reviewer", "dispatch"] as const)
       expect(roleAllows(role, name), `${role} ${name}`).toBe(ROLE_TOOLS.has(name));
+  }
+});
+
+it("gives a project's dispatcher reads of its project and its own tool, and nothing that merges, answers or starts", () => {
+  for (const name of DISPATCHER_TOOLS) {
+    if (name === TOOL_SEARCH || name === TOOL_CALL) continue;
+    expect(declared[name], name).toBeDefined();
+  }
+  expect([...DISPATCHER_TOOLS].filter((name) => !ROLE_TOOLS.has(name)).toSorted()).toEqual([
+    "list_issues",
+    "read_issue",
+    "t3_dispatch",
+  ]);
+  for (const name of [...Object.keys(declared), "t3_a_tool_added_later"]) {
+    expect(roleAllows("dispatcher", name), name).toBe(DISPATCHER_TOOLS.has(name));
+  }
+  for (const name of ["pull_request_merge", "t3_workflow", "update_issue", "t3_thread_send"]) {
+    expect(roleAllows("dispatcher", name), name).toBe(false);
+  }
+  // Its own tool is no other thread's.
+  for (const role of ["builder", "reviewer", "dispatch"] as const) {
+    expect(roleAllows(role, "t3_dispatch"), role).toBe(false);
   }
 });
 
