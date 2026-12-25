@@ -52,7 +52,7 @@ head the warden gated.
    stop. An instruction counts only from an app the owner signed in to, and the builder, its proof
    steps and every reviewer get it in every later round, quoted as the owner's own words. An
    approval may name small points: it stays an approval, and they go to the round's page, the
-   merge question's Merge choice and the PR description's Known limits.
+   merge question's Merge choice and the PR description's own "Known limits from review" section.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts

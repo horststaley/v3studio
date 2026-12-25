@@ -362,87 +362,50 @@ describe("comment", () => {
 
 describe("withKnownLimits", () => {
   const [start, end] = ["<!-- s -->", "<!-- e -->"];
-  it("adds a Known limits heading at the end of a description without one", () => {
-    expect(withKnownLimits("Adds it.\n", "- a", start, end)).toBe(
-      "Adds it.\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
-    );
-    expect(withKnownLimits("", "- a", start, end)).toBe(
-      "\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
-    );
-  });
+  const own = (lines: string) => `<!-- s -->\n## Known limits from review\n\n${lines}\n<!-- e -->`;
 
-  it("goes under the description's own heading, and replaces only its own lines later", () => {
-    const first = withKnownLimits("Adds it.\n\n### Known limits\n\n- Slow.", "- a", start, end);
-    expect(first).toBe("Adds it.\n\n### Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.");
-    const again = withKnownLimits(first, "- b", start, end);
-    expect(again).toBe("Adds it.\n\n### Known limits\n\n<!-- s -->\n- b\n<!-- e -->\n\n- Slow.");
+  it("adds its own section at the end, beside the author's, and later replaces only that", () => {
+    expect(withKnownLimits("", "- a", start, end)).toBe(`${own("- a")}\n`);
+    const first = withKnownLimits("Adds it.\n\n## Known limits\n\n- Slow.\n", "- a", start, end);
+    expect(first).toBe(`Adds it.\n\n## Known limits\n\n- Slow.\n\n${own("- a")}\n`);
+    const again = withKnownLimits(`${first}\nMore.`, "- b", start, end);
+    expect(again).toBe(`Adds it.\n\n## Known limits\n\n- Slow.\n\n${own("- b")}\n\nMore.`);
     expect(withKnownLimits(again, "- b", start, end)).toBe(again);
   });
 
-  it("finds its heading in a description saved with CRLF line ends", () => {
-    const description = "Intro\r\n\r\n## Known limits\r\n\r\n- Owner note";
-    const first = withKnownLimits(description, "- a", start, end);
-    expect(first).toBe(
-      "Intro\r\n\r\n## Known limits\r\n\n<!-- s -->\n- a\n<!-- e -->\n\r\n- Owner note",
-    );
-    // Saved again in the editor, the whole description has CRLF line ends; the block is replaced.
-    const saved = first.replaceAll(/\r?\n/g, "\r\n");
+  it("finds its marks in a description saved with CRLF line ends", () => {
+    const saved = `Intro\r\n\r\n${own("- a")}\r\n\r\nAfter`.replaceAll(/\r?\n/g, "\r\n");
     expect(withKnownLimits(saved, "- b", start, end)).toBe(
-      "Intro\r\n\r\n## Known limits\r\n\r\n<!-- s -->\n- b\n<!-- e -->\r\n\r\n- Owner note",
+      `Intro\r\n\r\n${own("- b")}\r\n\r\nAfter`,
     );
   });
 
   it("drops a start mark whose end was removed, and keeps the text after it", () => {
-    const description = "Intro\n\n<!-- s -->\n- old\n\n## Known limits\n\n- Owner note";
-    const first = withKnownLimits(description, "- a", start, end);
-    expect(first).toBe(
-      "Intro\n\n- old\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Owner note",
-    );
+    const first = withKnownLimits("Intro\n\n<!-- s -->\n- old\n\nOwner note", "- a", start, end);
+    expect(first).toBe(`Intro\n\n- old\n\nOwner note\n\n${own("- a")}\n`);
     expect(withKnownLimits(first, "- b", start, end)).toBe(first.replace("- a", "- b"));
   });
 
-  it("takes a line of inline code in triple backticks for no fence", () => {
-    const description = "Run ```vp`check``` first.\n```vp`check```\n\n## Known limits\n\n- Slow.";
-    expect(withKnownLimits(description, "- a", start, end)).toBe(
-      "Run ```vp`check``` first.\n```vp`check```\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
-    );
-  });
-
-  it("closes a fence or comment left open before adding its heading", () => {
+  it("closes a fence or comment left open before adding its section", () => {
     expect(withKnownLimits("Intro\n\n```ts\nconst x = 1\n", "- a", start, end)).toBe(
-      "Intro\n\n```ts\nconst x = 1\n```\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+      `Intro\n\n\`\`\`ts\nconst x = 1\n\`\`\`\n\n${own("- a")}\n`,
     );
     expect(withKnownLimits("Intro\n\n<!-- draft\nnot yet", "- a", start, end)).toBe(
-      "Intro\n\n<!-- draft\nnot yet\n-->\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
+      `Intro\n\n<!-- draft\nnot yet\n-->\n\n${own("- a")}\n`,
     );
-  });
-
-  it("passes over a Known limits heading in an HTML comment", () => {
-    const description =
-      "<!--\n## Known limits\nprivate note\n-->\nAfter\n\n## Known limits ##\n\n- Slow.";
-    expect(withKnownLimits(description, "- a", start, end)).toBe(
-      "<!--\n## Known limits\nprivate note\n-->\nAfter\n\n## Known limits ##\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
+    // Saved with CRLF line ends, as GitHub's editor saves a description.
+    expect(withKnownLimits("Intro\r\n\r\n```ts\r\nconst x = 1\r\n", "- a", start, end)).toBe(
+      `Intro\r\n\r\n\`\`\`ts\r\nconst x = 1\n\`\`\`\n\n${own("- a")}\n`,
     );
-  });
-
-  it("finds a Known limits heading underlined on the next line", () => {
-    expect(withKnownLimits("Intro\n\nKnown limits\n---\n\n- Slow.", "- a", start, end)).toBe(
-      "Intro\n\nKnown limits\n---\n\n<!-- s -->\n- a\n<!-- e -->\n\n- Slow.",
+    const closed = "Intro\r\n```ts\r\nconst x = 1\r\n```\r\n";
+    expect(withKnownLimits(closed, "- a", start, end)).toBe(
+      `${closed.trimEnd()}\n\n${own("- a")}\n`,
     );
-    expect(withKnownLimits("Intro\nKnown limits\n---", "- a", start, end)).toBe(
-      "Intro\nKnown limits\n---\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n",
-    );
-  });
-
-  it("passes over a Known limits heading in a fenced example", () => {
-    const description = "Adds it.\n\n```md\n## Known limits\n```";
-    expect(withKnownLimits(description, "- a", start, end)).toBe(
-      `${description}\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n`,
-    );
-    // A shorter or other fence inside a longer one is the example's text.
-    const nested = "Adds it.\n\n````md\n```\n~~~~\n## Known limits\n````";
-    expect(withKnownLimits(nested, "- a", start, end)).toBe(
-      `${nested}\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n`,
-    );
+    // A shorter or other fence inside a longer one is its text, and the longer one closes it.
+    const nested = "Adds it.\n\n````md\n```\n~~~~\n````";
+    expect(withKnownLimits(nested, "- a", start, end)).toBe(`${nested}\n\n${own("- a")}\n`);
+    // Backticks with a backtick after them are inline code, which opens no fence.
+    const inline = "Run:\n```vp`check```";
+    expect(withKnownLimits(inline, "- a", start, end)).toBe(`${inline}\n\n${own("- a")}\n`);
   });
 });

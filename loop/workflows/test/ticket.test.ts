@@ -1556,21 +1556,23 @@ describe("when reviews don't settle", () => {
       data: { body: `Merge ${REPO}#7 into main at ${H1}` },
     });
     const body = ended.world.github.pulls.get(7)!.body!;
-    expect(body.match(/## Known limits/g)).toHaveLength(1);
     expect(body.replace(/<!-- loop \w+ /g, "<!-- loop RUN ")).toBe(
       [
         "Adds the thing.",
         "",
         "## Known limits",
         "",
+        "- None yet.",
+        "",
         "<!-- loop RUN limits -->",
+        "## Known limits from review",
+        "",
         `Points the reviewers named in approving ${H1.slice(0, 7)}, which don't hold the merge:`,
         "",
         "- ` Sonnet: a.ts:3: a name could be clearer `",
         "- `` Sonnet: mentions @someone in `code` ``",
         "<!-- loop RUN limits/end -->",
         "",
-        "- None yet.",
       ].join("\n"),
     );
   });

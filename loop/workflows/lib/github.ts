@@ -354,8 +354,8 @@ export const comment = (
   });
 
 /**
- * `description` with `lines` between the marks `start` and `end`: in place of what they held,
- * else under the description's own Known limits heading, else under a new one at its end.
+ * `description` with `lines` under the run's own Known limits heading, between the marks `start`
+ * and `end`: in place of what they held, else at its end. The author's own section stays theirs.
  */
 export const withKnownLimits = (
   description: string,
@@ -363,7 +363,7 @@ export const withKnownLimits = (
   start: string,
   end: string,
 ): string => {
-  const block = `${start}\n${lines}\n${end}`;
+  const block = `${start}\n## Known limits from review\n\n${lines}\n${end}`;
   const from = description.indexOf(start);
   const to = from === -1 ? -1 : description.indexOf(end, from);
   if (to !== -1) return description.slice(0, from) + block + description.slice(to + end.length);
@@ -376,47 +376,26 @@ export const withKnownLimits = (
       end,
     );
   }
-  // The heading outside any fenced block or HTML comment, where an example or a hidden note
-  // could show one. A fence closes on a line of its own character, at least as long; backticks
-  // with a backtick after them are inline code. A CRLF description keeps each CR at a line's end.
-  const opensComment = (line: string) => line.lastIndexOf("<!--") > line.lastIndexOf("-->");
+  // A fence or comment the description leaves open would swallow the section: it's closed first.
+  // A fence closes on a line of its own character, at least as long; backticks with a backtick
+  // after them are inline code. GitHub's editor saves a description with CRLF line ends.
   let fence: string | undefined;
-  let comment = false;
-  let at = 0;
-  const all = description.split("\n");
-  // A heading underlined on the next line takes in any paragraph line above it.
-  const underlined = (index: number) =>
-    /^ {0,3}Known limits\s*$/i.test(all[index]!) &&
-    (all[index - 1] ?? "").trim() === "" &&
-    /^ {0,3}(?:=+|-+)\s*$/.test(all[index + 1] ?? "");
-  for (const [index, line] of all.entries()) {
-    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (comment) comment = !line.includes("-->") || opensComment(line);
-    else if (fence !== undefined) {
-      const closes =
-        mark !== null &&
-        mark[1]![0] === fence[0] &&
-        mark[1]!.length >= fence.length &&
-        mark[2]!.trim() === "";
-      if (closes) fence = undefined;
-    } else if (mark !== null && (mark[1]![0] === "~" || !mark[2]!.includes("`"))) {
-      fence = mark[1];
-    } else if (
-      /^ {0,3}#{1,6}[ \t]+Known limits(?:[ \t]+#+)?\s*$/i.test(line) ||
-      underlined(index)
-    ) {
-      // An underlined heading goes on past its underline.
-      const after = at + line.length + (line.includes("#") ? 0 : 1 + all[index + 1]!.length);
-      return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
-    } else comment = opensComment(line);
-    at += line.length + 1;
+  for (const line of description.split("\n")) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*?)\r?$/.exec(line);
+    if (mark === null) continue;
+    const [run, rest] = [mark[1]!, mark[2]!];
+    if (fence === undefined) fence = run[0] === "~" || !rest.includes("`") ? run : undefined;
+    else if (run[0] === fence[0] && run.length >= fence.length && rest.trim() === "") {
+      fence = undefined;
+    }
   }
-  // A fence or comment left open runs to the end, and would swallow the new heading.
-  const open = fence === undefined ? (comment ? "\n-->" : "") : `\n${fence}`;
-  return `${description.trimEnd()}${open}\n\n## Known limits\n\n${block}\n`;
+  const comment = description.lastIndexOf("<!--") > description.lastIndexOf("-->");
+  const before =
+    description.trimEnd() + (fence !== undefined ? `\n${fence}` : comment ? "\n-->" : "");
+  return `${before === "" ? "" : `${before}\n\n`}${block}\n`;
 };
 
-/** Puts `lines` under the PR's Known limits, between `marks`, once: the same lines change nothing. */
+/** Puts `lines` in the PR's own Known limits section, between `marks`: the same lines change nothing. */
 export const setKnownLimits = (
   config: GitHubConfig,
   repo: string,
