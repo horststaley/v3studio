@@ -748,47 +748,62 @@ export const compared = (
         ([key]) => !fields.some((field) => field.key === key && field.confirm),
       ),
     );
-  // Each version's slots under the names the files give now, as the page shows them: a slot a
-  // version had no model for counts as on the files' model.
+  const read = (values: WorkflowSettingsValues): WorkflowSettingsValues => ({
+    shared: unconfirmed(declaration.shared, values.shared),
+    entries: Object.fromEntries(
+      Object.entries(values.entries).map(([name, entry]) => [
+        name,
+        { on: entry.on, values: unconfirmed(declaration.fields, entry.values) },
+      ]),
+    ),
+  });
+  // Slots under the names the files give now, as the page shows them. One the earlier version
+  // has no model for is on the files' model; one the later has none for kept the earlier's.
   const files = declared.seed === undefined ? undefined : seedValues(declared.seed);
-  const slotted = (
+  const paired = (
     fields: ReadonlyArray<WorkflowSettingsField>,
-    given: Record<string, Schema.Json>,
+    was: Record<string, Schema.Json>,
+    made: Record<string, Schema.Json>,
     source: Record<string, Schema.Json> | undefined,
   ) => {
-    const next = { ...given };
+    const [one, other] = [{ ...was }, { ...made }];
     for (const field of fields) {
       const value = source?.[field.key];
-      if (field.fixedNames === true && value !== undefined) {
-        next[field.key] = slotsOver(value, next[field.key]);
-      }
+      if (field.fixedNames !== true || value === undefined) continue;
+      const earlier = slotsOver(value, was[field.key]);
+      one[field.key] = earlier;
+      other[field.key] = slotsOver(earlier, made[field.key]);
     }
-    return next;
+    return [one, other] as const;
   };
-  const read = (values: WorkflowSettingsValues): WorkflowSettingsValues => {
-    const full = filled(declaration, values);
-    return {
-      shared: unconfirmed(
-        declaration.shared,
-        slotted(declaration.shared, full.shared, files?.shared),
-      ),
-      entries: Object.fromEntries(
-        Object.entries(full.entries).map(([name, entry]) => [
-          name,
-          {
-            on: entry.on,
-            values: unconfirmed(
-              declaration.fields,
-              slotted(
-                declaration.fields,
-                entry.values,
-                files === undefined ? undefined : entryOf(files, name)?.values,
-              ),
-            ),
-          },
-        ]),
-      ),
-    };
+  const pair = (
+    before: WorkflowSettingsValues,
+    after: WorkflowSettingsValues,
+  ): readonly [WorkflowSettingsValues, WorkflowSettingsValues] => {
+    const [was, made] = [filled(declaration, before), filled(declaration, after)];
+    const [sharedWas, sharedMade] = paired(
+      declaration.shared,
+      was.shared,
+      made.shared,
+      files?.shared,
+    );
+    const [wasEntries, madeEntries] = [{ ...was.entries }, { ...made.entries }];
+    for (const [name, entry] of Object.entries(made.entries)) {
+      const earlier = entryOf(was, name);
+      if (earlier === undefined) continue;
+      const [one, other] = paired(
+        declaration.fields,
+        earlier.values,
+        entry.values,
+        files === undefined ? undefined : entryOf(files, name)?.values,
+      );
+      wasEntries[name] = { on: earlier.on, values: one };
+      madeEntries[name] = { on: entry.on, values: other };
+    }
+    return [
+      read({ shared: sharedWas, entries: wasEntries }),
+      read({ shared: sharedMade, entries: madeEntries }),
+    ];
   };
   // An entry the files list came and goes with them; one they don't is the app's to add.
   const listed = entriesFromFiles(declared);
@@ -805,8 +820,12 @@ export const compared = (
             ),
           ),
         };
-  const [was, made] = [read(before), read(after)];
-  return { before: both(was, made), after: both(made, was), later: later.map(read) };
+  const [was, made] = pair(before, after);
+  return {
+    before: both(was, made),
+    after: both(made, was),
+    later: later.map((values) => read(filled(declaration, values))),
+  };
 };
 
 /** The declaration with only the fields the files give some of. */
