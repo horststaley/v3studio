@@ -14940,7 +14940,6 @@
   "87a9651794cab027": ["Używa: ", ["tracker"]],
   "b585750ca136f35d": "Niepołączony",
   "4a147e7e40cad2c2": "Nie używaj",
-  "54cbf5b757fd6c8a": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Przenieść ", ["project"], " z innego trackera do ", ["to"], "?"],
   "b341d46985ce0223": "Jego zgłoszenia tam zostają, ale aplikacja i jej workflowy przestają je czytać.",
   "b44e3cd358628687": ["Przenieść ", ["project"], " z ", ["from"], " do ", ["to"], "?"],
@@ -14957,5 +14956,6 @@
     ["tracker"],
     ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Przenieś"
+  "284c4a2bdbe49ac0": "Przenieś",
+  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"]
 }

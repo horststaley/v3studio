@@ -23622,7 +23622,6 @@
   "49b8de7bdfa92248": "Usa outro rastreador",
   "87a9651794cab027": ["Usa ", ["tracker"]],
   "4a147e7e40cad2c2": "Não usar",
-  "54cbf5b757fd6c8a": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Mover ", ["project"], " de outro rastreador para ", ["to"], "?"],
   "b341d46985ce0223": "Os tickets ficam lá, mas o app e os workflows dele deixam de lê-los.",
   "b44e3cd358628687": ["Mover ", ["project"], " de ", ["from"], " para ", ["to"], "?"],
@@ -23638,5 +23637,6 @@
     "Escolha quais projetos guardam seus tickets no ",
     ["tracker"],
     ". O prefixo inicia o número de cada ticket, como GEN-1000."
-  ]
+  ],
+  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"]
 }

@@ -13685,7 +13685,6 @@
   "87a9651794cab027": ["Använder ", ["tracker"]],
   "b585750ca136f35d": "Inte länkad",
   "4a147e7e40cad2c2": "Använd inte",
-  "54cbf5b757fd6c8a": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Flytta ", ["project"], " från en annan tracker till ", ["to"], "?"],
   "b341d46985ce0223": "Dess ärenden ligger kvar där, men appen och dess arbetsflöden slutar läsa dem.",
   "b44e3cd358628687": ["Flytta ", ["project"], " från ", ["from"], " till ", ["to"], "?"],
@@ -13702,5 +13701,6 @@
     ["tracker"],
     ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Flytta"
+  "284c4a2bdbe49ac0": "Flytta",
+  "1ea5675594027106": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"]
 }

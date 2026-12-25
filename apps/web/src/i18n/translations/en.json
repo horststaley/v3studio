@@ -23312,7 +23312,6 @@
   "49b8de7bdfa92248": "Uses another tracker",
   "87a9651794cab027": ["Uses ", ["tracker"]],
   "4a147e7e40cad2c2": "Don't use",
-  "54cbf5b757fd6c8a": ["Use ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Move ", ["project"], " from another tracker to ", ["to"], "?"],
   "b341d46985ce0223": "Its tickets there stay, but the app and its workflows stop reading them.",
   "b44e3cd358628687": ["Move ", ["project"], " from ", ["from"], " to ", ["to"], "?"],
@@ -23328,5 +23327,6 @@
     "Choose which projects keep their tickets in ",
     ["tracker"],
     ". The prefix starts each ticket's number, such as GEN-1000."
-  ]
+  ],
+  "1ea5675594027106": ["Use ", ["tracker"], " tickets (", ["prefix"], ")"]
 }

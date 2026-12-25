@@ -13866,7 +13866,6 @@
   "87a9651794cab027": ["Utilise ", ["tracker"]],
   "b585750ca136f35d": "Non lié",
   "4a147e7e40cad2c2": "Ne pas utiliser",
-  "54cbf5b757fd6c8a": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["Déplacer ", ["project"], " d’un autre outil de suivi vers ", ["to"], " ?"],
   "b341d46985ce0223": "Ses tickets y restent, mais l’app et ses workflows cessent de les lire.",
   "b44e3cd358628687": ["Déplacer ", ["project"], " de ", ["from"], " vers ", ["to"], " ?"],
@@ -13883,5 +13882,6 @@
     ["tracker"],
     ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Déplacer"
+  "284c4a2bdbe49ac0": "Déplacer",
+  "1ea5675594027106": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"]
 }

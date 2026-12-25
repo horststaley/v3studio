@@ -13859,7 +13859,6 @@
   "87a9651794cab027": [["tracker"], " wird genutzt"],
   "b585750ca136f35d": "Nicht verknüpft",
   "4a147e7e40cad2c2": "Nicht nutzen",
-  "54cbf5b757fd6c8a": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"],
   "a190c5e279699f0b": [["project"], " von einem anderen Tracker zu ", ["to"], " verschieben?"],
   "b341d46985ce0223": "Die Tickets bleiben dort, aber die App und ihre Workflows lesen sie nicht mehr.",
   "b44e3cd358628687": [["project"], " von ", ["from"], " zu ", ["to"], " verschieben?"],
@@ -13876,5 +13875,6 @@
     ["tracker"],
     " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Verschieben"
+  "284c4a2bdbe49ac0": "Verschieben",
+  "1ea5675594027106": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"]
 }

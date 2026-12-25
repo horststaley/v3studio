@@ -13824,7 +13824,6 @@
   "87a9651794cab027": ["Usa ", ["tracker"]],
   "b585750ca136f35d": "Sin vincular",
   "4a147e7e40cad2c2": "No usar",
-  "54cbf5b757fd6c8a": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"],
   "a190c5e279699f0b": ["¿Mover ", ["project"], " de otro gestor a ", ["to"], "?"],
   "b341d46985ce0223": "Sus tickets se quedan allí, pero la app y sus workflows dejan de leerlos.",
   "b44e3cd358628687": ["¿Mover ", ["project"], " de ", ["from"], " a ", ["to"], "?"],
@@ -13841,5 +13840,6 @@
     ["tracker"],
     ". El prefijo encabeza el número de cada ticket, como GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Mover"
+  "284c4a2bdbe49ac0": "Mover",
+  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"]
 }

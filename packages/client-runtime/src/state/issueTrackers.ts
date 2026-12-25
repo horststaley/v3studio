@@ -321,9 +321,8 @@ export function issueTrackerScopeChoice(
   resolve: M = mFallback,
 ): string {
   return tracker.builtIn === true
-    ? resolve(
-        msg`Use ${{ tracker: trackerName(tracker, tracker, resolve) }} (${{ prefix: scope.key }})`,
-      )
+    ? // The tracker's bare name: "tickets" sits in the sentence, as each language places it.
+      resolve(msg`Use ${{ tracker: tracker.displayName }} tickets (${{ prefix: scope.key }})`)
     : `${scope.name} (${scope.key})`;
 }
 
