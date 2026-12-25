@@ -10,6 +10,7 @@ import * as NodeUtil from "node:util";
 
 import * as archimedes from "./archimedes.ts";
 import * as keys from "./keys.ts";
+import { kept, saved } from "./words.ts";
 import {
   type Archimedes,
   loadMachine,
@@ -23,7 +24,6 @@ const { workflow, step, agent, sleep, title, store, ask, within } = T3;
 
 export const EXPERIMENT = "archimedes-experiment";
 
-const kept = { bookkeeping: true } as const;
 const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const PolicyName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
@@ -417,7 +417,7 @@ export const experimentWorkflow = (loop: Loop) =>
     EXPERIMENT,
     {
       version: 1,
-      title: "Run an Archimedes experiment",
+      title: "Archimedes experiment",
       description:
         "Runs rounds of a hypothesis, a stand-in training job and an evaluation within its limits, then reports.",
       outcome: (ended: { readonly stopped: string }) => `Stopped: ${ended.stopped}`,
@@ -571,7 +571,7 @@ export const experimentWorkflow = (loop: Loop) =>
         });
         yield* step(
           `hypothesis/${round}/kept`,
-          { returns: Schema.Void, label: kept },
+          { returns: Schema.Void, label: saved },
           worktreesOf(run.id).update((had) => {
             const all = new Set(Option.getOrElse(had, () => []));
             if (proposed.thread.worktree !== undefined) all.add(proposed.thread.worktree);

@@ -30,10 +30,10 @@ import {
   ProofBefore,
   Pull,
 } from "./schemas.ts";
+import { kept, saved } from "./words.ts";
 
 const { step, agent, sleep, store } = T3;
 
-const kept = { bookkeeping: true } as const;
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
 /** A watch lasts this long unless the project says otherwise. */
@@ -500,7 +500,7 @@ const prove = Effect.fn("prove")(function* (
   });
   yield* step(
     name("offer/kept"),
-    { returns: Schema.Void, label: kept },
+    { returns: Schema.Void, label: saved },
     ctx.remember(offered.thread),
   );
   const offer = offered.value;
@@ -568,7 +568,7 @@ const prove = Effect.fn("prove")(function* (
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
     for (let look = 1; look <= LOOKS && started.state === "unknown"; look++) {
       yield* sleep(`${stepName}/look/${look}/wait`, pause(LOOK_WAIT), {
-        label: { group, ...kept },
+        label: { title: "Waiting before looking again", group, ...kept },
       });
       started = yield* step(
         `${stepName}/look/${look}`,
@@ -647,6 +647,7 @@ const prove = Effect.fn("prove")(function* (
   let waited = 0;
   let asked = 0;
   const quietMs = Duration.toMillis(pause(QUIET));
+  const quiet = { label: { title: "Waiting for Aristotle", group, ...kept } };
   for (let watch = 1; ; watch++) {
     const chunk = Math.max(1000, Math.min(watchMs, waitMs - waited));
     const watched = yield* step(
@@ -665,7 +666,7 @@ const prove = Effect.fn("prove")(function* (
     waited += watched.waited;
     if (watched.state === "running" && watched.waited < chunk / 2) {
       // Back early with no news, as after an error reading the task: don't ask again at once.
-      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
+      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
       waited += quietMs;
     }
     // Still the last run's result: this one hasn't shown yet, so it counts as running.
@@ -675,7 +676,7 @@ const prove = Effect.fn("prove")(function* (
       to.kind === "continue" &&
       !newer(watched.result.updated, to.earlier.updated);
     if (stale) {
-      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
+      yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
       waited += quietMs;
     }
     if (watched.state === "ended" && !stale) {
@@ -723,7 +724,7 @@ const prove = Effect.fn("prove")(function* (
       const fresh = watched.questions.filter((open) => !handled.has(open.id));
       if (fresh.length === 0) {
         // Answered already, and Aristotle hasn't taken it in yet.
-        yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), { label: { group, ...kept } });
+        yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
         waited += quietMs;
       }
       for (const open of fresh) {
@@ -747,7 +748,7 @@ const prove = Effect.fn("prove")(function* (
         });
         yield* step(
           name(`answer/${n}/kept`),
-          { returns: Schema.Void, label: kept },
+          { returns: Schema.Void, label: saved },
           ctx.remember(replied.thread),
         );
         // As each would go: an empty answer is none, and the owner is asked instead.

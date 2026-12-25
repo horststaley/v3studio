@@ -4,12 +4,14 @@ import {
   groupWorkflowRuns,
   workflowAnswer,
   workflowPausedBeat,
-  workflowLabel,
+  workflowNameLabel,
   workflowFailureCause,
   workflowPauseAction,
   workflowShownResult,
   workflowResultWords,
   workflowResultBeyondWords,
+  workflowResultLines,
+  workflowRunTitle,
   workflowPausedStepLabel,
   workflowRunNowMs,
   workflowRunOutcome,
@@ -37,12 +39,13 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Card, Facts, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
+import { Card, Details, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
@@ -59,6 +62,8 @@ function RunBody(props: {
   readonly node: WorkflowRunNode;
   /** What a person calls the run's workflow. */
   readonly workflow: string;
+  /** What the run is called. */
+  readonly title: string;
 }) {
   const { environmentId, node } = props;
   const { run } = node;
@@ -187,14 +192,7 @@ function RunBody(props: {
       <Text className="font-t3-medium text-sm text-danger-foreground">
         {gt({ context: "workflow run status" })`Paused`}
       </Text>
-      <Text className="text-sm text-foreground">
-        {workflowPauseLine(
-          run,
-          m,
-          // Among all steps a step goes by its name, as the web's pause card names it.
-          pausedAt === null || !all ? pausedAt : { ...pausedAt, label: pausedAt.name },
-        )}
-      </Text>
+      <Text className="text-sm text-foreground">{workflowPauseLine(run, m, pausedAt)}</Text>
       {/* A known kind of failure leads in words, and the line above holds only the first of
           several: what the step said goes under it in full. */}
       {pauseDetail === null ||
@@ -219,12 +217,9 @@ function RunBody(props: {
   const result = detail.data?.run.result ?? run.result;
   // What a completed run came to, in its workflow's words, as the web's end card says it.
   const outcome = workflowRunOutcome(run);
-  // Its fields show among all steps; otherwise only a result that is words, as one plain line,
-  // when the run gave no outcome, as on the web.
-  const resultLines = workflowShownResult(
-    all || (run.detail?.trim() ?? "") === "" ? result : null,
-    all,
-  );
+  // A result that is words shows as one plain line when the run gave no outcome, as on the web;
+  // its fields only behind "Show details".
+  const resultLines = workflowShownResult((run.detail?.trim() ?? "") === "" ? result : null);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -247,7 +242,7 @@ function RunBody(props: {
     >
       <View className="gap-1 px-1">
         <View className="flex-row items-start gap-3">
-          <Text className="min-w-0 flex-1 font-t3-bold text-lg text-foreground">{run.title}</Text>
+          <Text className="min-w-0 flex-1 font-t3-bold text-lg text-foreground">{props.title}</Text>
           <Text className={cn("font-t3-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
             {state.word}
           </Text>
@@ -304,7 +299,6 @@ function RunBody(props: {
         <View className="gap-4">
           <WorkflowTimeline
             rows={feed}
-            all={all}
             node={node}
             sessionId={sessionId}
             question={questionOf}
@@ -315,10 +309,8 @@ function RunBody(props: {
             onOpenStep={openStep}
             openedAtMs={openedAtMs}
           />
-          {/* Always there: besides bookkeeping, all steps show names and each result's fields, a
-              run's with no steps too. */}
-          {(detail.data?.steps.length ?? 0) > 0 ||
-          workflowResultBeyondWords(detail.data?.run.result ?? run.result) ? (
+          {/* Always there: all steps show the bookkeeping too. */}
+          {(detail.data?.steps.length ?? 0) > 0 ? (
             <Button
               tone="text"
               label={all ? gt`Show fewer steps` : gt`Show all steps`}
@@ -329,22 +321,18 @@ function RunBody(props: {
           {ended && outcome !== null ? (
             <Text className="text-sm text-foreground">{outcome}</Text>
           ) : null}
-          {/* A result's fields are the workflow's code: they show only among all steps. */}
+          {/* A result's fields are the workflow's code: they show only behind "Show details". */}
           {ended && run.status === "completed" && resultSaysMore ? (
             <View className="gap-2 border-t border-border pt-3">
-              <Facts
-                facts={resultLines.flatMap((line) =>
-                  line.label === null ? [] : [{ label: line.label, value: line.value }],
-                )}
-              />
-              {resultLines
-                .filter((line) => line.label === null)
-                .map((line) => (
-                  <Text key={line.value} className="text-sm text-foreground">
-                    {line.value}
-                  </Text>
-                ))}
+              {resultLines.map((line) => (
+                <Text key={line.value} className="text-sm text-foreground">
+                  {line.value}
+                </Text>
+              ))}
             </View>
+          ) : null}
+          {ended && workflowResultBeyondWords(result) ? (
+            <Details lines={workflowResultLines(result, m)} />
           ) : null}
         </View>
       )}
@@ -384,9 +372,9 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
     groups === null
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
-  const summary = snapshot?.workflows.find((workflow) => workflow.name === node?.run.workflow);
+  const locale = useFormattingLocale();
   const workflow =
-    node === undefined ? null : summary === undefined ? node.run.workflow : workflowLabel(summary);
+    node === undefined ? null : workflowNameLabel(node.run.workflow, snapshot?.workflows);
   return (
     <View className="flex-1 bg-screen">
       <AppBar
@@ -413,6 +401,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
           environmentId={environmentId}
           node={node}
           workflow={workflow ?? node.run.workflow}
+          title={workflowRunTitle(node.run, snapshot.workflows, locale)}
         />
       )}
     </View>
