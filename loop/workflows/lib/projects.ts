@@ -764,6 +764,12 @@ export const dispatchersOf = (loop: Loop) => {
   );
 };
 
+/**
+ * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while its
+ * dispatcher is on, which starts them alone, within the owner's number.
+ */
+export const loopStarts = (loop: Loop, name: string) => dispatchersOf(loop)[name]?.on !== true;
+
 /** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */
 export const readDispatching = (loop: Loop, name: string) =>
   Effect.try({

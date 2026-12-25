@@ -36,6 +36,7 @@ import {
   loadMachine,
   type Project,
   Project as ProjectSchema,
+  loopStarts,
   projectsOn,
   readProject,
   span,
@@ -1049,6 +1050,8 @@ workflow(
       Effect.gen(function* () {
         const name = entryFor(projectsOn(loop), issue);
         if (name === undefined) return null;
+        // With its dispatcher on, only the dispatcher starts the project's runs.
+        if (!loopStarts(loop, name)) return "dispatcher";
         const { runId } = yield* start(
           ticket,
           { project: name, issue },
@@ -1058,6 +1061,9 @@ workflow(
       }),
     );
     if (started === null) return yield* skip(`${issue.displayKey} is no project's loop ticket`);
+    if (started === "dispatcher") {
+      return yield* skip(`${issue.displayKey}'s project has a dispatcher, which picks its tickets`);
+    }
     yield* title(`Picked up ${issue.displayKey}`);
     return started;
   }),
@@ -1119,6 +1125,7 @@ workflow(
         const found = new Map<string, string>();
         const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
+          if (!loopStarts(loop, name)) continue;
           const open = yield* issues.list({
             project: entry.project,
             labels: entry.labels,

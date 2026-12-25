@@ -9,7 +9,14 @@ import { afterEach } from "vite-plus/test";
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
-import { dispatchersOf, LOOP, projectsOn, readDispatching, readProject } from "../lib/projects.ts";
+import {
+  dispatchersOf,
+  LOOP,
+  loopStarts,
+  projectsOn,
+  readDispatching,
+  readProject,
+} from "../lib/projects.ts";
 
 const example = JSON.parse(
   NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), "utf8"),
@@ -211,6 +218,35 @@ describe("readProject", () => {
         expect(dispatchersOf(saved)["example"]?.on).toBe(true);
       }),
   );
+  it("leaves starting a project's runs to its dispatcher while it is on", () => {
+    settingsWith({});
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: false })),
+        "example",
+      ),
+    ).toBe(true);
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true })),
+        "example",
+      ),
+    ).toBe(false);
+    // Turned off as a project, or in a linked environment, the loop starts its runs again.
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true }), false),
+        "example",
+      ),
+    ).toBe(true);
+    settingsWith({ environment: "env-1" });
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true })),
+        "example",
+      ),
+    ).toBe(true);
+  });
   it("starts nothing once the machine file is gone, whatever is saved", () => {
     settingsWith({});
     const saved = savedAs((values) => values);
