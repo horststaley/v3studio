@@ -44,6 +44,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     didSet { if tabs != oldValue { updateItems() } }
   }
   var selectedTab = "threads" { didSet { updateSelection() } }
+  var badges: [String: String] = [:] {
+    didSet { if badges != oldValue { updateBadges() } }
+  }
   var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
   var compact = false {
     didSet {
@@ -112,12 +115,12 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
-      "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
-      "usage": "Usage", "settings": "Settings",
+      "threads": "Chats", "needsYou": "Needs you", "pullRequests": "PRs", "issues": "Issues",
+      "workflows": "Workflows", "usage": "Usage", "settings": "Settings",
     ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
-      "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
+      "threads": "text.bubble", "needsYou": "tray", "workflows": "point.3.connected.trianglepath.dotted",
       "usage": "chart.bar.xaxis", "settings": "gearshape",
     ]
     for (tab, label) in labels {
@@ -136,7 +139,15 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       item.tag = index
       return item
     }
+    updateBadges()
     updateSelection()
+  }
+
+  private func updateBadges() {
+    for (tab, item) in itemsByTab {
+      let badge = badges[tab].flatMap { $0.isEmpty ? nil : $0 }
+      if item.badgeValue != badge { item.badgeValue = badge }
+    }
   }
 
   private func layoutCompose(alongside frame: CGRect) {

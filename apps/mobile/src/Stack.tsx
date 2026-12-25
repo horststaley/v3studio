@@ -151,6 +151,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStartSheet } from "./features/workflows/WorkflowStart";
 import { WorkflowSettingsRouteScreen } from "./features/workflows/settings/WorkflowSettingsRouteScreen";
@@ -232,6 +233,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   WorkflowSettings: msg("Workflow settings"),
   WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
@@ -822,6 +824,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+    }),
+    NeedsYouItem: createNativeStackScreen({
+      screen: NeedsYouItemRouteScreen,
+      linking: { path: "needs-you/:item" },
+      options: pageRoute(),
     }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,

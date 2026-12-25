@@ -3,6 +3,7 @@ import { OPTIONAL_NAVIGATION_ENTRIES } from "@t3tools/client-runtime/navigation-
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -34,7 +35,8 @@ export function SettingsNavigationRouteScreen() {
   const insets = useSafeAreaInsets();
   const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
-  const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
+  const floatingTabs = useAndroidFloatingTabs();
+  const capacity = Platform.OS === "android" && layout.usesSplitView && !floatingTabs ? 5 : 4;
   const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const hidden = resolveHiddenNavigationTabs(

@@ -23452,8 +23452,20 @@
   "5708eea1701027b1": "Den här tråden väntar på dig. Dess förfrågan besvaras i tråden.",
   "5536b6ffc0e02e95": "Skicka svar",
   "ce5255daa2d6b367": ["Behöver dig, ", ["count"], " väntar"],
-  "6d58a7e61ff15120": [
-    ["count"],
-    " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " arbetsflödesfråga till väntar som servern lämnar utanför den här listan."
+        ],
+        "other": [
+          ["count"],
+          " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+        ]
+      }
+    ]
   ]
 }

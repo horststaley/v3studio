@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
@@ -15,11 +15,14 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+/** One thread's pending approval, answered in place: in its parent thread, or in Needs you. */
+export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
+  // Taken in the handler itself: a second tap can land before the responding state renders.
+  const respondingNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <View className="mx-3.5 my-2 gap-2">
@@ -33,7 +36,8 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || responding) return;
+          if (!canRespond || respondingNow.current) return;
+          respondingNow.current = true;
           setResponding(true);
           setError(null);
           const result = await respond({
@@ -46,6 +50,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
               failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
             );
           }
+          respondingNow.current = false;
           setResponding(false);
           return result;
         }}
@@ -77,7 +82,7 @@ export function ChildThreadApprovals({
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
         {approvals.map((entry) => (
-          <ChildApproval
+          <ThreadApprovalCard
             key={JSON.stringify([
               entry.thread.environmentId,
               entry.thread.threadId,
