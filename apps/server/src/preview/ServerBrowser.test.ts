@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   EnvironmentId,
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
@@ -1250,6 +1251,153 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
         .filter(([method]) => method === "Page.screencastFrameAck")
         .map(([, payload]) => (payload as { sessionId: number }).sessionId);
       expect(ackedIds.toSorted((a, b) => a - b)).toEqual([1, 2, 3]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("ties a viewer's frames to a document from its first paint, alike pixels or not", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      // The tab's own session is the one that hears its lifecycle.
+      const tabSession = contexts[0]!.sessions.find((each) =>
+        each.on.mock.calls.some(([name]) => name === "Page.lifecycleEvent"),
+      )!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      const navigate = (loaderId: string) =>
+        tabSession.emit("Page.frameNavigated", { frame: { id: "main", loaderId } });
+      const paint = (loaderId: string) =>
+        tabSession.emit("Page.lifecycleEvent", { frameId: "main", loaderId, name: "firstPaint" });
+      const pixels = Buffer.from("frame-A").toString("base64");
+      const frame = (sessionId: number, scrollY = 0) =>
+        session.emit("Page.screencastFrame", {
+          data: pixels,
+          sessionId,
+          metadata: { scrollOffsetX: 0, scrollOffsetY: scrollY },
+        });
+      const framesWaiting = Queue.clear(viewer.output).pipe(
+        Effect.map((items) => items.filter((item) => item._tag === "frame").length),
+      );
+      // Acked as a real stream acks, so no still comes to make up for a stall.
+      const nextFrame = Queue.take(viewer.output).pipe(
+        Effect.repeat({ until: (item) => item._tag === "frame" }),
+        Effect.flatMap((item) =>
+          item._tag === "frame"
+            ? Effect.as(item.ack, {
+                data: item.data.toString(),
+                document: item.view?.document ?? null,
+              })
+            : Effect.succeed(null),
+        ),
+      );
+
+      // A document's paint can draw its frame before the paint is heard: that frame has no view,
+      // and once the paint is heard a still goes out for a picture tied to the document.
+      navigate("doc-1");
+      frame(1);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: null });
+      paint("doc-1");
+      expect((yield* nextFrame)?.data).toBe("frame");
+      frame(2);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-1" });
+      // A reload paints alike before its paint is heard: nothing new to send until it is.
+      navigate("doc-2");
+      frame(3);
+      expect(yield* framesWaiting).toBe(0);
+      paint("doc-2");
+      expect((yield* nextFrame)?.data).toBe("frame");
+      frame(4);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-2" });
+      // Alike pixels at another scroll go too; alike at the same scroll don't.
+      frame(5, 40);
+      frame(6, 40);
+      expect(yield* nextFrame).toEqual({ data: "frame-A", document: "doc-2" });
+      expect(yield* framesWaiting).toBe(0);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends a fresh still after a sign-in tap it refused, even one alike the last frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const tabSession = contexts[0]!.sessions.find((each) =>
+        each.on.mock.calls.some(([name]) => name === "Page.lifecycleEvent"),
+      )!;
+      // The page reads as still on the pinned site, so a tap on a stale picture is moved.
+      const send = tabSession.send.getMockImplementation()!;
+      tabSession.send.mockImplementation(async (method, input) =>
+        method === "Runtime.callFunctionOn"
+          ? { result: { value: "https://login.example.test" } }
+          : send(method, input),
+      );
+      const frames = Queue.take(viewer.output).pipe(
+        Effect.repeat({ until: (item) => item._tag === "frame" }),
+        Effect.flatMap((item) => (item._tag === "frame" ? Effect.as(item.ack, item) : Effect.void)),
+      );
+      // The first still, which the fresh one looks the same as.
+      yield* frames;
+      yield* Queue.clear(viewer.output);
+      yield* viewer.input({
+        type: "loginPlace",
+        requestId: "stale",
+        origin: "https://login.example.test",
+        kind: "username",
+        value: "fixture-user@example.test",
+        x: 10,
+        y: 10,
+        seen: { document: "an-older-document", scrollX: 0, scrollY: 0, at: 1 },
+      });
+      const answers: Array<unknown> = [];
+      for (;;) {
+        const item = yield* Queue.take(viewer.output);
+        if (item._tag === "login") answers.push(item.result);
+        if (item._tag === "frame") {
+          yield* item.ack;
+          break;
+        }
+      }
+      expect(answers).toEqual([{ outcome: "moved" }]);
+
+      // A live frame alike the last, landing while the fresh still is taken, sends the still
+      // again, still fresh.
+      const capture = Promise.withResolvers<void>();
+      const capturing = Promise.withResolvers<void>();
+      heldStill = () => {
+        capturing.resolve();
+        return capture.promise;
+      };
+      yield* Effect.addFinalizer(() => Effect.sync(() => (heldStill = null)));
+      yield* viewer.input({
+        type: "loginPlace",
+        requestId: "stale-again",
+        origin: "https://login.example.test",
+        kind: "username",
+        value: "fixture-user@example.test",
+        x: 10,
+        y: 10,
+        seen: { document: "an-older-document", scrollX: 0, scrollY: 0, at: 1 },
+      });
+      yield* Effect.promise(() => capturing.promise);
+      const viewerSession = contexts[0]!.sessions.at(-1)!;
+      viewerSession.emit("Page.screencastFrame", { data: "ZnJhbWU=", sessionId: 9, metadata: {} });
+      heldStill = null;
+      capture.resolve();
+      for (;;) {
+        const item = yield* Queue.take(viewer.output);
+        if (item._tag === "frame") {
+          yield* item.ack;
+          break;
+        }
+      }
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3238,6 +3386,240 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Made-up values only; the pages are served from memory and never reach a network.
+const SIGN_IN = {
+  username: "fixture-user@example.test",
+  password: `pa"ss\\wörd😀`,
+  code: "424242",
+};
+const SIGN_IN_SITE = "https://login.example.test";
+
+/** A controlling viewer on a real Chromium tab whose sites are served from memory. */
+const realLoginPage = Effect.gen(function* () {
+  const chromiumBrowser = yield* Effect.acquireRelease(
+    Effect.promise(() => chromium.launch({ headless: true })),
+    (launched) => Effect.promise(() => launched.close()),
+  );
+  const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+  const pages = new Map<string, string>();
+  yield* Effect.promise(() =>
+    context.route("**/*", (route) => {
+      const body = pages.get(route.request().url());
+      return body === undefined
+        ? route.fulfill({ status: 404, body: "" })
+        : route.fulfill({ status: 200, contentType: "text/html", body });
+    }),
+  );
+  realContextOverride = context;
+  const { browser, broker, tabId } = yield* ready;
+  const page = context.pages()[0]!;
+  const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+  yield* viewer.input({ type: "takeControl" });
+  yield* Queue.clear(viewer.output);
+  const open = (url: string, body: string) => {
+    pages.set(url, `<!doctype html><html><body>${body}</body></html>`);
+    return Effect.promise(() => page.goto(url));
+  };
+  const sent: Array<unknown> = [];
+  /** Sends a sign-in request and returns its answer; every output is kept for inspection. */
+  const request = (target: ServerBrowser.ServerBrowserViewer, input: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      yield* target.input(input);
+      const items = yield* Queue.clear(target.output);
+      sent.push(...items);
+      // A real stream acks each frame, so the browser sends no still to make up for a stall.
+      for (const item of items) if (item._tag === "frame") yield* item.ack;
+      return items.flatMap((item) =>
+        item._tag === "login" && item.requestId === input.requestId ? [item.result] : [],
+      );
+    });
+  const value = (selector: string) => Effect.promise(() => page.locator(selector).inputValue());
+  const cdp = yield* Effect.promise(() => context.newCDPSession(page));
+  /** The view the stream recorded for a frame of the page as it is now, once one comes. */
+  const shownView = (target: ServerBrowser.ServerBrowserViewer) =>
+    Effect.gen(function* () {
+      const { frameTree } = yield* Effect.promise(() => cdp.send("Page.getFrameTree"));
+      for (;;) {
+        const item = yield* Queue.take(target.output);
+        sent.push(item);
+        if (item._tag !== "frame") continue;
+        yield* item.ack;
+        if (item.view?.document === frameTree.frame.loaderId) return item.view;
+      }
+    });
+  const centre = (selector: string) =>
+    Effect.promise(async () => {
+      const box = await page.locator(selector).boundingBox();
+      return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+    });
+  return {
+    browser,
+    broker,
+    tabId,
+    page,
+    viewer,
+    open,
+    request,
+    value,
+    sent,
+    shownView,
+    centre,
+  };
+});
+
+it.live(
+  "a viewer signs in through its stream, and no value reaches its output, a log or an agent",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const logged: Array<unknown> = [];
+        for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+          const spy = vi.spyOn(console, method).mockImplementation((...args) => {
+            logged.push(args);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+        }
+        const { broker, tabId, page, viewer, open, request, value, sent, shownView, centre } =
+          yield* realLoginPage;
+        yield* open(
+          `${SIGN_IN_SITE}/login`,
+          `<form><input name="user" autocomplete="username"><input name="pass" type="password">
+            <input name="otp" autocomplete="one-time-code"></form>`,
+        );
+        expect(yield* request(viewer, { type: "loginSite", requestId: "site" })).toEqual([
+          { outcome: "site", origin: SIGN_IN_SITE },
+        ]);
+        expect(
+          yield* request(viewer, {
+            type: "login",
+            requestId: "fill",
+            origin: SIGN_IN_SITE,
+            username: SIGN_IN.username,
+            password: SIGN_IN.password,
+            oneTimeCode: SIGN_IN.code,
+          }),
+        ).toEqual([{ outcome: "filled", filled: ["username", "password", "oneTimeCode"] }]);
+        expect(yield* value("[name=user]")).toBe(SIGN_IN.username);
+        expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+        expect(yield* value("[name=otp]")).toBe(SIGN_IN.code);
+
+        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        // A value placed by a tap on a frame of the page, at that frame's document and scroll. A
+        // page of bare fields has no contentful paint, only a first paint.
+        yield* open(
+          `${SIGN_IN_SITE}/tap`,
+          `<input name="plain"><input name="secret" type="password">`,
+        );
+        const shown = yield* shownView(viewer);
+        expect(shown.scrollY).toBe(0);
+        const place = (requestId: string, view: unknown) =>
+          Effect.gen(function* () {
+            const at = yield* centre("[name=secret]");
+            return yield* request(viewer, {
+              type: "loginPlace",
+              requestId,
+              origin: SIGN_IN_SITE,
+              kind: "password",
+              value: SIGN_IN.password,
+              ...at,
+              seen: view,
+            });
+          });
+        expect(yield* place("place", shown)).toEqual([
+          { outcome: "placed", kind: "password", field: "password" },
+        ]);
+        expect(yield* value("[name=secret]")).toBe(SIGN_IN.password);
+        const tapped = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        // A frame of a page since replaced, laid out alike, takes no tap.
+        yield* open(
+          `${SIGN_IN_SITE}/tap-again`,
+          `<p>Sign in</p><input name="plain"><input name="secret" type="password">`,
+        );
+        expect(yield* place("stale", shown)).toEqual([{ outcome: "moved" }]);
+        expect(yield* value("[name=secret]")).toBe("");
+        const fresh = yield* shownView(viewer);
+        // A picture drawn before the viewers' size changed maps a tap by the wrong size.
+        yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+        expect(yield* place("resized", fresh)).toEqual([{ outcome: "moved" }]);
+        expect(yield* value("[name=secret]")).toBe("");
+        // A reload paints the same pixels, which still come with a view of the new document.
+        yield* Effect.promise(() => page.reload());
+        const reloaded = yield* shownView(viewer);
+        expect(yield* place("reloaded", reloaded)).toEqual([
+          { outcome: "placed", kind: "password", field: "password" },
+        ]);
+        const seen = JSON.stringify({ sent, logged, snapshot, tapped });
+        // Searched for as written and as JSON writes it, since the password's quote and
+        // backslash are escaped in `seen`.
+        for (const filled of [SIGN_IN.username, SIGN_IN.password, SIGN_IN.code]) {
+          for (const form of [filled, JSON.stringify(filled).slice(1, -1)]) {
+            expect(seen, "the viewer's output, the logs and an agent's snapshot").not.toContain(
+              form,
+            );
+          }
+        }
+        // The fields are in the snapshot, with what was filled hidden.
+        expect(JSON.stringify(snapshot)).toContain("textbox");
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("a sign-in types nothing once the page has left the site the viewer was shown", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, open, request, value } = yield* realLoginPage;
+      yield* open(`${SIGN_IN_SITE}/login`, `<input name="pass" type="password">`);
+      const [site] = yield* request(viewer, { type: "loginSite", requestId: "site" });
+      const other = "https://login.example-lookalike.test";
+      yield* open(`${other}/login`, `<input name="pass" type="password">`);
+      expect(
+        yield* request(viewer, {
+          type: "login",
+          requestId: "fill",
+          origin: (site as { origin: string }).origin,
+          password: SIGN_IN.password,
+        }),
+      ).toEqual([{ outcome: "siteChanged", origin: other }]);
+      expect(yield* value("[name=pass]")).toBe("");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("only the viewer holding control can sign in, and agents have no way to", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, open, request, value } = yield* realLoginPage;
+      yield* open(`${SIGN_IN_SITE}/login`, `<input name="pass" type="password">`);
+      const fill = (requestId: string) => ({
+        type: "login",
+        requestId,
+        origin: SIGN_IN_SITE,
+        password: SIGN_IN.password,
+      });
+      const watcher = yield* browser.attachViewer(viewerInput(tabId, true));
+      expect(yield* request(watcher, fill("watcher"))).toEqual([{ outcome: "notInControl" }]);
+      const reader = yield* browser.attachViewer(viewerInput(tabId, false));
+      expect(yield* request(reader, fill("reader")), "a read-only viewer gets no answer").toEqual(
+        [],
+      );
+      expect(yield* value("[name=pass]")).toBe("");
+      expect(
+        PREVIEW_AUTOMATION_SERVER_OPERATIONS.filter((operation) => /login|sign/i.test(operation)),
+      ).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );
