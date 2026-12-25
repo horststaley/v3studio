@@ -2609,6 +2609,15 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    // A phone's token, given to each server so it can tell the phone of new workflow questions.
+    registerPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:register",
+      tag: WS_METHODS.pushRegister,
+    }),
+    unregisterPush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:unregister",
+      tag: WS_METHODS.pushUnregister,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,

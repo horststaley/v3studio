@@ -14963,5 +14963,12 @@
   "a52667fe8ebde766": "Zatwierdzenie",
   "4063e95b7405a5b2": "Odpowiedź",
   "ad5d0ff0c5b4309a": "Teraz nic na Ciebie nie czeka.",
-  "e819ae540fca65f8": "Potrzebuje Ciebie"
+  "e819ae540fca65f8": "Potrzebuje Ciebie",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Powiadamiaj mnie, gdy workflow potrzebuje mojej odpowiedzi",
+  "2cf1efe32569e7d3": "Każdy sparowany serwer wysyła je przez Apple: „Needs your answer” i nazwę projektu.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " nie może jeszcze wysyłać powiadomień: nie ma na nim klucza push."
+  ]
 }

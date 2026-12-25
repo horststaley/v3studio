@@ -65,6 +65,8 @@ import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
+import { WorkflowPushSettings } from "../needs-you/WorkflowPushSettings";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -199,9 +201,13 @@ export function SettingsNotificationsRouteScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="px-5 pt-4"
         >
-          <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
-          </Text>
+          {workflowPushSupported() ? (
+            <WorkflowPushSettings />
+          ) : (
+            <Text className="text-base text-foreground-muted">
+              {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
+            </Text>
+          )}
         </ScrollView>
       </SettingsScreen>
     );

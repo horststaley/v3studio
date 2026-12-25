@@ -216,5 +216,9 @@ export function createNeedsYouAtoms(input: {
   const countAtom = Atom.make((get) => get(itemsAtom).length + get(unlistedAtom)).pipe(
     Atom.withLabel("needs-you:count"),
   );
-  return { itemsAtom, unlistedAtom, countAtom };
+  /** True while a server that asks questions hasn't sent its first list. */
+  const pendingAtom = Atom.make((get) =>
+    get(workflowsAtom).some((workflows) => workflows.snapshot === undefined),
+  ).pipe(Atom.withLabel("needs-you:pending"));
+  return { itemsAtom, unlistedAtom, countAtom, pendingAtom };
 }

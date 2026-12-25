@@ -71,6 +71,13 @@ describe("extractAgentNotificationDeepLink", () => {
     ).toBe("/threads/env%201/thread%2F2");
   });
 
+  it("opens a workflow question's card from its asking ID", () => {
+    expect(extractAgentNotificationDeepLink(responseWithData({ asking: "0a1b2c" }))).toBe(
+      "/needs-you/0a1b2c",
+    );
+    expect(extractAgentNotificationDeepLink(responseWithData({ asking: "../x" }))).toBeNull();
+  });
+
   it("ignores malformed or external links", () => {
     expect(
       extractAgentNotificationDeepLink(responseWithData({ deepLink: "https://example.com" })),

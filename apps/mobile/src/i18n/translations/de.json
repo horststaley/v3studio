@@ -13886,5 +13886,12 @@
   "a52667fe8ebde766": "Genehmigung",
   "4063e95b7405a5b2": "Eingabe",
   "ad5d0ff0c5b4309a": "Gerade braucht dich nichts.",
-  "e819ae540fca65f8": "Braucht dich"
+  "e819ae540fca65f8": "Braucht dich",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Benachrichtige mich, wenn ein Workflow meine Antwort braucht",
+  "2cf1efe32569e7d3": "Jeder gekoppelte Server sendet sie über Apple: „Needs your answer“ und den Namen des Projekts.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " kann noch keine Benachrichtigungen senden: Auf ihm ist kein Push-Schlüssel eingerichtet."
+  ]
 }

@@ -13893,5 +13893,12 @@
   "a52667fe8ebde766": "Approbation",
   "4063e95b7405a5b2": "Réponse",
   "ad5d0ff0c5b4309a": "Rien ne vous attend pour l’instant.",
-  "e819ae540fca65f8": "Vous attendent"
+  "e819ae540fca65f8": "Vous attendent",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "M’avertir quand un workflow attend ma réponse",
+  "2cf1efe32569e7d3": "Chaque serveur associé l’envoie via Apple : « Needs your answer » et le nom du projet.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " ne peut pas encore envoyer de notifications : aucune clé push n’y est configurée."
+  ]
 }

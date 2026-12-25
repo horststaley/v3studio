@@ -13842,5 +13842,12 @@
   "a52667fe8ebde766": "Aprovação",
   "4063e95b7405a5b2": "Resposta",
   "ad5d0ff0c5b4309a": "Nada precisa de você agora.",
-  "e819ae540fca65f8": "Precisam de você"
+  "e819ae540fca65f8": "Precisam de você",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Me avise quando um workflow precisar da minha resposta",
+  "2cf1efe32569e7d3": "Cada servidor pareado envia pela Apple: \"Needs your answer\" e o nome do projeto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " ainda não pode enviar notificações: nenhuma chave de push está configurada nele."
+  ]
 }

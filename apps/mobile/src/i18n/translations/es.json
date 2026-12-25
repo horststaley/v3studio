@@ -13851,5 +13851,12 @@
   "a52667fe8ebde766": "Aprobación",
   "4063e95b7405a5b2": "Respuesta",
   "ad5d0ff0c5b4309a": "Ahora mismo nada te necesita.",
-  "e819ae540fca65f8": "Te necesitan"
+  "e819ae540fca65f8": "Te necesitan",
+  "b43641ed4dc3539a": "Flujos de trabajo",
+  "279b85a503f38209": "Avísame cuando un flujo de trabajo necesite mi respuesta",
+  "2cf1efe32569e7d3": "Cada servidor emparejado la envía a través de Apple: «Needs your answer» y el nombre del proyecto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " aún no puede enviar notificaciones: no tiene configurada una clave de push."
+  ]
 }

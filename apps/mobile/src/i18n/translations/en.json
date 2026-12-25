@@ -13636,5 +13636,9 @@
   "a52667fe8ebde766": "Approval",
   "4063e95b7405a5b2": "Input",
   "ad5d0ff0c5b4309a": "Nothing needs you right now.",
-  "e819ae540fca65f8": "Needs you"
+  "e819ae540fca65f8": "Needs you",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Notify me when a workflow needs my answer",
+  "2cf1efe32569e7d3": "Each paired server sends it through Apple: \"Needs your answer\" and the project's name.",
+  "ddc5fbd1ce37826d": [["server"], " can't send notifications yet: no push key is set up on it."]
 }

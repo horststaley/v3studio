@@ -13712,5 +13712,12 @@
   "a52667fe8ebde766": "Godkännande",
   "4063e95b7405a5b2": "Indata",
   "ad5d0ff0c5b4309a": "Inget behöver dig just nu.",
-  "e819ae540fca65f8": "Behöver dig"
+  "e819ae540fca65f8": "Behöver dig",
+  "b43641ed4dc3539a": "Arbetsflöden",
+  "279b85a503f38209": "Meddela mig när ett arbetsflöde behöver mitt svar",
+  "2cf1efe32569e7d3": "Varje parkopplad server skickar den via Apple: ”Needs your answer” och projektets namn.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " kan inte skicka aviseringar än: ingen push-nyckel är konfigurerad på den."
+  ]
 }
