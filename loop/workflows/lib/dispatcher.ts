@@ -143,6 +143,21 @@ export const dispatcherWorkflow = (
     },
     Effect.fn(function* ({ project: name }, run) {
       yield* title(`${name}'s dispatcher`);
+      // Only a run the watcher started, keyed by it: one started by hand would share the queue
+      // with the watcher's and could tell its events again.
+      const ours = yield* step(
+        "ours",
+        { returns: Schema.Boolean, label: kept },
+        Effect.map(
+          T3.runs({ workflow: "loop-dispatcher", keyPrefix: keys.dispatcherRuns(name), limit: 5 }),
+          (runs) => runs.some((one) => one.id === run.id),
+        ),
+      );
+      if (!ours) {
+        return yield* stop(
+          `Only the loop starts ${name}'s dispatcher: turn it on in the project's settings`,
+        );
+      }
       const d = yield* step(
         "dispatcher",
         { returns: Dispatching, label: { title: "Reading the dispatcher's settings", ...kept } },

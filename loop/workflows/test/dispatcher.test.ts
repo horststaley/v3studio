@@ -321,6 +321,38 @@ describe("a project's dispatcher", () => {
     for (const title of ["GEN-1680", "GEN-1681", "GEN-1682"]) expect(told).toContain(title);
     expect(told).toContain("Runs going: 3 of 6.");
   });
+  it("ends a run started by hand, so only the watcher's run takes the queue", async () => {
+    const w = world({ runs: 1, wakes: 6 });
+    let byHand: string | undefined;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const watchers = (yield* w.dispatcherRun)?.runId ?? "";
+            const { runId } = yield* workflows.start(
+              "loop-dispatcher",
+              { project: "example" },
+              { idempotencyKey: "started-by-hand" },
+            );
+            byHand = (yield* workflows.waitFor(runId, (run) => run.endedAt !== null)).status;
+            yield* w.ticket("end", "GEN-1695 Fix the badge");
+            yield* w.watch;
+            yield* workflows
+              .waitFor(watchers, (run) => run.status === "waiting" && run.detail === "events/3")
+              .pipe(Effect.timeout("30 seconds"));
+          }),
+        );
+      }),
+    );
+    expect(byHand).toBe("stopped");
+    expect(new Set(w.turns.map((turn) => turn.runId)).size).toBe(1);
+    expect(wakes(w.turns).filter((turn) => turn.prompt.includes("GEN-1695"))).toHaveLength(1);
+  });
+
   it("tells a long backlog a batch at a time, the rest without waiting for news", async () => {
     const w = world({ runs: 6, wakes: 6 }, { batch: 2 });
     await w.run(

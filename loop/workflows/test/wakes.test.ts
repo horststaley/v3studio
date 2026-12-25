@@ -98,7 +98,10 @@ describe("waking a project's dispatcher", () => {
 
   it("tells at most a batch's worth in one message, well under the server's limit", () => {
     const ids = Array.from({ length: BATCH_MOST + 7 }, (_, index) => String(index + 1));
-    const long = `"${"\\".repeat(400)}"`;
+    // The worst text to escape: quotes, backslashes, control characters and lone surrogates.
+    const long = `"\\\u001b\u0000\ud800\u2028`.repeat(100);
+    const worst = (title: string) => quote(title).length;
+    expect(worst(long)).toBeLessThanOrEqual(602);
     const told = watch(
       watch(undefined, [], busy, 0).state,
       ids.map((id) => run(id, "completed", { title: long, detail: long })),

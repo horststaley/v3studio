@@ -253,11 +253,19 @@ export const capDelay = (sent: ReadonlyArray<number>, now: number, perHour: numb
 };
 
 const QUOTED_AT_MOST = 300;
-/** Text from a ticket, a pull request or an agent, on one line and cut short, in quotes. */
+/**
+ * Text from a ticket, a pull request or an agent, on one line and cut short, in quotes. Control
+ * characters and lone surrogates go too, as `JSON.stringify` would write each as six: escaped, a
+ * quote is then at most twice its length, which `BATCH_MOST` counts on.
+ */
 export const quote = (text: string) => {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = text
+    .toWellFormed()
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return JSON.stringify(
-    line.length > QUOTED_AT_MOST ? `${line.slice(0, QUOTED_AT_MOST - 1)}…` : line,
+    line.length > QUOTED_AT_MOST ? `${line.slice(0, QUOTED_AT_MOST - 1).toWellFormed()}…` : line,
   );
 };
 
