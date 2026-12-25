@@ -62,6 +62,7 @@ def problems(bundle_id, version, entitlements, signed_team, wanted, team, build,
             value = "production"
         have = entitlements.get(key)
         if isinstance(value, list):
+            # Its items, not the key: an empty list, such as no associated domains, asks for nothing.
             missing = [item for item in value if item not in (have if isinstance(have, list) else [])]
             if missing:
                 found.append(f"{key} lacks {missing}")
