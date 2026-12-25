@@ -23662,5 +23662,7 @@
     "Escolha quais projetos guardam seus tickets no ",
     ["tracker"],
     ". O prefixo inicia o número de cada ticket, como GEN-1000."
-  ]
+  ],
+  "05cc69253c973f86": "Precisa da sua resposta",
+  "0c74d1bfbb308dbd": "Responder"
 }
