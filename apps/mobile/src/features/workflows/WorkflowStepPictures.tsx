@@ -1,6 +1,7 @@
 import {
-  type WorkflowBeat,
-  workflowPicturedBeats,
+  type WorkflowPictureMark,
+  type WorkflowPicturedStep,
+  workflowPictureMark,
   workflowShortCommit,
 } from "@t3tools/client-runtime/workflows";
 import type { AssetResource, EnvironmentId, WorkflowStepPicture } from "@t3tools/contracts";
@@ -20,7 +21,7 @@ import { useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
  * the commit its checkout started at and when. Then one line on any refused.
  */
 export function WorkflowStepPictures(props: {
-  readonly beat: WorkflowBeat;
+  readonly beat: Pick<WorkflowPicturedStep, "name" | "pictures" | "picturesRefused">;
   readonly environmentId: EnvironmentId;
   /** The commit a question asks about: a picture taken at another is marked. */
   readonly at?: string | null | undefined;
@@ -34,7 +35,9 @@ export function WorkflowStepPictures(props: {
           key={picture.attachmentId}
           picture={picture}
           environmentId={props.environmentId}
-          at={props.at}
+          mark={
+            props.at === undefined ? null : workflowPictureMark(picture, props.beat.name, props.at)
+          }
         />
       ))}
       {picturesRefused === null ? null : (
@@ -44,13 +47,17 @@ export function WorkflowStepPictures(props: {
   );
 }
 
-/** The run's pictures on a question, newest step first, each marked when taken at another commit. */
+/**
+ * The run's pictures on a question, newest step first, each marked against the commit `at` it
+ * asks about. Nothing until the run's steps are read.
+ */
 export function WorkflowQuestionPictures(props: {
-  readonly beats: ReadonlyArray<WorkflowBeat>;
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
   readonly environmentId: EnvironmentId;
   readonly at: string | null;
 }) {
-  const pictured = workflowPicturedBeats(props.beats);
+  const { pictured } = props;
+  if (pictured === null) return null;
   return (
     <View className="gap-2 border-t border-border pt-2">
       <Text className="text-xs text-foreground-muted">
@@ -73,7 +80,7 @@ export function WorkflowQuestionPictures(props: {
 function StepPicture(props: {
   readonly picture: WorkflowStepPicture;
   readonly environmentId: EnvironmentId;
-  readonly at?: string | null | undefined;
+  readonly mark: WorkflowPictureMark | null;
 }) {
   const gt = useGT();
   const { picture } = props;
@@ -136,17 +143,37 @@ function StepPicture(props: {
           </T>
         )}
       </Text>
-      {props.at === undefined || picture.commit === props.at ? null : (
-        <Text className="font-t3-medium text-xs text-warning-foreground">
-          {picture.commit === null ? (
-            <T>Taken at an unknown commit</T>
-          ) : (
-            <T>
-              Taken at an older commit, <Var>{workflowShortCommit(picture.commit)}</Var>
-            </T>
-          )}
-        </Text>
-      )}
+      <PictureMarkLine mark={props.mark} />
     </View>
+  );
+}
+
+/** What a question says of a picture not taken at the commit it asks about. */
+function PictureMarkLine({ mark }: { readonly mark: WorkflowPictureMark | null }) {
+  if (mark === null) return null;
+  // A builder's picture is told by its step, which is no warning; another commit's is.
+  if (mark.kind === "built" || mark.kind === "fixing") {
+    return (
+      <Text className="text-xs text-foreground-muted">
+        {mark.kind === "built" ? (
+          <T>Taken while it was being built</T>
+        ) : (
+          <T>
+            Taken while round <Var>{mark.round}</Var>'s points were being fixed
+          </T>
+        )}
+      </Text>
+    );
+  }
+  return (
+    <Text className="font-t3-medium text-xs text-warning-foreground">
+      {mark.kind === "unknown" ? (
+        <T>Taken at an unknown commit</T>
+      ) : (
+        <T>
+          Taken at an older commit, <Var>{workflowShortCommit(mark.commit)}</Var>
+        </T>
+      )}
+    </Text>
   );
 }

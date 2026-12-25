@@ -16,6 +16,7 @@ import {
   workflowResultWords,
   workflowStepOutcome,
   workflowStepText,
+  workflowPicturedSteps,
   workflowStepTitle,
   workflowRunInvolves,
   workflowRunLists,
@@ -76,6 +77,7 @@ import WorkflowThreadPane from "./WorkflowThreadPane";
 import {
   RelativeLabel,
   WorkflowChip,
+  WorkflowQuestionPictures,
   WorkflowRunFeed,
   type WorkflowThreadTarget,
 } from "./WorkflowRunFeed";
@@ -1385,6 +1387,10 @@ export function WorkflowInbox({
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
               stepsRun={detail.data?.run ?? null}
+              environmentId={environmentId}
+              pictured={workflowPicturedSteps(
+                detail.data?.run.runId === detailRunId ? detail.data.steps : null,
+              )}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
@@ -1607,6 +1613,8 @@ function InboxPreview({
   reasonRef,
   steps,
   stepsRun,
+  environmentId,
+  pictured,
   links,
   isShown,
   onOpenLink,
@@ -1637,6 +1645,9 @@ function InboxPreview({
   readonly steps: ReadonlyArray<WorkflowStep>;
   /** The run the steps are of: the question's own, which may be a child of the row's run. */
   readonly stepsRun: Pick<WorkflowRun, "endedAt"> | null;
+  readonly environmentId: EnvironmentId;
+  /** The question's run's pictured steps, null until they are read. */
+  readonly pictured: ReturnType<typeof workflowPicturedSteps>;
   readonly links: WorkflowInboxLinks;
   readonly isShown: (reference: WorkflowRunSubject) => boolean;
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
@@ -1758,6 +1769,13 @@ function InboxPreview({
             {view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
+            {view.pictures === null ? null : (
+              <WorkflowQuestionPictures
+                environmentId={environmentId}
+                pictured={pictured}
+                at={view.pictures.at}
+              />
+            )}
             <Evidence steps={steps} run={stepsRun} />
           </div>
         </ScrollArea>

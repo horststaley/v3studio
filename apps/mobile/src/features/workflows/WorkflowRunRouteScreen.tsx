@@ -18,6 +18,8 @@ import {
   workflowPauseDetail,
   workflowPauseLine,
   workflowRunState,
+  type WorkflowPicturedStep,
+  workflowPicturedSteps,
   workflowStepTitle,
   type WorkflowBeat,
   type WorkflowQuestionChoice,
@@ -72,8 +74,8 @@ function QuestionCard(props: {
   readonly stepTitle?: string | null;
   /** Under its step's own row, which already says the step in its words. */
   readonly stepNamed?: boolean;
-  /** The run's steps, whose pictures it shows when it asks for them. */
-  readonly beats: ReadonlyArray<WorkflowBeat>;
+  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
@@ -130,7 +132,7 @@ function QuestionCard(props: {
       )}
       {view.pictures === null ? null : (
         <WorkflowQuestionPictures
-          beats={props.beats}
+          pictured={props.pictured}
           environmentId={props.environmentId}
           at={view.pictures.at}
         />
@@ -313,7 +315,7 @@ function RunBody(props: {
         environmentId={environmentId}
         question={asked}
         stepTitle={stepTitleOf(asked.name)}
-        beats={beats}
+        pictured={workflowPicturedSteps(detail.data?.steps)}
         canAnswer={canOperate}
         onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
         reason={reasons[reasonKey] ?? null}

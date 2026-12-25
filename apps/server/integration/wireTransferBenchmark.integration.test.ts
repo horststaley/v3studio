@@ -1378,7 +1378,11 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         Workflows.layerDisabled,
-        Layer.mock(WorkflowPictures.WorkflowPictures)({}),
+        Layer.unwrap(
+          Effect.map(PubSub.unbounded<string>(), (changes) =>
+            Layer.mock(WorkflowPictures.WorkflowPictures)({ changes }),
+          ),
+        ),
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(WorkflowSettings.WorkflowSettings)({}),
         Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),

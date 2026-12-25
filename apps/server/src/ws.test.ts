@@ -1680,7 +1680,14 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Workflows.layerDisabled,
-  Layer.mock(WorkflowPictures.WorkflowPictures)({ ofRun: () => Effect.succeed(new Map()) }),
+  Layer.unwrap(
+    Effect.map(PubSub.unbounded<string>(), (changes) =>
+      Layer.mock(WorkflowPictures.WorkflowPictures)({
+        ofRun: () => Effect.succeed(new Map()),
+        changes,
+      }),
+    ),
+  ),
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(WorkflowSettings.WorkflowSettings)({}),
   Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),

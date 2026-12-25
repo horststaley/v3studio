@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -399,19 +400,24 @@ describe("workflow picture uploads", () => {
     const refused = "cd".repeat(32);
     const layer = ServerHttp.layerWorkflowPictureUploadRoute.pipe(
       Layer.provideMerge(
-        Layer.mock(WorkflowPictures.WorkflowPictures, {
-          upload: (token, declared, read) =>
-            // One token is refused before its body is read, as a used one or too big a one is.
-            token === refused
-              ? Effect.succeed({ status: 413, text: "Refused.\n" })
-              : read.pipe(
-                  Effect.orElseSucceed(() => null),
-                  Effect.map((bytes) => {
-                    seen.push({ token, declared, read: bytes?.length ?? null });
-                    return { status: 201, text: "Kept.\n" };
-                  }),
-                ),
-        }),
+        Layer.unwrap(
+          Effect.map(PubSub.unbounded<string>(), (changes) =>
+            Layer.mock(WorkflowPictures.WorkflowPictures, {
+              changes,
+              upload: (token, declared, read) =>
+                // One token is refused before its body is read, as a used one or too big a one is.
+                token === refused
+                  ? Effect.succeed({ status: 413, text: "Refused.\n" })
+                  : read.pipe(
+                      Effect.orElseSucceed(() => null),
+                      Effect.map((bytes) => {
+                        seen.push({ token, declared, read: bytes?.length ?? null });
+                        return { status: 201, text: "Kept.\n" };
+                      }),
+                    ),
+            }),
+          ),
+        ),
       ),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });

@@ -107,13 +107,57 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   };
 }
 
-/** The steps with pictures, or with a line on those refused, newest first, as a question shows them. */
-export function workflowPicturedBeats(
-  beats: ReadonlyArray<WorkflowBeat>,
-): ReadonlyArray<WorkflowBeat> {
-  return beats
-    .filter((beat) => beat.pictures.length > 0 || beat.picturesRefused !== null)
+/** A step's pictures as a question shows them. */
+export interface WorkflowPicturedStep {
+  readonly name: string;
+  readonly label: string;
+  readonly pictures: ReadonlyArray<WorkflowStepPicture>;
+  readonly picturesRefused: string | null;
+}
+
+/**
+ * The steps with pictures, or with a line on those refused, newest first, as a question shows
+ * them. Null until the run's steps are read: none read yet is not a run without pictures.
+ */
+export function workflowPicturedSteps(
+  steps: ReadonlyArray<WorkflowStep> | null | undefined,
+): ReadonlyArray<WorkflowPicturedStep> | null {
+  if (steps == null) return null;
+  return steps
+    .flatMap((step) => {
+      const pictures = step.pictures ?? [];
+      const picturesRefused = step.picturesRefused ?? null;
+      return pictures.length === 0 && picturesRefused === null
+        ? []
+        : [{ name: step.name, label: workflowStepLabel(step), pictures, picturesRefused }];
+    })
     .reverse();
+}
+
+/** What a question says of a picture not taken at the commit it asks about. */
+export type WorkflowPictureMark =
+  | { readonly kind: "built" }
+  | { readonly kind: "fixing"; readonly round: number }
+  | { readonly kind: "older"; readonly commit: string }
+  | { readonly kind: "unknown" };
+
+/**
+ * How a picture on a question that asks about `at` is marked, or null when taken at `at`. A
+ * builder's picture carries the commit its checkout started from, never the one it made, so the
+ * loop's builder steps, `build` and `fix/<round>`, are told by what was being done instead.
+ */
+export function workflowPictureMark(
+  picture: Pick<WorkflowStepPicture, "role" | "commit">,
+  step: string,
+  at: string | null,
+): WorkflowPictureMark | null {
+  if (picture.commit === at) return null;
+  if (picture.role === "builder") {
+    if (step === "build") return { kind: "built" };
+    const fix = /^fix\/(\d+)$/.exec(step);
+    if (fix !== null) return { kind: "fixing", round: Number(fix[1]) };
+  }
+  return picture.commit === null ? { kind: "unknown" } : { kind: "older", commit: picture.commit };
 }
 
 /**
