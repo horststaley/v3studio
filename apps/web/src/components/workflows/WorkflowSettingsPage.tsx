@@ -63,6 +63,7 @@ import {
   changedCount,
   fieldGroups,
   formKey,
+  pickedEntry,
   problemsAt,
   sameValue,
   SPAN_UNITS,
@@ -70,10 +71,12 @@ import {
   spanParts,
   spanText,
   valueText,
-} from "./workflowSettings.logic";
+  withEntry,
+  withValue,
+  type WorkflowSettingsJson as Json,
+} from "@t3tools/client-runtime/workflow-settings";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
-type Json = WorkflowSettingsEntry["values"][string];
 const NONE = "\u0000none";
 const CUSTOM = "\u0000custom";
 const isSettingsError = Schema.is(WorkflowSettingsError);
@@ -162,10 +165,8 @@ function GroupEditor({
   });
   const names = Object.keys(draft.entries).toSorted();
   const hasShared = declaration.shared.length > 0;
-  // An address naming an entry that is not there shows the first one.
-  const picked =
-    entry !== null && names.includes(entry) ? entry : hasShared && entry === "" ? null : names[0];
-  const shownShared = picked === null || picked === undefined;
+  const picked = pickedEntry(names, entry, hasShared);
+  const shownShared = picked === null;
   const changed = changedCount(declaration, group.values, draft);
 
   const fail = (error: unknown) => {
@@ -212,13 +213,7 @@ function GroupEditor({
   const setEntry = (
     name: string,
     change: (entry: WorkflowSettingsEntry) => WorkflowSettingsEntry,
-  ) =>
-    setDraft((current) => {
-      const was = current.entries[name];
-      return was === undefined
-        ? current
-        : { ...current, entries: { ...current.entries, [name]: change(was) } };
-    });
+  ) => setDraft((current) => withEntry(current, name, change));
 
   const shownEntry = shownShared ? undefined : draft.entries[picked];
   const savedEntry = shownShared ? undefined : group.values.entries[picked];
@@ -424,13 +419,6 @@ function GroupEditor({
     </div>
   );
 }
-
-const withValue = (values: Record<string, Json>, key: string, value: Json | undefined) => {
-  const next = { ...values };
-  if (value === undefined) delete next[key];
-  else next[key] = value;
-  return next;
-};
 
 function FieldRow({
   field,

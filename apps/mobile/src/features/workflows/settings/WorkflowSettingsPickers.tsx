@@ -1,0 +1,356 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  branchNames,
+  withEntry,
+  withValue,
+  type WorkflowSettingsJson as Json,
+} from "@t3tools/client-runtime/workflow-settings";
+import {
+  DEFAULT_RUNTIME_MODE,
+  EnvironmentId,
+  type ProjectId,
+  type WorkflowSettingsGroup,
+} from "@t3tools/contracts";
+import { refSearchMatches } from "@t3tools/shared/git";
+import { createModelSelection } from "@t3tools/shared/model";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
+import { T, useGT } from "gt-react-native";
+import { useState, type ReactNode } from "react";
+import { ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppText as Text } from "../../../components/ui/AppText";
+import { SelectionRow } from "../../../components/ui/SelectionRow";
+import { useSearchToolbarInset } from "../../../components/ui/useBarInset";
+import { buildModelOptions, groupByProvider } from "../../../lib/modelOptions";
+import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
+import { useEnvironmentQuery } from "../../../state/query";
+import { useDebouncedValue, usePaginatedBranches } from "../../../state/queries";
+import { serverEnvironment } from "../../../state/server";
+import { SettingsScreen } from "../../settings/components/SettingsScreen";
+import { BranchPickerScreen } from "../../threads/NewTaskContextPickerScreens";
+import { ThreadSettingsPickerScreen } from "../../threads/ThreadSettingsSheet";
+import {
+  ChoicesGone,
+  missingChoices,
+  selectionOf,
+  useChoiceList,
+  type FieldTarget,
+} from "./WorkflowSettingsFields";
+import { busyOf, useSettingsDraft } from "./settingsDraft";
+
+/** The field a picker screen changes, read from the form's draft and written back to it. */
+type FieldHandle = {
+  readonly target: FieldTarget;
+  readonly field: WorkflowSettingsGroup["declaration"]["fields"][number];
+  readonly value: Json | undefined;
+  readonly project: ProjectId | null;
+  /** Set while the form saves, or when the app may not change the field. */
+  readonly locked: boolean;
+  readonly set: (value: Json | undefined) => void;
+};
+
+function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
+  const { draft, update } = useSettingsDraft(target.environmentId, group);
+  const canSave = useAtomValue(
+    serverEnvironment.saveWorkflowSettings.permissionAtom(target.environmentId),
+  );
+  const declared = target.entry === null ? group.declaration.shared : group.declaration.fields;
+  const field = declared.find((candidate) => candidate.key === target.field);
+  const values =
+    target.entry === null ? draft.values.shared : draft.values.entries[target.entry]?.values;
+  const raw = values?.[target.field];
+  const slot = target.slot === undefined || !Array.isArray(raw) ? undefined : raw[target.slot];
+  const value =
+    target.slot === undefined
+      ? raw
+      : typeof slot === "object" && slot !== null && !Array.isArray(slot)
+        ? (slot as { readonly model?: Json }).model
+        : undefined;
+  const projectValue = field?.project === undefined ? undefined : values?.[field.project];
+  const locked = busyOf(draft, group) || !canSave || field?.confirm === true;
+  const write = (inner: Readonly<Record<string, Json>>, next: Json | undefined) => {
+    if (target.slot === undefined) return withValue(inner, target.field, next);
+    const slots = inner[target.field];
+    if (!Array.isArray(slots) || next === undefined) return inner;
+    return withValue(
+      inner,
+      target.field,
+      slots.map((other, index) =>
+        index === target.slot && typeof other === "object" && other !== null
+          ? { ...(other as Record<string, Json>), model: next }
+          : other,
+      ),
+    );
+  };
+  const set = (next: Json | undefined) => {
+    if (locked) return;
+    update((current) => ({
+      ...current,
+      values:
+        target.entry === null
+          ? { ...current.values, shared: write(current.values.shared, next) }
+          : withEntry(current.values, target.entry, (entry) => ({
+              ...entry,
+              values: write(entry.values, next),
+            })),
+    }));
+  };
+  return field === undefined || values === undefined
+    ? null
+    : {
+        target,
+        field,
+        value,
+        project: typeof projectValue === "string" ? (projectValue as ProjectId) : null,
+        locked,
+        set,
+      };
+}
+
+/** The field the route names, or a line saying it's gone (the form closed, or the file changed). */
+function WithField(props: {
+  readonly params: FieldTarget;
+  readonly children: (handle: FieldHandle) => ReactNode;
+}) {
+  const environmentId = EnvironmentId.make(props.params.environmentId);
+  const query = useEnvironmentQuery(
+    serverEnvironment.workflowSettings({ environmentId, input: {} }),
+  );
+  const group = query.data?.groups.find(
+    (candidate) => candidate.declaration.name === props.params.name,
+  );
+  return group === undefined ? (
+    <Gone />
+  ) : (
+    <FieldOf target={{ ...props.params, environmentId }} group={group}>
+      {props.children}
+    </FieldOf>
+  );
+}
+
+function FieldOf(props: {
+  readonly target: FieldTarget;
+  readonly group: WorkflowSettingsGroup;
+  readonly children: (handle: FieldHandle) => ReactNode;
+}) {
+  const handle = useFieldHandle(props.target, props.group);
+  return handle === null ? <Gone /> : props.children(handle);
+}
+
+function Gone() {
+  const gt = useGT();
+  return (
+    <SettingsScreen title={gt`Workflow settings`}>
+      <Text className="p-5 text-base text-foreground-muted">
+        <T>This setting is no longer in the form. Go back to the settings.</T>
+      </Text>
+    </SettingsScreen>
+  );
+}
+
+export function WorkflowSettingsModelRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
+  return <WithField params={route.params}>{(handle) => <ModelPicker handle={handle} />}</WithField>;
+}
+
+function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
+  const navigation = useNavigation();
+  const config = useEnvironmentServerConfig(handle.target.environmentId);
+  const selection = selectionOf(handle.value);
+  // A saved model its instance no longer offers stays in the list, shown as unavailable.
+  const providerGroups = groupByProvider(
+    buildModelOptions(config, selection, undefined, handle.project).map((option) =>
+      option.isRetired === true ? { ...option, isUnavailable: true } : option,
+    ),
+  );
+  return (
+    <ThreadSettingsPickerScreen
+      environmentId={handle.target.environmentId}
+      projectId={handle.project}
+      cwd={null}
+      providerGroups={providerGroups}
+      selectedModel={selection}
+      prompt=""
+      onPromptChange={() => undefined}
+      // Saved as the web page saves a model: its instance, slug and options, nothing else.
+      onSelectModel={(option) =>
+        handle.set(
+          createModelSelection(
+            option.selection.instanceId,
+            option.selection.model,
+            option.selection.options,
+          ) as unknown as Json,
+        )
+      }
+      onUpdateOptionSelections={(options) => {
+        if (selection !== null) {
+          handle.set(
+            createModelSelection(selection.instanceId, selection.model, options) as unknown as Json,
+          );
+        }
+      }}
+      runtimeMode={DEFAULT_RUNTIME_MODE}
+      onUpdateRuntimeMode={() => undefined}
+      hidesRuntime
+      onClose={() => navigation.goBack()}
+    />
+  );
+}
+
+export function WorkflowSettingsBranchRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
+  return (
+    <WithField params={route.params}>{(handle) => <BranchPicker handle={handle} />}</WithField>
+  );
+}
+
+function BranchPicker({ handle }: { readonly handle: FieldHandle }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { environmentId } = handle.target;
+  const project =
+    useProjects().find(
+      (candidate) => candidate.environmentId === environmentId && candidate.id === handle.project,
+    ) ?? null;
+  const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 150);
+  const branches = usePaginatedBranches({
+    environmentId,
+    cwd: project?.workspaceRoot ?? null,
+    query: debouncedQuery,
+  });
+  // Local branches, then those only origin has, under the name the repository knows them by.
+  const refs = branchNames(branches.refs).flatMap((name) => {
+    const ref =
+      branches.refs.find((candidate) => candidate.isRemote !== true && candidate.name === name) ??
+      branches.refs.find(
+        (candidate) => candidate.isRemote === true && candidate.name === `origin/${name}`,
+      );
+    return ref === undefined || !refSearchMatches(name, query.trim()) ? [] : [{ ...ref, name }];
+  });
+  // A saved branch the list hasn't shown stays a row, as on the web, until another is picked.
+  const saved = typeof handle.value === "string" ? handle.value : null;
+  const shown =
+    saved !== null &&
+    !refs.some((ref) => ref.name === saved) &&
+    refSearchMatches(saved, query.trim())
+      ? [{ name: saved, current: false, isDefault: false, worktreePath: null }, ...refs]
+      : refs;
+  return (
+    <BranchPickerScreen
+      title={handle.field.title}
+      project={project}
+      branches={shown}
+      // None saved highlights none, not the checkout's current branch.
+      selectedBranchName={saved ?? ""}
+      query={query}
+      onQueryChange={setQuery}
+      loading={
+        query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
+      }
+      error={
+        project === null
+          ? gt`The project isn't on this server, so its branches can't be listed.`
+          : branches.error
+      }
+      refreshing={branches.isFetchingNextPage}
+      hasMore={branches.data?.nextCursor != null}
+      onRefresh={branches.refresh}
+      onLoadMore={branches.loadNext}
+      selectionDisabled={handle.locked}
+      onSelect={(branch) => {
+        void Haptics.selectionAsync();
+        handle.set(branch.name);
+        navigation.goBack();
+      }}
+    />
+  );
+}
+
+export function WorkflowSettingsChoicesRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
+  return (
+    <WithField params={route.params}>{(handle) => <ChoicesPicker handle={handle} />}</WithField>
+  );
+}
+
+function ChoicesPicker({ handle }: { readonly handle: FieldHandle }) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const { field } = handle;
+  const fromTracker = field.from === "tracker-labels";
+  const { known, problem } = useChoiceList(handle.target.environmentId, field, handle.project);
+  const [query, setQuery] = useState("");
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: fromTracker ? gt`Search labels` : gt`Search`,
+    accessibilityLabel: fromTracker ? gt`Search labels` : gt`Search`,
+    clearAccessibilityLabel: gt`Clear search`,
+    mode: "inline" as const,
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
+  const saved = Array.isArray(handle.value)
+    ? handle.value.filter((item) => typeof item === "string")
+    : [];
+  const listed = known?.map((choice) => choice.value) ?? [];
+  const label = (item: string) => known?.find((choice) => choice.value === item)?.label ?? item;
+  // Saved values stay whether or not the list has them now.
+  const items = [...new Set([...saved, ...listed])].filter((item) =>
+    label(item).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const missing = missingChoices(saved, known, problem);
+  return (
+    <SettingsScreen title={field.title} search={search}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: searchToolbarInset
+            ? searchToolbarInset + 16
+            : Math.max(insets.bottom, 16) + 16,
+        }}
+      >
+        {problem === null ? null : (
+          <Text className="px-2 pb-3 text-sm text-foreground-muted">{problem}</Text>
+        )}
+        {missing.length > 0 ? (
+          <Text className="px-2 pb-3 text-sm text-warning-foreground">
+            <ChoicesGone fromTracker={fromTracker} />
+          </Text>
+        ) : null}
+        {items.length === 0 ? (
+          <Text className="p-5 text-center text-sm text-foreground-muted">
+            {fromTracker ? <T>No labels</T> : <T>No matches</T>}
+          </Text>
+        ) : (
+          <View>
+            {items.map((item, index) => {
+              const on = saved.includes(item);
+              return (
+                <SelectionRow
+                  key={item}
+                  role="checkbox"
+                  title={missing.includes(item) ? gt`${{ value: item }} (not found)` : label(item)}
+                  selected={on}
+                  disabled={handle.locked}
+                  isFirst={index === 0}
+                  isLast={index === items.length - 1}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handle.set(on ? saved.filter((other) => other !== item) : [...saved, item]);
+                  }}
+                />
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+    </SettingsScreen>
+  );
+}

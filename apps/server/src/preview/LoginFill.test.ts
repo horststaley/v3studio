@@ -374,6 +374,7 @@ describe("sign-in fill", () => {
         outcome: "filled",
         filled: ["oneTimeCode"],
       });
+      if (last.includes("/done")) await tab.waitForURL(`${SITE}/done`);
     }
   });
 

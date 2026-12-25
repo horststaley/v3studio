@@ -1,0 +1,92 @@
+import { useAtomValue } from "@effect/atom-react";
+import { changedCount, formKey } from "@t3tools/client-runtime/workflow-settings";
+import type {
+  EnvironmentId,
+  WorkflowSettingsGroup,
+  WorkflowSettingsProblem,
+  WorkflowSettingsValues,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+
+import { appAtomRegistry } from "../../../state/atom-registry";
+
+/** One group's form as it is edited, kept in an atom so the picker screens on top can change it. */
+export type SettingsDraft = {
+  /** The version and values the form started from: once the server has others, it starts again. */
+  readonly basis: string;
+  readonly values: WorkflowSettingsValues;
+  /** The version a save or undo made. Until the server lists it, the form waits. */
+  readonly made: number | null;
+  /** The entry asked for: a name, "" for the shared fields, or null for the first entry. */
+  readonly entry: string | null;
+  readonly saving: boolean;
+  /** What the server found wrong with the last save. */
+  readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
+};
+
+type Drafts = Readonly<Record<string, Readonly<Record<string, SettingsDraft>>>>;
+
+const draftsAtom = Atom.make<Drafts>({}).pipe(Atom.keepAlive);
+
+/** What the server's values are: when it changes, the form starts again. */
+export const basisOf = (group: WorkflowSettingsGroup) => `${group.version}:${formKey(group)}`;
+
+/** A save under way, or one the server's list hasn't caught up with yet. */
+export const busyOf = (draft: SettingsDraft, group: WorkflowSettingsGroup) =>
+  draft.saving || (draft.made !== null && group.version < draft.made);
+
+// New values on the server, a version or what the files give, start the form again, as the
+// web page's form remounts. The entry shown stays.
+export const settled = (
+  stored: SettingsDraft | undefined,
+  group: WorkflowSettingsGroup,
+): SettingsDraft => {
+  const basis = basisOf(group);
+  return stored?.basis === basis
+    ? stored
+    : {
+        basis,
+        values: group.values,
+        made: null,
+        entry: stored?.entry ?? null,
+        saving: false,
+        problems: [],
+      };
+};
+
+export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSettingsGroup) {
+  const { name } = group.declaration;
+  const draft = settled(useAtomValue(draftsAtom)[environmentId]?.[name], group);
+  const update = (change: (draft: SettingsDraft) => SettingsDraft) => {
+    const all = appAtomRegistry.get(draftsAtom);
+    const mine = all[environmentId] ?? {};
+    appAtomRegistry.set(draftsAtom, {
+      ...all,
+      [environmentId]: { ...mine, [name]: change(settled(mine[name], group)) },
+    });
+  };
+  return { draft, update };
+}
+
+/** What leaving the screen would cost: a save under way, or changes not saved. */
+export function useSettingsLeaving(
+  environmentId: EnvironmentId,
+  groups: ReadonlyArray<WorkflowSettingsGroup> | null,
+): "saving" | "changed" | null {
+  const mine = useAtomValue(draftsAtom)[environmentId] ?? {};
+  let leaving: "saving" | "changed" | null = null;
+  for (const group of groups ?? []) {
+    const stored = mine[group.declaration.name];
+    if (stored === undefined) continue;
+    const draft = settled(stored, group);
+    if (busyOf(draft, group)) return "saving";
+    if (changedCount(group.declaration, group.values, draft.values) > 0) leaving = "changed";
+  }
+  return leaving;
+}
+
+/** Lets an environment's forms go, so the next visit starts from what the server has. */
+export function forgetSettingsDrafts(environmentId: EnvironmentId) {
+  const { [environmentId]: _gone, ...rest } = appAtomRegistry.get(draftsAtom);
+  appAtomRegistry.set(draftsAtom, rest);
+}

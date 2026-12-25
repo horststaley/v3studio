@@ -12,9 +12,10 @@ import type {
   WorkflowSettingsSource,
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import type * as Schema from "effect/Schema";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 
 /** A field as a workflow file writes it. */
 export interface FieldInput {
@@ -102,6 +103,15 @@ export interface Declared {
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SPAN = /^(\d+) (millis|seconds?|minutes?|hours?|days?|weeks?)$/;
+// Read as the run reads a span; the declaration's spans are checked before this runs.
+const spanLength = (span: string) =>
+  Duration.toMillis(durationOf("A span field", span as Duration.Input));
+/** A span field's choices with its default among them, by length, so a selector offers it. */
+const withDefaultSpan = (spans: ReadonlyArray<string>, fallback: string) => {
+  if (spans.includes(fallback)) return spans;
+  const at = spans.findIndex((span) => spanLength(span) > spanLength(fallback));
+  return at === -1 ? [...spans, fallback] : [...spans.slice(0, at), fallback, ...spans.slice(at)];
+};
 const FIELD_OPTIONS = [
   "kind",
   "title",
@@ -340,7 +350,13 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (input.default !== undefined) {
     const wrong = valueProblem(field, input.default);
     if (wrong !== undefined) throw new Error(`${at}'s default: ${wrong}`);
-    return { ...field, default: input.default as Schema.Json };
+    return {
+      ...field,
+      ...(field.spans !== undefined && typeof input.default === "string"
+        ? { spans: withDefaultSpan(field.spans, input.default) }
+        : {}),
+      default: input.default as Schema.Json,
+    };
   }
   return field;
 };
