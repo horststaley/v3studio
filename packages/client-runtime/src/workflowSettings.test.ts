@@ -201,11 +201,19 @@ describe("adding an entry", () => {
       field("rounds", "number", { default: 3 }),
       field("labels", "choices"),
       field("reviewers", "model-slots", { confirm: true }),
+      field("checkers", "model-slots", { fixedNames: true }),
     ],
   };
   const app = {
     on: true,
-    values: { project: "p1", base: "dev", rounds: 5, labels: ["loop"], reviewers: [] },
+    values: {
+      project: "p1",
+      base: "dev",
+      rounds: 5,
+      labels: ["loop"],
+      reviewers: [],
+      checkers: [{ name: "a", model: { instanceId: "codex", model: "gpt" } }],
+    },
   };
 
   it("checks the name as the server does", () => {

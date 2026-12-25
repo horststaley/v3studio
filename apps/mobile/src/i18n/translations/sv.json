@@ -13679,6 +13679,38 @@
     " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
   ],
   "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
+  "325e7764724adb29": "Behöver dig",
+  "022900589d616a01": "Svaret kunde inte skickas.",
+  "b0c9e883d8069750": ["Svar på ", ["header"]],
+  "24054138f13bba1b": "Eller skriv ditt eget svar",
+  "e72fde0355deef79": "Skicka svar",
+  "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
+  "5708eea1701027b1": "Den här tråden väntar på dig. Dess förfrågan besvaras i tråden.",
+  "3255e953a18d87d6": "Här väntar inget längre",
+  "f87517b38bc083cf": "Det besvarades, här eller någon annanstans, eller så väntar det inte längre.",
+  "ffa8fb0b937b12d6": "Väntar på ditt godkännande",
+  "ef5edd2b47698b04": "Väntar på ditt svar",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " arbetsflödesfråga till väntar som servern lämnar utanför den här listan."
+        ],
+        "other": [
+          ["count"],
+          " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Arbetsflöde",
+  "a52667fe8ebde766": "Godkännande",
+  "4063e95b7405a5b2": "Indata",
+  "ad5d0ff0c5b4309a": "Inget behöver dig just nu.",
+  "e819ae540fca65f8": "Behöver dig",
   "7fc2b3dc917cff5f": "ja",
   "24ff13f684662c68": "nej",
   "4d76c55c33a91e34": [["count"], " till"],

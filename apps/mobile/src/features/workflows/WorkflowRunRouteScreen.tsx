@@ -2,10 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
-  readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
-  workflowAnswerInput,
   workflowNameLabel,
   workflowFailureCause,
   workflowPauseAction,
@@ -20,11 +18,9 @@ import {
   workflowPauseDetail,
   workflowPauseLine,
   workflowRunState,
-  type WorkflowPicturedStep,
   workflowPicturedSteps,
   workflowStepTitle,
   type WorkflowBeat,
-  type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
@@ -37,7 +33,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -45,160 +41,21 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Card, Details, plain, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
+import { Card, Details, reportFailure, workflowRunFeedOf } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
-import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
+import { WorkflowQuestionCard, type WorkflowQuestionReason } from "./WorkflowQuestionCard";
 import { WorkflowTimeline } from "./WorkflowTimeline";
 
 export type WorkflowRunParams = {
   readonly environmentId: string;
   readonly runId: string;
 };
-
-// Opened by a choice the server refuses without a reason; it goes with the answer sent next.
-type QuestionReason = { readonly for: string; readonly text: string };
-
-function QuestionCard(props: {
-  readonly environmentId: EnvironmentId;
-  readonly question: WorkflowQuestion;
-  readonly canAnswer: boolean;
-  /** Null where this device cannot open the question's thread. */
-  readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
-  /** Under its step in the timeline, which already says that it asks. */
-  readonly inline?: boolean;
-  /** Its step's title, which can say where the run stands. */
-  readonly stepTitle?: string | null;
-  /** Under its step's own row, which already says the step in its words. */
-  readonly stepNamed?: boolean;
-  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
-  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
-  /** Held by the run: the card is made again under its step once the steps load. */
-  readonly reason: QuestionReason | null;
-  readonly onReason: (reason: QuestionReason) => void;
-}) {
-  const { question, reason, onReason: setReason } = props;
-  const view = readWorkflowQuestion(question);
-  const gt = useGT();
-  const [busy, setBusy] = useState<string | null>(null);
-  const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
-    label: "workflow answer",
-    reportFailure: false,
-  });
-  const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
-    if (busy !== null) return;
-    const given = reason?.text.trim() ?? "";
-    if (requireReason && given === "") {
-      setReason({ for: choice, text: reason?.text ?? "" });
-      return;
-    }
-    setBusy(choice);
-    const result = await answer({
-      environmentId: props.environmentId,
-      input: workflowAnswerInput(question, choice, given),
-    });
-    setBusy(null);
-    reportFailure(gt`Could not send the answer`, result);
-  };
-  const thread = question.thread;
-  return (
-    <Card tone="input">
-      {props.inline === true ? null : (
-        <View className="flex-row items-center gap-2">
-          <Text className="font-t3-medium text-xs text-warning-foreground">
-            {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
-          </Text>
-          <Text className="text-xs text-foreground-muted">
-            <T>
-              asked{" "}
-              <Var>
-                <RelativeTime timestamp={question.askedAt} />
-              </Var>
-            </T>
-          </Text>
-        </View>
-      )}
-      <Text className="font-t3-medium text-base text-foreground">{view.title}</Text>
-      {props.stepNamed === true ||
-      props.stepTitle == null ||
-      props.stepTitle === view.title ? null : (
-        <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
-      )}
-      {view.body === null ? null : (
-        <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
-      )}
-      {view.pictures === null ? null : (
-        <WorkflowQuestionPictures
-          pictured={props.pictured}
-          environmentId={props.environmentId}
-          at={view.pictures.at}
-        />
-      )}
-      {view.links.map((link) => (
-        <Button
-          key={`${link.label}:${link.url}`}
-          tone="text"
-          label={link.label}
-          onPress={() => void tryOpenExternalUrl(link.url)}
-        />
-      ))}
-      <View className="gap-2 pt-1">
-        {view.choices.map((choice, index) => (
-          <View key={choice.value} className="gap-1">
-            <Button
-              label={choice.value}
-              tone={index === 0 ? "primary" : "secondary"}
-              fullWidth
-              disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
-              loading={busy === choice.value}
-              onPress={() => void choose(choice)}
-            />
-            {choice.description === null ? null : (
-              <Text className="text-xs text-foreground-muted">{choice.description}</Text>
-            )}
-          </View>
-        ))}
-        {reason === null ? null : (
-          <View className="gap-1">
-            <TextInput
-              autoFocus
-              value={reason.text}
-              editable={busy === null && props.canAnswer}
-              accessibilityLabel={gt`Reason for ${{ title: view.title }}`}
-              placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
-              onChangeText={(text) => setReason({ for: reason.for, text })}
-            />
-            {reason.text.trim() !== "" ? null : (
-              <Text className="text-xs text-foreground-muted">
-                <T>
-                  <Var>{reason.for}</Var> needs a reason.
-                </T>
-              </Text>
-            )}
-          </View>
-        )}
-        {thread === null || props.onOpenThread === null ? null : (
-          <Button
-            tone="text"
-            label={gt`Ask the agent first`}
-            onPress={() => props.onOpenThread?.(thread)}
-          />
-        )}
-      </View>
-      {props.canAnswer ? null : (
-        <Text className="text-xs text-foreground-muted">
-          <T>This connection can read runs but not answer them.</T>
-        </Text>
-      )}
-    </Card>
-  );
-}
 
 function RunBody(props: {
   readonly environmentId: EnvironmentId;
@@ -232,7 +89,7 @@ function RunBody(props: {
   });
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
-  const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
+  const [reasons, setReasons] = useState<Readonly<Record<string, WorkflowQuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
   // Ticks while the run goes on, so a bookkeeping step that hangs shows without a new snapshot;
@@ -313,7 +170,7 @@ function RunBody(props: {
     // A step asked again is a new question, so what was typed for the last one does not follow.
     const reasonKey = `${asked.name}:${asked.askedAt}`;
     return (
-      <QuestionCard
+      <WorkflowQuestionCard
         inline={inline}
         stepNamed={stepNamed}
         key={`question:${asked.name}`}

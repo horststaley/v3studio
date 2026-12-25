@@ -118,6 +118,15 @@ describe("NeedsYouList", () => {
     expect(screen.getByText("Nothing needs you right now.").query()).toBeNull();
   });
 
+  it("says one question in the singular", async () => {
+    await using screen = await render(list([mergeItem], { unlisted: 1 }));
+    await expect
+      .element(
+        screen.getByText("1 more workflow question waits that the server leaves out of this list."),
+      )
+      .toBeVisible();
+  });
+
   it("shows each kind of wait in the order it is given and marks the open card", async () => {
     const onSelect = vi.fn();
     await using screen = await render(

@@ -300,3 +300,60 @@ describe("proving in the app", () => {
     }),
   );
 });
+
+describe("reviewers in the app", () => {
+  it.effect("a reviewer's model changes in the app, and a run reads the new one", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const registry = yield* WorkflowSettings.makeRegistry(WorkflowSettings.memoryStore());
+      yield* registry.accept("ticket.ts", [declare("loop", LOOP, registry.source)]);
+      const service = registry.service({
+        runsUnderWay: () => Effect.succeed(0),
+        changed: () => Effect.void,
+        verify: () => Effect.undefined,
+      });
+      const owner = { label: "Laptop", sessionId: "session" };
+      const group = (yield* service.list).groups[0]!;
+      const example = group.values.entries["example"]!;
+      const reviewers = example.values["reviewers"] as ReadonlyArray<{
+        readonly name: string;
+        readonly model: { readonly instanceId: string; readonly model: string };
+      }>;
+      const save = (slots: WorkflowSettingsValues["shared"][string]) =>
+        service.save(
+          {
+            name: "loop",
+            baseVersion: group.version,
+            values: {
+              ...group.values,
+              entries: {
+                example: { ...example, values: { ...example.values, reviewers: slots } },
+              },
+            },
+          },
+          owner,
+        );
+      const changed = reviewers.map((reviewer, at) =>
+        at === 0 ? { ...reviewer, model: { instanceId: "codex", model: "gpt-5.5" } } : reviewer,
+      );
+      // Two reviewers on one model is still refused, and so is a name the file doesn't give.
+      const same = yield* save(
+        reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[1]!.model })),
+      ).pipe(Effect.flip);
+      expect(same.message).toContain("each reviewer needs a model of its own");
+      const renamed = yield* save(
+        changed.map((reviewer, at) => (at === 0 ? { ...reviewer, name: "third" } : reviewer)),
+      ).pipe(Effect.flip);
+      expect(renamed.message).toContain(
+        "The names and number of reviewers come from projects.json",
+      );
+
+      yield* save(changed);
+      const project = yield* readProject(declare("loop", LOOP, registry.source).handle, "example");
+      expect(project.reviewers.map((reviewer) => [reviewer.name, reviewer.model.model])).toEqual([
+        ["first", "gpt-5.5"],
+        ["second", "gpt-5"],
+      ]);
+    }),
+  );
+});

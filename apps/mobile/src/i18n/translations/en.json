@@ -13603,6 +13603,38 @@
     " on the server lists it. Its read-only settings come from there too."
   ],
   "4c069cfee965a908": "Save it to see what it needs on the server.",
+  "325e7764724adb29": "Needs you",
+  "022900589d616a01": "Could not send the answer.",
+  "b0c9e883d8069750": ["Answer to ", ["header"]],
+  "24054138f13bba1b": "Or write your own answer",
+  "e72fde0355deef79": "Send answer",
+  "5dcc608130058a91": "You can read this question but not answer it here.",
+  "5708eea1701027b1": "This thread waits for you. Its request is answered in the thread.",
+  "3255e953a18d87d6": "Nothing waits here any more",
+  "f87517b38bc083cf": "It was answered, here or somewhere else, or it no longer waits.",
+  "ffa8fb0b937b12d6": "Waiting for your approval",
+  "ef5edd2b47698b04": "Waiting for your answer",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " more workflow question waits that the server leaves out of this list."
+        ],
+        "other": [
+          ["count"],
+          " more workflow questions wait that the server leaves out of this list."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Approval",
+  "4063e95b7405a5b2": "Input",
+  "ad5d0ff0c5b4309a": "Nothing needs you right now.",
+  "e819ae540fca65f8": "Needs you",
   "7fc2b3dc917cff5f": "yes",
   "24ff13f684662c68": "no",
   "4d76c55c33a91e34": [["count"], " more"],

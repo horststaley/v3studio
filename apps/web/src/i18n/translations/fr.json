@@ -23711,9 +23711,21 @@
   "5708eea1701027b1": "Ce fil vous attend. Sa demande se traite dans le fil.",
   "5536b6ffc0e02e95": "Envoyer la réponse",
   "ce5255daa2d6b367": ["Vous attendent, ", ["count"], " en attente"],
-  "6d58a7e61ff15120": [
-    ["count"],
-    " autres questions de workflow attendent, que le serveur laisse hors de cette liste."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " autre question de workflow attend, que le serveur laisse hors de cette liste."
+        ],
+        "other": [
+          ["count"],
+          " autres questions de workflow attendent, que le serveur laisse hors de cette liste."
+        ]
+      }
+    ]
   ],
   "7fc2b3dc917cff5f": "oui",
   "24ff13f684662c68": "non",

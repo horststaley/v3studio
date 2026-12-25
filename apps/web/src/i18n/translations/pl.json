@@ -25257,10 +25257,33 @@
   "5708eea1701027b1": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
   "5536b6ffc0e02e95": "Wyślij odpowiedź",
   "ce5255daa2d6b367": ["Potrzebuje Ciebie, czeka: ", ["count"]],
-  "6d58a7e61ff15120": [
-    "Czeka jeszcze ",
-    ["count"],
-    " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytanie z przepływu pracy, którego serwer nie ujął na tej liście."
+        ],
+        "few": [
+          "Czekają jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "many": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "other": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ]
+      }
+    ]
   ],
   "7fc2b3dc917cff5f": "tak",
   "24ff13f684662c68": "nie",

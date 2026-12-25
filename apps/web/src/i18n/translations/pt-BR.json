@@ -23612,10 +23612,23 @@
   "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
   "5536b6ffc0e02e95": "Enviar resposta",
   "ce5255daa2d6b367": ["Precisam de você, ", ["count"], " esperando"],
-  "6d58a7e61ff15120": [
-    "Mais ",
-    ["count"],
-    " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mais ",
+          ["count"],
+          " pergunta de fluxo de trabalho espera, e o servidor a deixa fora desta lista."
+        ],
+        "other": [
+          "Mais ",
+          ["count"],
+          " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+        ]
+      }
+    ]
   ],
   "7fc2b3dc917cff5f": "sim",
   "24ff13f684662c68": "não",

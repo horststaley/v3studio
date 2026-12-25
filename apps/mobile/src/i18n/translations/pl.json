@@ -14918,6 +14918,50 @@
     " na serwerze go nie wymieni. Jego ustawienia tylko do odczytu też pochodzą stamtąd."
   ],
   "4c069cfee965a908": "Zapisz, aby zobaczyć, czego potrzebuje na serwerze.",
+  "325e7764724adb29": "Potrzebuje Ciebie",
+  "022900589d616a01": "Nie udało się wysłać odpowiedzi.",
+  "b0c9e883d8069750": ["Odpowiedź na: ", ["header"]],
+  "24054138f13bba1b": "Albo napisz własną odpowiedź",
+  "e72fde0355deef79": "Wyślij odpowiedź",
+  "5dcc608130058a91": "Możesz przeczytać to pytanie, ale nie możesz tu na nie odpowiedzieć.",
+  "5708eea1701027b1": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
+  "3255e953a18d87d6": "Nic tu już nie czeka",
+  "f87517b38bc083cf": "Odpowiedziano tutaj lub gdzie indziej albo to już nie czeka.",
+  "ffa8fb0b937b12d6": "Czeka na Twoje zatwierdzenie",
+  "ef5edd2b47698b04": "Czeka na Twoją odpowiedź",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytanie z przepływu pracy, którego serwer nie ujął na tej liście."
+        ],
+        "few": [
+          "Czekają jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "many": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+        ],
+        "other": [
+          "Czeka jeszcze ",
+          ["count"],
+          " pytania z przepływów pracy, których serwer nie ujął na tej liście."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Zatwierdzenie",
+  "4063e95b7405a5b2": "Odpowiedź",
+  "ad5d0ff0c5b4309a": "Teraz nic na Ciebie nie czeka.",
+  "e819ae540fca65f8": "Potrzebuje Ciebie",
   "7fc2b3dc917cff5f": "tak",
   "24ff13f684662c68": "nie",
   "4d76c55c33a91e34": [["count"], " więcej"],

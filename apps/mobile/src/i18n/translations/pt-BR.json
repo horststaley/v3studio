@@ -13807,6 +13807,40 @@
     " no servidor o liste. Suas configurações somente leitura também vêm de lá."
   ],
   "4c069cfee965a908": "Salve para ver o que ele precisa no servidor.",
+  "325e7764724adb29": "Precisam de você",
+  "022900589d616a01": "Não foi possível enviar a resposta.",
+  "b0c9e883d8069750": ["Resposta para ", ["header"]],
+  "24054138f13bba1b": "Ou escreva sua própria resposta",
+  "e72fde0355deef79": "Enviar resposta",
+  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
+  "5708eea1701027b1": "Esta thread está esperando por você. A solicitação é respondida na thread.",
+  "3255e953a18d87d6": "Nada espera aqui agora",
+  "f87517b38bc083cf": "Foi respondido, aqui ou em outro lugar, ou não espera mais.",
+  "ffa8fb0b937b12d6": "Esperando sua aprovação",
+  "ef5edd2b47698b04": "Esperando sua resposta",
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mais ",
+          ["count"],
+          " pergunta de fluxo de trabalho espera, e o servidor a deixa fora desta lista."
+        ],
+        "other": [
+          "Mais ",
+          ["count"],
+          " perguntas de fluxos de trabalho esperam, e o servidor as deixa fora desta lista."
+        ]
+      }
+    ]
+  ],
+  "be6823cfbd49e7e8": "Workflow",
+  "a52667fe8ebde766": "Aprovação",
+  "4063e95b7405a5b2": "Resposta",
+  "ad5d0ff0c5b4309a": "Nada precisa de você agora.",
+  "e819ae540fca65f8": "Precisam de você",
   "7fc2b3dc917cff5f": "sim",
   "24ff13f684662c68": "não",
   "4d76c55c33a91e34": [["count"], " a mais"],

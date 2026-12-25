@@ -177,12 +177,16 @@ function sameItems(left: ReadonlyArray<NeedsYouItem>, right: ReadonlyArray<Needs
 }
 
 /**
- * The list and its count for one app. `workflowEnvironmentIdsAtom` names the servers with
- * workflows turned on, reconnecting ones among them, whose last list stays until they are back;
- * threads come from every server the app follows.
+ * The list and its count for one app. Questions come from every server the app follows whose
+ * last known settings turn workflows on, connected or not: a reconnecting server's open questions
+ * still wait, so its last list stays until it is back. Threads come from every server the app
+ * follows, the ones the tag filter hides from lists among them.
  */
 export function createNeedsYouAtoms(input: {
-  readonly workflowEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  /** The enabled servers' last known configs. */
+  readonly serverConfigsAtom: Atom.Atom<
+    ReadonlyMap<EnvironmentId, { readonly settings: { readonly workflowsEnabled: boolean } }>
+  >;
   readonly workflowsLiveAcross: (environmentIdsKey: string) => Atom.Atom<
     ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -192,7 +196,9 @@ export function createNeedsYouAtoms(input: {
   readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
 }) {
   const workflowsAtom = Atom.make((get): ReadonlyArray<NeedsYouWorkflows> => {
-    const environmentIds = get(input.workflowEnvironmentIdsAtom);
+    const environmentIds = Array.from(get(input.serverConfigsAtom)).flatMap(([id, config]) =>
+      config.settings.workflowsEnabled ? [id] : [],
+    );
     if (environmentIds.length === 0) return [];
     return get(input.workflowsLiveAcross(JSON.stringify(environmentIds))).map(
       ({ environmentId, result }) => ({

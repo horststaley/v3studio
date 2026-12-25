@@ -23303,9 +23303,21 @@
   "5708eea1701027b1": "This thread waits for you. Its request is answered in the thread.",
   "5536b6ffc0e02e95": "Send answer",
   "ce5255daa2d6b367": ["Needs you, ", ["count"], " waiting"],
-  "6d58a7e61ff15120": [
-    ["count"],
-    " more workflow questions wait that the server leaves out of this list."
+  "8ef0a5ceac40cf0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " more workflow question waits that the server leaves out of this list."
+        ],
+        "other": [
+          ["count"],
+          " more workflow questions wait that the server leaves out of this list."
+        ]
+      }
+    ]
   ],
   "7fc2b3dc917cff5f": "yes",
   "24ff13f684662c68": "no",
