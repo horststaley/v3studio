@@ -11,7 +11,7 @@ export function FormField(props: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly keyboardType?: "decimal-pad" | "number-pad";
+  readonly keyboardType?: "decimal-pad" | "number-pad" | "numeric";
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly borderTop?: boolean;

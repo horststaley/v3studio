@@ -14,13 +14,18 @@ import type {
   WorkflowSettingsField,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { T, useGT, Var } from "gt-react-native";
+import {
+  buildTraitsTriggerDisplay,
+  getPromptControlledTraits,
+} from "@t3tools/client-runtime/model-traits";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { buildModelOptions } from "../../../lib/modelOptions";
+import { resolveProviderOptionDescriptors } from "../../../lib/providerOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
@@ -40,9 +45,11 @@ export type FieldTarget = {
   readonly slot?: number;
 };
 
-// Menu ids no saved value takes: the native menus pass ids back as text.
+// The native menus pass ids back as text: a value's id is VALUE plus the value, which the
+// menu's own ids never start with.
 const NONE = "t3:none";
 const CUSTOM = "t3:custom";
+const VALUE = "value:";
 
 type Choice = { readonly value: string; readonly label: string };
 
@@ -151,19 +158,25 @@ export function FieldControl(props: ControlProps) {
   }
 }
 
-/** Whole numbers: what is typed or pasted keeps only its digits, so the field shows what saves. */
+/**
+ * Whole numbers: what is typed or pasted keeps only its digits, and a leading minus where the
+ * field allows one, so the field shows what saves.
+ */
 function NumberInput({ field, value, disabled, onChange }: ControlProps) {
   const [text, setText] = useState(typeof value === "number" ? String(value) : "");
+  const signed = field.min === undefined || field.min < 0;
   return (
     <FormField
       label={field.title}
       value={text}
-      keyboardType="number-pad"
+      keyboardType={signed ? "numeric" : "number-pad"}
       disabled={disabled}
       onChange={(next) => {
-        const digits = next.replace(/\D/g, "");
-        setText(digits);
-        onChange(digits === "" ? undefined : Number(digits));
+        const typed = signed
+          ? next.replace(/[^\d-]/g, "").replace(/(?!^)-/g, "")
+          : next.replace(/\D/g, "");
+        setText(typed);
+        onChange(/^-?\d+$/.test(typed) ? Number(typed) : undefined);
       }}
     />
   );
@@ -214,6 +227,7 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
         onSelect={(id) => {
           if (id === CUSTOM) {
             setCustom(true);
+            setAmount(String(parts.amount));
             return;
           }
           setCustom(false);
@@ -225,14 +239,14 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
           <FormField
             label={gt`Amount`}
             value={amount}
+            placeholder={String(parts.amount)}
             keyboardType="number-pad"
             disabled={disabled}
             borderTop
             onChange={(next) => {
-              const digits = next.replace(/\D/g, "");
+              const digits = next.replace(/\D/g, "").replace(/^0+/, "");
               setAmount(digits);
-              if (digits !== "" && Number(digits) >= 1)
-                onChange(spanText(Number(digits), parts.unit));
+              if (digits !== "") onChange(spanText(Number(digits), parts.unit));
             }}
           />
           <SelectRow
@@ -248,7 +262,10 @@ function SpanInput({ field, value, disabled, onChange }: ControlProps) {
                     state: unit === parts.unit ? ("on" as const) : undefined,
                   }))
             }
-            onSelect={(unit) => onChange(spanText(parts.amount, unit as SpanUnit))}
+            onSelect={(unit) => {
+              setAmount(String(parts.amount));
+              onChange(spanText(parts.amount, unit as SpanUnit));
+            }}
           />
         </>
       ) : null}
@@ -300,20 +317,20 @@ function OptionRow({
                 ...(saved !== null && !listed.some((option) => option.value === saved)
                   ? [
                       {
-                        id: saved,
+                        id: VALUE + saved,
                         title: missing ? gt`${{ value: saved }} (not found)` : saved,
                         state: "on" as const,
                       },
                     ]
                   : []),
                 ...listed.map((option) => ({
-                  id: option.value,
+                  id: VALUE + option.value,
                   title: option.label,
                   state: option.value === saved ? ("on" as const) : undefined,
                 })),
               ]
         }
-        onSelect={(id) => onChange(id === NONE ? undefined : id)}
+        onSelect={(id) => onChange(id.startsWith(VALUE) ? id.slice(VALUE.length) : undefined)}
       />
       {missing ? (
         <Note warning>
@@ -395,19 +412,74 @@ function TrackerChoice(props: ControlProps) {
 }
 
 /** Several of a list, picked on a screen of their own. */
-function ChoicesRow({ target, field, value, disabled }: ControlProps) {
+function ChoicesRow({ target, field, value, project, disabled }: ControlProps) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { known, problem } = useChoiceList(target.environmentId, field, project);
   const saved = Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+  const missing = missingChoices(saved, known, problem);
   const label = (item: string) =>
-    field.options?.find((option) => option.value === item)?.label ?? item;
+    missing.includes(item)
+      ? gt`${{ value: item }} (not found)`
+      : (known?.find((option) => option.value === item)?.label ?? item);
   return (
-    <PickerRow
-      label={field.title}
-      value={saved.length === 0 ? gt`None` : saved.map(label).join(", ")}
-      disabled={disabled}
-      onPress={() => navigation.navigate("WorkflowSettingsChoices", target)}
-    />
+    <>
+      <PickerRow
+        label={field.title}
+        value={saved.length === 0 ? gt`None` : saved.map(label).join(", ")}
+        disabled={disabled}
+        onPress={() => navigation.navigate("WorkflowSettingsChoices", target)}
+      />
+      {missing.length > 0 ? (
+        <Note warning>
+          <ChoicesGone fromTracker={field.from === "tracker-labels"} />
+        </Note>
+      ) : null}
+    </>
+  );
+}
+
+/** A field's choices: its own list, or the project's tracker labels once they have come. */
+export function useChoiceList(
+  environmentId: EnvironmentId,
+  field: WorkflowSettingsField,
+  project: ProjectId | null,
+) {
+  const gt = useGT();
+  const fromTracker = field.from === "tracker-labels";
+  const choices = useEnvironmentQuery(
+    fromTracker && project !== null
+      ? serverEnvironment.workflowSettingsChoices({
+          environmentId,
+          input: { from: "tracker-labels", project },
+        })
+      : null,
+  );
+  return {
+    known: fromTracker ? (choices.data?.choices ?? null) : (field.options ?? []),
+    problem: !fromTracker
+      ? null
+      : project === null
+        ? gt`Pick the project first.`
+        : (choices.error ?? choices.data?.problem ?? null),
+  };
+}
+
+/** Only a whole list, read without a problem, can say a saved value is no longer on it. */
+export const missingChoices = (
+  saved: ReadonlyArray<string>,
+  known: ReadonlyArray<{ readonly value: string }> | null,
+  problem: string | null,
+) =>
+  known === null || problem !== null
+    ? []
+    : saved.filter((item) => !known.some((choice) => choice.value === item));
+
+export function ChoicesGone({ fromTracker }: { readonly fromTracker: boolean }) {
+  return fromTracker ? (
+    <T>A saved label the tracker no longer lists stays until you take it off.</T>
+  ) : (
+    <T>A saved choice this field no longer offers stays until you take it off.</T>
   );
 }
 
@@ -488,6 +560,7 @@ function ModelRow({
   label,
 }: ControlProps & { readonly label: string }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const config = useEnvironmentServerConfig(target.environmentId);
   const selection = selectionOf(value);
@@ -496,13 +569,33 @@ function ModelRow({
       candidate.selection.instanceId === selection?.instanceId &&
       candidate.selection.model === selection?.model,
   );
-  const traits = (selection?.options ?? []).flatMap((choice) =>
-    typeof choice.value === "string" ? [choice.value] : [],
-  );
+  const descriptors = resolveProviderOptionDescriptors({
+    capabilities: option?.capabilities,
+    selections: selection?.options,
+  });
+  const traits =
+    descriptors.length === 0
+      ? (selection?.options ?? []).map((choice) =>
+          typeof choice.value === "string" ? choice.value : `${choice.id}: ${choice.value}`,
+        )
+      : [
+          buildTraitsTriggerDisplay(
+            {
+              descriptors,
+              primarySelectDescriptorId:
+                getPromptControlledTraits(descriptors, "").primarySelectDescriptor?.id ?? null,
+              ultrathinkPromptControlled: false,
+              modelSelection: selection,
+            },
+            m,
+          ).label,
+        ].filter((label) => label !== "");
   const notFound =
     selection !== null &&
     config !== null &&
     !config.providers.some((provider) => provider.instanceId === selection.instanceId);
+  // The instance is here but no longer offers the saved model.
+  const modelGone = !notFound && option?.isRetired === true;
   return (
     <>
       <PickerRow
@@ -521,6 +614,9 @@ function ModelRow({
         <Note warning>
           <T>No model is set.</T>
         </Note>
+      ) : null}
+      {modelGone ? (
+        <Note warning>{gt`${{ value: selection?.model ?? "" }} (not found)`}</Note>
       ) : null}
       {notFound ? (
         <Note warning>

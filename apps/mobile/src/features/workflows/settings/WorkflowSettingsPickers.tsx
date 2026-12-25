@@ -32,7 +32,12 @@ import { serverEnvironment } from "../../../state/server";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { BranchPickerScreen } from "../../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../../threads/ThreadSettingsSheet";
-import type { FieldTarget } from "./WorkflowSettingsFields";
+import {
+  ChoicesGone,
+  missingChoices,
+  useChoiceList,
+  type FieldTarget,
+} from "./WorkflowSettingsFields";
 import { useSettingsDraft } from "./settingsDraft";
 
 /** The field a picker screen changes, read from the form's draft and written back to it. */
@@ -159,8 +164,11 @@ function ModelPicker({ handle }: { readonly handle: FieldHandle }) {
   const navigation = useNavigation();
   const config = useEnvironmentServerConfig(handle.target.environmentId);
   const selection = selectionOf(handle.value);
+  // A saved model its instance no longer offers stays in the list, shown as unavailable.
   const providerGroups = groupByProvider(
-    buildModelOptions(config, selection, undefined, handle.project),
+    buildModelOptions(config, selection, undefined, handle.project).map((option) =>
+      option.isRetired === true ? { ...option, isUnavailable: true } : option,
+    ),
   );
   return (
     <ThreadSettingsPickerScreen
@@ -226,13 +234,21 @@ function BranchPicker({ handle }: { readonly handle: FieldHandle }) {
       );
     return ref === undefined || !refSearchMatches(name, query.trim()) ? [] : [{ ...ref, name }];
   });
+  // A saved branch the list hasn't shown stays a row, as on the web, until another is picked.
+  const saved = typeof handle.value === "string" ? handle.value : null;
+  const shown =
+    saved !== null &&
+    !refs.some((ref) => ref.name === saved) &&
+    refSearchMatches(saved, query.trim())
+      ? [{ name: saved, current: false, isDefault: false, worktreePath: null }, ...refs]
+      : refs;
   return (
     <BranchPickerScreen
       title={handle.field.title}
       project={project}
-      branches={refs}
+      branches={shown}
       // None saved highlights none, not the checkout's current branch.
-      selectedBranchName={typeof handle.value === "string" ? handle.value : ""}
+      selectedBranchName={saved ?? ""}
       query={query}
       onQueryChange={setQuery}
       loading={
@@ -268,20 +284,7 @@ function ChoicesPicker({ handle }: { readonly handle: FieldHandle }) {
   const insets = useSafeAreaInsets();
   const { field } = handle;
   const fromTracker = field.from === "tracker-labels";
-  const choices = useEnvironmentQuery(
-    fromTracker && handle.project !== null
-      ? serverEnvironment.workflowSettingsChoices({
-          environmentId: handle.target.environmentId,
-          input: { from: "tracker-labels", project: handle.project },
-        })
-      : null,
-  );
-  const known = fromTracker ? (choices.data?.choices ?? null) : (field.options ?? []);
-  const problem = !fromTracker
-    ? null
-    : handle.project === null
-      ? gt`Pick the project first.`
-      : (choices.error ?? choices.data?.problem ?? null);
+  const { known, problem } = useChoiceList(handle.target.environmentId, field, handle.project);
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -302,9 +305,7 @@ function ChoicesPicker({ handle }: { readonly handle: FieldHandle }) {
   const items = [...new Set([...saved, ...listed])].filter((item) =>
     label(item).toLowerCase().includes(query.trim().toLowerCase()),
   );
-  // Only a whole list, read without a problem, can say a saved value is no longer on it.
-  const missing =
-    known === null || problem !== null ? [] : saved.filter((item) => !listed.includes(item));
+  const missing = missingChoices(saved, known, problem);
   return (
     <SettingsScreen title={field.title} search={search}>
       <ScrollView
@@ -326,11 +327,7 @@ function ChoicesPicker({ handle }: { readonly handle: FieldHandle }) {
         )}
         {missing.length > 0 ? (
           <Text className="px-2 pb-3 text-sm text-warning-foreground">
-            {fromTracker ? (
-              <T>A saved label the tracker no longer lists stays until you take it off.</T>
-            ) : (
-              <T>A saved choice this field no longer offers stays until you take it off.</T>
-            )}
+            <ChoicesGone fromTracker={fromTracker} />
           </Text>
         ) : null}
         {items.length === 0 ? (
