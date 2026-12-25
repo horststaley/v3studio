@@ -256,6 +256,21 @@ function GroupEditor({
     }));
     onPickEntry(name);
   };
+  const addButton =
+    declaration.entryNoun === undefined ? null : (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="w-full justify-start"
+        disabled={!canSave || busy}
+        onClick={() => setAdding(true)}
+      >
+        <PlusIcon />
+        <T>
+          Add <Var>{declaration.entryNoun}</Var>
+        </T>
+      </Button>
+    );
   const removeEntry = (name: string) => {
     setDraft((current) => ({
       ...current,
@@ -303,20 +318,7 @@ function GroupEditor({
               </SelectPopup>
             </Select>
           </div>
-          {declaration.entryNoun === undefined ? null : (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="mt-1 w-full justify-start md:hidden"
-              disabled={!canSave || busy}
-              onClick={() => setAdding(true)}
-            >
-              <PlusIcon />
-              <T>
-                Add <Var>{declaration.entryNoun}</Var>
-              </T>
-            </Button>
-          )}
+          {addButton === null ? null : <div className="mt-1 md:hidden">{addButton}</div>}
           <ul className="hidden space-y-0.5 md:block">
             {names.map((name) => (
               <li key={name}>
@@ -351,22 +353,7 @@ function GroupEditor({
                 </button>
               </li>
             ) : null}
-            {declaration.entryNoun === undefined ? null : (
-              <li>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  disabled={!canSave || busy}
-                  onClick={() => setAdding(true)}
-                >
-                  <PlusIcon />
-                  <T>
-                    Add <Var>{declaration.entryNoun}</Var>
-                  </T>
-                </Button>
-              </li>
-            )}
+            {addButton === null ? null : <li>{addButton}</li>}
           </ul>
           {adding && declaration.entryNoun !== undefined ? (
             <AddEntryDialog
