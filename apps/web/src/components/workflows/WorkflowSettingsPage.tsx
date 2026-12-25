@@ -140,9 +140,10 @@ export function WorkflowSettingsPage({
   // Held above the forms, which start again whenever the server has new values.
   const [edit, setEdit] = useState<BriefEdit | null>(null);
   const [carried, setCarried] = useState<Readonly<Record<string, CarriedEdits | null>>>({});
+  const [made, setMade] = useState<Readonly<Record<string, number>>>({});
   const failedRef = useRef<FailedToast | null>(null);
   const returnToRef = useRef<string | null>(null);
-  const unsaved = edit !== null && edit.made === null && edit.text !== edit.base;
+  const unsaved = edit !== null && edit.made === null && (edit.saving || edit.text !== edit.base);
   useBlocker({
     shouldBlockFn: async () => {
       if (!unsaved) return false;
@@ -213,6 +214,10 @@ export function WorkflowSettingsPage({
           onCarry={(edits) =>
             setCarried((current) => ({ ...current, [group.declaration.name]: edits }))
           }
+          made={made[group.declaration.name] ?? null}
+          onMade={(version) =>
+            setMade((current) => ({ ...current, [group.declaration.name]: version }))
+          }
           failedRef={failedRef}
           returnToRef={returnToRef}
           onPickEntry={onPickEntry}
@@ -237,6 +242,8 @@ function GroupEditor({
   onEdit,
   carried,
   onCarry,
+  made,
+  onMade,
   failedRef,
   returnToRef,
   onPickEntry,
@@ -253,6 +260,13 @@ function GroupEditor({
   ) => void;
   readonly carried: CarriedEdits | null;
   readonly onCarry: (edits: CarriedEdits | null) => void;
+  /**
+   * The version a save or undo made. Until the server lists it (the file loads again first),
+   * the form waits: a save over the old version would be refused, and edits made meanwhile lost
+   * when the new version starts the form again.
+   */
+  readonly made: number | null;
+  readonly onMade: (version: number) => void;
   /** The last "Nothing was saved" message, taken down by the next good save or undo. */
   readonly failedRef: RefObject<FailedToast | null>;
   /** The text a page was opened for, whose row is shown again on the way back. */
@@ -270,10 +284,6 @@ function GroupEditor({
   };
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
   const [saving, setSaving] = useState(false);
-  // The version a save or undo made. Until the server lists it (the file loads again first),
-  // the form waits: a save over the old version would be refused, and edits made meanwhile lost
-  // when the new version starts the form again.
-  const [made, setMade] = useState<number | null>(null);
   const busy = saving || (made !== null && group.version < made);
   // Counted up by Discard, so each control starts again from the saved value.
   const [discards, setDiscards] = useState(0);
@@ -323,7 +333,7 @@ function GroupEditor({
       return;
     }
     clearFailed();
-    setMade(result.value.version);
+    onMade(result.value.version);
     setProblems([]);
   };
   // One text saved on its own page: the server's values with it, and none of the form's other
@@ -357,7 +367,7 @@ function GroupEditor({
     }
     clearFailed();
     setProblems([]);
-    setMade(result.value.version);
+    onMade(result.value.version);
     answered({ made: result.value.version });
   };
   const undoNow = async (version: number) => {
@@ -371,7 +381,7 @@ function GroupEditor({
     setSaving(false);
     if (result._tag === "Success") {
       clearFailed();
-      setMade(result.value.version);
+      onMade(result.value.version);
     } else if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
   };
 

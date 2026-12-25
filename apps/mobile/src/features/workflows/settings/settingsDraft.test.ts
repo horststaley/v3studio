@@ -1,7 +1,7 @@
 import type { WorkflowSettingsGroup } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applied, settled } from "./settingsDraft";
+import { applied, busyOf, settled } from "./settingsDraft";
 
 const group = (version: number, rounds: number): WorkflowSettingsGroup => ({
   declaration: {
@@ -34,6 +34,12 @@ describe("a settings form on the phone", () => {
     expect(next.values.entries.app?.values.rounds).toBe(4);
     expect(next).toMatchObject({ entry: "app", made: null, saving: false, problems: [] });
     expect(settled(before, group(2, 9)).values.entries.app?.values.rounds).toBe(9);
+  });
+
+  it("still waits for a save's version when the workflow's files load again first", () => {
+    const saved = { ...settled(undefined, group(2, 3)), made: 3 };
+    expect(busyOf(settled(saved, group(2, 9)), group(2, 9))).toBe(true);
+    expect(busyOf(settled(saved, group(3, 9)), group(3, 9))).toBe(false);
   });
 
   it("makes its edits again on the version one text's own save made", () => {

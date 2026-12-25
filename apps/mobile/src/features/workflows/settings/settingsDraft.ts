@@ -43,19 +43,20 @@ export const busyOf = (draft: SettingsDraft, group: WorkflowSettingsGroup) =>
   draft.saving || (draft.made !== null && group.version < draft.made);
 
 // New values on the server, a version or what the files give, start the form again, as the
-// web page's form remounts. The entry shown stays.
+// web page's form remounts. The entry shown stays, and so does the wait for a version not listed yet.
 export const settled = (
   stored: SettingsDraft | undefined,
   group: WorkflowSettingsGroup,
 ): SettingsDraft => {
   const basis = basisOf(group);
   const carried = stored?.carried ?? null;
+  const made = stored?.made ?? null;
   return stored?.basis === basis
     ? stored
     : {
         basis,
         values: startingValues(group, carried),
-        made: null,
+        made: made !== null && group.version < made ? made : null,
         entry: stored?.entry ?? null,
         saving: false,
         problems: [],

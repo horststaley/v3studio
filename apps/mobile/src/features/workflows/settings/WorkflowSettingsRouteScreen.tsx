@@ -459,11 +459,7 @@ function GroupForm({
           disabled={changed === 0 || busy}
           label={gt`Discard`}
           onPress={() => {
-            update((current) => ({
-              ...current,
-              values: group.values,
-              problems: [],
-            }));
+            update((current) => ({ ...current, values: group.values, problems: [] }));
             setDiscards((count) => count + 1);
           }}
         />
