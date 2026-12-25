@@ -143,7 +143,11 @@ export function IssueTrackerMark(props: { readonly tracker: string }) {
       <Path fill="currentColor" d={mark.path} />
     </ThemedSvg>
   ) : (
-    <SymbolView name="circle.dashed" size={ICON_SIZE} tintColorClassName="accent-icon" />
+    <SymbolView
+      name={props.tracker === "v3studio" ? "ticket" : "circle.dashed"}
+      size={ICON_SIZE}
+      tintColorClassName="accent-icon"
+    />
   );
 }
 

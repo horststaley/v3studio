@@ -2721,12 +2721,12 @@
   "c692c133fd042255": "Disconnect",
   "08cbda46f4044edb": "Not bound",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Pick one or more ",
     ["tracker"],
     " ",
-    ["scope"],
-    "s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
+    ["scopes"],
+    " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
   ],
   "e6c774f715d65012": "Link date unavailable",
   "94faa9bf76c95da8": ["Linked ", ["date"]],

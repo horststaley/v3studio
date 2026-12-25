@@ -6,12 +6,13 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerScopeNounPlural,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, TicketIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
 import type {
   EnvironmentId,
@@ -44,6 +45,7 @@ type TrackerIcon = ElementType<{ className?: string }>;
 const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
   jira: JiraIcon,
   linear: LinearIcon,
+  v3studio: TicketIcon,
 };
 
 /**
@@ -367,7 +369,7 @@ function ProjectBindings({
     <>
       <SettingsRow
         title={gt`Projects`}
-        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scopes: issueTrackerScopeNounPlural(tracker) }} for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.

@@ -43,6 +43,7 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   displayName: "V3 Studio",
   host: HOST,
   scopeNoun: "prefix",
+  scopeNounPlural: "prefixes",
   builtIn: true,
   credential: { label: "None", helpUrl: null },
 };

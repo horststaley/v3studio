@@ -17156,9 +17156,9 @@
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
   "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "97b38194c60f3fc7": ["Koppla från ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Välj en eller flera ",
-    ["scope"],
+    ["scopes"],
     " i ",
     ["tracker"],
     " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."

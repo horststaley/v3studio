@@ -2760,10 +2760,10 @@
   "c692c133fd042255": "Desconectar",
   "08cbda46f4044edb": "Não vinculado",
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Escolha um ou mais ",
-    ["scope"],
-    "s do ",
+    ["scopes"],
+    " do ",
     ["tracker"],
     " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
   ],

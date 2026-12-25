@@ -2737,9 +2737,9 @@
   "c692c133fd042255": "Koppla från",
   "08cbda46f4044edb": "Inte kopplad",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Välj en eller flera ",
-    ["scope"],
+    ["scopes"],
     " i ",
     ["tracker"],
     " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."

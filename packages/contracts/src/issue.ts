@@ -631,6 +631,8 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   host: TrimmedNonEmptyString,
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
+  /** The plural, when adding an "s" is wrong: "prefixes". */
+  scopeNounPlural: Schema.optional(TrimmedNonEmptyString),
   /** Kept by this server itself: always connected, with no credential to save or remove. */
   builtIn: Schema.optional(Schema.Boolean),
   credential: Schema.Struct({

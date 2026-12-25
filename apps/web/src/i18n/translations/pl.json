@@ -18660,9 +18660,9 @@
   "81166a3a6d78cf1e": ["Najpierw wpisz ", ["field"], "."],
   "0d38cd39d91bbb34": ["Przełącz szczegóły: ", ["tracker"]],
   "97b38194c60f3fc7": ["Odłącz ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Wybierz jeden lub więcej ",
-    ["scope"],
+    ["scopes"],
     " ",
     ["tracker"],
     " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że zostaną poproszeni o inny."

@@ -17240,10 +17240,10 @@
   "81166a3a6d78cf1e": ["Introduce primero ", ["field"], "."],
   "0d38cd39d91bbb34": ["Mostrar u ocultar detalles de ", ["tracker"]],
   "97b38194c60f3fc7": ["Desconectar ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Elige uno o más ",
-    ["scope"],
-    "s de ",
+    ["scopes"],
+    " de ",
     ["tracker"],
     " para cada proyecto. Sus issues aparecen junto a las del repositorio, y los agentes crean issues nuevas en el primero, salvo que se les pida otro."
   ],

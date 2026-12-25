@@ -209,6 +209,13 @@ export function issueTrackerBindInput(
     : { projectId, binding };
 }
 
+/** What the tracker calls several of its scopes: "teams", "projects", "prefixes". */
+export function issueTrackerScopeNounPlural(
+  tracker: Pick<IssueTrackerConnection, "scopeNoun" | "scopeNounPlural">,
+): string {
+  return tracker.scopeNounPlural ?? `${tracker.scopeNoun}s`;
+}
+
 export function issueTrackerScopeOptions(
   tracker: IssueTrackerConnection,
   bound: ReadonlyArray<string>,
