@@ -14,7 +14,7 @@ use fakes::{
 use loop_warden::audit::{AuditLog, Peer, Verdict};
 use loop_warden::config::read_private;
 use loop_warden::credentials::Credentials;
-use loop_warden::github::{BUILDER, HttpGitHub, Permissions, REVIEWER};
+use loop_warden::github::{BUILDER, BUILDER_CHANGING_CI, HttpGitHub, Permissions, REVIEWER};
 use loop_warden::http::Base;
 use loop_warden::policy::Policies;
 use loop_warden::secret::Secret;
@@ -79,6 +79,16 @@ impl Setup {
 
     /// A warden whose egress proxy is the uid `proxy`.
     fn warden_proxied_by(&self, studio: Box<dyn Studio>, proxy: u32) -> Warden {
+        self.warden_choosing(studio, proxy, BTreeSet::new())
+    }
+
+    /// A warden whose builders in the projects `changing_ci` may change CI files.
+    fn warden_choosing(
+        &self,
+        studio: Box<dyn Studio>,
+        proxy: u32,
+        changing_ci: BTreeSet<String>,
+    ) -> Warden {
         let github = HttpGitHub::new(
             Base::parse(&self.github.url).unwrap(),
             CLIENT_ID.into(),
@@ -92,7 +102,8 @@ impl Setup {
             BTreeSet::from([LAUNCHER.uid]),
             floors(),
         )
-        .with_proxies(BTreeSet::from([proxy]));
+        .with_proxies(BTreeSet::from([proxy]))
+        .with_builders_changing_ci(changing_ci);
         Warden::new(
             Policies::load(&self.dir.join("policies")).unwrap(),
             AuditLog::open(&self.dir.join("audit.log")).unwrap(),
@@ -331,6 +342,85 @@ fn a_reviewer_gets_a_token_that_cannot_push() {
     let record = records.last().unwrap();
     assert_eq!(record["grant"]["role"], "reviewer");
     assert!(!s.audit().contains(&token_of(&reply)));
+}
+
+#[test]
+fn only_a_chosen_projects_builder_may_change_ci() {
+    let s = setup("changing-ci");
+    let chosen = BTreeSet::from(["p".to_owned()]);
+    let w = s.warden_choosing(Box::new(s.studio.clone()), PROXY.uid, chosen.clone());
+    // In project `p`, chosen: the builder's token may change CI files, the reviewer's and the
+    // dispatcher's are as ever.
+    for (n, (step, role)) in [
+        ("build", "builder"),
+        ("review/1/glm", "reviewer"),
+        ("triage", "dispatch"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.studio.set(
+            "run-1",
+            step,
+            Ok(StepView {
+                role: Some(role.into()),
+                ..live(Some("o/r"))
+            }),
+        );
+        let reply = claimed(&w, credentials_as("run-1", step, "o/r", role));
+        assert_eq!(
+            reply.decision,
+            Verdict::Allow,
+            "{role}: {:?}",
+            reply.reasons
+        );
+        let asked = asked_permissions(&s.github, n);
+        assert_eq!(asked.contains_key("workflows"), role == "builder", "{role}");
+    }
+    assert_eq!(asked_permissions(&s.github, 0), as_map(BUILDER_CHANGING_CI));
+    assert_eq!(asked_permissions(&s.github, 1), as_map(REVIEWER));
+    // A builder in project `q`, not chosen, gets the builder's token as ever.
+    s.studio.set(
+        "run-1",
+        "build",
+        Ok(StepView {
+            project: Some("q".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert_eq!(asked_permissions(&s.github, 3), as_map(BUILDER));
+    // A step moved out of the chosen project while GitHub answers gets nothing.
+    s.studio.set("run-1", "build", Ok(live(Some("o/r"))));
+    let wpt = ticket_of(&w, credentials("run-1", "build", "o/r"));
+    s.studio.then(
+        "run-1",
+        "build",
+        Ok(StepView {
+            project: Some("q".into()),
+            ..live(Some("o/r"))
+        }),
+    );
+    let reply = ask(&w, ticket(&wpt), Some(PROXY));
+    assert_eq!(reply.decision, Verdict::Deny, "{:?}", reply.reasons);
+    assert_eq!(asked_permissions(&s.github, 4), as_map(BUILDER_CHANGING_CI));
+    let state = s.github.state();
+    assert_eq!(state.revoked.last(), state.minted.last());
+    drop(state);
+    // An App without GitHub's Workflows permission is refused, and the reason says so.
+    s.studio.set("run-1", "build", Ok(live(Some("o/r"))));
+    s.github.set(Mode::Refuse);
+    let reply = claimed(&w, credentials("run-1", "build", "o/r"));
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(
+        reply
+            .reasons
+            .iter()
+            .any(|r| r.contains("Workflows permission")),
+        "{:?}",
+        reply.reasons
+    );
 }
 
 #[test]

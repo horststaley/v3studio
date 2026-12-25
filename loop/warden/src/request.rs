@@ -503,7 +503,7 @@ fn validate(request: &Request) -> Result<(), ParseError> {
         Request::Credentials(c) => {
             run_or_step("run", &c.run)?;
             run_or_step("step", &c.step)?;
-            if permissions_for(&c.role).is_none() {
+            if permissions_for(&c.role, false).is_none() {
                 return Err(ParseError::Invalid(
                     "role isn't one the warden mints tokens for".into(),
                 ));

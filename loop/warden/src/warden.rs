@@ -819,7 +819,7 @@ impl Warden {
         }
         let live = service.live_step(&asked.run, &asked.step).and_then(|view| {
             Credentials::project_repo(&view, &repo)?;
-            Credentials::step_role(&view, &asked.role).map(|_| ())
+            service.step_role(&view, &asked.role).map(|_| ())
         });
         if let Err(why) = live {
             record.reasons = vec![clip(&why, MAX_REASON)];
@@ -1805,21 +1805,29 @@ fn holds(record: &Record, secret: &crate::secret::Secret) -> bool {
 }
 
 /// Asks V3 Studio whether `of`'s step is live, in its repo and with its role, mints that role's
-/// token for the repo, and asks V3 Studio again, so a run stopped, or a role or repo changed,
-/// while GitHub answered gets nothing: the token, or why not, any token minted revoked.
+/// token for the repo, and asks V3 Studio again, so a run stopped, or a role, repo or project
+/// changed, while GitHub answered gets nothing: the token, or why not, any token minted revoked.
 fn mint_for(service: &Credentials, of: &SessionOf, now: u64) -> Result<Minted, Vec<String>> {
     let repo = RepoName::parse(&of.repo).map_err(|why| vec![clip(&why, MAX_REASON)])?;
     let live = |service: &Credentials| {
         let view = service.live_step(&of.run, &of.step)?;
         Credentials::project_repo(&view, &repo)?;
-        Credentials::step_role(&view, &of.role)
+        service.step_role(&view, &of.role)
     };
     let permissions = live(service).map_err(|why| vec![clip(&why, MAX_REASON)])?;
     let minted = service
         .github()
         .mint(&repo, permissions, now)
         .map_err(|why| vec![clip(&why, MAX_REASON)])?;
-    if let Err(why) = live(service) {
+    // A step moved to a project whose builders' tokens differ gets nothing either.
+    let again = live(service).and_then(|now_permitted| {
+        if now_permitted == permissions {
+            Ok(())
+        } else {
+            Err("the step's project in V3 Studio changed while GitHub answered".to_owned())
+        }
+    });
+    if let Err(why) = again {
         let mut reasons = vec![clip(&why, MAX_REASON)];
         revoke_into(service, &minted.token, false, &mut reasons, now);
         // V3 Studio's words, after the token exists: checked against it like any grant's.
