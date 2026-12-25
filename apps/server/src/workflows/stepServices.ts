@@ -17,7 +17,7 @@ import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
-import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
+import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
   type ReferenceInput,
@@ -67,6 +67,17 @@ export interface RunSummary {
   readonly subject: WorkflowRunSubject | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
+  /** When it last changed status: while it is paused, when it paused. */
+  readonly updatedAt: string;
+  /** How many times in a row a failing step has paused it. */
+  readonly pauses: number;
+  /** The question it asks a person now, with that asking of it; null when it asks none. */
+  readonly question: {
+    readonly name: string;
+    readonly kind: string | null;
+    readonly title: string | null;
+    readonly asking: string | null;
+  } | null;
 }
 export interface RunFilter {
   readonly workflow?: string | undefined;
@@ -104,7 +115,7 @@ export type StartRun = (
     readonly version?: number;
     readonly subject?: ReferenceInput;
   },
-) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+) => Effect.Effect<StartedRun, WorkflowError>;
 
 export type CancelRun = (runId: string, reason: string) => Effect.Effect<void, WorkflowError>;
 export type WithdrawQuestion = (

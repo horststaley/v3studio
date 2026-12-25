@@ -17292,7 +17292,6 @@
     " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
   ],
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
-  "08cbda46f4044edb": "Não vinculado",
   "de1ce76602af2a2d": "Outra conta",
   "27bc969b35a90c51": ["Conecte um segundo espaço de trabalho ou usuário do ", ["tracker"], "."],
   "88800e359e197493": ["Para a nova conta do ", ["tracker"], "."],
@@ -22360,8 +22359,6 @@
   "6e273cbecdaed47a": [["count"], " esperando por você"],
   "eea200a1bede92b3": [["count"], " aguardando"],
   "417e75621733422e": [["count"], " respondidas"],
-  "63b544ca065ab8d5": "Ocultar puladas",
-  "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
   "db71c0643c33a4eb": "A execução selecionada",
   "1a0156884c000be7": "A pergunta selecionada",
   "e9a2106deb26d981": "Voltar para a lista",
@@ -23534,17 +23531,6 @@
   "0d20e4ad54010fe6": "Escolher um modelo",
   "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
-  "256c301edfd84456": "Guardado neste servidor · nenhum projeto vinculado ainda. Vincule um projeto a um prefixo para listar suas issues.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Guardado neste servidor · ", ["count"], " projeto vinculado"],
-        "other": ["Guardado neste servidor · ", ["count"], " projetos vinculados"]
-      }
-    ]
-  ],
   "75ff4f50ae6b9bf4": "Nova issue",
   "64b5c14d5a8933cd": "Não foi possível criar a issue.",
   "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
@@ -23631,5 +23617,50 @@
         ]
       }
     ]
+  ],
+  "7fc2b3dc917cff5f": "sim",
+  "24ff13f684662c68": "não",
+  "4d76c55c33a91e34": [["count"], " a mais"],
+  "0b2f41ab1f563681": "Etapa",
+  "9dcc6e2b130570c0": "Tipo",
+  "630021a42115b76c": "Tentativas",
+  "4e0f3ec42e504470": "Detalhe",
+  "8bcb2174415df170": "Resultado",
+  "bcddd54f1e4f7f4d": "Ocultar execuções sem nada a fazer",
+  "161ab1fed5798949": ["Mostrar ", ["count"], " sem nada a fazer"],
+  "b98c20b1d8015a9d": "Ocultar detalhes",
+  "5faa5776ef150126": "Mostrar detalhes",
+  "d509c491ab2fdf1c": "Tickets guardados neste servidor. Nenhum projeto os usa ainda.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets guardados neste servidor. ", ["count"], " projeto os usa."],
+        "other": ["Tickets guardados neste servidor. ", ["count"], " projetos os usam."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets do ", ["tracker"]],
+  "49b8de7bdfa92248": "Usa outro rastreador",
+  "87a9651794cab027": ["Usa ", ["tracker"]],
+  "4a147e7e40cad2c2": "Não usar",
+  "1ea5675594027106": ["Usar tickets do ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Mover ", ["project"], " de outro rastreador para ", ["to"], "?"],
+  "b341d46985ce0223": "Os tickets ficam lá, mas o app e os workflows dele deixam de lê-los.",
+  "b44e3cd358628687": ["Mover ", ["project"], " de ", ["from"], " para ", ["to"], "?"],
+  "eb01d63420830579": "Os tickets ficam neste servidor, mas o app e os workflows dele deixam de lê-los.",
+  "457b4902f7c65322": [
+    "Os tickets do ",
+    ["tracker"],
+    " ficam no ",
+    ["place"],
+    ", mas o app e os workflows dele deixam de lê-los."
+  ],
+  "284c4a2bdbe49ac0": "Mover",
+  "40be9b1c063318b9": [
+    "Escolha quais projetos guardam seus tickets no ",
+    ["tracker"],
+    ". O prefixo inicia o número de cada ticket, como GEN-1000."
   ]
 }

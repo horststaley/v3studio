@@ -378,6 +378,8 @@ const fix = workflow(
       // Lands with a model of its own, which a continued thread cannot take.
       reshape: Schema.optional(Schema.Boolean),
       role: Schema.optional(Schema.String),
+      /** The role the step that continues the thread names, as its own. */
+      landRole: Schema.optional(Schema.String),
       /** The address of the issue the fix is for. */
       issue: Schema.optional(Schema.String),
     }),
@@ -408,6 +410,7 @@ const fix = workflow(
       const landed = yield* agent("land", {
         brief: "Land it.",
         thread: written.thread,
+        ...(payload.landRole === undefined ? {} : { role: payload.landRole as never }),
         ...(payload.reshape === true ? { model: { instanceId: "codex", model: "gpt" } } : {}),
       });
       return `${written.value.branch}: ${landed.value}`;
@@ -1623,10 +1626,10 @@ it.effect("a cancelled run ends, and two steps with one name pause their run", (
         assert.equal((yield* workflows.waitFor(older.runId, status("completed"))).result, 1);
         assert.equal((yield* workflows.waitFor(latest.runId, status("completed"))).result, 2);
         // A key is one run of the workflow, whichever version starts it again.
-        assert.deepStrictEqual(
-          yield* workflows.start("versioned", {}, { idempotencyKey: "v1" }),
-          older,
-        );
+        assert.deepStrictEqual(yield* workflows.start("versioned", {}, { idempotencyKey: "v1" }), {
+          runId: older.runId,
+          created: false,
+        });
         // A start cut off between its row and the engine is executed by the next start.
         const cut = yield* Effect.exit(
           workflows.start("versioned", {}, { idempotencyKey: "v3", version: 1 }),
@@ -2255,6 +2258,53 @@ it.effect("a step's role marks the thread it starts, and a role that is none of 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a step that continues a thread names its own role, or none, and only a real one", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const land = Effect.fn(function* (key: string, landRole: string | undefined) {
+          const { runId } = yield* workflows.start(
+            "fix",
+            { project: "p1", role: "reviewer", ...(landRole === undefined ? {} : { landRole }) },
+            { idempotencyKey: key },
+          );
+          yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
+          yield* workflows.waitFor(runId, (run) => run.detail === "merge");
+          const { questions } = yield* workflows.get(runId);
+          yield* workflows.answer(runId, "merge", {
+            choice: "Merge",
+            asking: questions[0]?.asking ?? "",
+          });
+          return runId;
+        });
+        const named = yield* land("named", "builder");
+        const landed = yield* agents.started(named, "land/0");
+        assert.equal(landed.thread, "thread-1");
+        assert.deepStrictEqual(landed.origin, {
+          runId: named,
+          workflow: "fix",
+          step: "land",
+          role: "builder",
+        });
+        // Naming none gives the thread none, as the docs say.
+        const unnamed = yield* land("unnamed", undefined);
+        assert.deepStrictEqual((yield* agents.started(unnamed, "land/0")).origin, {
+          runId: unnamed,
+          workflow: "fix",
+          step: "land",
+        });
+        const owner = yield* land("owner", "owner");
+        assert.include(
+          (yield* workflows.waitFor(owner, status("paused"))).detail ?? "",
+          'has role "owner"',
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("honors the step deadline while a restarted agent turn is still running", () =>
   Effect.gen(function* () {
     const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
@@ -2777,7 +2827,8 @@ it.effect("the list says what each workflow takes, so a person can start one by 
         const byHand = { idempotencyKey: "client:tap-1", title: "reading, started by hand" };
         const first = yield* workflows.start("reading", {}, byHand);
         const again = yield* workflows.start("reading", {}, byHand);
-        assert.deepStrictEqual(again, first);
+        assert.isTrue(first.created);
+        assert.deepStrictEqual(again, { runId: first.runId, created: false });
         // The run is named as the start asked, not by its key, until the workflow names it.
         assert.equal((yield* workflows.get(first.runId)).run.title, "reading, started by hand");
         const misfit = yield* workflows
@@ -3324,7 +3375,7 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
 
         assert.isTrue(Option.isNone(yield* deliver("hello", "d1", "not the token")));
         const first = Option.getOrThrow(yield* deliver("hello", "d1"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("hello", "d1")), first);
+        assert.equal(Option.getOrThrow(yield* deliver("hello", "d1")).runId, first.runId);
         const done = yield* workflows.waitFor(first.runId, status("completed"));
         assert.equal(done.result, "hello");
 
@@ -3341,7 +3392,7 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
         // With no key from the workflow, the id the sender keeps on its retry makes it one run.
         const github = { "x-github-delivery": "g1" };
         const sent = Option.getOrThrow(yield* send(github, "{}"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* send(github, "{}")), sent);
+        assert.equal(Option.getOrThrow(yield* send(github, "{}")).runId, sent.runId);
         // A key the workflow cannot read off the request turns the request down.
         const unreadable = yield* send({}, "not json").pipe(Effect.flip);
         assert.equal(unreadable._tag, "WorkflowInputError");
@@ -3378,7 +3429,7 @@ it.effect("a hook starts sixty runs a minute; a retry of one it started still an
         for (let sent = 1; sent < 60; sent++) yield* deliver(`d${sent}`);
         const refused = yield* deliver("d60").pipe(Effect.flip);
         assert.equal(refused._tag, "WorkflowHookBusyError");
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("d0")), first);
+        assert.equal(Option.getOrThrow(yield* deliver("d0")).runId, first.runId);
         yield* TestClock.adjust("1 minute");
         assert.isTrue(Option.isSome(yield* deliver("d60")));
         yield* clock.open;
@@ -4871,7 +4922,7 @@ const worded = (counts: Ref.Ref<Record<string, number>>, words: string) =>
               group: "Round 1",
               outcome: (made: number) => ({
                 text: `Built ${made} ${words}`,
-                points: ["a.ts:1: the first", "", 7 as never, `a.ts:2: ${"x".repeat(400)}`],
+                points: ["a.ts:1: the first", "", 7 as never, `a.ts:2: ${"x".repeat(2_100)}`],
               }),
             },
           },
@@ -4941,8 +4992,8 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
         assert.deepStrictEqual(words("build"), {
           title: "Building it now",
           outcome: "Built 3 now",
-          // Cut to one plain line of at most 300 characters on the way in.
-          points: ["a.ts:1: the first", `a.ts:2: ${"x".repeat(291)}…`],
+          // Cut to one plain line of at most 2,000 characters on the way in.
+          points: ["a.ts:1: the first", `a.ts:2: ${"x".repeat(1_991)}…`],
           group: "Round 1",
           bookkeeping: undefined,
         });

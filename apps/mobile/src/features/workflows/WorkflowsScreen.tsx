@@ -4,6 +4,8 @@ import {
   listedWorkflowRuns,
   workflowChip,
   workflowLabel,
+  workflowNameLabel,
+  workflowRunTitle,
   workflowQuestionKinds,
   workflowRunAsksKind,
   workflowRunLists,
@@ -34,6 +36,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -96,6 +99,8 @@ function RunRow(props: {
   readonly node: WorkflowRunNode;
   /** What a person calls the run's workflow. */
   readonly workflow: string;
+  /** What the run is called. */
+  readonly title: string;
   readonly onOpen: () => void;
   /** Null when the run has no subject, or one this device cannot open. */
   readonly onOpenSubject: (() => void) | null;
@@ -106,7 +111,7 @@ function RunRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${run.title}, ${state.word}`}
+      accessibilityLabel={`${props.title}, ${state.word}`}
       className="gap-1 border-b border-border-subtle px-5 py-3 active:bg-subtle"
       onPress={props.onOpen}
     >
@@ -120,7 +125,7 @@ function RunRow(props: {
         </Text>
       </View>
       <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
-        {run.title}
+        {props.title}
       </Text>
       {run.subject === undefined ? null : (
         <Pressable
@@ -271,10 +276,8 @@ function EnvironmentRuns(props: {
     groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
   )[tab];
   const kind = tab === "needs-you" ? props.kind : null;
-  const labelOf = (name: string) => {
-    const summary = snapshot.workflows.find((workflow) => workflow.name === name);
-    return summary === undefined ? name : workflowLabel(summary);
-  };
+  const locale = useFormattingLocale();
+  const labelOf = (name: string) => workflowNameLabel(name, snapshot.workflows);
   const listed =
     kind === null
       ? inTab
@@ -296,6 +299,7 @@ function EnvironmentRuns(props: {
             key={node.run.runId}
             node={node}
             workflow={labelOf(node.run.workflow)}
+            title={workflowRunTitle(node.run, snapshot.workflows, locale)}
             onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
             onOpen={() =>
               navigation.navigate("WorkflowRun", {
@@ -313,7 +317,9 @@ function EnvironmentRuns(props: {
           onPress={() => setShowSkipped(!showSkipped)}
         >
           <Text className="text-xs text-foreground-muted">
-            {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`}
+            {showSkipped
+              ? gt`Hide runs with nothing to do`
+              : gt`Show ${{ count: visible.skipped }} with nothing to do`}
           </Text>
         </Pressable>
       ) : null}

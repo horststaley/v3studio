@@ -2862,7 +2862,6 @@
   "ff4857d648aecb3d": "Połącz",
   "dfee3fb99d0ae924": "Utwórz go",
   "c692c133fd042255": "Rozłącz",
-  "08cbda46f4044edb": "Niepowiązane",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " dla ", ["project"]],
   "50ae0e89d9005c59": [
     "Wybierz jeden lub więcej ",
@@ -3808,8 +3807,6 @@
   "d7f98b25055ea418": "Nic nie działa.",
   "bda714d03cbf0785": "Brak uruchomień.",
   "343254bd9478dcea": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
-  "63b544ca065ab8d5": "Ukryj pominięte",
-  "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflow.",
   "fe37795066feca8e": "Brak uruchomień workflow",
@@ -14850,19 +14847,6 @@
   "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
   "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
   "e017d356bebc3fe0": "Nic jeszcze nie zapisano. Pokazane ustawienia to ustawienia samego przepływu pracy.",
-  "256c301edfd84456": "Przechowywane na tym serwerze · brak połączonych projektów. Połącz projekt z prefiksem, aby wyświetlić jego zgłoszenia.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Przechowywane na tym serwerze · ", ["count"], " połączony projekt"],
-        "few": ["Przechowywane na tym serwerze · ", ["count"], " połączone projekty"],
-        "many": ["Przechowywane na tym serwerze · ", ["count"], " połączonych projektów"],
-        "other": ["Przechowywane na tym serwerze · ", ["count"], " połączonego projektu"]
-      }
-    ]
-  ],
   "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
   "4c2cd9cc5b2f23ed": "Nowe zgłoszenie",
   "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
@@ -14964,6 +14948,72 @@
   "4063e95b7405a5b2": "Odpowiedź",
   "ad5d0ff0c5b4309a": "Teraz nic na Ciebie nie czeka.",
   "e819ae540fca65f8": "Potrzebuje Ciebie",
+  "7fc2b3dc917cff5f": "tak",
+  "24ff13f684662c68": "nie",
+  "4d76c55c33a91e34": [["count"], " więcej"],
+  "0b2f41ab1f563681": "Krok",
+  "9dcc6e2b130570c0": "Rodzaj",
+  "630021a42115b76c": "Próby",
+  "4e0f3ec42e504470": "Szczegół",
+  "8bcb2174415df170": "Wynik",
+  "f4a89c109c5d25b7": "Pokazuje mniej",
+  "6c1d96272c9281a9": "Pokazuje całość",
+  "88520f583bd9918c": "Ukryj szczegóły",
+  "97040363f1f62ee7": "Pokaż szczegóły",
+  "bcddd54f1e4f7f4d": "Ukryj uruchomienia bez pracy",
+  "161ab1fed5798949": ["Pokaż bez pracy: ", ["count"]],
+  "d509c491ab2fdf1c": "Zgłoszenia przechowywane na tym serwerze. Żaden projekt jeszcze z nich nie korzysta.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projekt."
+        ],
+        "few": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzystają z nich ",
+          ["count"],
+          " projekty."
+        ],
+        "many": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektów."
+        ],
+        "other": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektu."
+        ]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Zgłoszenia ", ["tracker"]],
+  "49b8de7bdfa92248": "Używa innego trackera",
+  "87a9651794cab027": ["Używa: ", ["tracker"]],
+  "b585750ca136f35d": "Niepołączony",
+  "4a147e7e40cad2c2": "Nie używaj",
+  "1ea5675594027106": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Przenieść ", ["project"], " z innego trackera do ", ["to"], "?"],
+  "b341d46985ce0223": "Jego zgłoszenia tam zostają, ale aplikacja i jej workflowy przestają je czytać.",
+  "b44e3cd358628687": ["Przenieść ", ["project"], " z ", ["from"], " do ", ["to"], "?"],
+  "eb01d63420830579": "Jego zgłoszenia zostają na tym serwerze, ale aplikacja i jej workflowy przestają je czytać.",
+  "457b4902f7c65322": [
+    "Jego zgłoszenia ",
+    ["tracker"],
+    " zostają w ",
+    ["place"],
+    ", ale aplikacja i jej workflowy przestają je czytać."
+  ],
+  "40be9b1c063318b9": [
+    "Wybierz, które projekty trzymają zgłoszenia w ",
+    ["tracker"],
+    ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Przenieś",
   "b43641ed4dc3539a": "Workflows",
   "279b85a503f38209": "Powiadamiaj mnie, gdy workflow potrzebuje mojej odpowiedzi",
   "2cf1efe32569e7d3": "Każdy sparowany serwer wysyła je przez Apple: „Needs your answer” i nazwę projektu.",

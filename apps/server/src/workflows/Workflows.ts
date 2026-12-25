@@ -21,6 +21,12 @@ import * as Stream from "effect/Stream";
 import type { WebhookRequest } from "./triggers.ts";
 import type * as WorkflowStore from "./WorkflowStore.ts";
 
+/** The run a start names, and whether the start began it rather than finding it there. */
+export interface StartedRun {
+  readonly runId: string;
+  readonly created: boolean;
+}
+
 /** Hook ids of workflows start with this; a scheduled task's hook id never does. */
 export const HOOK_PREFIX = "wf-";
 
@@ -95,7 +101,7 @@ export class Workflows extends Context.Service<
         /** What a new run shows until it names itself. Without it, its workflow and key. */
         readonly title?: string;
       },
-    ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
+    ) => Effect.Effect<StartedRun, WorkflowError>;
     /**
      * Say that something a run waits on happened. `delivered` woke a wait; `buffered` is kept for
      * a wait that has not opened yet, for `ttl` (seven days by default); `already_delivered` is a

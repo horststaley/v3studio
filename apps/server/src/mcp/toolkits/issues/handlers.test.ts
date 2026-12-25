@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  IssueOperationError,
   IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
@@ -42,6 +43,7 @@ const GITHUB = IssueTrackerKind.make("github");
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  workflowRole?: "dispatcher",
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
@@ -49,6 +51,7 @@ const invocation = (
     threadId: THREAD_ID,
     providerSessionId: "provider-session-1",
     providerInstanceId: ProviderInstanceId.make("codex"),
+    ...(workflowRole === undefined ? {} : { workflowRole }),
   },
   client: undefined,
   capabilities: new Set(capabilities),
@@ -160,21 +163,36 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Layer.mock(IssueService.IssueService)({
         detail: () => Effect.succeed(detail),
         linkMetadata: () => Effect.succeed(detail),
-        projectScope: (projectId) =>
-          Effect.succeed({
-            projectId,
-            tracker: GITHUB,
-            host: "github.com",
-            scope: "t3tools/t3code",
-          }),
+        // Every project here is bound to this one repository only.
+        projectScope: (projectId, select) =>
+          select?.scope === undefined || select.scope === "t3tools/t3code"
+            ? Effect.succeed({
+                projectId,
+                tracker: GITHUB,
+                host: "github.com",
+                scope: "t3tools/t3code",
+              })
+            : Effect.fail(
+                new IssueOperationError({
+                  operation: "scope",
+                  reason: "not-found",
+                  detail: "This project does not track it.",
+                }),
+              ),
+        // A repository no project here tracks resolves through this one, read-only; an unbound
+        // team of a standalone tracker resolves writable, the way its fallback does.
         resolveUrl: (url) =>
           Effect.succeed({
             projectId: PROJECT_ID,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t3tools/t3code",
+            scope: url.includes("/elsewhere/")
+              ? "elsewhere/shop"
+              : url.includes("/unbound/")
+                ? "unbound/team"
+                : "t3tools/t3code",
             key: url.split("/").at(-1)!,
-            writable: true,
+            writable: !url.includes("/elsewhere/"),
           }),
       }),
     Layer.mock(ThreadIssueService.ThreadIssueService)({
@@ -197,6 +215,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    workflowRole?: "dispatcher",
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -204,7 +223,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, workflowRole),
+      ),
       Effect.provide(layerDependencies),
     );
   return { links, call };
@@ -343,6 +365,52 @@ describe("issue toolkit handlers", () => {
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+    }),
+  );
+
+  it.effect("holds a project's dispatcher to its own project's tickets", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const elsewhere = { key: "7", projectId: ProjectId.make("project-2") };
+      const plain = yield* harness.call("read_issue", elsewhere).pipe(Effect.result);
+      expect(plain._tag).toBe("Success");
+      const held = yield* harness
+        .call("read_issue", elsewhere, ["issues"], "dispatcher")
+        .pipe(Effect.flip);
+      expect(held).toMatchObject({ _tag: "IssueProjectNotFoundError", projectId: "project-2" });
+      const own = yield* harness
+        .call(
+          "read_issue",
+          { url: "https://github.com/t3tools/t3code/issues/7" },
+          ["issues"],
+          "dispatcher",
+        )
+        .pipe(Effect.result);
+      expect(own._tag).toBe("Success");
+      // Another repository its project's account can read is still not its project's.
+      const lent = yield* harness
+        .call(
+          "read_issue",
+          { url: "https://github.com/elsewhere/shop/issues/12" },
+          ["issues"],
+          "dispatcher",
+        )
+        .pipe(Effect.flip);
+      expect(lent).toMatchObject({ _tag: "IssueProjectNotFoundError" });
+      // Nor a team its project's tracker account reaches but its project isn't bound to.
+      const unbound = yield* harness
+        .call(
+          "read_issue",
+          { url: "https://github.com/unbound/team/issues/3" },
+          ["issues"],
+          "dispatcher",
+        )
+        .pipe(Effect.flip);
+      expect(unbound).toMatchObject({ _tag: "IssueProjectNotFoundError" });
+      const others = yield* harness
+        .call("read_issue", { url: "https://github.com/unbound/team/issues/3" })
+        .pipe(Effect.result);
+      expect(others._tag).toBe("Success");
     }),
   );
 

@@ -5,11 +5,12 @@ import {
   workflowBeatText,
   workflowRunNowMs,
   workflowShownResult,
+  workflowStepDetails,
   workflowStepText,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, readableWorkflowStepName } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,14 +21,14 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
-import { BeatCard, Card, Facts, workflowRunFeedOf } from "./WorkflowStepCard";
+import { BeatCard, Card, Details, workflowRunFeedOf } from "./WorkflowStepCard";
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 
 export type WorkflowStepParams = {
   readonly environmentId: string;
   readonly runId: string;
   readonly step: string;
-  /** Opened from all the steps, which show the journal's names and fields. */
+  /** Opened from all the steps, bookkeeping too. */
   readonly all?: boolean;
 };
 
@@ -36,6 +37,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const m = useMessages();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const sessionId = useEnvironmentSessionId(environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -82,15 +84,11 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={
-          all
-            ? quickSteps.length > 1
-              ? quickSteps.map((step) => step.name).join(" · ")
-              : route.params.step
-            : quickSteps.length > 0
-              ? quickSteps.map(workflowStepText).join(" · ")
-              : beat === undefined
-                ? readableWorkflowStepName(route.params.step)
-                : workflowBeatText(beat)
+          quickSteps.length > 0
+            ? quickSteps.map(workflowStepText).join(" · ")
+            : beat === undefined
+              ? readableWorkflowStepName(route.params.step)
+              : workflowBeatText(beat)
         }
         onClose={() => navigation.goBack()}
       />
@@ -105,25 +103,19 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
           {quickSteps.length > 0 ? (
             <Card>
               {quickSteps.map((step) => {
-                // A result's fields and JSON show among all steps; otherwise only words do.
-                const lines = workflowShownResult(step.result, all);
+                // A result shows when it is words; its fields only behind "Show details".
+                const lines = workflowShownResult(step.result);
                 return (
                   <View key={step.name} className="gap-1">
                     <Text className="font-t3-medium text-sm text-foreground">
-                      {all ? step.name : workflowStepText(step)}
+                      {workflowStepText(step)}
                     </Text>
-                    <Facts
-                      facts={lines.flatMap((line) =>
-                        line.label === null ? [] : [{ label: line.label, value: line.value }],
-                      )}
-                    />
-                    {lines
-                      .filter((line) => line.label === null)
-                      .map((line) => (
-                        <Text key={line.value} className="text-sm text-foreground-secondary">
-                          {line.value}
-                        </Text>
-                      ))}
+                    {lines.map((line) => (
+                      <Text key={line.value} className="text-sm text-foreground-secondary">
+                        {line.value}
+                      </Text>
+                    ))}
+                    <Details lines={workflowStepDetails(step, m)} />
                   </View>
                 );
               })}
@@ -137,7 +129,6 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
               beat={beat}
               environmentId={environmentId}
               references={detail.data?.references ?? []}
-              all={all}
               sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}
               onOpenRun={openRun}

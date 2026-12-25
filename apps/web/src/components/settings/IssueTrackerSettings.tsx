@@ -2,10 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   boundIssueTrackerScopes,
   hasIssueTrackerTeams,
+  issueTrackerAccounts,
   issueTrackerBindInput,
-  issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerNoScopeChoice,
+  issueTrackerProjectChange,
+  issueTrackerProjectValue,
+  issueTrackerScopeChoice,
   issueTrackerScopeNounPlural,
   issueTrackerScopeOptions,
   issueTrackerSummary,
@@ -16,6 +20,7 @@ import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react
 import { useState } from "react";
 import type {
   EnvironmentId,
+  IssueTrackerBindProjectInput,
   IssueTrackerConnection,
   IssueTrackerConnectionList,
   ProjectId,
@@ -26,6 +31,7 @@ import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { ensureLocalApi } from "../../localApi";
 
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
@@ -39,8 +45,11 @@ import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
+// The choice of none of a tracker's scopes, which no scope's key can be.
+const NO_SCOPE = "";
+
 /**
- * Standalone issue trackers for one environment: connect each with a credential, and bind the
+ * Standalone issue trackers for one environment: connect each with a credential, and link the
  * environment's projects to the tracker's scopes so their issues list beside the git
  * host's. Generic over the trackers the server reports; nothing here names Linear but its icon.
  */
@@ -95,6 +104,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
             environmentId={environmentId}
             tracker={account}
             bindings={issueTrackerBindings(query.data)}
+            accounts={issueTrackerAccounts(query.data)}
             refreshing={query.isPending}
             refreshFailed={query.error !== null}
             canAddAccount={canAddAccount && account.accountId === undefined}
@@ -109,6 +119,7 @@ function TrackerRow({
   environmentId,
   tracker,
   bindings,
+  accounts,
   refreshing,
   refreshFailed,
   canAddAccount,
@@ -116,6 +127,7 @@ function TrackerRow({
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
+  readonly accounts: ReadonlyArray<IssueTrackerConnection>;
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
   readonly canAddAccount: boolean;
@@ -292,6 +304,7 @@ function TrackerRow({
                   environmentId={environmentId}
                   tracker={tracker}
                   bindings={bindings}
+                  accounts={accounts}
                   refreshing={refreshing}
                   refreshFailed={refreshFailed}
                 />
@@ -311,27 +324,48 @@ function TrackerRow({
   );
 }
 
-/** One picker per project of this environment: which of the tracker's scopes it reads, if any. */
-function ProjectBindings({
-  environmentId,
-  tracker,
-  bindings,
-  refreshing,
-  refreshFailed,
-}: {
+type ProjectBindingsProps = {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
+  /** Every tracker account, to name the one a project uses instead of this one. */
+  readonly accounts: ReadonlyArray<IssueTrackerConnection>;
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
+};
+
+/** One picker per project of this environment: which of the tracker's scopes it reads, if any. */
+function ProjectBindings(props: ProjectBindingsProps) {
+  const projects = useProjects().filter((project) => project.environmentId === props.environmentId);
+  const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
+    label: `bind project to ${props.tracker.displayName}`,
+  });
+  return <ProjectPickers {...props} projects={projects} bind={bind} />;
+}
+
+/** The pickers for `projects`, saving each change through `bind`. */
+export function ProjectPickers({
+  environmentId,
+  tracker,
+  bindings,
+  accounts,
+  refreshing,
+  refreshFailed,
+  projects,
+  bind,
+}: ProjectBindingsProps & {
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly bind: (value: {
+    readonly environmentId: EnvironmentId;
+    readonly input: IssueTrackerBindProjectInput;
+  }) => Promise<{ readonly _tag: string }>;
 }) {
   const gt = useGT();
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
-    label: `bind project to ${tracker.displayName}`,
-  });
+  const messages = useMessages();
   const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
   const [saving, setSaving] = useState(false);
+  // The project whose menu is open: a question closes it, so the menu can't sit over the dialog.
+  const [menuFor, setMenuFor] = useState<ProjectId | null>(null);
   const held = Object.values(picks).some((scopes) => scopes !== undefined);
   if (held && !saving && !refreshing && !refreshFailed) setPicks({});
   const busy = saving || (held && refreshing);
@@ -339,9 +373,32 @@ function ProjectBindings({
     picks[projectId] ?? boundIssueTrackerScopes(tracker, bindings[projectId]);
   if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
 
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
+  // A change that takes a project from another tracker asks first.
+  const change = async (
+    project: { readonly id: ProjectId; readonly title: string },
+    scopes: ReadonlyArray<string>,
+  ) => {
     if (busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    const projectId = project.id;
+    const next = issueTrackerProjectChange({
+      tracker,
+      project: project.title,
+      picked: bound(projectId),
+      scopes,
+      binding: bindings[projectId],
+      accounts,
+      resolve: messages,
+    });
+    if (next === null) return;
+    if (next.ask !== null) {
+      setMenuFor(null);
+      const moved = await ensureLocalApi().dialogs.confirm(
+        `${next.ask.title}\n\n${next.ask.message}`,
+        { confirmLabel: gt({ context: "verb, moves a project to another issue tracker" })`Move` },
+      );
+      if (!moved) return;
+    }
+    const binding = next.binding;
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
@@ -360,11 +417,16 @@ function ProjectBindings({
     <>
       <SettingsRow
         title={gt`Projects`}
-        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scopes: issueTrackerScopeNounPlural(tracker) }} for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        description={
+          tracker.builtIn === true
+            ? gt`Choose which projects keep their tickets in ${{ tracker: tracker.displayName }}. The prefix starts each ticket's number, such as GEN-1000.`
+            : gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scopes: issueTrackerScopeNounPlural(tracker) }} for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`
+        }
       />
       {projects.map((project) => {
-        // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
+        // A project linked to another tracker or account keeps that link until a pick here moves it.
         const value = bound(project.id);
+        const binding = bindings[project.id];
         const options = issueTrackerScopeOptions(tracker, value);
         return (
           <SettingsRow
@@ -373,9 +435,19 @@ function ProjectBindings({
             control={
               <Select
                 multiple
-                value={[...value]}
+                open={menuFor === project.id}
+                onOpenChange={(open) => setMenuFor(open ? project.id : null)}
+                value={value.length === 0 ? [NO_SCOPE] : [...value]}
                 disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
+                onValueChange={(next) =>
+                  void change(
+                    project,
+                    // Picking the choice of none clears the rest; picking a scope drops it.
+                    next.includes(NO_SCOPE) && value.length > 0
+                      ? []
+                      : next.filter((key) => key !== NO_SCOPE),
+                  )
+                }
               >
                 <SelectTrigger
                   aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
@@ -383,16 +455,16 @@ function ProjectBindings({
                   size="sm"
                 >
                   <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
+                    {issueTrackerProjectValue(tracker, value, binding, accounts, messages)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
+                  <SelectItem value={NO_SCOPE} data-selected={undefined}>
+                    <span className="flex items-center gap-2">
+                      <CheckboxMark checked={value.length === 0} />
+                      {issueTrackerNoScopeChoice(tracker, binding, accounts, messages)}
+                    </span>
+                  </SelectItem>
                   {options.map((scope) => (
                     <SelectItem
                       key={scope.key}
@@ -403,7 +475,7 @@ function ProjectBindings({
                     >
                       <span className="flex items-center gap-2">
                         <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
+                        {issueTrackerScopeChoice(tracker, scope, messages)}
                       </span>
                     </SelectItem>
                   ))}

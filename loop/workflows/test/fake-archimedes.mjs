@@ -153,9 +153,38 @@ const trainer = () => {
   fail(2, `no command ${command}`);
 };
 
-/** The controller's next-experiment and stop rules, as far as these tests need them. */
+/** The version 2 input file's lines, as the controller reads them. */
+const INPUT_LINES = new Set([
+  "run",
+  "now",
+  "max_evidence_age",
+  "max_tokens",
+  "penalty_per_dollar",
+  "remaining_micros",
+  "remaining_seconds",
+  "spend_limit_micros",
+  "elapsed_seconds",
+  "time_limit_seconds",
+  "rounds_done",
+  "round_limit",
+  "rounds_without_improvement",
+  "patience_rounds",
+  "spent_micros",
+  "money_limit_micros",
+]);
+
+/**
+ * The controller's next-experiment and stop rules, as far as these tests need them. It reads only
+ * its own file version, `controller.reads` (2 by default), refusing any other with exit 2 as the
+ * controller does, and writes a decision of `controller.writes` (2 by default).
+ */
 const controller = () => {
+  const reads = script.controller?.reads ?? 2;
   const lines = NodeFS.readFileSync(args[0], "utf8").split("\n");
+  const version = /^archimedes-controller (\d+) input$/.exec(lines[0])?.[1];
+  if (version === undefined) fail(2, "not an archimedes-controller input file");
+  if (Number(version) !== reads)
+    fail(2, `format version ${version}; this reader reads version ${reads} only`);
   const fields = new Map();
   const experiments = [];
   let candidate = false;
@@ -163,8 +192,13 @@ const controller = () => {
     const [name, ...values] = line.split(" ");
     if (name === "experiment") experiments.push(values.map(Number));
     else if (name === "candidate") candidate = true;
-    else if (name !== "end" && name !== "") fields.set(name, Number(values[0]));
+    else if (name === "end" || name === "") continue;
+    else if (!INPUT_LINES.has(name) || fields.has(name))
+      fail(2, `an unknown or repeated line: ${name}`);
+    else fields.set(name, Number(values[0]));
   }
+  const missing = [...INPUT_LINES].find((name) => !fields.has(name));
+  if (missing !== undefined) fail(2, `no ${missing} line`);
   const f = (name) => fields.get(name);
   const fits = experiments
     .filter(
@@ -185,7 +219,7 @@ const controller = () => {
             ? "no_improvement"
             : "continue";
   out([
-    "archimedes-controller 1 decision",
+    `archimedes-controller ${script.controller?.writes ?? 2} decision`,
     `run ${f("run")}`,
     `next ${fits.length === 0 ? "none" : fits[0][0]}`,
     `stop ${stop}`,

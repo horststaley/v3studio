@@ -52,6 +52,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  isListedThreadLineage,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -4534,10 +4535,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         title: "Workflow continue",
         workspaceRoot: "/tmp/workflow-continue",
       });
+      const dispatcherThreadId = ThreadId.make("workflow-continue-dispatcher");
       for (const [threadId, workflowRun] of [
         [stepThreadId, firstStep],
         [userThreadId, undefined],
         [archivedThreadId, firstStep],
+        [dispatcherThreadId, { ...firstStep, role: "dispatcher" as const }],
       ] as const) {
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4560,6 +4563,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         commandId: CommandId.make(`${archivedThreadId}:archive`),
         threadId: archivedThreadId,
       });
+      // A step's thread is shown under its run; a project's dispatcher is listed, for the owner.
+      const lineageOf = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.lineage);
+      assert.isFalse(isListedThreadLineage(yield* lineageOf(stepThreadId)));
+      assert.isTrue(isListedThreadLineage(yield* lineageOf(dispatcherThreadId)));
       // Each thread the step was told of, with the turns it had then.
       const told = yield* Ref.make<Array<{ threadId: string; runs: number }>>([]);
       const { refused, notAStep, busy, busyLeft, tookOver } = yield* Effect.gen(function* () {
@@ -4596,6 +4604,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         const refused = yield* Effect.flip(continueAs(archivedThreadId, "run-b", "check"));
         // Check's turn is still queued: another step taking the thread would start it as itself.
         const busy = yield* Effect.flip(continueAs(stepThreadId, "run-c", "verify"));
+        // Naming a role takes nothing past that: a step of another run with one waits too.
+        const busyWithRole = yield* Effect.flip(continueAs(stepThreadId, "run-c", "check"));
+        assert.include(busyWithRole.reason, 'still has a turn of step "check" of run run-b');
         const stepNow = Effect.map(
           orchestrator.getThreadProjection(stepThreadId),
           (projection) => projection.thread.workflowRun?.step,

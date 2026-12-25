@@ -89,6 +89,47 @@ const make = Effect.gen(function* () {
     return thread.value;
   });
 
+  /**
+   * A project's dispatcher reads only its own project's tickets, however it names another's: by
+   * key or scope, only its project's own trackers; by URL, only one in its project's own scope,
+   * never another repository or team its project's account merely can read (`ownScope` false).
+   */
+  const heldToOwnProject = Effect.fn("IssuesToolkit.heldToOwnProject")(function* (
+    projectId: ProjectId,
+    ownScope = true,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    if (!ownScope || (yield* callerThread())?.projectId !== projectId) {
+      return yield* new IssueProjectNotFoundError({ projectId });
+    }
+  });
+
+  /**
+   * A dispatcher's link must name one of its project's own bindings too: a standalone tracker's
+   * link resolves writable for any team or workspace its account reaches, bound to the project or not.
+   */
+  const boundToOwnProject = Effect.fn("IssuesToolkit.boundToOwnProject")(function* (resolved: {
+    readonly projectId: ProjectId;
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+  }) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    const bound = yield* issues
+      .projectScope(resolved.projectId, { scope: resolved.scope })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      bound === null ||
+      bound.tracker !== resolved.tracker ||
+      bound.host.toLowerCase() !== resolved.host.toLowerCase() ||
+      bound.scope.toLowerCase() !== resolved.scope.toLowerCase()
+    ) {
+      return yield* new IssueProjectNotFoundError({ projectId: resolved.projectId });
+    }
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
@@ -98,6 +139,7 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    yield* heldToOwnProject(projectId);
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
@@ -117,6 +159,9 @@ const make = Effect.gen(function* () {
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
+      // `writable` is a link in the resolving project's own scope, not one it only lends to.
+      yield* heldToOwnProject(resolved.projectId, resolved.writable);
+      yield* boundToOwnProject(resolved);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();

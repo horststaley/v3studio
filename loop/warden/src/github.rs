@@ -58,11 +58,16 @@ pub const REVIEWER: Permissions = &[
 /// A dispatcher's: it reads the code to judge a ticket, and writes nothing.
 pub const DISPATCH: Permissions = &[("contents", "read")];
 
+/// A project dispatcher's: it reads the code, the PRs and their checks to advise on a merge, and
+/// writes nothing. Its tickets and runs go through V3 Studio, never this token.
+pub const DISPATCHER: Permissions = REVIEWER;
+
 /// Each role a workflow step may have, and its token's permissions. A role not named here, or
 /// no role, gets no token.
 pub const ROLES: &[(&str, Permissions)] = &[
     ("builder", BUILDER),
     ("dispatch", DISPATCH),
+    ("dispatcher", DISPATCHER),
     ("reviewer", REVIEWER),
 ];
 
@@ -848,6 +853,13 @@ mod tests {
         assert_eq!(
             asked("dispatch", false),
             json!({"repositories": ["r"], "permissions": {"contents": "read"}})
+        );
+        assert_eq!(
+            asked("dispatcher", false),
+            json!({
+                "repositories": ["r"],
+                "permissions": {"checks": "read", "contents": "read", "pull_requests": "read"},
+            })
         );
         // A builder in a project whose builders may change CI asks for `workflows` too.
         assert_eq!(

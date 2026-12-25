@@ -12,15 +12,16 @@ import {
   groupWorkflowRuns,
   listedWorkflowRuns,
   workflowAnswerInput,
-  workflowLabel,
+  workflowNameLabel,
   workflowResultWords,
-  workflowStepOutcome,
-  workflowStepText,
+  workflowStepLabel,
+  workflowStepOutcomeAmong,
   workflowPicturedSteps,
   workflowStepTitle,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNowMs,
+  workflowRunTitle,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
@@ -54,6 +55,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -245,6 +247,7 @@ export function WorkflowInbox({
   readonly onOpenDefinitions: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const wide = useMediaQuery("md");
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const canAnswer = useAtomValue(
@@ -355,6 +358,7 @@ export function WorkflowInbox({
     !answered.has(picked.key)
       ? picked
       : null;
+  const runTitleOf = (run: WorkflowRun) => workflowRunTitle(run, snapshot?.workflows, locale);
   const queue = allRuns
     ? workflowInboxRunList(
         workflowInboxRunRows(
@@ -365,11 +369,13 @@ export function WorkflowInbox({
           ),
         ),
         filter.text,
+        runTitleOf,
       )
     : workflowInboxQueue(
         open,
         closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
         filter,
+        runTitleOf,
       );
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
   // Under Needs you the list moves over answered rows; under All runs every run is a stop.
@@ -467,11 +473,8 @@ export function WorkflowInbox({
   );
   const kindLabel = (kind: string) =>
     kindLabels.get(kind) ?? gt({ context: "workflow questions that have no kind" })`Other`;
-  const workflowNameOf = (name: string | undefined) => {
-    if (name === undefined) return null;
-    const found = snapshot?.workflows.find((candidate) => candidate.name === name);
-    return found === undefined ? name : workflowLabel(found);
-  };
+  const workflowNameOf = (name: string | undefined) =>
+    name === undefined ? null : workflowNameLabel(name, snapshot?.workflows);
   const kindCounts = new Map<string, number>();
   for (const row of open) {
     const kind = row.ask?.kind ?? "";
@@ -1286,6 +1289,11 @@ export function WorkflowInbox({
                   return (
                     <InboxRowItem
                       row={row}
+                      title={
+                        row.run === undefined || row.run === null
+                          ? (row.ask?.view.title ?? row.runId)
+                          : runTitleOf(row.run)
+                      }
                       index={index}
                       count={queue.length}
                       nowMs={nowMs}
@@ -1315,7 +1323,9 @@ export function WorkflowInbox({
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
-                {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: skipped }} skipped`}
+                {showSkipped
+                  ? gt`Hide runs with nothing to do`
+                  : gt`Show ${{ count: skipped }} with nothing to do`}
               </Button>
             ) : null}
           </footer>
@@ -1368,10 +1378,10 @@ export function WorkflowInbox({
           ) : (
             <InboxPreview
               key={ask.key}
-              row={selected}
               ask={ask}
               kindLabel={kindLabel(ask.kind)}
               workflow={workflowNameOf(selected.run?.workflow)}
+              title={selected.run == null ? ask.view.title : runTitleOf(selected.run)}
               answered={answered.get(ask.key)?.choice ?? null}
               closedElsewhere={!openKeys.has(ask.key) && !answered.has(ask.key)}
               pending={pending.get(ask.key) ?? null}
@@ -1410,7 +1420,7 @@ export function WorkflowInbox({
                           <RunContext
                             ask={ask}
                             kindLabel={kindLabel(ask.kind)}
-                            runTitle={runNode.run.title}
+                            runTitle={runTitleOf(runNode.run)}
                             onBack={closeRun}
                           />,
                           true,
@@ -1491,6 +1501,7 @@ function InboxList({
  */
 function InboxRowItem({
   row,
+  title,
   index,
   count,
   nowMs,
@@ -1504,6 +1515,8 @@ function InboxRowItem({
   onPick,
 }: {
   readonly row: WorkflowInboxRow;
+  /** What the row is called: its run's name, else its question's title. */
+  readonly title: string;
   readonly index: number;
   readonly count: number;
   readonly nowMs: number;
@@ -1517,7 +1530,6 @@ function InboxRowItem({
   readonly failed: boolean;
   readonly onPick: () => void;
 }) {
-  const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
   return (
     <div
       id={rowId(row.key)}
@@ -1594,10 +1606,10 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
 }
 
 function InboxPreview({
-  row,
   ask,
   kindLabel,
   workflow,
+  title,
   answered,
   closedElsewhere,
   pending,
@@ -1624,11 +1636,12 @@ function InboxPreview({
   runOpen,
   runDetail,
 }: {
-  readonly row: WorkflowInboxRow;
   readonly ask: WorkflowInboxAsk;
   readonly kindLabel: string;
   /** What a person calls the run's workflow. */
   readonly workflow: string | null;
+  /** What the run is called, else the question's title. */
+  readonly title: string;
   readonly answered: string | null;
   readonly closedElsewhere: boolean;
   readonly pending: string | null;
@@ -1663,7 +1676,6 @@ function InboxPreview({
   const gt = useGT();
   const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
-  const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const askedAt = steps.find((step) => step.name === ask.question.name);
   const stepTitle = askedAt === undefined ? null : workflowStepTitle(askedAt);
@@ -1681,9 +1693,7 @@ function InboxPreview({
           </Button>
         ) : null}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm leading-5 font-semibold break-words">
-            {run?.title ?? view.title}
-          </h2>
+          <h2 className="text-sm leading-5 font-semibold break-words">{title}</h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             <span className="font-medium text-foreground/80">{kindLabel}</span>
             <span>{workflow}</span>
@@ -2121,7 +2131,7 @@ export function Evidence({
       </h4>
       <ul className="mt-1.5 space-y-1 text-xs">
         {steps.map((step) => {
-          const outcome = step.status === "running" ? null : workflowStepOutcome(step);
+          const { outcome } = workflowStepOutcomeAmong(step, all);
           return (
             <li key={step.name} className="flex min-w-0 gap-2">
               <span
@@ -2131,7 +2141,7 @@ export function Evidence({
                   step.status === "failed" && "text-destructive-foreground",
                 )}
               >
-                {workflowStepText(step)}
+                {outcome ?? workflowStepLabel(step)}
               </span>
               {outcome !== null ? null : (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">

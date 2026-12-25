@@ -26,6 +26,7 @@ import {
   picturesHold,
   prName,
 } from "./lib/decide.ts";
+import { dispatcherWorkflow } from "./lib/dispatcher.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -65,6 +66,7 @@ const {
   stop,
   skip,
   start,
+  runs,
   store,
   issues,
   pictures,
@@ -73,8 +75,7 @@ const {
   Tick,
 } = T3;
 
-/** What a person need not follow: shown in the apps only among all the steps, unless it fails. */
-const kept = { bookkeeping: true } as const;
+const { kept, saved } = words;
 
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
@@ -228,7 +229,7 @@ export const ticket = workflow(
   WORKFLOW,
   {
     version: 1,
-    title: "Work on a ticket",
+    title: "Ticket",
     description: "Builds one ticket's change, has it reviewed, and merges its pull request.",
     outcome: (ended: { readonly pr: string }) => `Merged ${ended.pr}`,
     payload: TicketRun,
@@ -280,7 +281,7 @@ export const ticket = workflow(
     });
     yield* step(
       "dispatch/kept",
-      { returns: Schema.Void, label: kept },
+      { returns: Schema.Void, label: saved },
       remember(run.id, dispatch.thread),
     );
     if (dispatch.value.decision === "decline") {
@@ -423,7 +424,7 @@ export const ticket = workflow(
     });
     yield* step(
       "build/kept",
-      { returns: Schema.Void, label: kept },
+      { returns: Schema.Void, label: saved },
       remember(run.id, built.thread),
     );
     const opened = yield* step(
@@ -493,7 +494,7 @@ export const ticket = workflow(
       });
       yield* step(
         `${name}/kept`,
-        { returns: Schema.Void, label: kept },
+        { returns: Schema.Void, label: saved },
         remember(run.id, fixed.thread),
       );
       return fixed.value;
@@ -652,12 +653,13 @@ export const ticket = workflow(
             label: {
               title: "Asking the warden's gate",
               group: words.round(round),
-              outcome: words.gateOutcome,
+              outcome: words.gateOutcome(askedHeads.has(head), p.reviewers.length),
             },
           },
           warden.gate(p.warden, { run: run.id, pr, head }),
         );
-        let why = gated.reasons.join("; ");
+        // The warden's own lines stay in the step's result, behind "Show details".
+        let why = words.gateRefusal(gated);
         if (gated.allow && gated.seq !== null) {
           const seq = gated.seq;
           const landed = yield* step(
@@ -840,7 +842,7 @@ export const ticket = workflow(
             // `review/`: the warden reads every step there as a review.
             yield* step(
               `kept/review/${round}/${reviewer.name}`,
-              { returns: Schema.Void, label: kept },
+              { returns: Schema.Void, label: saved },
               remember(run.id, reviewed.thread),
             );
             return { reviewer: reviewer.name, verdict: reviewed.value };
@@ -1020,7 +1022,7 @@ workflow(
   "loop-intake",
   {
     version: 1,
-    title: "Pick up new tickets",
+    title: "New ticket",
     description: "Starts a loop-ticket run for each new ticket opened with the loop's labels.",
     outcome: () => "Started the ticket's run",
     payload: Issue,
@@ -1056,45 +1058,65 @@ workflow(
       }),
     );
     if (started === null) return yield* skip(`${issue.displayKey} is no project's loop ticket`);
+    yield* title(`Picked up ${issue.displayKey}`);
     return started;
   }),
 );
 
 const sweep = String(loop.now().shared["sweep"] ?? "15 minutes");
 
-/** What a sweep came to: each open ticket it saw to, and those the engine wouldn't start. */
-const sweptOutcome = (swept: {
-  readonly started: number;
-  readonly refused: ReadonlyArray<string>;
-}) => ({
-  text:
-    swept.refused.length === 0
-      ? `Saw to the runs of ${swept.started} open ticket${swept.started === 1 ? "" : "s"}`
-      : `Saw to ${swept.started}, and ${swept.refused.length} wouldn't start`,
-  points: swept.refused,
+const Swept = Schema.Struct({
+  started: Schema.Number,
+  refused: Schema.Array(Schema.String),
+  /** The tickets whose run this sweep began; absent from a sweep made before it said. */
+  began: Schema.optional(Schema.Array(Schema.String)),
 });
+type Swept = typeof Swept.Type;
+
+const tickets = (keys: ReadonlyArray<string>) =>
+  keys.length <= 3 ? keys.join(", ") : `${keys.slice(0, 2).join(", ")} and ${keys.length - 2} more`;
+
+/** What a sweep came to: the runs it began, and the tickets the engine wouldn't start. */
+const sweptText = (swept: Swept) => {
+  const began = swept.began ?? [];
+  const opened =
+    began.length === 0
+      ? swept.began === undefined
+        ? `Saw to the runs of ${words.count(swept.started, "open ticket", "open tickets")}`
+        : "Started no run"
+      : `Started ${began.length === 1 ? `${began[0]}'s run` : `runs for ${tickets(began)}`}`;
+  return swept.refused.length === 0
+    ? opened
+    : `${opened}, and ${swept.refused.length} wouldn't start`;
+};
 
 /** Starts the ticket run for every open loop ticket, so one intake missed still runs. */
 workflow(
   "loop-sweep",
   {
     version: 1,
-    title: "Sweep for missed tickets",
+    title: "Ticket sweep",
     description: `Every ${sweep}, starts a loop-ticket run for any open loop ticket that has none.`,
-    outcome: (swept: Parameters<typeof sweptOutcome>[0]) => sweptOutcome(swept).text,
+    outcome: sweptText,
     payload: Tick,
     triggers: [every(span(sweep))],
   },
-  Effect.fn(function* () {
-    return yield* step(
+  Effect.fn(function* (tick) {
+    const swept = yield* step(
       "start",
       {
-        returns: Schema.Struct({ started: Schema.Number, refused: Schema.Array(Schema.String) }),
-        label: { title: "Looking for open tickets with no run", outcome: sweptOutcome },
+        returns: Swept,
+        label: {
+          title: "Looking for open tickets with no run",
+          outcome: (swept) => ({ text: sweptText(swept), points: swept.refused }),
+        },
       },
       Effect.gen(function* () {
         let started = 0;
+        const began: Array<string> = [];
         const refused: Array<string> = [];
+        // Tickets whose run was already there, by the run's key.
+        const found = new Map<string, string>();
         const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
           const open = yield* issues.list({
@@ -1114,15 +1136,42 @@ workflow(
                 { key: keys.ticketRun(name, issue), subject: issue },
               ),
             );
-            if (result._tag === "Success") started++;
-            else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
+            if (result._tag === "Success") {
+              started++;
+              if (result.success.created) began.push(issue.displayKey);
+              else found.set(keys.ticketRun(name, issue), issue.displayKey);
+            } else refused.push(`${issue.displayKey}: ${String(result.failure)}`);
           }
         }
-        return { started, refused };
+        // A step tried again finds the runs its first try began already there: a run that
+        // started once this sweep was due counts as begun, so the sweep that began it stays listed.
+        if (found.size > 0) {
+          // Newest first, a page at a time, back to when this sweep was due.
+          const since = new Set<string>();
+          let before: string | undefined;
+          for (;;) {
+            const page = yield* runs({ workflow: ticket, before, limit: 500 });
+            for (const one of page) if (one.startedAt >= tick.scheduledAt) since.add(one.key);
+            const last = page.at(-1);
+            if (page.length < 500 || last === undefined || last.startedAt < tick.scheduledAt) break;
+            before = last.id;
+          }
+          for (const [key, displayKey] of found) if (since.has(key)) began.push(displayKey);
+        }
+        return { started, refused, began };
       }),
     );
+    // Nothing begun and nothing refused is a sweep with nothing to do, which lists leave out.
+    if (swept.began !== undefined && swept.began.length === 0 && swept.refused.length === 0) {
+      return yield* skip("No open ticket needed a run");
+    }
+    yield* title("Checked for open tickets");
+    return swept;
   }),
 );
 
 // The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
 experimentWorkflow(loop);
+
+// A project's dispatcher reads its ticket runs, so it is registered where they are.
+dispatcherWorkflow(loop, WORKFLOW);

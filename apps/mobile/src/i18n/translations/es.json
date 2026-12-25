@@ -2757,7 +2757,6 @@
   "ff4857d648aecb3d": "Conectar",
   "dfee3fb99d0ae924": "Crear uno",
   "c692c133fd042255": "Desconectar",
-  "08cbda46f4044edb": "Sin vincular",
   "15c195c21d74e854": [["scope"], " de ", ["tracker"], " para ", ["project"]],
   "50ae0e89d9005c59": [
     "Elige uno o más ",
@@ -3684,8 +3683,6 @@
   "d7f98b25055ea418": "No hay nada en ejecución.",
   "bda714d03cbf0785": "Aún no hay ejecuciones.",
   "343254bd9478dcea": "No hay preguntas de este tipo esperándote.",
-  "63b544ca065ab8d5": "Ocultar omitidos",
-  "8ee0c7ef7b01eb58": ["Mostrar ", ["count"], " omitidos"],
   "6b3d4937bd201f1a": "Ningún entorno conectado",
   "1f4cbbe2dbf718ea": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",
   "fe37795066feca8e": "Aún no hay ejecuciones de flujos de trabajo",
@@ -13756,17 +13753,6 @@
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
   "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
-  "256c301edfd84456": "Guardado en este servidor · aún no hay proyectos vinculados. Vincula un proyecto a un prefijo para listar sus incidencias.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Guardado en este servidor · ", ["count"], " proyecto vinculado"],
-        "other": ["Guardado en este servidor · ", ["count"], " proyectos vinculados"]
-      }
-    ]
-  ],
   "64b5c14d5a8933cd": "No se pudo crear la incidencia.",
   "4c2cd9cc5b2f23ed": "Nueva incidencia",
   "0985c6476cce7d11": ["Se creará en ", ["target"], "."],
@@ -13852,6 +13838,54 @@
   "4063e95b7405a5b2": "Respuesta",
   "ad5d0ff0c5b4309a": "Ahora mismo nada te necesita.",
   "e819ae540fca65f8": "Te necesitan",
+  "7fc2b3dc917cff5f": "sí",
+  "24ff13f684662c68": "no",
+  "4d76c55c33a91e34": [["count"], " más"],
+  "0b2f41ab1f563681": "Paso",
+  "9dcc6e2b130570c0": "Tipo",
+  "630021a42115b76c": "Intentos",
+  "4e0f3ec42e504470": "Detalle",
+  "8bcb2174415df170": "Resultado",
+  "f4a89c109c5d25b7": "Muestra menos",
+  "6c1d96272c9281a9": "Muestra todo",
+  "88520f583bd9918c": "Ocultar detalles",
+  "97040363f1f62ee7": "Mostrar detalles",
+  "bcddd54f1e4f7f4d": "Ocultar ejecuciones sin nada que hacer",
+  "161ab1fed5798949": ["Mostrar ", ["count"], " sin nada que hacer"],
+  "d509c491ab2fdf1c": "Tickets guardados en este servidor. Ningún proyecto los usa todavía.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets guardados en este servidor. ", ["count"], " proyecto los usa."],
+        "other": ["Tickets guardados en este servidor. ", ["count"], " proyectos los usan."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets de ", ["tracker"]],
+  "49b8de7bdfa92248": "Usa otro gestor",
+  "87a9651794cab027": ["Usa ", ["tracker"]],
+  "b585750ca136f35d": "Sin vincular",
+  "4a147e7e40cad2c2": "No usar",
+  "1ea5675594027106": ["Usar tickets de ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["¿Mover ", ["project"], " de otro gestor a ", ["to"], "?"],
+  "b341d46985ce0223": "Sus tickets se quedan allí, pero la app y sus workflows dejan de leerlos.",
+  "b44e3cd358628687": ["¿Mover ", ["project"], " de ", ["from"], " a ", ["to"], "?"],
+  "eb01d63420830579": "Sus tickets se quedan en este servidor, pero la app y sus workflows dejan de leerlos.",
+  "457b4902f7c65322": [
+    "Sus tickets de ",
+    ["tracker"],
+    " se quedan en ",
+    ["place"],
+    ", pero la app y sus workflows dejan de leerlos."
+  ],
+  "40be9b1c063318b9": [
+    "Elige qué proyectos guardan sus tickets en ",
+    ["tracker"],
+    ". El prefijo encabeza el número de cada ticket, como GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Mover",
   "b43641ed4dc3539a": "Flujos de trabajo",
   "279b85a503f38209": "Avísame cuando un flujo de trabajo necesite mi respuesta",
   "2cf1efe32569e7d3": "Cada servidor emparejado la envía a través de Apple: «Needs your answer» y el nombre del proyecto.",

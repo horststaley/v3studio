@@ -168,7 +168,7 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
 /** Which T3 tools a workflow agent step's thread may call. The server enforces it. */
-export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch"]);
+export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch", "dispatcher"]);
 export type WorkflowAgentRole = typeof WorkflowAgentRole.Type;
 
 /**

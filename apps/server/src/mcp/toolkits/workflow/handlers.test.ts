@@ -72,7 +72,8 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
       Effect.provide(
         handlersWith(
           {
-            start: () => Effect.sync(() => (reached.push("start"), { runId: "run-1" })),
+            start: () =>
+              Effect.sync(() => (reached.push("start"), { runId: "run-1", created: true })),
             signal: () => Effect.sync(() => (reached.push("signal"), "delivered" as const)),
             resume: reach("resume"),
             cancel: reach("cancel"),
@@ -115,7 +116,8 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
     const start = { action: "start", workflow: "release", idempotencyKey: "trial" };
     const started: Array<string> = [];
     const workflows = {
-      start: (name: string) => Effect.sync(() => (started.push(name), { runId: "run-1" })),
+      start: (name: string) =>
+        Effect.sync(() => (started.push(name), { runId: "run-1", created: true })),
       get: () => Effect.succeed(emptyRun),
     };
     const narrowedTo = (runtimeMode: "auto" | "approval-required") => ({

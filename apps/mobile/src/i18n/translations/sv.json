@@ -2735,7 +2735,6 @@
   "ff4857d648aecb3d": "Anslut",
   "dfee3fb99d0ae924": "Skapa en",
   "c692c133fd042255": "Koppla från",
-  "08cbda46f4044edb": "Inte kopplad",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "50ae0e89d9005c59": [
     "Välj en eller flera ",
@@ -3646,8 +3645,6 @@
   "d7f98b25055ea418": "Inget körs.",
   "bda714d03cbf0785": "Inga körningar än.",
   "343254bd9478dcea": "Inga frågor av den här typen väntar på dig.",
-  "63b544ca065ab8d5": "Dölj överhoppade",
-  "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
@@ -13617,17 +13614,6 @@
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
   "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
-  "256c301edfd84456": "Sparas på den här servern · inga projekt kopplade än. Koppla ett projekt till ett prefix för att lista dess ärenden.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sparas på den här servern · ", ["count"], " projekt kopplat"],
-        "other": ["Sparas på den här servern · ", ["count"], " projekt kopplade"]
-      }
-    ]
-  ],
   "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
   "4c2cd9cc5b2f23ed": "Nytt ärende",
   "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
@@ -13713,6 +13699,54 @@
   "4063e95b7405a5b2": "Indata",
   "ad5d0ff0c5b4309a": "Inget behöver dig just nu.",
   "e819ae540fca65f8": "Behöver dig",
+  "7fc2b3dc917cff5f": "ja",
+  "24ff13f684662c68": "nej",
+  "4d76c55c33a91e34": [["count"], " till"],
+  "0b2f41ab1f563681": "Steg",
+  "9dcc6e2b130570c0": "Typ",
+  "630021a42115b76c": "Försök",
+  "4e0f3ec42e504470": "Detalj",
+  "8bcb2174415df170": "Resultat",
+  "f4a89c109c5d25b7": "Visar mindre",
+  "6c1d96272c9281a9": "Visar allt",
+  "88520f583bd9918c": "Dölj detaljer",
+  "97040363f1f62ee7": "Visa detaljer",
+  "bcddd54f1e4f7f4d": "Dölj körningar utan något att göra",
+  "161ab1fed5798949": ["Visa ", ["count"], " utan något att göra"],
+  "d509c491ab2fdf1c": "Ärenden som sparas på den här servern. Inget projekt använder dem än.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."],
+        "other": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], "-ärenden"],
+  "49b8de7bdfa92248": "Använder en annan tracker",
+  "87a9651794cab027": ["Använder ", ["tracker"]],
+  "b585750ca136f35d": "Inte länkad",
+  "4a147e7e40cad2c2": "Använd inte",
+  "1ea5675594027106": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Flytta ", ["project"], " från en annan tracker till ", ["to"], "?"],
+  "b341d46985ce0223": "Dess ärenden ligger kvar där, men appen och dess arbetsflöden slutar läsa dem.",
+  "b44e3cd358628687": ["Flytta ", ["project"], " från ", ["from"], " till ", ["to"], "?"],
+  "eb01d63420830579": "Dess ärenden ligger kvar på den här servern, men appen och dess arbetsflöden slutar läsa dem.",
+  "457b4902f7c65322": [
+    "Dess ",
+    ["tracker"],
+    "-ärenden ligger kvar i ",
+    ["place"],
+    ", men appen och dess arbetsflöden slutar läsa dem."
+  ],
+  "40be9b1c063318b9": [
+    "Välj vilka projekt som har sina ärenden i ",
+    ["tracker"],
+    ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Flytta",
   "b43641ed4dc3539a": "Arbetsflöden",
   "279b85a503f38209": "Meddela mig när ett arbetsflöde behöver mitt svar",
   "2cf1efe32569e7d3": "Varje parkopplad server skickar den via Apple: ”Needs your answer” och projektets namn.",
