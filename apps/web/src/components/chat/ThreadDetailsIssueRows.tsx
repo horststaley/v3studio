@@ -3,6 +3,7 @@ import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
+import { isWebUrl } from "~/browser/webUrl";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
@@ -49,6 +50,7 @@ function LinkedIssueRow({
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
+  const webUrl = isWebUrl(link.url);
   const anchorProps = {
     href: link.url,
     target: "_blank",
@@ -58,12 +60,16 @@ function LinkedIssueRow({
     onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+      // A built-in ticket's address opens nowhere but here, so a modified click opens it here too.
+      if (modified && webUrl) return;
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
     },
+    // A middle click would hand the browser an address it can't open.
+    ...(webUrl ? {} : { onAuxClick: (event: MouseEvent<HTMLElement>) => event.preventDefault() }),
   };
   const glyph = (
     <Icon
