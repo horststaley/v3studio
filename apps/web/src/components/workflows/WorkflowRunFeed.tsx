@@ -31,18 +31,9 @@ import {
   SquareIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
-import {
-  createContext,
-  useContext,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { useAssetUrls } from "../../assets/assetUrls";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import {
   useAssistantMessageText,
@@ -57,11 +48,9 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -88,7 +77,6 @@ import {
   workflowShownResult,
   workflowResultWords,
   workflowWithdrawal,
-  workflowAnswerInput,
   workflowBeatText,
   workflowCommitUrl,
   workflowFailureCause,
@@ -103,13 +91,9 @@ import {
   workflowStepTitle,
   workflowTogetherName,
   workflowOneLine,
-  type WorkflowPictureMark,
-  type WorkflowPicturedStep,
-  workflowPictureMark,
   workflowPicturedSteps,
   type WorkflowBeat,
   type WorkflowFeedRow,
-  type WorkflowQuestionChoice,
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
@@ -117,6 +101,13 @@ import {
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+import {
+  RelativeLabel,
+  useNowMs,
+  WorkflowAnswerDrafts,
+  WorkflowQuestionCard,
+  WorkflowStepPictures,
+} from "./WorkflowQuestionCard";
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
 export interface WorkflowThreadTarget {
@@ -143,11 +134,6 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
   );
 }
 
-// Reads the minute tick because the compiler caches a render-time Date.now() on the timestamp.
-function useNowMs(): number {
-  return Date.parse(`${useNowMinute()}:00.000Z`);
-}
-
 // A time still counting is told to the second: its tenths would only flicker.
 const wholeSeconds = (ms: number) => Math.max(1000, Math.round(ms / 1000) * 1000);
 const elapsedOf = (beat: WorkflowBeat) =>
@@ -165,10 +151,6 @@ function useRunNowMs(live: boolean): number {
     live ? secondTick.getSnapshot : noTick,
   );
   return live ? second : minute;
-}
-
-export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs());
 }
 
 const CHIP_TONES = [
@@ -250,13 +232,6 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
         )}`,
       );
 
-// The loading view and the timeline each draw a question's card, so a reason typed while the
-// steps load is kept here rather than in the card that is about to be replaced.
-const AnswerDrafts = createContext<{
-  readonly get: (key: string) => string | null;
-  readonly set: (key: string, reason: string | null) => void;
-} | null>(null);
-
 export function WorkflowRunFeed({
   environmentId,
   node,
@@ -322,6 +297,8 @@ export function WorkflowRunFeed({
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
   const [busy, setBusy] = useState(false);
   const target = { environmentId, input: { runId: run.runId } };
+  // The loading view and the timeline each draw a question's card, so a reason typed while the
+  // steps load is kept here rather than in the card that is about to be replaced.
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const answerDrafts = {
     get: (key: string) => drafts.get(key) ?? null,
@@ -575,7 +552,7 @@ export function WorkflowRunFeed({
     (feed.length === 0 && run.status === "paused" && loose.length === 0);
 
   return (
-    <AnswerDrafts.Provider value={answerDrafts}>
+    <WorkflowAnswerDrafts.Provider value={answerDrafts}>
       <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
         <header className="space-y-1">
           {context}
@@ -707,13 +684,15 @@ export function WorkflowRunFeed({
         {(embedded && onDecide !== undefined ? [] : node.questions).map((question) => (
           <div key={question.name} className="mt-4 max-w-3xl">
             {onDecide === undefined ? (
-              <WorkflowQuestionCard
-                environmentId={environmentId}
-                question={question}
-                stepTitle={stepTitleOf(question.name)}
-                pictured={workflowPicturedSteps(steps)}
-                onOpenThread={onOpenThread}
-              />
+              <FeedCard tone="ask" label={readWorkflowQuestion(question).title} reveal>
+                <WorkflowQuestionCard
+                  environmentId={environmentId}
+                  question={question}
+                  stepTitle={stepTitleOf(question.name)}
+                  pictured={workflowPicturedSteps(steps)}
+                  onOpenThread={onOpenThread}
+                />
+              </FeedCard>
             ) : (
               <DecisionLink question={question} onDecide={onDecide} />
             )}
@@ -793,7 +772,7 @@ export function WorkflowRunFeed({
           </div>
         )}
       </article>
-    </AnswerDrafts.Provider>
+    </WorkflowAnswerDrafts.Provider>
   );
 }
 
@@ -1761,129 +1740,6 @@ function WorkflowBeatCard(props: {
   );
 }
 
-/**
- * The pictures a step's agent took in its box, each with what the server recorded: who took it,
- * the commit its checkout started at and when. Then one line on any refused.
- */
-function WorkflowStepPictures(props: {
-  readonly environmentId: EnvironmentId;
-  readonly beat: Pick<WorkflowPicturedStep, "name" | "pictures" | "picturesRefused">;
-  /** The commit a question asks about: a picture taken at another is marked. */
-  readonly at?: string | null | undefined;
-}) {
-  const gt = useGT();
-  const nowMs = useNowMs();
-  const { pictures, picturesRefused } = props.beat;
-  const urls = useAssetUrls(
-    props.environmentId,
-    pictures.map((picture) => ({
-      _tag: "attachment" as const,
-      attachmentId: picture.attachmentId,
-      mimeType: "image/png",
-    })),
-  );
-  if (pictures.length === 0 && picturesRefused === null) return null;
-  return (
-    <div className="mt-3 space-y-2">
-      {pictures.length === 0 ? null : (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {pictures.map((picture, index) => {
-            const url = urls[index] ?? null;
-            const when = formatRelativeTimeLabel(picture.takenAt, nowMs);
-            return (
-              <figure key={picture.attachmentId} className="min-w-0">
-                {url === null ? (
-                  <div className="aspect-video rounded-md border bg-muted" />
-                ) : (
-                  <a href={url} target="_blank" rel="noreferrer" className="block">
-                    <img
-                      src={url}
-                      alt={picture.caption}
-                      width={picture.width}
-                      height={picture.height}
-                      decoding="async"
-                      loading="lazy"
-                      className="aspect-video w-full rounded-md border object-cover object-top"
-                    />
-                  </a>
-                )}
-                <figcaption className="mt-1 text-xs break-words">{picture.caption}</figcaption>
-                <p className="text-xs break-words text-muted-foreground">
-                  {picture.commit === null
-                    ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
-                    : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
-                </p>
-                <WorkflowPictureMarkLine
-                  mark={
-                    props.at === undefined
-                      ? null
-                      : workflowPictureMark(picture, props.beat.name, props.at)
-                  }
-                />
-              </figure>
-            );
-          })}
-        </div>
-      )}
-      {picturesRefused === null ? null : (
-        <p className="text-xs break-words text-muted-foreground">{picturesRefused}</p>
-      )}
-    </div>
-  );
-}
-
-/** What a question says of a picture not taken at the commit it asks about. */
-function WorkflowPictureMarkLine({ mark }: { readonly mark: WorkflowPictureMark | null }) {
-  const gt = useGT();
-  if (mark === null) return null;
-  // A builder's picture is told by its step, which is no warning; another commit's is.
-  if (mark.kind === "built" || mark.kind === "fixing") {
-    return (
-      <p className="text-xs break-words text-muted-foreground">
-        {mark.kind === "built"
-          ? gt`Taken while it was being built`
-          : gt`Taken while round ${{ round: mark.round }}'s points were being fixed`}
-      </p>
-    );
-  }
-  return (
-    <p className="text-xs font-medium break-words text-warning-foreground">
-      {mark.kind === "unknown"
-        ? gt`Taken at an unknown commit`
-        : gt`Taken at an older commit, ${{ commit: workflowShortCommit(mark.commit) }}`}
-    </p>
-  );
-}
-
-/**
- * The run's pictures on a question, newest step first, each marked against the commit `at` it
- * asks about. Nothing until the run's steps are read.
- */
-export function WorkflowQuestionPictures(props: {
-  readonly environmentId: EnvironmentId;
-  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
-  readonly at: string | null;
-}) {
-  if (props.pictured === null) return null;
-  return (
-    <div className="mt-3 border-t pt-2">
-      <p className="text-xs text-muted-foreground">
-        {props.pictured.length === 0 ? (
-          <T>No step of this run took a picture.</T>
-        ) : (
-          <T>The run's pictures</T>
-        )}
-      </p>
-      {props.pictured.map((step) => (
-        <div key={step.name} className="mt-2">
-          <p className="text-xs font-medium break-words">{step.label}</p>
-          <WorkflowStepPictures environmentId={props.environmentId} beat={step} at={props.at} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** What a step was asked to do, as its workflow put it, with the points under that. */
 function WorkflowTask({ beat }: { readonly beat: WorkflowBeat }) {
   if (beat.task === null) return null;
@@ -2372,169 +2228,5 @@ function DecisionLink({
         <T>Go to decision</T>
       </Button>
     </div>
-  );
-}
-
-function WorkflowQuestionCard({
-  environmentId,
-  question,
-  stepTitle,
-  pictured,
-  onOpenThread,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly question: WorkflowQuestion;
-  /** Its step's title, which can say where the run stands. */
-  readonly stepTitle: string | null;
-  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
-  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
-  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
-}) {
-  const gt = useGT();
-  const view = readWorkflowQuestion(question);
-  const drafts = useContext(AnswerDrafts);
-  const [ownReason, setOwnReason] = useState<string | null>(null);
-  const draftKey = `${question.runId}:${question.name}:${question.askedAt}`;
-  const reason = drafts === null ? ownReason : drafts.get(draftKey);
-  const setReason = (next: string | null) =>
-    drafts === null ? setOwnReason(next) : drafts.set(draftKey, next);
-  const [busy, setBusy] = useState(false);
-  const canAnswer = useAtomValue(
-    serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
-  );
-  const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
-    label: "workflow answer",
-  });
-  const threadEnvironmentId =
-    question.thread?.environmentId == null
-      ? environmentId
-      : EnvironmentId.make(question.thread.environmentId);
-  const reachable =
-    useWorkflowThreadOpen(environmentId, threadEnvironmentId).open !== "unavailable";
-  const [reasonFor, setReasonFor] = useState<string | null>(null);
-  const choose = async (choice: WorkflowQuestionChoice) => {
-    if (busy) return;
-    const given = reason?.trim() ?? "";
-    // The server refuses it without a reason, so the field opens and says so instead.
-    if (choice.requireReason && given === "") {
-      setReasonFor(choice.value);
-      if (reason === null) setReason("");
-      return;
-    }
-    setBusy(true);
-    const result = await answer({
-      environmentId,
-      input: workflowAnswerInput(question, choice.value, given),
-    });
-    setBusy(false);
-    reportFailure(gt`Could not answer the question`, result);
-  };
-  return (
-    <FeedCard tone="ask" label={view.title} reveal>
-      <p className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className={cn("font-medium", WORKFLOW_TONE_CLASS.input)}>
-          <T context="the workflow run waits on a person">Needs you</T>
-        </span>
-        <span>
-          <T>
-            asked{" "}
-            <Var>
-              <RelativeLabel value={question.askedAt} />
-            </Var>{" "}
-            · the run waits for you
-          </T>
-        </span>
-      </p>
-      <h3 className="mt-1 text-sm font-semibold break-words">{view.title}</h3>
-      {stepTitle === null || stepTitle === view.title ? null : (
-        <p className="mt-0.5 text-xs break-words text-muted-foreground">{stepTitle}</p>
-      )}
-      {view.body ? (
-        <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
-      ) : null}
-      {view.pictures === null ? null : (
-        <WorkflowQuestionPictures
-          environmentId={environmentId}
-          pictured={pictured}
-          at={view.pictures.at}
-        />
-      )}
-      {view.links.length === 0 ? null : (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {view.links.map((link) => (
-            <Button
-              key={`${link.label}:${link.url}`}
-              size="sm"
-              variant="outline"
-              render={<a href={link.url} target="_blank" rel="noreferrer" />}
-            >
-              {link.label}
-              <ExternalLinkIcon aria-hidden />
-            </Button>
-          ))}
-        </div>
-      )}
-      <div className="mt-2.5 flex flex-wrap items-start gap-2">
-        {view.choices.map((choice, index) => (
-          <div key={choice.value} className="flex flex-col items-start gap-1">
-            <Button
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
-            >
-              {choice.value}
-            </Button>
-            {choice.description === null ? null : (
-              <span className="max-w-60 text-xs text-muted-foreground">{choice.description}</span>
-            )}
-          </div>
-        ))}
-      </div>
-      {reason === null || (question.thread !== null && reachable) ? (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          {reason === null ? (
-            <button
-              type="button"
-              disabled={busy}
-              className="cursor-pointer hover:text-foreground disabled:cursor-default"
-              onClick={() => setReason("")}
-            >
-              <T>Add a reason</T>
-            </button>
-          ) : null}
-          {question.thread === null || !reachable ? null : (
-            <button
-              type="button"
-              className="cursor-pointer hover:text-foreground"
-              onClick={() => question.thread !== null && onOpenThread(question.thread)}
-            >
-              <T>Ask the agent first</T>
-            </button>
-          )}
-        </div>
-      ) : null}
-      {reason === null ? null : (
-        <div className="mt-2">
-          <Input
-            size="sm"
-            autoFocus
-            value={reason}
-            dir={textDirection(reason) ?? "auto"}
-            disabled={busy || !canAnswer}
-            aria-label={gt`Reason for ${{ title: view.title }}`}
-            placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
-            onChange={(event) => setReason(event.currentTarget.value)}
-          />
-          {reasonFor === null || (reason?.trim() ?? "") !== "" ? null : (
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>
-                <Var>{reasonFor}</Var> needs a reason.
-              </T>
-            </p>
-          )}
-        </div>
-      )}
-    </FeedCard>
   );
 }

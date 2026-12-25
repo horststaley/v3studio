@@ -23434,5 +23434,26 @@
   "d8007cf19d4f0a9e": "Innan den kan köras",
   "36fd0d2015ef155d": "Klart",
   "529164e82fbd355e": "Att göra",
-  "c960fec0d47e6536": "Kontrollera på servern"
+  "c960fec0d47e6536": "Kontrollera på servern",
+  "985cb9b4cadc73c1": "Öppna Behöver dig",
+  "a069b8e067b76254": "Väntar på dig",
+  "e52ff4d88ae278ab": "Det öppna kortet",
+  "be6823cfbd49e7e8": "Arbetsflöde",
+  "a52667fe8ebde766": "Godkännande",
+  "4063e95b7405a5b2": "Indata",
+  "703b05c595a6ff1e": "Väntar på ditt godkännande",
+  "5d535e73a72f02ae": "Väntar på ditt svar",
+  "782a38c756719220": "Behöver dig",
+  "ad5d0ff0c5b4309a": "Inget behöver dig just nu.",
+  "312568973a8e0cbc": "Behöver dig",
+  "022900589d616a01": "Svaret kunde inte skickas.",
+  "b0c9e883d8069750": ["Svar på ", ["header"]],
+  "24054138f13bba1b": "Eller skriv ditt eget svar",
+  "5708eea1701027b1": "Den här tråden väntar på dig. Dess förfrågan besvaras i tråden.",
+  "5536b6ffc0e02e95": "Skicka svar",
+  "ce5255daa2d6b367": ["Behöver dig, ", ["count"], " väntar"],
+  "6d58a7e61ff15120": [
+    ["count"],
+    " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+  ]
 }

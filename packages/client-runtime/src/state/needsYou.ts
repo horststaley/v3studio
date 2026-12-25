@@ -1,0 +1,214 @@
+import type {
+  EnvironmentId,
+  ProjectId,
+  WorkflowQuestion,
+  WorkflowRun,
+  WorkflowRunsSnapshot,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import {
+  readWorkflowQuestion,
+  workflowReferenceIssue,
+  workflowReferenceLabel,
+  workflowReferencePullRequest,
+} from "../workflows.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+
+/** What a run is about, as a line naming its ticket or pull request. */
+export interface NeedsYouSubject {
+  readonly label: string;
+  readonly title: string;
+  readonly url: string | null;
+}
+
+interface NeedsYouBase {
+  /** Stable while the item waits; a question asked again is a new item. */
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  /** When it started waiting, for the oldest-first order. */
+  readonly since: string;
+  readonly projectId: ProjectId | null;
+  /** In the environment the project is in, which for a question's thread may be a linked one. */
+  readonly projectEnvironmentId: EnvironmentId;
+}
+
+export interface NeedsYouQuestion extends NeedsYouBase {
+  readonly kind: "question";
+  readonly question: WorkflowQuestion;
+  readonly title: string;
+  /** Null when the list left the run out. */
+  readonly run: WorkflowRun | null;
+  readonly subject: NeedsYouSubject | null;
+}
+
+export interface NeedsYouThread extends NeedsYouBase {
+  readonly kind: "thread";
+  readonly request: "approval" | "input";
+  readonly thread: EnvironmentThreadShell;
+}
+
+export type NeedsYouItem = NeedsYouQuestion | NeedsYouThread;
+
+export interface NeedsYouWorkflows {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: WorkflowRunsSnapshot | undefined;
+}
+
+export function needsYouQuestionKey(environmentId: string, question: WorkflowQuestion): string {
+  return JSON.stringify([
+    "question",
+    environmentId,
+    question.runId,
+    question.name,
+    question.asking,
+  ]);
+}
+
+export function needsYouThreadKey(environmentId: string, threadId: string): string {
+  return JSON.stringify(["thread", environmentId, threadId]);
+}
+
+function runSubject(run: WorkflowRun | null): {
+  readonly subject: NeedsYouSubject | null;
+  readonly projectId: ProjectId | null;
+} {
+  const reference = run?.subject;
+  if (reference === undefined) return { subject: null, projectId: null };
+  const address = workflowReferenceIssue(reference) ?? workflowReferencePullRequest(reference);
+  return {
+    subject: {
+      label: workflowReferenceLabel(reference),
+      title: reference.title,
+      url: reference.url,
+    },
+    projectId: address?.projectId ?? null,
+  };
+}
+
+/** A thread's own request: one a child asked shows as the child's, not again on its parent. */
+function ownRequest(thread: EnvironmentThreadShell): NeedsYouThread["request"] | null {
+  if (thread.archivedAt !== null) return null;
+  if (thread.hasPendingApprovals) return "approval";
+  if (thread.hasPendingUserInput) return "input";
+  return null;
+}
+
+/**
+ * Everything that waits on the owner, on every server it comes from: each open workflow question,
+ * and each thread waiting for an approval or an answer. The one that has waited longest is first.
+ */
+export function needsYouItems(input: {
+  readonly workflows: ReadonlyArray<NeedsYouWorkflows>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+}): ReadonlyArray<NeedsYouItem> {
+  const threadsByKey = new Map(
+    input.threads.map((thread) => [needsYouThreadKey(thread.environmentId, thread.id), thread]),
+  );
+  const questions = input.workflows.flatMap(({ environmentId, snapshot }) => {
+    if (snapshot === undefined) return [];
+    const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
+    return snapshot.questions.map((question): NeedsYouQuestion => {
+      const run = runs.get(question.runId) ?? null;
+      const { subject, projectId } = runSubject(run);
+      const threadEnvironmentId = (question.thread?.environmentId ??
+        environmentId) as EnvironmentId;
+      const thread =
+        question.thread === null
+          ? undefined
+          : threadsByKey.get(needsYouThreadKey(threadEnvironmentId, question.thread.threadId));
+      return {
+        kind: "question",
+        key: needsYouQuestionKey(environmentId, question),
+        environmentId,
+        since: question.askedAt,
+        question,
+        title: readWorkflowQuestion(question).title,
+        run,
+        subject,
+        projectId: projectId ?? thread?.projectId ?? null,
+        projectEnvironmentId:
+          projectId === null && thread !== undefined ? threadEnvironmentId : environmentId,
+      };
+    });
+  });
+  const threads = input.threads.flatMap((thread): NeedsYouThread[] => {
+    const request = ownRequest(thread);
+    if (request === null) return [];
+    return [
+      {
+        kind: "thread",
+        key: needsYouThreadKey(thread.environmentId, thread.id),
+        environmentId: thread.environmentId,
+        since: (request === "input" ? thread.pendingUserInputAt : null) ?? thread.updatedAt,
+        request,
+        thread,
+        projectId: thread.projectId,
+        projectEnvironmentId: thread.environmentId,
+      },
+    ];
+  });
+  return [...questions, ...threads].sort((left, right) =>
+    left.since === right.since ? 0 : left.since < right.since ? -1 : 1,
+  );
+}
+
+/** Open workflow questions a server leaves out of its list, which only holds its newest waiting runs. */
+export function needsYouUnlisted(workflows: ReadonlyArray<NeedsYouWorkflows>): number {
+  return workflows.reduce((sum, { snapshot }) => sum + (snapshot?.unlisted?.questions ?? 0), 0);
+}
+
+function sameItem(left: NeedsYouItem, right: NeedsYouItem): boolean {
+  if (
+    left.key !== right.key ||
+    left.since !== right.since ||
+    left.projectId !== right.projectId ||
+    left.projectEnvironmentId !== right.projectEnvironmentId
+  ) {
+    return false;
+  }
+  if (left.kind === "thread") return right.kind === "thread" && left.thread === right.thread;
+  return right.kind === "question" && left.question === right.question && left.run === right.run;
+}
+
+function sameItems(left: ReadonlyArray<NeedsYouItem>, right: ReadonlyArray<NeedsYouItem>) {
+  return left.length === right.length && left.every((item, index) => sameItem(item, right[index]!));
+}
+
+/**
+ * The list and its count for one app. `workflowEnvironmentIdsAtom` names the servers with
+ * workflows turned on, reconnecting ones among them, whose last list stays until they are back;
+ * threads come from every server the app follows.
+ */
+export function createNeedsYouAtoms(input: {
+  readonly workflowEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly workflowsLiveAcross: (environmentIdsKey: string) => Atom.Atom<
+    ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly result: AsyncResult.AsyncResult<WorkflowRunsSnapshot, unknown>;
+    }>
+  >;
+  readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+}) {
+  const workflowsAtom = Atom.make((get): ReadonlyArray<NeedsYouWorkflows> => {
+    const environmentIds = get(input.workflowEnvironmentIdsAtom);
+    if (environmentIds.length === 0) return [];
+    return get(input.workflowsLiveAcross(JSON.stringify(environmentIds))).map(
+      ({ environmentId, result }) => ({
+        environmentId,
+        snapshot: Option.getOrUndefined(AsyncResult.value(result)),
+      }),
+    );
+  }).pipe(Atom.withLabel("needs-you:workflows"));
+  const itemsAtom = Atom.make((get) =>
+    needsYouItems({ workflows: get(workflowsAtom), threads: get(input.threadShellsAtom) }),
+  ).pipe(Atom.withEquality(sameItems), Atom.withLabel("needs-you:items"));
+  const unlistedAtom = Atom.make((get) => needsYouUnlisted(get(workflowsAtom))).pipe(
+    Atom.withLabel("needs-you:unlisted"),
+  );
+  const countAtom = Atom.make((get) => get(itemsAtom).length + get(unlistedAtom)).pipe(
+    Atom.withLabel("needs-you:count"),
+  );
+  return { itemsAtom, unlistedAtom, countAtom };
+}
