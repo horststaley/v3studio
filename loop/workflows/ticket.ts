@@ -1148,11 +1148,16 @@ workflow(
         // A step tried again finds the runs its first try began already there: a run that
         // started once this sweep was due counts as begun, so the sweep that began it stays listed.
         if (found.size > 0) {
-          const since = new Set(
-            (yield* runs({ workflow: ticket, limit: 500 }))
-              .filter((one) => one.startedAt >= tick.scheduledAt)
-              .map((one) => one.key),
-          );
+          // Newest first, a page at a time, back to when this sweep was due.
+          const since = new Set<string>();
+          let before: string | undefined;
+          for (;;) {
+            const page = yield* runs({ workflow: ticket, before, limit: 500 });
+            for (const one of page) if (one.startedAt >= tick.scheduledAt) since.add(one.key);
+            const last = page.at(-1);
+            if (page.length < 500 || last === undefined || last.startedAt < tick.scheduledAt) break;
+            before = last.id;
+          }
           for (const [key, displayKey] of found) if (since.has(key)) began.push(displayKey);
         }
         return { started, refused, began };
