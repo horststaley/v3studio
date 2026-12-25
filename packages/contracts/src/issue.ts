@@ -503,6 +503,8 @@ export const IssueCandidates = Schema.Struct({
   assigneeSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
+  /** The states an issue can move through, from a tracker that names them without an issue. */
+  states: Schema.optional(Schema.Array(IssueState)),
 });
 export type IssueCandidates = typeof IssueCandidates.Type;
 

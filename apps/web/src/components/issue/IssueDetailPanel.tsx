@@ -86,7 +86,11 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  issueTrackerPresentation,
+  issueStatePresentation,
+  linkedPullRequestHost,
+} from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -948,24 +952,27 @@ export function IssueDetailPanel({
             title={gt`Linked pull requests`}
           >
             <div className="flex flex-col gap-1">
-              {detail.linkedPullRequests.map((link) => (
-                <LinkedPullRequestRow
-                  key={`${link.repository}#${link.number}`}
-                  link={link}
-                  scope={detail.scope}
-                  onSelect={
-                    onSelectPullRequest
-                      ? () =>
-                          onSelectPullRequest({
-                            projectId: reference.projectId,
-                            ...(reference.host === undefined ? {} : { host: reference.host }),
-                            repository: link.repository,
-                            number: link.number,
-                          })
-                      : null
-                  }
-                />
-              ))}
+              {detail.linkedPullRequests.map((link) => {
+                const host = linkedPullRequestHost(detail.tracker, reference.host, link.url);
+                return (
+                  <LinkedPullRequestRow
+                    key={`${link.repository}#${link.number}`}
+                    link={link}
+                    scope={detail.scope}
+                    onSelect={
+                      onSelectPullRequest
+                        ? () =>
+                            onSelectPullRequest({
+                              projectId: reference.projectId,
+                              ...(host === undefined ? {} : { host }),
+                              repository: link.repository,
+                              number: link.number,
+                            })
+                        : null
+                    }
+                  />
+                );
+              })}
             </div>
           </PullRequestSection>
         ) : null}

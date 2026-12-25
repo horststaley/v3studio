@@ -731,16 +731,20 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.catchTags({ SqlError: (error) => Effect.fail(sqlFailed("setState")(error)) }));
     }),
 
-    listCandidates: Effect.fn("BuiltInIssueTracker.listCandidates")(function* (input) {
-      const rows = yield* sql<{ readonly name: string; readonly color: string | null }>`
-        SELECT name, color FROM builtin_issue_labels WHERE prefix = ${input.scope} ORDER BY name
-      `.pipe(Effect.mapError(sqlFailed("listCandidates")));
-      return {
-        labels: rows.map((row) => ({ name: row.name, color: row.color, description: null })),
-        assignees: [],
-        truncated: false,
-      };
-    }),
+    listCandidates: Effect.fn("BuiltInIssueTracker.listCandidates")(
+      function* (input) {
+        const rows = yield* sql<{ readonly name: string; readonly color: string | null }>`
+          SELECT name, color FROM builtin_issue_labels WHERE prefix = ${input.scope} ORDER BY name
+        `;
+        return {
+          labels: rows.map((row) => ({ name: row.name, color: row.color, description: null })),
+          assignees: [],
+          truncated: false,
+          states: yield* states(input.scope),
+        };
+      },
+      Effect.mapError(sqlFailed("listCandidates")),
+    ),
   };
   return api;
 });

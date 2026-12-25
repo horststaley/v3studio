@@ -821,6 +821,11 @@ describe("IssueService with a standalone tracker", () => {
       const projectId = "archimedes" as ProjectId;
       const owner = { kind: "owner", name: "Owner's laptop", ref: "session-1" } as const;
       const loop = { kind: "loop", name: "Workflow run run-1", ref: "run-1" } as const;
+      const states = ["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"];
+      // Before the first ticket, Workflows → Settings already offers the prefix's states.
+      expect(
+        yield* trackerChoices(service, { from: "tracker-states", project: projectId }),
+      ).toEqual({ choices: states.map((name) => ({ value: name, label: name })), problem: null });
       const filed = yield* service
         .create({
           projectId,
@@ -891,7 +896,7 @@ describe("IssueService with a standalone tracker", () => {
           from: "tracker-states",
           project: projectId,
         })).choices.map((choice) => choice.value),
-      ).toEqual(["Backlog", "Todo", "In Progress", "In Review", "Done", "Canceled"]);
+      ).toEqual(states);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

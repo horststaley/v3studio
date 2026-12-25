@@ -27,6 +27,19 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
 }
 
 /**
+ * The host a linked pull request lives on. A git host's tracker shares its own; a standalone
+ * tracker's issue host is the tracker, so the pull request's address names its git host.
+ */
+export function linkedPullRequestHost(
+  tracker: IssueTrackerKind | string,
+  issueHost: string | undefined,
+  url: string,
+): string | undefined {
+  if (sourceControlClients.find(tracker) !== undefined) return issueHost;
+  return /^https?:\/\/([^/?#]+)/i.exec(url)?.[1]?.toLowerCase();
+}
+
+/**
  * Open and completed borrow the ink the pull-request states use for open and merged, so green
  * and violet mean the same thing on both pages; closed any other way than completed wears a
  * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
