@@ -90,6 +90,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as LoginFill from "./LoginFill.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -320,6 +321,8 @@ export type ServerBrowserViewerOutput =
       readonly _tag: "frame";
       readonly data: Uint8Array;
       readonly ack: Effect.Effect<void>;
+      /** The page it shows, which a sign-in tap on it is checked against. */
+      readonly view?: LoginFill.LoginFrameView | null;
     }
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
@@ -374,6 +377,7 @@ export type ServerBrowserViewerOutput =
       readonly fileName: string;
       readonly sizeBytes: number;
     }
+  | { readonly _tag: "login"; readonly requestId: string; readonly result: LoginFill.LoginAnswer }
   | { readonly _tag: "gone" }
   | { readonly _tag: "reconnect" };
 
@@ -442,6 +446,8 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  /** Sends a fresh still even if it looks as the last frame did, so a sign-in tap has one. */
+  readonly refresh: () => void;
   paused: boolean;
   scrolledAt: number;
 
@@ -568,6 +574,16 @@ interface ServerTab {
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
   capturing: number;
+  /** The main document by loader id, and the one viewers' frames show: null from a
+   * navigation until its document first paints, since the old page's pixels can stay up. */
+  mainDocument: string | null;
+  paintedDocument: string | null;
+  /** Each viewer's call for a picture once a document paints: its paint's frame can come first. */
+  readonly onPainted: Set<() => void>;
+  /** The size viewers were last told, and when it last changed: a frame drawn before that maps
+   * a tap by the wrong size. */
+  reportedViewport: { readonly width: number; readonly height: number } | null;
+  viewportChangedAt: number;
 }
 
 interface ServerDownload {
@@ -1180,6 +1196,10 @@ const make = Effect.gen(function* () {
   const broadcastViewport = async (tab: ServerTab) => {
     const size = await layoutSize(tab);
     if (!size || tab.closing) return;
+    if (tab.reportedViewport?.width !== size.width || tab.reportedViewport.height !== size.height) {
+      tab.reportedViewport = { width: size.width, height: size.height };
+      tab.viewportChangedAt = Date.now();
+    }
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
@@ -1488,6 +1508,11 @@ const make = Effect.gen(function* () {
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
+      mainDocument: null,
+      paintedDocument: null,
+      onPainted: new Set(),
+      reportedViewport: null,
+      viewportChangedAt: 0,
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -1533,6 +1558,31 @@ const make = Effect.gen(function* () {
       });
       await cdp.send("Page.enable");
     }
+    // A sign-in tap is tied to the document its frame showed, once that document has painted: a
+    // page of bare fields paints but has no contentful paint.
+    cdp.on("Page.lifecycleEvent", ({ loaderId, name }) => {
+      if (
+        (name === "firstPaint" || name === "firstContentfulPaint") &&
+        loaderId === tab.mainDocument &&
+        tab.paintedDocument !== loaderId
+      ) {
+        tab.paintedDocument = loaderId;
+        for (const painted of tab.onPainted) painted();
+      }
+    });
+    // Not awaited: a tab opens without waiting on them, and a tap before they answer is refused.
+    void cdp.send("Page.setLifecycleEventsEnabled", { enabled: true }).catch(constVoid);
+    void LoginFill.watchLoginScrolls(cdp).catch(constVoid);
+    void cdp
+      .send("Page.getFrameTree")
+      .then(({ frameTree }) => {
+        // A navigation heard meanwhile is newer.
+        if (tab.mainDocument !== null) return;
+        tab.mainDocument = frameTree.frame.loaderId;
+        tab.paintedDocument = frameTree.frame.loaderId;
+        for (const painted of tab.onPainted) painted();
+      })
+      .catch(constVoid);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1596,7 +1646,10 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (frame.parentId) return;
+      tab.mainDocument = frame.loaderId;
+      tab.paintedDocument = null;
+      for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
@@ -3744,6 +3797,46 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // Sign-in values reach only the page: no log, span, error or other output carries them.
+  // The tab's own session, since its snapshot world holds the marks that hide what was filled.
+  const answerLogin = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    message: Record<string, unknown>,
+  ) => {
+    const requestId = message.requestId;
+    if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > 64) return;
+    const run = async (): Promise<LoginFill.LoginAnswer> => {
+      if (message.type === "loginSite") {
+        return LoginFill.readLoginSite(tab.cdp);
+      }
+      if (message.type === "loginPlace") {
+        const place = LoginFill.loginPlace(message);
+        if (place === null || tab.dialog) return { outcome: "failed" };
+        // A picture drawn before the viewers' size last changed is one the tap was mapped wrongly
+        // onto, even if it reached the phone later.
+        // Date.now() counts whole milliseconds; a frame's time can fall within the same one.
+        const stale = place.seen !== null && Math.floor(place.seen.at) <= tab.viewportChangedAt;
+        const result = await LoginFill.placeLogin(
+          tab.cdp,
+          stale ? { ...place, seen: null } : place,
+        );
+        // A page that changed without drawing anew would refuse every tap on what is shown.
+        if (result.outcome === "moved") viewer.refresh();
+        return result;
+      }
+      const origin = LoginFill.loginOrigin(message.origin);
+      const values = LoginFill.loginValues(message);
+      // A JavaScript dialog holds the page's scripts, so the fill would wait behind it.
+      if (origin === null || values === null || tab.dialog) return { outcome: "failed" };
+      return LoginFill.fillLogin(tab.cdp, origin, values);
+    };
+    const result = await tab.control
+      .human(viewer.id, run)
+      .catch((): LoginFill.LoginAnswer => ({ outcome: "notInControl" }));
+    viewer.push({ _tag: "login", requestId, result });
+  };
+
   const attachViewer: ServerBrowser["Service"]["attachViewer"] = Effect.fn(
     "ServerBrowser.attachViewer",
   )(function* (input) {
@@ -3776,11 +3869,21 @@ const make = Effect.gen(function* () {
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;
+    let freshWanted = false;
     let motion = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
-    const isDuplicateFrame = (data: Buffer) =>
-      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
+    // What the last frame sent showed. A frame alike in its pixels still goes when it shows
+    // another document or scroll, as after a reload, so a sign-in tap on it is tied right.
+    let lastView: LoginFill.LoginFrameView | null = null;
+    const sameView = (view: LoginFill.LoginFrameView | null) =>
+      view === null ||
+      (lastView !== null &&
+        lastView.document === view.document &&
+        Math.abs(lastView.scrollX - view.scrollX) <= 1 &&
+        Math.abs(lastView.scrollY - view.scrollY) <= 1);
+    const isDuplicateFrame = (data: Buffer, view: LoginFill.LoginFrameView | null) =>
+      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData) && sameView(view);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
     let streamPaused = input.paused === true;
@@ -3807,13 +3910,21 @@ const make = Effect.gen(function* () {
       });
       return screencastParams;
     };
-    const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
-      if (isDuplicateFrame(data)) {
+    const pushFrame = (
+      data: Buffer,
+      ack: Effect.Effect<void>,
+      view: LoginFill.LoginFrameView | null,
+      fresh = false,
+    ) => {
+      if (!fresh && isDuplicateFrame(data, view)) {
         runFork(ack);
         return "duplicate" as const;
       }
-      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
-        if (data.byteLength > 0) lastFrameData = data;
+      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, view })) {
+        if (data.byteLength > 0) {
+          lastFrameData = data;
+          lastView = view;
+        }
         return "queued" as const;
       }
       runFork(ack);
@@ -3831,44 +3942,70 @@ const make = Effect.gen(function* () {
           recentFrames.length = 0;
           void startScreencast(1);
         }
-        void pushStill(true);
+        const wanted = freshWanted;
+        freshWanted = false;
+        void pushStill(true, wanted);
       }, SCREENCAST_SETTLE_MS);
     };
-    const pushStill = async (crispRecovery: boolean) => {
+    const pushStill = async (crispRecovery: boolean, fresh = false) => {
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
-      const data = await withCaptureLock(tab, () => {
-        if (
-          viewerClosed ||
-          streamPaused ||
-          streamGeneration !== requestedStreamGeneration ||
-          (!crispRecovery && liveFrameGeneration !== requestedGeneration)
-        ) {
-          return Promise.resolve(null);
-        }
+      let view: LoginFill.LoginFrameView | null = null;
+      const unwanted = () =>
+        viewerClosed ||
+        streamPaused ||
+        streamGeneration !== requestedStreamGeneration ||
+        (!crispRecovery && liveFrameGeneration !== requestedGeneration);
+      const data = await withCaptureLock(tab, async () => {
+        if (unwanted()) return null;
+        // Read before the capture, so a scroll between them refuses a sign-in tap rather than
+        // letting a stale picture pass.
+        const document = tab.paintedDocument;
+        const at = Date.now();
+        let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+        const layout = await Promise.race([
+          session.send("Page.getLayoutMetrics").catch(() => null),
+          new Promise<null>((resolve) => {
+            layoutTimer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(layoutTimer));
+        if (unwanted()) return null;
         captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
+        const captured = await ServerBrowserPage.captureViewport(session, {
           format: "jpeg",
           quality,
           timeoutMs: VIEWER_STILL_TIMEOUT_MS,
           ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
         });
+        // A browser that leaves the layout viewport out gives no view, so no tap on this still.
+        const viewport: { readonly pageX: number; readonly pageY: number } | undefined =
+          layout?.cssLayoutViewport;
+        view =
+          document !== null && viewport !== undefined && tab.paintedDocument === document
+            ? { document, scrollX: viewport.pageX, scrollY: viewport.pageY, at }
+            : null;
+        return captured;
       }).catch(() => null);
       if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
         return;
       }
       if (liveFrameGeneration !== captureGeneration) {
         if (crispRecovery) {
+          // A fresh still asked for stays fresh when it is taken again.
           if (settleTimer !== null) {
             mayHaveDropped = true;
+            freshWanted ||= fresh;
           } else {
-            void pushStill(true);
+            void pushStill(true, fresh);
           }
         }
         return;
       }
-      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
+      if (
+        pushFrame(Buffer.from(data, "base64"), Effect.void, view, fresh) === "dropped" &&
+        !crispRecovery
+      ) {
         mayHaveDropped = true;
         scheduleSettle();
       }
@@ -3880,6 +4017,9 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
+      refresh: () => {
+        if (!viewerClosed && !streamPaused) void pushStill(true, true);
+      },
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
@@ -3901,6 +4041,7 @@ const make = Effect.gen(function* () {
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
+            "login",
           ].includes(next._tag)
         ) {
           const dropped = runSyncExit(Queue.clear(output));
@@ -3965,9 +4106,17 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
+    // A document's first paint can be heard after the frame that drew it went out with no view:
+    // a still then gives a sign-in tap a picture tied to it, on a page that won't paint again.
+    const onPainted = () => {
+      if (viewerClosed || streamPaused || lastView?.document === tab.paintedDocument) return;
+      void pushStill(true);
+    };
+    tab.onPainted.add(onPainted);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
+        tab.onPainted.delete(onPainted);
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = null;
       }),
@@ -3993,12 +4142,26 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      const arrivedAt = Date.now();
+      const document = tab.paintedDocument;
+      // When the frame was drawn, by the browser's clock; its arrival when that is missing or odd.
+      const drawnAt = (frame.metadata.timestamp ?? 0) * 1000;
+      const view =
+        document === null ||
+        !Number.isFinite(frame.metadata.scrollOffsetX) ||
+        !Number.isFinite(frame.metadata.scrollOffsetY)
+          ? null
+          : {
+              document,
+              scrollX: frame.metadata.scrollOffsetX,
+              scrollY: frame.metadata.scrollOffsetY,
+              at: drawnAt <= arrivedAt && drawnAt > arrivedAt - 5_000 ? drawnAt : arrivedAt,
+            };
+      if (isDuplicateFrame(data, view)) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
       }
-      const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
@@ -4015,7 +4178,7 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
+      if (pushFrame(data, ack, view) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
@@ -4115,6 +4278,12 @@ const make = Effect.gen(function* () {
               });
               broadcastControl(tab);
               await releasing;
+            } else if (
+              message.type === "loginSite" ||
+              message.type === "login" ||
+              message.type === "loginPlace"
+            ) {
+              await answerLogin(tab, viewer, message);
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&

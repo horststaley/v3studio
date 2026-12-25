@@ -92,6 +92,25 @@ export const WorkflowRun = Schema.Struct({
 });
 export type WorkflowRun = typeof WorkflowRun.Type;
 
+/**
+ * A picture an agent of the step took, from a loop box's browser. The server, not the agent,
+ * recorded who took it, the commit its checkout started at and when; the agent set only the
+ * caption and view. `attachmentId` is a PNG among the server's attachments.
+ */
+export const WorkflowStepPicture = Schema.Struct({
+  attachmentId: Schema.String,
+  caption: Schema.String,
+  view: Schema.String,
+  /** The role the step's agent had, such as `builder` or `reviewer`. */
+  role: Schema.String,
+  /** The commit the step's checkout started at; null where the server couldn't read it. */
+  commit: Schema.NullOr(Schema.String),
+  takenAt: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+});
+export type WorkflowStepPicture = typeof WorkflowStepPicture.Type;
+
 export const WorkflowStep = Schema.Struct({
   name: Schema.String,
   // A sleep's `detail` is when it wakes, as an ISO time. A `queue` step waits for a place in a pool.
@@ -135,6 +154,10 @@ export const WorkflowStep = Schema.Struct({
   together: Schema.optional(Schema.String),
   /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
   bookkeeping: Schema.optional(Schema.Boolean),
+  /** The pictures its agent took and the server kept, oldest first. */
+  pictures: Schema.optional(Schema.Array(WorkflowStepPicture)),
+  /** One plain line on the pictures the server refused or that never arrived whole. */
+  picturesRefused: Schema.optional(Schema.String),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });

@@ -7,6 +7,7 @@ import type { WorkflowSettingsValues } from "@t3tools/contracts";
 import { afterEach } from "vite-plus/test";
 
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
+import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
 import { LOOP, projectsOn, readProject } from "../lib/projects.ts";
 
@@ -14,6 +15,10 @@ const example = JSON.parse(
   NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), "utf8"),
 ) as { projects: { example: Record<string, unknown> } };
 const briefs = NodePath.join(import.meta.dirname, "..", "briefs.example");
+const aristotle = {
+  cli: "/usr/local/bin/aristotle",
+  config: "/home/OWNER/.config/loop/aristotle",
+};
 
 const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-projects-"));
 afterEach(() => {
@@ -23,14 +28,14 @@ afterEach(() => {
 const settingsWith = (
   entry: Record<string, unknown>,
   more: Record<string, unknown> = {},
-  machine: Record<string, unknown> = {},
+  top: Record<string, unknown> = {},
 ) => {
   const file = NodePath.join(folder, "projects.json");
   NodeFS.writeFileSync(
     file,
     JSON.stringify({
       ...example,
-      ...machine,
+      ...top,
       projects: { example: { ...example.projects.example, briefs, ...entry }, ...more },
     }),
   );
@@ -90,6 +95,14 @@ describe("the loop's settings", () => {
       reviewers: reviewers.map((reviewer) => ({ ...reviewer, model: reviewers[0]?.model })),
     });
     expect(declared).toThrow("example: each reviewer needs a model of its own");
+  });
+  it("refuses two reviewers with one name, as the reviewers field does", () => {
+    const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{
+      readonly name: string;
+      readonly model: unknown;
+    }>;
+    settingsWith({ reviewers: reviewers.map((reviewer) => ({ ...reviewer, name: "same" })) });
+    expect(declared).toThrow("example: Reviewers names one twice.");
   });
   it("refuses a reviewer name a run's steps can't carry, in a save as in the file", () => {
     settingsWith({});
@@ -172,4 +185,99 @@ describe("readProject", () => {
     process.env["LOOP_PROJECTS"] = NodePath.join(folder, "gone.json");
     expect(projectsOn(saved)).toEqual({});
   });
+  it.effect(
+    "proves nothing unless an entry asks, and refuses proving without Aristotle's CLI",
+    () =>
+      Effect.gen(function* () {
+        settingsWith({});
+        expect(declared().now().entries["example"]?.values["prove"]).toBe(false);
+        const plain = yield* readProject(declared(), "example");
+        expect(plain.prove).toBeUndefined();
+        expect(plain.aristotle).toBeUndefined();
+        settingsWith({ prove: { wait: "6 hours" } });
+        expect(declared).toThrow("example: proving needs Aristotle's CLI and login folder");
+        settingsWith({ prove: { wait: "6 hours", watch: "20 minutes" } }, {}, { aristotle });
+        const proving = yield* readProject(declared(), "example");
+        expect(proving.prove).toEqual({ wait: "6 hours", watch: "20 minutes" });
+        expect(proving.aristotle).toEqual(aristotle);
+      }),
+  );
+  it("refuses a relative path to Aristotle's CLI or login", () => {
+    settingsWith(
+      { prove: { wait: "6 hours" } },
+      {},
+      { aristotle: { cli: "/usr/local/bin/aristotle", config: "./aristotle-login" } },
+    );
+    expect(declared).toThrow();
+  });
+  it("refuses a proof wait that isn't a span", () => {
+    settingsWith({ prove: { wait: "soon" } }, {}, { aristotle });
+    expect(declared).toThrow("Proof wait");
+  });
+});
+
+describe("proving in the app", () => {
+  it.effect("importing, saving and undoing keep a project's proving", () =>
+    Effect.gen(function* () {
+      settingsWith({ prove: { wait: "6 hours", watch: "20 minutes" } }, {}, { aristotle });
+      const registry = yield* WorkflowSettings.makeRegistry(WorkflowSettings.memoryStore());
+      yield* registry.accept("ticket.ts", [declare("loop", LOOP, registry.source)]);
+      const service = registry.service({
+        runsUnderWay: () => Effect.succeed(0),
+        changed: () => Effect.void,
+        verify: (_file, name, values) =>
+          Effect.sync(() => {
+            try {
+              declare(name, LOOP, { get: () => ({ version: 99, values }) });
+              return undefined;
+            } catch (error) {
+              return String(error);
+            }
+          }),
+      });
+      const owner = { label: "Laptop", sessionId: "session" };
+      const now = service.list.pipe(Effect.map((listed) => listed.groups[0]!));
+      const example = (group: { readonly values: WorkflowSettingsValues }) =>
+        group.values.entries["example"]!;
+      const proving = (group: { readonly values: WorkflowSettingsValues }) => {
+        const { prove, prove_wait, prove_watch } = example(group).values;
+        return { prove, prove_wait, prove_watch };
+      };
+      const kept = { prove: true, prove_wait: "6 hours", prove_watch: "20 minutes" };
+      const change = (
+        group: { readonly version: number; readonly values: WorkflowSettingsValues },
+        values: WorkflowSettingsValues["shared"],
+      ) =>
+        service.save(
+          {
+            name: "loop",
+            baseVersion: group.version,
+            values: {
+              ...group.values,
+              entries: {
+                example: { ...example(group), values: { ...example(group).values, ...values } },
+              },
+            },
+          },
+          owner,
+        );
+
+      const imported = yield* now;
+      expect(proving(imported)).toEqual(kept);
+      // A save of something else keeps it.
+      yield* change(imported, { rounds: 5 });
+      const saved = yield* now;
+      expect(proving(saved)).toEqual(kept);
+      // Turned off, then that undone: it comes back as it was.
+      yield* change(saved, { prove: false });
+      const off = yield* now;
+      expect(example(off).values["prove"]).toBe(false);
+      yield* service.undo({ name: "loop", baseVersion: off.version, version: off.version }, owner);
+      const back = yield* now;
+      expect(proving(back)).toEqual(kept);
+      expect(example(back).values["rounds"]).toBe(5);
+      const project = yield* readProject(declare("loop", LOOP, registry.source).handle, "example");
+      expect(project.prove).toEqual({ wait: "6 hours", watch: "20 minutes" });
+    }),
+  );
 });

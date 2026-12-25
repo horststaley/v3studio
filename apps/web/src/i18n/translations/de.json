@@ -23596,5 +23596,15 @@
   "89f3894a3a93c33b": "Eine gespeicherte Auswahl, die dieses Feld nicht mehr anbietet, bleibt, bis du sie entfernst.",
   "4bdcd7a7e0a60909": "an",
   "709c52f644d0a54d": "aus",
-  "0d20e4ad54010fe6": "Modell wählen"
+  "0d20e4ad54010fe6": "Modell wählen",
+  "dba53c16b76c885d": [["view"], " · aufgenommen von ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [
+    ["view"],
+    " · aufgenommen von ",
+    ["role"],
+    " bei ",
+    ["commit"],
+    ", ",
+    ["when"]
+  ]
 }

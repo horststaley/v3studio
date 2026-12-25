@@ -23630,5 +23630,7 @@
   "89f3894a3a93c33b": "Un choix enregistré que ce champ ne propose plus reste jusqu'à ce que vous le retiriez.",
   "4bdcd7a7e0a60909": "activé",
   "709c52f644d0a54d": "désactivé",
-  "0d20e4ad54010fe6": "Choisir un modèle"
+  "0d20e4ad54010fe6": "Choisir un modèle",
+  "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]]
 }

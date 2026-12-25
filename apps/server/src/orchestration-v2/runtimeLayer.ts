@@ -62,6 +62,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowPictures from "../workflows/WorkflowPictures.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -427,6 +428,8 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
+  // Pictures from loop boxes: the upload route, the role tools and run reads share it.
+  WorkflowPictures.layer,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

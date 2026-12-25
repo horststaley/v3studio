@@ -23531,5 +23531,7 @@
   "89f3894a3a93c33b": "Uma opção salva que este campo não oferece mais fica até você removê-la.",
   "4bdcd7a7e0a60909": "ligado",
   "709c52f644d0a54d": "desligado",
-  "0d20e4ad54010fe6": "Escolher um modelo"
+  "0d20e4ad54010fe6": "Escolher um modelo",
+  "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]]
 }

@@ -23525,5 +23525,7 @@
   "89f3894a3a93c33b": "Una opción guardada que este campo ya no ofrece se mantiene hasta que la quites.",
   "4bdcd7a7e0a60909": "activado",
   "709c52f644d0a54d": "desactivado",
-  "0d20e4ad54010fe6": "Elige un modelo"
+  "0d20e4ad54010fe6": "Elige un modelo",
+  "dba53c16b76c885d": [["view"], " · tomada por ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · tomada por ", ["role"], " en ", ["commit"], ", ", ["when"]]
 }

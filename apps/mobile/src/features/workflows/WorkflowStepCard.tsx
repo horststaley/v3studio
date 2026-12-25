@@ -44,6 +44,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { environmentThreadDetails } from "../../state/threads";
+import { WorkflowStepPictures } from "./WorkflowStepPictures";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -314,6 +315,7 @@ export function BeatCard(props: {
             ))}
         </>
       )}
+      <WorkflowStepPictures beat={beat} environmentId={props.environmentId} />
       {thread === null && child === null && touched.length === 0 && commits.length === 0 ? null : (
         <View className="flex-row flex-wrap gap-2 pt-1">
           {touched.map((reference) => {

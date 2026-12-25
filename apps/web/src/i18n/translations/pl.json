@@ -25159,5 +25159,15 @@
   "89f3894a3a93c33b": "Zapisany wybór, którego to pole już nie oferuje, zostaje, dopóki go nie usuniesz.",
   "4bdcd7a7e0a60909": "włączone",
   "709c52f644d0a54d": "wyłączone",
-  "0d20e4ad54010fe6": "Wybierz model"
+  "0d20e4ad54010fe6": "Wybierz model",
+  "dba53c16b76c885d": [["view"], " · zrobione przez ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [
+    ["view"],
+    " · zrobione przez ",
+    ["role"],
+    " przy ",
+    ["commit"],
+    ", ",
+    ["when"]
+  ]
 }

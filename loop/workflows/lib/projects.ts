@@ -61,6 +61,11 @@ const Entry = Schema.Struct({
   /** The project's checkout and the folder its worktrees are made in, for cleanup. */
   checkout: Schema.optional(Schema.String),
   worktrees: Schema.optional(Schema.String),
+  /**
+   * Offers to have Aristotle prove part of an approved PR: how long the run waits for a result
+   * before it asks the owner, and how long one watch lasts. Without it, nothing is proved.
+   */
+  prove: Schema.optional(Schema.Struct({ wait: Span, watch: Schema.optional(Span) })),
 });
 
 /**
@@ -84,8 +89,17 @@ const FileEntry = Schema.Struct({
   merge_method: Moved,
   timeouts: Moved,
   ci: Moved,
+  prove: Moved,
 });
 type FileEntry = typeof FileEntry.Type;
+
+/**
+ * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
+ * the run passes the folder, never the key.
+ */
+// Absolute: the CLI runs in the login folder, where a relative path would mean another one.
+const Absolute = Schema.String.check(Schema.isPattern(/^\//));
+const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 
 const Machine = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
@@ -102,6 +116,8 @@ const Machine = Schema.Struct({
   boxes: Schema.optional(Schema.String),
   /** Read once into the app's settings, as their first sweep, which checks it. */
   sweep: Moved,
+  /** Stays here, out of the app, as the warden and GitHub do. */
+  aristotle: Schema.optional(Aristotle),
   projects: Schema.Record(Schema.String, FileEntry),
 });
 export type Machine = typeof Machine.Type;
@@ -113,6 +129,7 @@ export const Project = Schema.Struct({
   warden: Machine.fields.warden,
   github: Machine.fields.github,
   boxes: Schema.optional(Schema.String),
+  aristotle: Schema.optional(Aristotle),
   templates: Schema.Struct({
     dispatch: Schema.String,
     builder: Schema.String,
@@ -153,6 +170,7 @@ const AGENTS = "Agents";
 const LIMITS = "Time limits and CI";
 const MERGING = "Merging";
 const BRIEFS = "Briefs";
+const PROVING = "Proving";
 
 /** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
 interface Fields {
@@ -176,6 +194,9 @@ interface Fields {
   readonly brief_dispatch: string;
   readonly brief_builder: string;
   readonly brief_reviewer: string;
+  readonly prove: boolean;
+  readonly prove_wait: string;
+  readonly prove_watch?: string;
 }
 
 const brief = (folder: string | undefined, role: string) => {
@@ -218,6 +239,9 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     brief_dispatch: brief(entry.briefs, "dispatch"),
     brief_builder: brief(entry.briefs, "builder"),
     brief_reviewer: brief(entry.briefs, "reviewer"),
+    prove: entry.prove === undefined ? undefined : true,
+    prove_wait: inside(entry.prove, "wait"),
+    prove_watch: inside(entry.prove, "watch"),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 };
@@ -245,6 +269,12 @@ const problems = (values: WorkflowSettingsValues) => {
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
       if (new Set(models).size !== models.length) {
         found.push({ field: "reviewers", message: "each reviewer needs a model of its own" });
+      }
+      if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
+        found.push({
+          field: "prove",
+          message: `proving needs Aristotle's CLI and login folder (aristotle) at the top of ${settingsPath()} on the server: add them there first`,
+        });
       }
       // A run's `Project` and its step names take only these.
       const badNames = fields.reviewers.filter((reviewer) => !REVIEWER_NAME.test(reviewer.name));
@@ -445,6 +475,27 @@ export const LOOP = {
       confirm: true,
       group: BRIEFS,
     },
+    prove: {
+      kind: "switch",
+      title: "Prove with Aristotle",
+      help: "Offers to have Aristotle prove part of an approved PR that changes C, C++, Rust or Verilog, once you say so. Needs Aristotle's CLI and login named in projects.json on the server",
+      default: false,
+      group: PROVING,
+    },
+    prove_wait: {
+      kind: "span",
+      title: "Proof wait",
+      help: "How long the run waits for a proof's result before it asks you",
+      default: "6 hours",
+      group: PROVING,
+    },
+    prove_watch: {
+      kind: "span",
+      title: "One watch",
+      help: "How long one watch of a proof lasts; none is 20 minutes",
+      optional: true,
+      group: PROVING,
+    },
   },
   check: problems,
   seed: () => {
@@ -496,6 +547,19 @@ export const readProject = (loop: Loop, name: string) =>
       if (machine === undefined) throw new Error(`${from} is not there`);
       const entry = Object.hasOwn(machine.projects, name) ? machine.projects[name] : undefined;
       if (entry === undefined) throw new Error(`${from} has no project ${name}`);
+      // Proving is turned on in the app; where Aristotle is stays in the file.
+      const { aristotle } = machine;
+      if (fields.prove && aristotle === undefined) {
+        throw new Error(
+          `${name} proves, but ${from} names no aristotle (its CLI and login folder)`,
+        );
+      }
+      const prove = fields.prove
+        ? {
+            wait: fields.prove_wait,
+            ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
+          }
+        : undefined;
       return {
         project: fields.project,
         ...(entry.environment === undefined ? {} : { environment: entry.environment }),
@@ -523,6 +587,8 @@ export const readProject = (loop: Loop, name: string) =>
         warden: machine.warden,
         github: machine.github,
         ...(machine.boxes === undefined ? {} : { boxes: machine.boxes }),
+        // Only a project that proves carries where Aristotle is.
+        ...(prove === undefined || aristotle === undefined ? {} : { prove, aristotle }),
         templates: {
           dispatch: fields.brief_dispatch,
           builder: fields.brief_builder,

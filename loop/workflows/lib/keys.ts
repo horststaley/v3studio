@@ -18,3 +18,6 @@ export const commented = (runId: string) => `loop/commented/${runId}/`;
 
 /** Marks a comment a step posted, so the step run again finds it and posts nothing. */
 export const commentMarker = (runId: string, step: string) => `<!-- loop ${runId} ${step} -->`;
+
+/** The proof starts a run has sent, or is sending, by step, so one run again never sends twice. */
+export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;

@@ -158,6 +158,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
@@ -1982,6 +1983,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
+      const workflowPictures = yield* WorkflowPictures.WorkflowPictures;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
       const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
@@ -3082,7 +3084,28 @@ export const layerWsRpc = (
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
-          workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+          Effect.zip(
+            workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+            workflowPictures.ofRun(input.runId),
+          ).pipe(
+            Effect.map(([detail, pictures]) =>
+              pictures.size === 0
+                ? detail
+                : {
+                    ...detail,
+                    steps: detail.steps.map((step) => {
+                      const of = pictures.get(step.name);
+                      return of === undefined
+                        ? step
+                        : {
+                            ...step,
+                            ...(of.pictures.length === 0 ? {} : { pictures: of.pictures }),
+                            ...(of.refused === undefined ? {} : { picturesRefused: of.refused }),
+                          };
+                    }),
+                  },
+            ),
+          ),
         [WS_METHODS.workflowsAbout]: (input) =>
           workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>

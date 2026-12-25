@@ -23222,5 +23222,7 @@
   "89f3894a3a93c33b": "A saved choice this field no longer offers stays until you take it off.",
   "4bdcd7a7e0a60909": "on",
   "709c52f644d0a54d": "off",
-  "0d20e4ad54010fe6": "Pick a model"
+  "0d20e4ad54010fe6": "Pick a model",
+  "dba53c16b76c885d": [["view"], " · taken by the ", ["role"], ", ", ["when"]],
+  "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]]
 }
