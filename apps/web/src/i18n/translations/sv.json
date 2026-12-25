@@ -17164,7 +17164,6 @@
     " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."
   ],
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
-  "08cbda46f4044edb": "Inte kopplad",
   "de1ce76602af2a2d": "Ett konto till",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "88800e359e197493": ["För det nya ", ["tracker"], "-kontot."],
@@ -23369,17 +23368,6 @@
   "0d20e4ad54010fe6": "Välj en modell",
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
-  "256c301edfd84456": "Sparas på den här servern · inga projekt kopplade än. Koppla ett projekt till ett prefix för att lista dess ärenden.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sparas på den här servern · ", ["count"], " projekt kopplat"],
-        "other": ["Sparas på den här servern · ", ["count"], " projekt kopplade"]
-      }
-    ]
-  ],
   "75ff4f50ae6b9bf4": "Nytt ärende",
   "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
   "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
@@ -23455,5 +23443,37 @@
   "6d58a7e61ff15120": [
     ["count"],
     " fler arbetsflödesfrågor väntar som servern lämnar utanför den här listan."
+  ],
+  "d509c491ab2fdf1c": "Ärenden som sparas på den här servern. Inget projekt använder dem än.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."],
+        "other": ["Ärenden som sparas på den här servern. ", ["count"], " projekt använder dem."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], "-ärenden"],
+  "49b8de7bdfa92248": "Använder en annan tracker",
+  "87a9651794cab027": ["Använder ", ["tracker"]],
+  "4a147e7e40cad2c2": "Använd inte",
+  "54cbf5b757fd6c8a": ["Använd ", ["tracker"], "-ärenden (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Flytta ", ["project"], " från en annan tracker till ", ["to"], "?"],
+  "b341d46985ce0223": "Dess ärenden ligger kvar där, men appen och dess arbetsflöden slutar läsa dem.",
+  "b44e3cd358628687": ["Flytta ", ["project"], " från ", ["from"], " till ", ["to"], "?"],
+  "eb01d63420830579": "Dess ärenden ligger kvar på den här servern, men appen och dess arbetsflöden slutar läsa dem.",
+  "457b4902f7c65322": [
+    "Dess ",
+    ["tracker"],
+    "-ärenden ligger kvar i ",
+    ["place"],
+    ", men appen och dess arbetsflöden slutar läsa dem."
+  ],
+  "40be9b1c063318b9": [
+    "Välj vilka projekt som har sina ärenden i ",
+    ["tracker"],
+    ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
   ]
 }

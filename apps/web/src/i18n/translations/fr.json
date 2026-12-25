@@ -17341,7 +17341,6 @@
     " pour chaque projet. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination."
   ],
   "15c195c21d74e854": [["scope"], " ", ["tracker"], " pour ", ["project"]],
-  "08cbda46f4044edb": "Non lié",
   "de1ce76602af2a2d": "Autre compte",
   "27bc969b35a90c51": ["Connectez un second espace de travail ou utilisateur ", ["tracker"], "."],
   "88800e359e197493": ["Pour le nouveau compte ", ["tracker"], "."],
@@ -23633,17 +23632,6 @@
   "0d20e4ad54010fe6": "Choisir un modèle",
   "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]],
-  "256c301edfd84456": "Conservé sur ce serveur · aucun projet lié pour l’instant. Liez un projet à un préfixe pour lister ses tickets.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Conservé sur ce serveur · ", ["count"], " projet lié"],
-        "other": ["Conservé sur ce serveur · ", ["count"], " projets liés"]
-      }
-    ]
-  ],
   "75ff4f50ae6b9bf4": "Nouveau ticket",
   "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
   "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
@@ -23716,5 +23704,37 @@
   "6d58a7e61ff15120": [
     ["count"],
     " autres questions de workflow attendent, que le serveur laisse hors de cette liste."
+  ],
+  "d509c491ab2fdf1c": "Tickets conservés sur ce serveur. Aucun projet ne les utilise encore.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets conservés sur ce serveur. ", ["count"], " projet les utilise."],
+        "other": ["Tickets conservés sur ce serveur. ", ["count"], " projets les utilisent."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Tickets ", ["tracker"]],
+  "49b8de7bdfa92248": "Utilise un autre outil de suivi",
+  "87a9651794cab027": ["Utilise ", ["tracker"]],
+  "4a147e7e40cad2c2": "Ne pas utiliser",
+  "54cbf5b757fd6c8a": ["Utiliser les tickets ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Déplacer ", ["project"], " d’un autre outil de suivi vers ", ["to"], " ?"],
+  "b341d46985ce0223": "Ses tickets y restent, mais l’app et ses workflows cessent de les lire.",
+  "b44e3cd358628687": ["Déplacer ", ["project"], " de ", ["from"], " vers ", ["to"], " ?"],
+  "eb01d63420830579": "Ses tickets restent sur ce serveur, mais l’app et ses workflows cessent de les lire.",
+  "457b4902f7c65322": [
+    "Ses tickets ",
+    ["tracker"],
+    " restent dans ",
+    ["place"],
+    ", mais l’app et ses workflows cessent de les lire."
+  ],
+  "40be9b1c063318b9": [
+    "Choisissez quels projets gardent leurs tickets dans ",
+    ["tracker"],
+    ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
   ]
 }

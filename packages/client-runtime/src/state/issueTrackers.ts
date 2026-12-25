@@ -25,7 +25,7 @@ import * as Persistence from "../platform/persistence.ts";
 
 /**
  * Standalone issue trackers (Linear, Jira) per environment: which are connected, as whom, which
- * scopes they reach, and which project is bound to which scope. One query carries all of it, and
+ * scopes they reach, and which project is linked to which scope. One query carries all of it, and
  * every mutation refreshes that query, so the settings page never shows a stale status.
  */
 export function createIssueTrackerEnvironmentAtoms<R, E>(
@@ -139,14 +139,12 @@ export function issueTrackerSummary(
   if (tracker.builtIn === true) {
     return resolve(
       linked === 0
-        ? msg(
-            "Kept on this server · no projects linked yet. Link a project to a prefix to list its issues.",
-          )
+        ? msg("Tickets kept on this server. No project uses them yet.")
         : msg`${plural(
             { count: linked },
             {
-              one: part`Kept on this server · ${{ count: linked }} project linked`,
-              other: part`Kept on this server · ${{ count: linked }} projects linked`,
+              one: part`Tickets kept on this server. ${{ count: linked }} project uses them.`,
+              other: part`Tickets kept on this server. ${{ count: linked }} projects use them.`,
             },
           )}`,
     );
@@ -198,7 +196,7 @@ export function issueTrackerBindingFor(
   };
 }
 
-/** The request that saves a project's picks under this account; an unbind names the account. */
+/** The request that saves a project's picks under this account; an unlink names the account. */
 export function issueTrackerBindInput(
   projectId: ProjectId,
   { accountId }: TrackerAccount,
@@ -236,4 +234,153 @@ export function hasIssueTrackerTeams(
     tracker.scopes.length > 0 ||
     Object.values(bindings).some((binding) => issueTrackerBindingIsFor(binding, tracker))
   );
+}
+
+/** Every account of every tracker, each tracker's first account before its added ones. */
+export function issueTrackerAccounts(
+  list: IssueTrackerConnectionList | null | undefined,
+): ReadonlyArray<IssueTrackerConnection> {
+  return (list?.trackers ?? []).flatMap((tracker) => [
+    tracker,
+    ...(list?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
+  ]);
+}
+
+/**
+ * What a person calls a tracker account beside another: its name, with its workspace when the
+ * other is an account of the same tracker. The built-in one is "V3 Studio tickets".
+ */
+function trackerName(
+  account: Pick<IssueTrackerConnection, "tracker" | "displayName" | "workspace" | "builtIn">,
+  beside: Pick<IssueTrackerConnection, "tracker">,
+  resolve: M,
+): string {
+  if (account.builtIn === true) return resolve(msg`${{ tracker: account.displayName }} tickets`);
+  return account.tracker === beside.tracker && account.workspace
+    ? `${account.displayName} (${account.workspace})`
+    : account.displayName;
+}
+
+/** The account a project reads its issues through when that isn't this one; null for none. */
+function linkedElsewhere(
+  tracker: TrackerAccount,
+  binding: IssueTrackerProjectBinding | undefined,
+  accounts: ReadonlyArray<IssueTrackerConnection>,
+): IssueTrackerConnection | "unknown" | null {
+  if (binding === undefined || issueTrackerBindingIsFor(binding, tracker)) return null;
+  return accounts.find((account) => issueTrackerBindingIsFor(binding, account)) ?? "unknown";
+}
+
+/** What a tracker that reads a project is called on this tracker's page: "Uses Linear". */
+function usesWords(
+  tracker: IssueTrackerConnection,
+  elsewhere: IssueTrackerConnection | "unknown",
+  resolve: M,
+): string {
+  return elsewhere === "unknown"
+    ? resolve(msg("Uses another tracker"))
+    : resolve(msg`Uses ${{ tracker: trackerName(elsewhere, tracker, resolve) }}`);
+}
+
+/**
+ * What a project's row on a tracker's page reads: the scopes it picked, else the tracker it uses
+ * instead, as "Uses Linear", else "Not linked".
+ */
+export function issueTrackerProjectValue(
+  tracker: IssueTrackerConnection,
+  picked: ReadonlyArray<string>,
+  binding: IssueTrackerProjectBinding | undefined,
+  accounts: ReadonlyArray<IssueTrackerConnection>,
+  resolve: M = mFallback,
+): string {
+  if (picked.length > 0) {
+    return picked
+      .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+      .join(", ");
+  }
+  const elsewhere = linkedElsewhere(tracker, binding, accounts);
+  return elsewhere === null ? resolve(msg("Not linked")) : usesWords(tracker, elsewhere, resolve);
+}
+
+/** The menu's choice that picks none of this tracker's scopes. */
+export function issueTrackerNoScopeChoice(
+  tracker: IssueTrackerConnection,
+  binding: IssueTrackerProjectBinding | undefined,
+  accounts: ReadonlyArray<IssueTrackerConnection>,
+  resolve: M = mFallback,
+): string {
+  if (tracker.builtIn === true) return resolve(msg({ context: "a project's tickets" })`Don't use`);
+  const elsewhere = linkedElsewhere(tracker, binding, accounts);
+  return elsewhere === null ? resolve(msg("Not linked")) : usesWords(tracker, elsewhere, resolve);
+}
+
+/** The menu's choice for one of a tracker's scopes: "Use V3 Studio tickets (GEN)", "Mobile (MOB)". */
+export function issueTrackerScopeChoice(
+  tracker: IssueTrackerConnection,
+  scope: { readonly key: string; readonly name: string },
+  resolve: M = mFallback,
+): string {
+  return tracker.builtIn === true
+    ? resolve(
+        msg`Use ${{ tracker: trackerName(tracker, tracker, resolve) }} (${{ prefix: scope.key }})`,
+      )
+    : `${scope.name} (${scope.key})`;
+}
+
+/**
+ * What picking `scopes` for a project on this tracker's page saves, and the question to ask first
+ * when it takes the project from another tracker; null when it changes nothing, as picking none
+ * for a project this tracker never read, which must keep the other tracker's link.
+ */
+export function issueTrackerProjectChange(input: {
+  readonly tracker: IssueTrackerConnection;
+  readonly project: string;
+  readonly picked: ReadonlyArray<string>;
+  readonly scopes: ReadonlyArray<string>;
+  readonly binding: IssueTrackerProjectBinding | undefined;
+  readonly accounts: ReadonlyArray<IssueTrackerConnection>;
+  readonly resolve?: M;
+}): {
+  readonly binding: IssueTrackerProjectBinding | null;
+  readonly ask: { readonly title: string; readonly message: string } | null;
+} | null {
+  const { tracker, picked, scopes, accounts } = input;
+  const resolve = input.resolve ?? mFallback;
+  if (scopes.length === 0 && picked.length === 0) return null;
+  const binding = issueTrackerBindingFor(tracker, picked, scopes);
+  const elsewhere =
+    binding === null || picked.length > 0
+      ? null
+      : linkedElsewhere(tracker, input.binding, accounts);
+  if (elsewhere === null) return { binding, ask: null };
+  const to = trackerName(tracker, elsewhere === "unknown" ? tracker : elsewhere, resolve);
+  if (elsewhere === "unknown") {
+    return {
+      binding,
+      ask: {
+        title: resolve(msg`Move ${{ project: input.project }} from another tracker to ${{ to }}?`),
+        message: resolve(
+          msg("Its tickets there stay, but the app and its workflows stop reading them."),
+        ),
+      },
+    };
+  }
+  return {
+    binding,
+    ask: {
+      title: resolve(
+        msg`Move ${{ project: input.project }} from ${{ from: trackerName(elsewhere, tracker, resolve) }} to ${{ to }}?`,
+      ),
+      message:
+        elsewhere.builtIn === true
+          ? resolve(
+              msg(
+                "Its tickets stay on this server, but the app and its workflows stop reading them.",
+              ),
+            )
+          : resolve(
+              msg`Its ${{ tracker: elsewhere.displayName }} tickets stay in ${{ place: elsewhere.displayName }}, but the app and its workflows stop reading them.`,
+            ),
+    },
+  };
 }

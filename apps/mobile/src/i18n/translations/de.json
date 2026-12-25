@@ -2727,7 +2727,6 @@
   "ff4857d648aecb3d": "Verbinden",
   "dfee3fb99d0ae924": "Erstellen",
   "c692c133fd042255": "Trennen",
-  "08cbda46f4044edb": "Nicht zugeordnet",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
   "50ae0e89d9005c59": [
     "Wähle für jedes Projekt ein oder mehrere ",
@@ -13790,17 +13789,6 @@
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
-  "256c301edfd84456": "Auf diesem Server gespeichert · noch keine Projekte verknüpft. Verknüpfe ein Projekt mit einem Präfix, um seine Issues aufzulisten.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Auf diesem Server gespeichert · ", ["count"], " Projekt verknüpft"],
-        "other": ["Auf diesem Server gespeichert · ", ["count"], " Projekte verknüpft"]
-      }
-    ]
-  ],
   "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
   "4c2cd9cc5b2f23ed": "Neues Issue",
   "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
@@ -13854,5 +13842,39 @@
     { "i": 1, "v": "v" },
     " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
   ],
-  "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht."
+  "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
+  "d509c491ab2fdf1c": "Tickets auf diesem Server. Noch kein Projekt nutzt sie.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tickets auf diesem Server. ", ["count"], " Projekt nutzt sie."],
+        "other": ["Tickets auf diesem Server. ", ["count"], " Projekte nutzen sie."]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": [["tracker"], "-Tickets"],
+  "49b8de7bdfa92248": "Nutzt einen anderen Tracker",
+  "87a9651794cab027": [["tracker"], " wird genutzt"],
+  "b585750ca136f35d": "Nicht verknüpft",
+  "4a147e7e40cad2c2": "Nicht nutzen",
+  "54cbf5b757fd6c8a": [["tracker"], "-Tickets nutzen (", ["prefix"], ")"],
+  "a190c5e279699f0b": [["project"], " von einem anderen Tracker zu ", ["to"], " verschieben?"],
+  "b341d46985ce0223": "Die Tickets bleiben dort, aber die App und ihre Workflows lesen sie nicht mehr.",
+  "b44e3cd358628687": [["project"], " von ", ["from"], " zu ", ["to"], " verschieben?"],
+  "eb01d63420830579": "Die Tickets bleiben auf diesem Server, aber die App und ihre Workflows lesen sie nicht mehr.",
+  "457b4902f7c65322": [
+    "Die ",
+    ["tracker"],
+    "-Tickets bleiben in ",
+    ["place"],
+    ", aber die App und ihre Workflows lesen sie nicht mehr."
+  ],
+  "40be9b1c063318b9": [
+    "Wähle, welche Projekte ihre Tickets in ",
+    ["tracker"],
+    " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
+  ],
+  "284c4a2bdbe49ac0": "Verschieben"
 }

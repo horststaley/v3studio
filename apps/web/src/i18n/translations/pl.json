@@ -18668,7 +18668,6 @@
     " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że zostaną poproszeni o inny."
   ],
   "15c195c21d74e854": [["scope"], " ", ["tracker"], " dla ", ["project"]],
-  "08cbda46f4044edb": "Niepowiązany",
   "de1ce76602af2a2d": "Inne konto",
   "27bc969b35a90c51": ["Połącz drugi obszar roboczy lub użytkownika ", ["tracker"], "."],
   "88800e359e197493": ["Dla nowego konta ", ["tracker"], "."],
@@ -25170,19 +25169,6 @@
     ", ",
     ["when"]
   ],
-  "256c301edfd84456": "Przechowywane na tym serwerze · brak połączonych projektów. Połącz projekt z prefiksem, aby wyświetlić jego zgłoszenia.",
-  "f5b7dbdf554f9414": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Przechowywane na tym serwerze · ", ["count"], " połączony projekt"],
-        "few": ["Przechowywane na tym serwerze · ", ["count"], " połączone projekty"],
-        "many": ["Przechowywane na tym serwerze · ", ["count"], " połączonych projektów"],
-        "other": ["Przechowywane na tym serwerze · ", ["count"], " połączonego projektu"]
-      }
-    ]
-  ],
   "75ff4f50ae6b9bf4": "Nowe zgłoszenie",
   "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
   "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
@@ -25263,5 +25249,55 @@
     "Czeka jeszcze ",
     ["count"],
     " pytań z przepływów pracy, których serwer nie ujął na tej liście."
+  ],
+  "d509c491ab2fdf1c": "Zgłoszenia przechowywane na tym serwerze. Żaden projekt jeszcze z nich nie korzysta.",
+  "2aa3983b1111a98e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projekt."
+        ],
+        "few": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzystają z nich ",
+          ["count"],
+          " projekty."
+        ],
+        "many": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektów."
+        ],
+        "other": [
+          "Zgłoszenia przechowywane na tym serwerze. Korzysta z nich ",
+          ["count"],
+          " projektu."
+        ]
+      }
+    ]
+  ],
+  "88251b8f4480dcec": ["Zgłoszenia ", ["tracker"]],
+  "49b8de7bdfa92248": "Używa innego trackera",
+  "87a9651794cab027": ["Używa: ", ["tracker"]],
+  "4a147e7e40cad2c2": "Nie używaj",
+  "54cbf5b757fd6c8a": ["Używaj zgłoszeń ", ["tracker"], " (", ["prefix"], ")"],
+  "a190c5e279699f0b": ["Przenieść ", ["project"], " z innego trackera do ", ["to"], "?"],
+  "b341d46985ce0223": "Jego zgłoszenia tam zostają, ale aplikacja i jej workflowy przestają je czytać.",
+  "b44e3cd358628687": ["Przenieść ", ["project"], " z ", ["from"], " do ", ["to"], "?"],
+  "eb01d63420830579": "Jego zgłoszenia zostają na tym serwerze, ale aplikacja i jej workflowy przestają je czytać.",
+  "457b4902f7c65322": [
+    "Jego zgłoszenia ",
+    ["tracker"],
+    " zostają w ",
+    ["place"],
+    ", ale aplikacja i jej workflowy przestają je czytać."
+  ],
+  "40be9b1c063318b9": [
+    "Wybierz, które projekty trzymają zgłoszenia w ",
+    ["tracker"],
+    ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
   ]
 }
