@@ -123,12 +123,14 @@ export const dispatcherWorkflow = (
       version: 1,
       title: "Project dispatcher",
       description: "Wakes a project's dispatcher thread when its ticket runs need it.",
-      outcome: (ended: { readonly ended: "handed on" | "off" | "moved" }) =>
+      outcome: (ended: { readonly ended: "handed on" | "off" | "moved" | "not taken" }) =>
         ended.ended === "off"
           ? "Ended, as its dispatcher was turned off"
           : ended.ended === "moved"
             ? "Ended, as its entry moved to another project"
-            : "Handed its thread to the next run",
+            : ended.ended === "not taken"
+              ? "Ended, as its thread took no wake; the next run tries again"
+              : "Handed its thread to the next run",
       payload: Schema.Struct({ project: Schema.String }),
     },
     Effect.fn(function* ({ project: name }, run) {
@@ -238,8 +240,10 @@ export const dispatcherWorkflow = (
           }),
         );
 
+      // Every message into the thread, the first brief too, waits for the hourly cap and counts.
       let threadId: string;
       if (earlier.thread === null) {
+        yield* underCap("thread");
         const now = yield* stillHere("thread/still");
         if (now !== "on") return { threadId: null, ended: now };
         threadId = (yield* agent("thread", fresh)).thread.threadId;
@@ -268,12 +272,13 @@ export const dispatcherWorkflow = (
           yield* sleep(`${named}/busy`, "1 minute");
         }
         if (went === undefined) {
+          yield* underCap("thread/new");
           const now = yield* stillHere("thread/new/still");
           if (now !== "on") return { threadId: null, ended: now };
         }
         threadId = went ?? (yield* agent("thread/new", fresh)).thread.threadId;
-        yield* sentNow("thread/sent");
       }
+      yield* sentNow("thread/sent");
       yield* step(
         "thread/kept",
         { returns: Schema.Void, label: kept },
@@ -343,16 +348,13 @@ export const dispatcherWorkflow = (
           else if (BUSY.test(tried.reason)) yield* sleep(`wake/${n}/${k}/busy`, "1 minute");
           else break;
         }
-        // A thread that can't take the wake pauses the run for the owner; resuming tries again.
+        // A thread that took no wake (busy all day, archived, deleted) ends the run after an
+        // hour's rest. Its events stay queued: the next run goes on in the thread, or starts a
+        // new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
+        // stopped could be sent again by the run that replaces it.
         if (!delivered) {
-          const now = yield* stillHere(`wake/${n}/still`);
-          if (now !== "on") return { threadId, ended: now };
-          yield* agent(`wake/${n}`, {
-            role,
-            thread: { threadId },
-            brief: batch.text,
-            label: { title: "Waking the dispatcher" },
-          });
+          yield* sleep(`wake/${n}/rest`, "1 hour");
+          return { threadId, ended: "not taken" as const };
         }
         yield* sentNow(`sent/${n}`, n);
       }
@@ -379,6 +381,9 @@ export const dispatcherWorkflow = (
       // None while no project has one on, so nothing changes on a server that uses none: a
       // dispatcher left running then ends itself.
       triggers: anyOn ? [every("1 minute")] : [],
+      // One pass at a time: a slow pass's older list written after a newer pass's would drop
+      // ids it just told, and tell their events again.
+      concurrency: 1,
     },
     Effect.fn(function* () {
       const queued = yield* step(
@@ -476,8 +481,9 @@ export const dispatcherWorkflow = (
             // News, or a new run while events wait that the last one didn't send.
             const waiting = Option.isSome(after) && after.value.next - 1 > after.value.delivered;
             if (Option.isSome(after) && (queuedHere > 0 || (started && waiting))) {
+              // The project too: a move starts the count again in the same generation.
               yield* T3.signal({ workflow: dispatcher, channel: `events/${name}` }, null, {
-                id: `${name}/${after.value.next - 1}/${live}`,
+                id: `${name}/${entry.project}/${after.value.next - 1}/${live}`,
               });
             }
           }

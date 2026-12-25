@@ -105,6 +105,31 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * A dispatcher's link must name one of its project's own bindings too: a standalone tracker's
+   * link resolves writable for any team or workspace its account reaches, bound to the project or not.
+   */
+  const boundToOwnProject = Effect.fn("IssuesToolkit.boundToOwnProject")(function* (resolved: {
+    readonly projectId: ProjectId;
+    readonly tracker: string;
+    readonly host: string;
+    readonly scope: string;
+  }) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread?.workflowRole !== "dispatcher") return;
+    const bound = yield* issues
+      .projectScope(resolved.projectId, { scope: resolved.scope })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      bound === null ||
+      bound.tracker !== resolved.tracker ||
+      bound.host.toLowerCase() !== resolved.host.toLowerCase() ||
+      bound.scope.toLowerCase() !== resolved.scope.toLowerCase()
+    ) {
+      return yield* new IssueProjectNotFoundError({ projectId: resolved.projectId });
+    }
+  });
+
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
@@ -136,6 +161,7 @@ const make = Effect.gen(function* () {
       const resolved = yield* issues.resolveUrl(input.url, preferred);
       // `writable` is a link in the resolving project's own scope, not one it only lends to.
       yield* heldToOwnProject(resolved.projectId, resolved.writable);
+      yield* boundToOwnProject(resolved);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();

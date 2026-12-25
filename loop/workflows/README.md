@@ -282,8 +282,9 @@ What a maintainer could get wrong:
 - One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
   oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
-  or background work is tried again each minute, for a day, then the run pauses for the owner; a
-  wake never interrupts a turn.
+  or background work is tried again each minute, for a day; a thread that took no wake by then ends
+  the run after an hour's rest, and the next run tells the same events in that thread or a new one.
+  A wake never interrupts a turn, and the first brief counts against the cap too.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run cancelled, stopped or paused stays so until the

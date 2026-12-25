@@ -44,11 +44,14 @@ export const world = (
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
     readonly failed?: ReadonlyMap<string, string>;
+    /** Steps the server refuses outright, as it does a thread that was archived. */
+    readonly refused?: ReadonlySet<string>;
   } = {},
 ) => {
   const busy = options.busy ?? new Set<string>();
   const stopped = options.stopped ?? new Set<string>();
   const failed = options.failed ?? new Map<string, string>();
+  const refused = options.refused ?? new Set<string>();
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-dispatcher-"));
   NodeFS.cpSync(NodePath.join(HERE, "..", "briefs.example"), NodePath.join(folder, "briefs"), {
     recursive: true,
@@ -94,6 +97,12 @@ export const world = (
       if (busy.has(input.origin.step)) {
         return yield* new WorkflowAgentError({
           reason: 'Thread thread-1 still has a turn of step "wake/1/0" queued or running.',
+          final: true,
+        });
+      }
+      if (refused.has(input.origin.step)) {
+        return yield* new WorkflowAgentError({
+          reason: "Thread thread-1 is archived.",
           final: true,
         });
       }

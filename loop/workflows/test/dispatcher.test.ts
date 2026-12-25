@@ -66,7 +66,8 @@ describe("a project's dispatcher", () => {
   });
 
   it("holds a wake past the hourly cap, so a failing run can't wake it more", async () => {
-    const w = world({ runs: 1, wakes: 1 });
+    // Two an hour: the first brief and the first wake, so the cap holds the third.
+    const w = world({ runs: 1, wakes: 2 });
     await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -166,7 +167,7 @@ describe("a project's dispatcher", () => {
   });
 
   it("keeps the hourly cap when it is turned off and on, across its runs", async () => {
-    const w = world({ runs: 1, wakes: 1 });
+    const w = world({ runs: 1, wakes: 2 });
     await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -178,7 +179,7 @@ describe("a project's dispatcher", () => {
         );
         w.write(undefined);
         yield* w.serve(w.watch);
-        w.write({ runs: 1, wakes: 1 });
+        w.write({ runs: 1, wakes: 2 });
         yield* w.serve(
           Effect.gen(function* () {
             yield* w.watch;
@@ -300,6 +301,39 @@ describe("a project's dispatcher", () => {
     for (const title of ["GEN-1680", "GEN-1681", "GEN-1682"]) expect(told).toContain(title);
     expect(told).toContain("Runs going: 3 of 6.");
   });
+  it("ends a run whose thread takes no wake, without pausing, and the next run tells it once", async () => {
+    const w = world({ runs: 1, wakes: 6 }, { refused: new Set(["wake/2/0"]) });
+    let status: string | undefined;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("end", "GEN-1720 Tidy the receipts");
+            yield* w.watch;
+            // It rests an hour, then ends; cancelled here, it stands in for that end.
+            const resting = yield* w.restsAt("sleep wake/2/rest");
+            status = resting.status;
+            yield* workflows.cancel(resting.runId, "Stands in for the hour's rest ending");
+          }),
+        );
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+          }),
+        );
+      }),
+    );
+    expect(status).toBe("waiting");
+    const told = w.turns.filter((turn) => turn.prompt.includes("GEN-1720"));
+    expect(told.map((turn) => [turn.step, turn.thread])).toEqual([["wake/1/0", "thread-1"]]);
+    expect(told[0]?.runId).not.toBe(w.turns[0]?.runId);
+  });
+
   it("starts again a run cancelled by hand once the settings are saved, in the same thread", async () => {
     const w = world({ runs: 1, wakes: 6 });
     await w.run(
