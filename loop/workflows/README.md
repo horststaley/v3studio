@@ -284,7 +284,8 @@ What a maintainer could get wrong:
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
   or background work is tried again each minute, for a day; a thread that took no wake by then ends
   the run after an hour's rest, and the next run tells the same events in that thread or a new one.
-  A wake never interrupts a turn, and the first brief counts against the cap too.
+  A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
+  turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
@@ -304,7 +305,7 @@ Before a project turns it on, the server's machine needs:
 2. An image for the `dispatcher` role in the project's `images` in the box config (the `dispatch`
    image will do), so its steps start a box.
 3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
-   the dispatcher's steps: `thread`, `thread/new` and each `wake/<n>/<try>` and `wake/<n>`.
+   the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
 4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
    one named, it is Opus 5.5 on the builder's instance.
 

@@ -85,6 +85,26 @@ describe("a project's dispatcher", () => {
     expect(wakes(w.turns).map((turn) => turn.step)).toEqual(["wake/1/0"]);
   });
 
+  it("counts a first brief whose turn was stopped, and never pauses for it", async () => {
+    const w = world({ runs: 1, wakes: 2 }, { stopped: new Set(["thread"]) });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("fail", "GEN-1310 Break the tests");
+            yield* w.watch;
+            // The stopped brief and the first wake are the hour's two.
+            yield* w.restsAt("sleep held/2/cap");
+          }),
+        );
+      }),
+    );
+    expect(w.starts).toEqual(["thread", "wake/1/0"]);
+  });
+
   it("waits while its thread is busy, and never sends into the turn", async () => {
     const w = world({ runs: 1, wakes: 6 }, { busy: new Set(["wake/2/0"]) });
     await w.run(

@@ -129,7 +129,7 @@ export const dispatcherWorkflow = (
           : ended.ended === "moved"
             ? "Ended, as its entry moved to another project"
             : ended.ended === "not taken"
-              ? "Ended, as its thread took no wake; the next run tries again"
+              ? "Ended, as its thread took no message; the next run tries again"
               : "Handed its thread to the next run",
       payload: Schema.Struct({ project: Schema.String }),
     },
@@ -240,13 +240,23 @@ export const dispatcherWorkflow = (
           }),
         );
 
+      /**
+       * A new thread with the brief. A turn that started sent it, even one then failed or
+       * stopped, so it counts; nothing here pauses, as a paused brief resumed would go again
+       * past the cap.
+       */
+      const freshThread = Effect.fn("freshThread")(function* (stepName: string) {
+        const tried = yield* agent.try(stepName, fresh);
+        return tried.outcome === "done" ? tried.thread.threadId : tried.thread?.threadId;
+      });
+
       // Every message into the thread, the first brief too, waits for the hourly cap and counts.
-      let threadId: string;
+      let opened: string | undefined;
       if (earlier.thread === null) {
         yield* underCap("thread");
         const now = yield* stillHere("thread/still");
         if (now !== "on") return { threadId: null, ended: now };
-        threadId = (yield* agent("thread", fresh)).thread.threadId;
+        opened = yield* freshThread("thread");
       } else {
         // Going on in the thread is a message into it, so the hourly cap holds it too, and a
         // busy thread is waited for. One that can't go on (archived, deleted) gives way to a new
@@ -276,8 +286,14 @@ export const dispatcherWorkflow = (
           const now = yield* stillHere("thread/new/still");
           if (now !== "on") return { threadId: null, ended: now };
         }
-        threadId = went ?? (yield* agent("thread/new", fresh)).thread.threadId;
+        opened = went ?? (yield* freshThread("thread/new"));
       }
+      // No thread could be started: an hour's rest, then the next run tries again.
+      if (opened === undefined) {
+        yield* sleep("thread/rest", "1 hour");
+        return { threadId: null, ended: "not taken" as const };
+      }
+      const threadId = opened;
       yield* sentNow("thread/sent");
       yield* step(
         "thread/kept",

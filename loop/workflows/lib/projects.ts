@@ -735,14 +735,21 @@ const DISPATCHER_MODEL = "claude-opus-5-5";
  * Each project's dispatcher as the watcher sees it: on only while the project and its dispatcher
  * both are. With no machine file every one is off, as `projectsOn` has no projects then.
  */
-export const dispatchersOf = (loop: Loop) =>
-  Object.fromEntries(
+export const dispatchersOf = (loop: Loop) => {
+  const machine = loadMachine();
+  return Object.fromEntries(
     Object.entries(loop.now().entries).map(([name, entry]) => {
       const fields = entry.values as unknown as Fields;
       return [
         name,
         {
-          on: loadMachine() !== undefined && entry.on && fields.dispatcher === true,
+          // Off for a project whose agents run in a linked environment: this server's dispatcher
+          // can't reach them, whenever the machine file came to say so.
+          on:
+            machine !== undefined &&
+            machine.projects[name]?.environment === undefined &&
+            entry.on &&
+            fields.dispatcher === true,
           project: fields.project,
           labels: fields.labels,
           runs: fields.dispatcher_runs ?? 2,
@@ -751,6 +758,7 @@ export const dispatchersOf = (loop: Loop) =>
       ];
     }),
   );
+};
 
 /** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */
 export const readDispatching = (loop: Loop, name: string) =>
@@ -762,6 +770,9 @@ export const readDispatching = (loop: Loop, name: string) =>
       const fields = found.values as unknown as Fields;
       if (!found.on || fields.dispatcher !== true) {
         throw new Error(`${name}'s dispatcher is turned off in the loop's settings`);
+      }
+      if (loadMachine()?.projects[name]?.environment !== undefined) {
+        throw new Error(`${name}'s agents run in a linked environment, which a dispatcher can't`);
       }
       const thread = fields.dispatcher_thread?.trim();
       return {
