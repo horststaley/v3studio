@@ -50,6 +50,14 @@ head the warden gated.
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
    then the run gates again. After a refused merge, the owner decides whether to gate again,
    unless GitHub is still waiting for checks on the head (step 7).
+
+   A project that names its screens (`pictures`) checks the head first, in the step
+   `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
+   has no pictures or no reviewer of the round whose model reads images (`sees_images`) was shown
+   them, the owner gets the merge question before the gate, with that line in its title. The
+   step says of each reviewer whether it looked. The merge question shows the run's pictures, each
+   marked when taken at a commit other than the head.
+
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
@@ -98,6 +106,10 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models,
   `rounds`, `merge_method`, `timeouts` and CI polling.
+- `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
+  show, and `phone` for a phone app's, which no box can run. A reviewer's `sees_images` says its
+  model reads images; unset is no. Without `pictures`, no change needs pictures. The builder's
+  and reviewers' briefs name the screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
   keeps its record of worktrees, in the store under `loop/server-worktrees/<run>/`. Its

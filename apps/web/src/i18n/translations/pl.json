@@ -25057,5 +25057,9 @@
     ["commit"],
     ", ",
     ["when"]
-  ]
+  ],
+  "54c1dec35c84331a": "Zrobione przy nieznanym commicie",
+  "338400b91db413a5": ["Zrobione przy starszym commicie, ", ["commit"]],
+  "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
+  "008e855a5df2d382": "Zdjęcia przebiegu"
 }

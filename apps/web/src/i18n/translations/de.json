@@ -23496,5 +23496,9 @@
     ["commit"],
     ", ",
     ["when"]
-  ]
+  ],
+  "54c1dec35c84331a": "Bei einem unbekannten Commit aufgenommen",
+  "338400b91db413a5": ["Bei einem älteren Commit aufgenommen, ", ["commit"]],
+  "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
+  "008e855a5df2d382": "Bilder des Laufs"
 }

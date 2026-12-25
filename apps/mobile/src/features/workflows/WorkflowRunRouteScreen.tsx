@@ -49,6 +49,7 @@ import { Card, Facts, plain, reportFailure, workflowRunFeedOf } from "./Workflow
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
 import { WorkflowTimeline } from "./WorkflowTimeline";
 
 export type WorkflowRunParams = {
@@ -71,6 +72,8 @@ function QuestionCard(props: {
   readonly stepTitle?: string | null;
   /** Under its step's own row, which already says the step in its words. */
   readonly stepNamed?: boolean;
+  /** The run's steps, whose pictures it shows when it asks for them. */
+  readonly beats: ReadonlyArray<WorkflowBeat>;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
@@ -124,6 +127,13 @@ function QuestionCard(props: {
       )}
       {view.body === null ? null : (
         <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
+      )}
+      {view.pictures === null ? null : (
+        <WorkflowQuestionPictures
+          beats={props.beats}
+          environmentId={props.environmentId}
+          at={view.pictures.at}
+        />
       )}
       {view.links.map((link) => (
         <Button
@@ -303,6 +313,7 @@ function RunBody(props: {
         environmentId={environmentId}
         question={asked}
         stepTitle={stepTitleOf(asked.name)}
+        beats={beats}
         canAnswer={canOperate}
         onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
         reason={reasons[reasonKey] ?? null}

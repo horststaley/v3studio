@@ -23258,5 +23258,9 @@
   "c037a1ccf18eab47": [["step"], " · misslyckades"],
   "73d9fb05b4ca49bd": [["step"], " · misslyckades: ", ["reason"]],
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
+  "54c1dec35c84331a": "Tagen vid en okänd commit",
+  "338400b91db413a5": ["Tagen vid en äldre commit, ", ["commit"]],
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder"
 }

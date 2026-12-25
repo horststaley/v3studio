@@ -14759,5 +14759,9 @@
     ",",
     " ",
     { "i": 4, "v": "v" }
-  ]
+  ],
+  "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
+  "008e855a5df2d382": "Zdjęcia przebiegu",
+  "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",
+  "45c74031b8664ea2": ["Zrobione przy starszym commicie, ", { "i": 1, "v": "v" }]
 }

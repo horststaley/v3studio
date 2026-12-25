@@ -27,9 +27,14 @@
         "options": [{ "id": "effort", "value": "high" }]
       },
       "reviewers": [
-        { "name": "first", "model": { "instanceId": "claude", "model": "claude-sonnet-5-5" } },
+        {
+          "name": "first",
+          "model": { "instanceId": "claude", "model": "claude-sonnet-5-5" },
+          "sees_images": true
+        },
         { "name": "second", "model": { "instanceId": "codex", "model": "gpt-5" } }
       ],
+      "pictures": { "paths": ["apps/web/**"], "phone": ["apps/mobile/**"] },
       "rounds": 3,
       "merge_method": "squash",
       "timeouts": {

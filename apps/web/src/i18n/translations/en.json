@@ -23114,5 +23114,9 @@
   "c037a1ccf18eab47": [["step"], " · failed"],
   "73d9fb05b4ca49bd": [["step"], " · failed: ", ["reason"]],
   "dba53c16b76c885d": [["view"], " · taken by the ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]],
+  "54c1dec35c84331a": "Taken at an unknown commit",
+  "338400b91db413a5": ["Taken at an older commit, ", ["commit"]],
+  "a9a3344f015d0be8": "No step of this run took a picture.",
+  "008e855a5df2d382": "The run's pictures"
 }

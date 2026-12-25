@@ -15,7 +15,14 @@ import {
   type SendBack,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
-import { afterReviews, branchOf, movesToStarted, notOurs, prName } from "./lib/decide.ts";
+import {
+  afterReviews,
+  branchOf,
+  movesToStarted,
+  notOurs,
+  picturesHold,
+  prName,
+} from "./lib/decide.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import {
@@ -33,6 +40,7 @@ import {
   Fixed,
   Gate,
   Landed,
+  PicturesCheck,
   Pull,
   TicketFacts,
   Verdict,
@@ -52,6 +60,7 @@ const {
   start,
   store,
   issues,
+  pictures,
   every,
   Issue,
   Tick,
@@ -392,7 +401,7 @@ export const ticket = workflow(
     }
 
     const branch = branchOf(issue);
-    const build = { ...at, branch, plan: dispatch.value.plan };
+    const build = { ...at, branch, plan: dispatch.value.plan, screens: p.pictures?.paths };
     const built = yield* agent("build", {
       ...builderOf(p),
       workspace: { type: "worktree", baseRef: p.base, branch, startFromOrigin: true },
@@ -503,6 +512,67 @@ export const ticket = workflow(
 
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
+    /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
+    const askMerge = Effect.fn(function* (round: number, head: string, why: string) {
+      askedHeads.add(head);
+      const answer = yield* cards.merge(
+        {
+          pr,
+          base: p.base,
+          head,
+          ticket: facts.displayKey,
+          why,
+          timeout: span(p.timeouts.question),
+        },
+        { title: "Asks you whether to merge", group: words.round(round) },
+      );
+      if (answer === "unaskable") {
+        return yield* stopWith(
+          `${pr} can't be named in a merge question the apps show as written`,
+          `merge/${round}`,
+        );
+      }
+      if (answer === "hold") return yield* stopWith("the owner held the merge", `merge/${round}`);
+    });
+    /**
+     * Whether the head's screens were seen, for a project that names its screens: why the owner
+     * is asked before the gate, or null. `moved` when the PR's head is no longer `head`.
+     */
+    const screensSeen = Effect.fn(function* (round: number, head: string) {
+      const screens = p.pictures;
+      if (screens === undefined) return null;
+      const checked = yield* step(
+        `pictures/${round}`,
+        {
+          returns: PicturesCheck,
+          label: {
+            title: "Checking who saw the screens",
+            group: words.round(round),
+            outcome: words.picturesOutcome,
+            bookkeeping: (read) => read.hold === null && read.points.length === 0,
+          },
+        },
+        Effect.gen(function* () {
+          const changed = yield* github.changedFiles(p.github, p.repo, number);
+          const seen = yield* pictures;
+          return {
+            head: changed.head,
+            ...picturesHold({
+              files: changed.files,
+              complete: changed.complete,
+              paths: screens.paths,
+              phone: screens.phone ?? [],
+              pictures: seen.pictures.length,
+              viewed: seen.viewed,
+              reviewers: p.reviewers,
+              round,
+              who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
+            }),
+          };
+        }),
+      );
+      return checked.head === head ? checked.hold : ("moved" as const);
+    });
     // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
     const waitedHeads = new Set<string>();
     /**
@@ -510,7 +580,9 @@ export const ticket = workflow(
      * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
      * stops.
      */
-    const gateAndLand = Effect.fn(function* (round: number, head: string) {
+    const gateAndLand = Effect.fn(function* (round: number, head: string, held: string | null) {
+      // Screens no one who can see looked at: the owner decides before the gate is asked.
+      if (held !== null && !askedHeads.has(head)) yield* askMerge(round, head, held);
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
           `gate/${round}/${attempt}`,
@@ -599,26 +671,7 @@ export const ticket = workflow(
         }
         if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
-          askedHeads.add(head);
-          const answer = yield* cards.merge(
-            {
-              pr,
-              base: p.base,
-              head,
-              ticket: facts.displayKey,
-              why: "The gate needs your answer.",
-              timeout: span(p.timeouts.question),
-            },
-            { title: "Asks you whether to merge", group: words.round(round) },
-          );
-          if (answer === "unaskable") {
-            return yield* stopWith(
-              `${pr} can't be named in a merge question the apps show as written`,
-              `merge/${round}`,
-            );
-          }
-          if (answer === "hold")
-            return yield* stopWith("the owner held the merge", `merge/${round}`);
+          yield* askMerge(round, head, "The gate needs your answer.");
           continue;
         }
         const again = yield* cards.refused(
@@ -680,7 +733,15 @@ export const ticket = workflow(
               brief: reviewerBrief(
                 p.templates,
                 ticketText,
-                { ...at, branch, pr: number, head, round },
+                {
+                  ...at,
+                  branch,
+                  pr: number,
+                  head,
+                  round,
+                  screens: p.pictures?.paths,
+                  seesImages: reviewer.sees_images,
+                },
                 earlier,
               ),
               returns: Verdict,
@@ -741,7 +802,12 @@ export const ticket = workflow(
         pending = fixed.head === head ? undefined : "fix";
         continue;
       }
-      const landed = yield* gateAndLand(round, head);
+      const held = yield* screensSeen(round, head);
+      if (held === "moved") {
+        pending = "moved";
+        continue;
+      }
+      const landed = yield* gateAndLand(round, head, held);
       if (landed === "moved") {
         pending = "moved";
         continue;

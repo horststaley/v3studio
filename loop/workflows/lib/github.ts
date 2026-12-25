@@ -197,6 +197,31 @@ const readPullWith = async (
 export const readPull = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
 
+// GitHub lists at most 3,000 of a pull request's files, 100 a page.
+const FILE_PAGES = 30;
+
+/**
+ * The paths the PR changes now, and its head as they were read. `complete` is false when GitHub
+ * cut the list short at its 3,000 files. A renamed file counts by its old path and its new one.
+ */
+export const changedFiles = (config: GitHubConfig, repo: string, number: number) =>
+  withRepo(config, repo, async (call) => {
+    const head = pullOf(await readPullWith(call, number)).head;
+    const files: Array<string> = [];
+    for (let page = 1; page <= FILE_PAGES; page++) {
+      const listed = (await ok(
+        call,
+        `/pulls/${number}/files?per_page=100&page=${page}`,
+      )) as ReadonlyArray<{ readonly filename: string; readonly previous_filename?: string }>;
+      for (const file of listed) {
+        files.push(file.filename);
+        if (file.previous_filename !== undefined) files.push(file.previous_filename);
+      }
+      if (listed.length < 100) return { head, files, complete: true };
+    }
+    return { head, files, complete: false };
+  });
+
 /** Where CI stands on the PR's head now: its check runs and the latest status of each context. */
 export const ciOn = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call): Promise<Ci> => {

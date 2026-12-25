@@ -1,5 +1,6 @@
 // The ticket run's decisions, as plain functions of what its steps read.
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 
 import type { Ci, Finding, Pull, Verdict } from "./schemas.ts";
 
@@ -192,4 +193,57 @@ export const gateStatusProblem = (
     return `the head's newest ${GATE_CONTEXT} says "${newest.description ?? ""}", not "${want}"`;
   }
   return undefined;
+};
+
+/** Why a change's screens weren't seen, as one line the merge question carries. */
+export const PHONE_LINE =
+  "This changes the phone app, which no box can run: no one has seen it on a phone.";
+export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
+export const NOT_LOOKED_LINE =
+  "It changes a screen, and no reviewer who can read images looked at its pictures.";
+
+const matches = (file: string, globs: ReadonlyArray<string>) =>
+  globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
+
+/**
+ * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
+ * phone app's path, or a screen's path and the run has no pictures or no reviewer of this round
+ * whose model reads images was shown them. A list of files GitHub cut short counts as changing a
+ * screen. Each reviewer gets a line saying whether it looked.
+ */
+export const picturesHold = (input: {
+  readonly files: ReadonlyArray<string>;
+  readonly complete: boolean;
+  readonly paths: ReadonlyArray<string>;
+  readonly phone: ReadonlyArray<string>;
+  readonly pictures: number;
+  readonly viewed: ReadonlyArray<string>;
+  readonly reviewers: ReadonlyArray<{
+    readonly name: string;
+    readonly sees_images?: boolean | undefined;
+  }>;
+  readonly round: number;
+  readonly who: (reviewer: string) => string;
+}): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
+  const phone = input.files.some((file) => matches(file, input.phone));
+  const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
+  if (!phone && !screens) return { hold: null, points: [] };
+  const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
+  const points = input.reviewers.map((reviewer) => {
+    const who = input.who(reviewer.name);
+    if (reviewer.sees_images !== true) {
+      return `${who}'s model can't read images: it didn't look at the screens`;
+    }
+    return looked(reviewer.name)
+      ? `${who} looked at the pictures`
+      : `${who} didn't look at the pictures`;
+  });
+  const seen = input.reviewers.some(
+    (reviewer) => reviewer.sees_images === true && looked(reviewer.name),
+  );
+  const lines = [
+    ...(phone ? [PHONE_LINE] : []),
+    ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
+  ];
+  return { hold: lines.length === 0 ? null : lines.join(" "), points };
 };

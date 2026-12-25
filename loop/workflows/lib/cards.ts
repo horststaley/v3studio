@@ -126,7 +126,8 @@ export const permit = (
 
 /**
  * The merge question for one head, under the name the warden reads. `merge` for the owner's
- * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR.
+ * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR. The apps
+ * show the run's pictures on it, each marked when taken at a commit other than `head`.
  */
 export const merge = (
   asked: {
@@ -154,7 +155,13 @@ export const merge = (
         },
         { value: "Hold", description: "Don't merge it; the run stops." },
       ],
-      data: { pr: asked.pr, base: asked.base, head: asked.head, body },
+      data: {
+        pr: asked.pr,
+        base: asked.base,
+        head: asked.head,
+        body,
+        pictures: { at: asked.head },
+      },
       timeout: asked.timeout,
     }),
     (answer) => (chosen(answer) === "Merge" ? ("merge" as const) : ("hold" as const)),

@@ -46,6 +46,11 @@ export interface WorkflowQuestionView {
   readonly choices: ReadonlyArray<WorkflowQuestionChoice>;
   readonly body: string | null;
   readonly links: ReadonlyArray<WorkflowQuestionLink>;
+  /**
+   * The run's pictures shown with it, each marked when taken at a commit other than `at`: the
+   * workflow asked for them with `data.pictures`. Null when it didn't.
+   */
+  readonly pictures: { readonly at: string | null } | null;
 }
 
 function field(value: unknown, key: string): unknown {
@@ -70,6 +75,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   const choices = field(question.request, "choices");
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
+  const pictures = field(field(question.request, "data"), "pictures");
   const detailOf = (value: string) =>
     Array.isArray(details) ? details.find((detail) => field(detail, "value") === value) : undefined;
   return {
@@ -94,7 +100,20 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
           return label !== null && typeof url === "string" && isWebUrl(url) ? [{ label, url }] : [];
         })
       : [],
+    pictures:
+      typeof pictures === "object" && pictures !== null && !Array.isArray(pictures)
+        ? { at: text(field(pictures, "at")) }
+        : null,
   };
+}
+
+/** The steps with pictures, or with a line on those refused, newest first, as a question shows them. */
+export function workflowPicturedBeats(
+  beats: ReadonlyArray<WorkflowBeat>,
+): ReadonlyArray<WorkflowBeat> {
+  return beats
+    .filter((beat) => beat.pictures.length > 0 || beat.picturesRefused !== null)
+    .reverse();
 }
 
 /**

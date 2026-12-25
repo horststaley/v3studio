@@ -13712,5 +13712,9 @@
     ",",
     " ",
     { "i": 4, "v": "v" }
-  ]
+  ],
+  "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
+  "008e855a5df2d382": "Images de l'exécution",
+  "f896c412b1f4ca11": "Prise à un commit inconnu",
+  "45c74031b8664ea2": ["Prise à un commit antérieur, ", { "i": 1, "v": "v" }]
 }

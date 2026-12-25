@@ -14,6 +14,7 @@ import type { IssueDetail } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../../../apps/server/src/persistence/Migrations/110_Workflows.ts";
@@ -35,6 +36,10 @@ import {
   WorkflowForge,
   WorkflowForgeError,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
+import {
+  type PicturesSeen,
+  WorkflowPictures,
+} from "../../../apps/server/src/workflows/WorkflowPictures.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
@@ -73,6 +78,8 @@ export interface PullState {
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
   draft?: boolean;
+  /** The paths it changes; none when unset. */
+  files?: ReadonlyArray<string>;
 }
 
 interface StatusState {
@@ -164,6 +171,8 @@ export interface Scenario {
    * first waits at the question `at`, as an update that lands while a run is in flight.
    */
   readonly upgrade?: { readonly from: string; readonly at: string };
+  /** The run's pictures and the steps shown them, as the server would have them; none if unset. */
+  readonly pictures?: (world: World) => PicturesSeen;
 }
 
 export interface World {
@@ -308,6 +317,17 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },
       });
+    }
+    match = /^\/pulls\/(\d+)\/files$/.exec(path);
+    if (match !== null && request.method === "GET") {
+      const pull = state.pulls.get(Number(match[1]));
+      if (pull === undefined) return send(404, { message: "Not Found" });
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const files = (pull.files ?? []).slice((page - 1) * 100, page * 100);
+      return send(
+        200,
+        files.map((filename) => ({ filename })),
+      );
     }
     match = /^\/pulls\/(\d+)\/merge$/.exec(path);
     if (match !== null && request.method === "PUT") {
@@ -566,6 +586,8 @@ export const runTicket = async (scenario: Scenario) => {
     projects: {
       example: {
         ...example.projects.example,
+        // The example names screens; a test that wants them sets them.
+        pictures: undefined,
         project: "project-1",
         repo: REPO,
         briefs: NodePath.join(folder, "briefs"),
@@ -579,6 +601,7 @@ export const runTicket = async (scenario: Scenario) => {
           name,
           {
             ...example.projects.example,
+            pictures: undefined,
             project: "project-1",
             repo: REPO,
             briefs: NodePath.join(folder, "briefs"),
@@ -666,11 +689,20 @@ export const runTicket = async (scenario: Scenario) => {
       }),
       database,
     );
+    const pictureChanges = yield* PubSub.unbounded<string>();
+    const pictures =
+      scenario.pictures === undefined
+        ? Layer.empty
+        : Layer.mock(WorkflowPictures)({
+            seen: () => Effect.sync(() => scenario.pictures!(world)),
+            changes: pictureChanges,
+          });
     /** A server whose workflows are the file `module`'s. */
     const serve = (module: string) =>
       Effect.map(Effect.orDie(loadDefinitions(module, ++lifetimes)), (loaded) =>
         WorkflowEngine.layer(loaded).pipe(
           Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+          Layer.provide(pictures),
           Layer.provide(Layer.succeed(WorkflowForge, forge)),
           Layer.provide(database),
           Layer.provide(PlatformCrypto.layer),

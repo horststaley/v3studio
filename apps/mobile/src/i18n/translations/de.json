@@ -13701,5 +13701,9 @@
     ",",
     " ",
     { "i": 4, "v": "v" }
-  ]
+  ],
+  "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
+  "008e855a5df2d382": "Bilder des Laufs",
+  "f896c412b1f4ca11": "Bei einem unbekannten Commit aufgenommen",
+  "45c74031b8664ea2": ["Bei einem älteren Commit aufgenommen, ", { "i": 1, "v": "v" }]
 }

@@ -23522,5 +23522,9 @@
   "c037a1ccf18eab47": [["step"], " · échec"],
   "73d9fb05b4ca49bd": [["step"], " · échec : ", ["reason"]],
   "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]],
+  "54c1dec35c84331a": "Prise à un commit inconnu",
+  "338400b91db413a5": ["Prise à un commit antérieur, ", ["commit"]],
+  "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
+  "008e855a5df2d382": "Images de l'exécution"
 }

@@ -64,6 +64,7 @@ import { issueReference, noteFor, stepReferences, subjectSet } from "./runRefere
 import { END_LABEL, labelStart, stepLabelFields } from "./stepLabel.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { WorkflowPictures } from "./WorkflowPictures.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   type Issue,
@@ -136,6 +137,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+  // Steps read their run's pictures, and a picture kept or refused tells the run's watchers.
+  const pictures = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowPictures));
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -912,7 +915,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }),
           ),
         ),
-        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        Effect.provideContext(
+          forStep(store, keyValues, link, forge, pictures, row.run_id, END_STEP),
+        ),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
         Effect.provideService(SqlClient.SafeIntegers, false),
         Effect.matchCauseEffect({
@@ -1094,6 +1099,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.
       const changes = yield* PubSub.subscribe(store.changes);
+      const pictureChanges =
+        pictures === undefined ? undefined : yield* PubSub.subscribe(pictures.changes);
       const dirtyRuns = new Set<string>();
       let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
       const snapshot = Effect.gen(function* () {
@@ -1145,7 +1152,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return Stream.concat(
         Stream.fromEffect(snapshot),
         // A run writes several rows per step; one list answers a burst of them.
-        Stream.fromSubscription(changes).pipe(
+        (pictureChanges === undefined
+          ? Stream.fromSubscription(changes)
+          : Stream.merge(Stream.fromSubscription(changes), Stream.fromSubscription(pictureChanges))
+        ).pipe(
           // Debounce keeps one notification, so record every run before it drops the rest.
           Stream.tap((runId) => Effect.sync(() => dirtyRuns.add(runId))),
           Stream.debounce(WATCH_SETTLE),

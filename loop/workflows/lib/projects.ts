@@ -46,8 +46,21 @@ const Entry = Schema.Struct({
     Schema.Struct({
       name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/)),
       model: Model,
+      /** Whether its model reads images. Unset is no: it can't look at the pictures. */
+      sees_images: Schema.optional(Schema.Boolean),
     }),
   ).check(Schema.isMinLength(2)),
+  /**
+   * The paths that are screens, as globs (`apps/web/**`): a change to one needs pictures that a
+   * reviewer who can read images looked at, or the owner is asked. `phone` are a phone app's,
+   * which no box can run, so a change to one always asks. Unset, no change needs pictures.
+   */
+  pictures: Schema.optional(
+    Schema.Struct({
+      paths: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+      phone: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
   /** Review rounds before the run asks whether to go on. */
   rounds: Positive,
   merge_method: Schema.Literals(["merge", "squash", "rebase"]),

@@ -13528,5 +13528,9 @@
     ",",
     " ",
     { "i": 4, "v": "v" }
-  ]
+  ],
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder",
+  "f896c412b1f4ca11": "Tagen vid en okänd commit",
+  "45c74031b8664ea2": ["Tagen vid en äldre commit, ", { "i": 1, "v": "v" }]
 }

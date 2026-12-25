@@ -103,6 +103,7 @@ import {
   workflowStepTitle,
   workflowTogetherName,
   workflowOneLine,
+  workflowPicturedBeats,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowQuestionChoice,
@@ -707,6 +708,7 @@ export function WorkflowRunFeed({
                 environmentId={environmentId}
                 question={question}
                 stepTitle={stepTitleOf(question.name)}
+                beats={beats}
                 onOpenThread={onOpenThread}
               />
             ) : (
@@ -1763,6 +1765,8 @@ function WorkflowBeatCard(props: {
 function WorkflowStepPictures(props: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  /** The commit a question asks about: a picture taken at another is marked. */
+  readonly at?: string | null | undefined;
 }) {
   const gt = useGT();
   const nowMs = useNowMs();
@@ -1806,6 +1810,13 @@ function WorkflowStepPictures(props: {
                     ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
                     : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
                 </p>
+                {props.at === undefined || picture.commit === props.at ? null : (
+                  <p className="text-xs font-medium break-words text-warning-foreground">
+                    {picture.commit === null
+                      ? gt`Taken at an unknown commit`
+                      : gt`Taken at an older commit, ${{ commit: workflowShortCommit(picture.commit) }}`}
+                  </p>
+                )}
               </figure>
             );
           })}
@@ -1814,6 +1825,32 @@ function WorkflowStepPictures(props: {
       {picturesRefused === null ? null : (
         <p className="text-xs break-words text-muted-foreground">{picturesRefused}</p>
       )}
+    </div>
+  );
+}
+
+/** The run's pictures on a question, newest step first, each marked when taken at another commit. */
+function WorkflowQuestionPictures(props: {
+  readonly environmentId: EnvironmentId;
+  readonly beats: ReadonlyArray<WorkflowBeat>;
+  readonly at: string | null;
+}) {
+  const pictured = workflowPicturedBeats(props.beats);
+  return (
+    <div className="mt-3 border-t pt-2">
+      <p className="text-xs text-muted-foreground">
+        {pictured.length === 0 ? (
+          <T>No step of this run took a picture.</T>
+        ) : (
+          <T>The run's pictures</T>
+        )}
+      </p>
+      {pictured.map((beat) => (
+        <div key={beat.name} className="mt-2">
+          <p className="text-xs font-medium break-words">{beat.label}</p>
+          <WorkflowStepPictures environmentId={props.environmentId} beat={beat} at={props.at} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -2313,12 +2350,15 @@ function WorkflowQuestionCard({
   environmentId,
   question,
   stepTitle,
+  beats,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
   /** Its step's title, which can say where the run stands. */
   readonly stepTitle: string | null;
+  /** The run's steps, whose pictures it shows when it asks for them. */
+  readonly beats: ReadonlyArray<WorkflowBeat>;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
@@ -2383,6 +2423,13 @@ function WorkflowQuestionCard({
       {view.body ? (
         <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
       ) : null}
+      {view.pictures === null ? null : (
+        <WorkflowQuestionPictures
+          environmentId={environmentId}
+          beats={beats}
+          at={view.pictures.at}
+        />
+      )}
       {view.links.length === 0 ? null : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {view.links.map((link) => (
