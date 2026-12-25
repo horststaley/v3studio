@@ -24,6 +24,7 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useProjects } from "../../state/entities";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { usePaginatedBranches } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -873,11 +874,15 @@ interface SourceProps {
 
 function ProjectChoice({ environmentId, field, value, disabled, onChange }: SourceProps) {
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  // Until the server's projects have come, the list says nothing about a saved one.
+  const arrived = useEnvironmentShellHasSnapshot(environmentId);
   return (
     <OptionSelect
       field={field}
       value={value}
-      options={projects.map((project) => ({ value: project.id, label: project.title }))}
+      options={
+        arrived ? projects.map((project) => ({ value: project.id, label: project.title })) : null
+      }
       disabled={disabled}
       onChange={onChange}
     />
@@ -1018,7 +1023,9 @@ function MultiChoice({
   const shown = items.filter((item) =>
     label(item).toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const missing = known === null ? [] : saved.filter((item) => !listed.includes(item));
+  // Only a whole list, read without a problem, can say a saved value is no longer on it.
+  const missing =
+    known === null || problem !== null ? [] : saved.filter((item) => !listed.includes(item));
   return (
     <div className="space-y-1">
       <Combobox
@@ -1073,6 +1080,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
     useProjects().find(
       (candidate) => candidate.environmentId === environmentId && candidate.id === project,
     )?.workspaceRoot ?? null;
+  const arrived = useEnvironmentShellHasSnapshot(environmentId);
   const branches = usePaginatedBranches(
     { environmentId, cwd: open ? cwd : null, query },
     useMessages(),
@@ -1095,6 +1103,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
   ];
   const missing =
     saved !== null &&
+    lookup.error === null &&
     lookup.data !== null &&
     lookup.data.nextCursor === null &&
     !branchNames(lookup.data.refs).includes(saved);
@@ -1148,7 +1157,7 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
           <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
         </ComboboxTrigger>
       </BranchPicker>
-      {cwd === null ? (
+      {cwd === null && arrived ? (
         <p className="text-xs text-muted-foreground">
           <T>The project isn't on this server, so its branches can't be listed.</T>
         </p>
@@ -1160,6 +1169,9 @@ function BranchChoice({ environmentId, field, value, project, disabled, onChange
           </T>
         </p>
       ) : null}
+      {lookup.error === null ? null : (
+        <p className="text-xs text-muted-foreground">{lookup.error}</p>
+      )}
     </div>
   );
 }
@@ -1182,12 +1194,23 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
         })
       : null;
   const entry = entries.find((candidate) => candidate.instanceId === selection?.instanceId);
-  const optionsByInstance = getCustomModelOptionsByInstance(
+  const offered = getCustomModelOptionsByInstance(
     settings,
     providers,
     selection?.instanceId ?? null,
     selection?.model ?? null,
   );
+  // A saved model its instance no longer offers stays, shown as unavailable, not as another.
+  const listedModels = selection === null ? [] : (offered.get(selection.instanceId) ?? []);
+  const optionsByInstance =
+    selection === null ||
+    entry === undefined ||
+    listedModels.some((option) => option.slug === selection.model)
+      ? offered
+      : new Map(offered).set(selection.instanceId, [
+          ...listedModels,
+          { slug: selection.model, name: selection.model, isUnavailable: true },
+        ]);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {selection === null && !field.optional ? (
