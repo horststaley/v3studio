@@ -450,7 +450,7 @@ export const LOOP = {
     },
     dispatch: {
       kind: "model",
-      title: "Dispatcher",
+      title: "Planner",
       help: "Decides whether to build a ticket and plans the work; none uses the server's default",
       optional: true,
       group: AGENTS,
@@ -458,7 +458,7 @@ export const LOOP = {
     timeout_dispatch: {
       kind: "span",
       title: "Planning",
-      help: "Longest the dispatcher may take",
+      help: "Longest the planner may take",
       default: "30 minutes",
       group: LIMITS,
     },
@@ -509,7 +509,7 @@ export const LOOP = {
     },
     brief_dispatch: {
       kind: "long-text",
-      title: "Dispatcher's brief",
+      title: "Planner's brief",
       help: "Tells the agent that plans each ticket, or turns it down, what to do",
       blanks: BLANKS.dispatch,
       group: BRIEFS,

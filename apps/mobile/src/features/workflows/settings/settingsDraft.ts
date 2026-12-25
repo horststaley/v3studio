@@ -63,6 +63,17 @@ export const settled = (
       };
 };
 
+/** The stored form with one change made. A new edit in it outdates the carried ones. */
+export const applied = (
+  stored: SettingsDraft | undefined,
+  group: WorkflowSettingsGroup,
+  change: (draft: SettingsDraft) => SettingsDraft,
+): SettingsDraft => {
+  const before = settled(stored, group);
+  const after = change(before);
+  return after.values === before.values ? after : { ...after, carried: null };
+};
+
 export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSettingsGroup) {
   const { name } = group.declaration;
   const draft = settled(useAtomValue(draftsAtom)[environmentId]?.[name], group);
@@ -71,7 +82,7 @@ export function useSettingsDraft(environmentId: EnvironmentId, group: WorkflowSe
     const mine = all[environmentId] ?? {};
     appAtomRegistry.set(draftsAtom, {
       ...all,
-      [environmentId]: { ...mine, [name]: change(settled(mine[name], group)) },
+      [environmentId]: { ...mine, [name]: applied(mine[name], group, change) },
     });
   };
   return { draft, update };

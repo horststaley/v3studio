@@ -182,7 +182,7 @@ function GroupForm({
   const saveNow = async () => {
     if (acting.current || busy || changed === 0) return;
     acting.current = true;
-    update((current) => ({ ...current, saving: true }));
+    update((current) => ({ ...current, saving: true, carried: null }));
     const result = await save({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values: draft.values },
@@ -198,7 +198,7 @@ function GroupForm({
   const undoNow = async (version: number) => {
     if (acting.current || busy) return;
     acting.current = true;
-    update((current) => ({ ...current, saving: true }));
+    update((current) => ({ ...current, saving: true, carried: null }));
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
@@ -463,7 +463,6 @@ function GroupForm({
               ...current,
               values: group.values,
               problems: [],
-              carried: null,
             }));
             setDiscards((count) => count + 1);
           }}

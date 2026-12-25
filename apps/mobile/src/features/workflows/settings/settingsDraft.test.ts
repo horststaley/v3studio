@@ -1,7 +1,7 @@
 import type { WorkflowSettingsGroup } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { settled } from "./settingsDraft";
+import { applied, settled } from "./settingsDraft";
 
 const group = (version: number, rounds: number): WorkflowSettingsGroup => ({
   declaration: {
@@ -47,5 +47,24 @@ describe("a settings form on the phone", () => {
     };
     expect(settled(before, group(3, 3)).values).toEqual(at(5));
     expect(settled(before, group(4, 3)).values).toEqual(at(3));
+  });
+
+  it("keeps its edits when a text's own save fails late, after another device's version", () => {
+    const at = (rounds: number) => ({
+      shared: {},
+      entries: { app: { on: true, values: { rounds } } },
+    });
+    const saving = {
+      ...settled(undefined, group(2, 3)),
+      values: at(5),
+      saving: true,
+      carried: { version: 3, saved: at(3), draft: at(5) },
+    };
+    // The answer comes from the render that began the save, which knew version 2.
+    const failed = applied(saving, group(2, 3), (draft) => ({ ...draft, saving: false }));
+    expect(settled(failed, group(3, 3)).values).toEqual(at(5));
+
+    const edited = applied(failed, group(2, 3), (draft) => ({ ...draft, values: at(7) }));
+    expect(edited.carried).toBeNull();
   });
 });

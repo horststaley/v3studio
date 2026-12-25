@@ -151,6 +151,14 @@ function Brief({
   const saveNow = async () => {
     if (acting.current || locked) return;
     if (unsavedEntry) {
+      // New values on the server took the entry out of the form: the text stays here to be copied.
+      if (draft.values.entries[entry] === undefined) {
+        Dialog.alert(
+          gt`Nothing was saved`,
+          gt`This setting is no longer in the form. Go back to the settings.`,
+        );
+        return;
+      }
       update((current) => ({
         ...current,
         values: withField(current.values, entry, field.key, text),
@@ -180,10 +188,10 @@ function Brief({
     }
     setEdit((current) => (current === null ? null : { ...current, saving: false }));
     const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
+    // Still carried: another device's save may have made this one fail, and restarts the form.
     update((current) => ({
       ...current,
       saving: false,
-      carried: null,
       ...(isSettingsError(error) ? { problems: error.problems } : {}),
     }));
     if (error !== null) {

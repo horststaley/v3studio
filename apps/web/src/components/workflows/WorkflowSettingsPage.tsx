@@ -32,7 +32,7 @@ import {
   Trash2Icon,
   Undo2Icon,
 } from "lucide-react";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { type ReactNode, type RefObject, type SetStateAction, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -139,13 +139,21 @@ export function WorkflowSettingsPage({
   const gt = useGT();
   // Held above the forms, which start again whenever the server has new values.
   const [edit, setEdit] = useState<BriefEdit | null>(null);
-  const [carried, setCarried] = useState<(CarriedEdits & { readonly name: string }) | null>(null);
+  const [carried, setCarried] = useState<Readonly<Record<string, CarriedEdits | null>>>({});
   const failedRef = useRef<FailedToast | null>(null);
   const returnToRef = useRef<string | null>(null);
   const unsaved = edit !== null && edit.made === null && edit.text !== edit.base;
   useBlocker({
     shouldBlockFn: async () => {
       if (!unsaved) return false;
+      if (edit.saving) {
+        toastManager.add({
+          type: "info",
+          title: gt`Saving settings`,
+          description: gt`Wait for the settings to finish saving before leaving.`,
+        });
+        return true;
+      }
       const leave = await (requestConfirmDialog(
         gt`Leave without saving? Your changes to this text are lost.`,
         { variant: "destructive" },
@@ -201,9 +209,9 @@ export function WorkflowSettingsPage({
           away={away}
           edit={edit?.name === group.declaration.name ? edit : null}
           onEdit={setEdit}
-          carried={carried?.name === group.declaration.name ? carried : null}
+          carried={carried[group.declaration.name] ?? null}
           onCarry={(edits) =>
-            setCarried(edits === null ? null : { ...edits, name: group.declaration.name })
+            setCarried((current) => ({ ...current, [group.declaration.name]: edits }))
           }
           failedRef={failedRef}
           returnToRef={returnToRef}
@@ -254,7 +262,12 @@ function GroupEditor({
 }) {
   const gt = useGT();
   const { declaration } = group;
-  const [draft, setDraft] = useState<WorkflowSettingsValues>(() => startingValues(group, carried));
+  const [draft, setForm] = useState<WorkflowSettingsValues>(() => startingValues(group, carried));
+  // A new edit in the form outdates the carried ones.
+  const setDraft = (next: SetStateAction<WorkflowSettingsValues>) => {
+    if (carried !== null) onCarry(null);
+    setForm(next);
+  };
   const [problems, setProblems] = useState<ReadonlyArray<WorkflowSettingsProblem>>([]);
   const [saving, setSaving] = useState(false);
   // The version a save or undo made. Until the server lists it (the file loads again first),
@@ -299,6 +312,7 @@ function GroupEditor({
   const saveNow = async () => {
     if (busy || changed === 0) return;
     setSaving(true);
+    onCarry(null);
     const result = await save({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, values: draft },
@@ -315,7 +329,7 @@ function GroupEditor({
   // One text saved on its own page: the server's values with it, and none of the form's other
   // edits, which are made again on the version this save makes.
   const saveBrief = async (field: WorkflowSettingsField, text: string) => {
-    if (busy) return;
+    if (busy || edit === null) return;
     const at = shownShared ? null : picked;
     if (at !== null && group.values.entries[at] === undefined) {
       setDraft((current) => withField(current, at, field.key, text));
@@ -324,7 +338,11 @@ function GroupEditor({
     }
     const { values, carried: edits } = savedAlone(group, draft, at, field.key, text);
     setSaving(true);
-    onEdit((current) => (current === null ? null : { ...current, saving: true }));
+    // By the time the save answers, another text may be open: only this edit hears of it.
+    const sent: BriefEdit = { ...edit, saving: true };
+    const answered = (change: Partial<BriefEdit>) =>
+      onEdit((current) => (current === sent ? { ...sent, saving: false, ...change } : current));
+    onEdit(sent);
     // Before the save: the new version can be listed before the save answers.
     onCarry(edits);
     const result = await save({
@@ -333,21 +351,19 @@ function GroupEditor({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      onCarry(null);
-      onEdit((current) => (current === null ? null : { ...current, saving: false }));
+      answered({});
       if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
       return;
     }
     clearFailed();
     setProblems([]);
     setMade(result.value.version);
-    onEdit((current) =>
-      current === null ? null : { ...current, saving: false, made: result.value.version },
-    );
+    answered({ made: result.value.version });
   };
   const undoNow = async (version: number) => {
     if (busy) return;
     setSaving(true);
+    onCarry(null);
     const result = await undo({
       environmentId,
       input: { name: declaration.name, baseVersion: group.version, version },
@@ -585,7 +601,6 @@ function GroupEditor({
                 disabled={changed === 0 || busy}
                 onClick={() => {
                   setDraft(group.values);
-                  onCarry(null);
                   setProblems([]);
                   setDiscards((count) => count + 1);
                 }}

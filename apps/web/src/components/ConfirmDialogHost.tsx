@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 
 import { confirmDialogsFor } from "../confirmDialog";
 import { useOwnerWindow } from "../lib/ownerWindow";
+import { cn } from "../lib/utils";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -78,7 +79,10 @@ export function ConfirmDialogHost() {
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
-            <AlertDialogDescription className="whitespace-pre-line">
+            <AlertDialogDescription
+              // Centered at phone width, a list is hard to read.
+              className={cn("whitespace-pre-line", copy.description.includes("\n") && "text-left")}
+            >
               {copy.description}
             </AlertDialogDescription>
           ) : null}

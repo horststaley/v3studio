@@ -76,7 +76,7 @@ export const BLANKS = {
     BRANCH,
     {
       name: "plan",
-      becomes: "The dispatcher's plan for the change; once it is approved, a line that says so",
+      becomes: "The planner's plan for the change; once it is approved, a line that says so",
     },
   ],
   reviewer: [
