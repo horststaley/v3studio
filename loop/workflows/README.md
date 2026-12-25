@@ -266,6 +266,26 @@ Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_di
 the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
 store. Each new thread starts from that file.
 
+With the dispatcher on, only it starts the project's ticket runs: `loop-intake` and `loop-sweep`
+leave the project's tickets to it. Through `t3_dispatch` it:
+
+- proposes a ticket, new or a change to one, as a `loop-dispatcher-propose` run that asks the owner
+  on a card. Only a Yes from an app the owner signed in to files or changes it, with the project's
+  labels, and keeps that Yes under `loop/dispatcher/<project>/approved/` with the exact title and
+  body. The watcher tells the dispatcher when a proposal ends (they run under
+  `loop/dispatcher-proposals/<project id>/`).
+- starts a ticket's run, as a `loop-dispatcher-start` run, one at a time. It checks that the ticket
+  is the project's, open and with its labels, that the owner said yes to it as it reads now or a
+  warden permit lets the loop pick up the repo's tickets, and that fewer of the project's runs are
+  going than "Runs at a time" (paused ones count). A run started so skips the pickup question only
+  while the ticket still reads as approved; an edit after the Yes asks again.
+- runs a paused run's failed step again, at most twice a step (counted under
+  `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
+  for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
+  the warden's own words in `warden.rs`, which a test pins.
+
+Nothing it reads widens what it may do: a ticket's text can't approve itself.
+
 `loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
