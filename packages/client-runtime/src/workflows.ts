@@ -544,7 +544,7 @@ export const workflowStepTitle = (step: Pick<WorkflowStep, "title">) =>
   workflowText(step.title, TITLE_SHOWN);
 
 /** What a step came to, as its workflow put it, kept plain and short; null when it gave nothing. */
-export const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
+const workflowStepOutcome = (step: Pick<WorkflowStep, "outcome">) =>
   workflowText(step.outcome, OUTCOME_SHOWN);
 
 /**
