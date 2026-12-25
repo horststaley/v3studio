@@ -377,6 +377,7 @@ export function IssuesPage() {
       projects.find(
         (project) => project.environmentId === environmentId && project.id === projectId,
       )?.title,
+    (environmentId) => environmentLabels.get(environmentId),
   );
   const [composing, setComposing] = useState(false);
 

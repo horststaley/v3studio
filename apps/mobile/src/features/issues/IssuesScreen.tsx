@@ -284,6 +284,9 @@ export function IssuesScreen(
       projects.find(
         (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
       )?.title,
+    (environmentId) =>
+      environments.find((environment) => environment.environmentId === environmentId)
+        ?.environmentLabel,
   );
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();

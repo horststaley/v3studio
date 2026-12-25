@@ -443,15 +443,34 @@ export interface NewIssueTarget {
   readonly host: string | undefined;
   readonly scope: string;
   readonly labels: boolean;
+  /** "Project · scope", with the tracker and then the environment added while two still match. */
+  readonly label: string;
 }
+
+const STANDALONE_TRACKER_NAMES: Partial<Record<string, string>> = {
+  jira: "Jira",
+  linear: "Linear",
+  v3studio: "V3 Studio",
+};
+
+/** A tracker's name as people know it: "GitHub", "Linear", "V3 Studio". */
+const issueTrackerName = (tracker: string) =>
+  sourceControlClients.find(tracker)?.label ?? STANDALONE_TRACKER_NAMES[tracker] ?? tracker;
+
+/** Adds `more` to each label another label still matches, so every choice reads apart. */
+const tellApart = (labels: ReadonlyArray<string>, more: (index: number) => string) =>
+  labels.map((label, index) =>
+    labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${label} · ${more(index)}`,
+  );
 
 /** Each scope a listing covers whose tracker can file issues, once per project and scope. */
 export function newIssueTargets(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   projectTitle: (environmentId: EnvironmentId, projectId: ProjectId) => string | undefined,
+  environmentLabel: (environmentId: EnvironmentId) => string | undefined = () => undefined,
 ): NewIssueTarget[] {
   const seen = new Set<string>();
-  return answers.flatMap(([environmentId, answer]) =>
+  const targets = answers.flatMap(([environmentId, answer]) =>
     (answer.scopes ?? []).flatMap((scope) => {
       const tracker = answer.trackers.find(
         (candidate) =>
@@ -475,6 +494,15 @@ export function newIssueTargets(
       ];
     }),
   );
+  const withTracker = tellApart(
+    targets.map((target) => `${target.projectTitle} · ${target.scope}`),
+    (index) => issueTrackerName(targets[index]!.tracker),
+  );
+  const labels = tellApart(withTracker, (index) => {
+    const environmentId = targets[index]!.environmentId;
+    return environmentLabel(environmentId) ?? environmentId;
+  });
+  return targets.map((target, index) => ({ ...target, label: labels[index]! }));
 }
 
 /** Label names typed into one field, separated by commas. */

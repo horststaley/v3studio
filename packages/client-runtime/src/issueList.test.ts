@@ -310,6 +310,7 @@ describe("newIssueTargets", () => {
         host: "v3studio",
         scope: "GEN",
         labels: true,
+        label: "API · GEN",
       },
       {
         environmentId,
@@ -319,7 +320,38 @@ describe("newIssueTargets", () => {
         host: "v3studio",
         scope: "GEN",
         labels: true,
+        label: "Web · GEN",
       },
+    ]);
+  });
+
+  it("names the tracker, then the environment, only where two choices would read alike", () => {
+    const linear = answer(
+      [tracker("v3studio", "v3studio", true), tracker("linear", "linear.app", true)],
+      [
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "linear" as IssueTrackerKind, scope: "GEN" },
+        { projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "OPS" },
+      ],
+    );
+    const other = "env-2" as EnvironmentId;
+    const elsewhere = answer(
+      [tracker("v3studio", "v3studio", true)],
+      [{ projectId: api, tracker: "v3studio" as IssueTrackerKind, scope: "GEN" }],
+    );
+    const labels = newIssueTargets(
+      [
+        [environmentId, linear],
+        [other, elsewhere],
+      ],
+      () => "API",
+      (id) => (id === other ? "Big Box" : undefined),
+    ).map((target) => target.label);
+    expect(labels).toEqual([
+      "API · GEN · V3 Studio · env-1",
+      "API · GEN · Linear",
+      "API · OPS",
+      "API · GEN · V3 Studio · Big Box",
     ]);
   });
 

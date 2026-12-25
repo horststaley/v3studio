@@ -46,7 +46,6 @@ export function NewIssueDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const target = targets[targetIndex] ?? targets[0];
-  const targetLabel = (option: NewIssueTarget) => `${option.projectTitle} · ${option.scope}`;
 
   const submit = async () => {
     if (target === undefined || busy || title.trim() === "") return;
@@ -96,7 +95,7 @@ export function NewIssueDialog({
             <T>New issue</T>
           </DialogTitle>
           {target === undefined ? null : (
-            <DialogDescription>{gt`Filed in ${{ target: targetLabel(target) }}.`}</DialogDescription>
+            <DialogDescription>{gt`Filed in ${{ target: target.label }}.`}</DialogDescription>
           )}
         </DialogHeader>
         <DialogPanel>
@@ -119,7 +118,7 @@ export function NewIssueDialog({
                   onValueChange={(next) => setTargetIndex(Number(next))}
                 >
                   <SelectTrigger id={`${formId}-target`} size="sm">
-                    <SelectValue>{target === undefined ? null : targetLabel(target)}</SelectValue>
+                    <SelectValue>{target === undefined ? null : target.label}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     {targets.map((option, index) => (
@@ -127,7 +126,7 @@ export function NewIssueDialog({
                         key={`${option.environmentId}:${option.projectId}:${option.tracker}:${option.scope}`}
                         value={String(index)}
                       >
-                        {targetLabel(option)}
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SelectPopup>

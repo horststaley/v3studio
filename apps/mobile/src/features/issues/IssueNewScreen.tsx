@@ -13,8 +13,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
 import { issueCommandError } from "./issuePresentation";
 
-const targetLabel = (target: NewIssueTarget) => `${target.projectTitle} · ${target.scope}`;
-
 /** Files an issue in one of the list's scopes, then opens it. */
 export function IssueNewScreen({
   route,
@@ -75,7 +73,7 @@ export function IssueNewScreen({
     <PullRequestSheetContent
       busy={busy}
       title={gt`New issue`}
-      subtitle={target === undefined ? "" : gt`Filed in ${{ target: targetLabel(target) }}.`}
+      subtitle={target === undefined ? "" : gt`Filed in ${{ target: target.label }}.`}
       footer={
         <Button
           fullWidth
@@ -99,7 +97,7 @@ export function IssueNewScreen({
               className="flex-row items-center gap-3 px-4 py-3 active:opacity-70"
             >
               <Text className="min-w-0 flex-1 text-base" numberOfLines={1}>
-                {targetLabel(option)}
+                {option.label}
               </Text>
               {index === targetIndex ? (
                 <SymbolView name="checkmark" size={14} tintColorClassName="accent-icon" />
