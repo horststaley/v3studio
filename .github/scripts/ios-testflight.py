@@ -5,14 +5,13 @@
   ios-testflight.py check-export IOS_DIR EXPORT_DIR TEAM BUILD_NUMBER
 
 Signing the archive with a certificate would make a new Apple Development one on every run, and an
-unsigned archive loses the entitlements the export signs with, so the archive is signed ad hoc with
-each target's own. Both commands check the app and every extension against the Xcode project that
-`expo prebuild` made in IOS_DIR: bundle ID, build number and entitlements; the export, also its team
-and that it can't be debugged.
+unsigned archive has no entitlements for the export to sign with, so it is archived unsigned, then
+signed ad hoc, which needs no certificate, with each target's own. Both commands check the app and
+every extension against the Xcode project that `expo prebuild` made in IOS_DIR: bundle ID, build
+number and entitlements; the export, also its team and that it can't be debugged.
 """
 
 import json
-import os
 import pathlib
 import plistlib
 import re
@@ -119,21 +118,13 @@ def sign_ad_hoc(app, targets, work):
 def archive(ios_dir, archive_path, team, build):
     workspace = only(ios_dir.glob("*.xcworkspace"), "Xcode workspace")
     targets = project_targets(ios_dir, team)
-    mode = os.environ.get("GEN174_MODE", "xcode")
-    signing = (
-        ["CODE_SIGNING_ALLOWED=NO"]
-        if mode == "codesign"
-        else ["CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=-", "PROVISIONING_PROFILE_SPECIFIER=", "AD_HOC_CODE_SIGNING_ALLOWED=YES"]
-    )
     subprocess.run(
         ["xcodebuild", "archive", "-workspace", str(workspace), "-scheme", workspace.stem, "-configuration", "Release",
-         "-destination", "generic/platform=iOS", "-archivePath", str(archive_path), "-quiet",
-         f"DEVELOPMENT_TEAM={team}", *signing],
+         "-destination", "generic/platform=iOS", "-archivePath", str(archive_path), "-quiet", "CODE_SIGNING_ALLOWED=NO"],
         check=True,
     )
     app = only((archive_path / "Products/Applications").glob("*.app"), "app in the archive")
-    if mode == "codesign":
-        sign_ad_hoc(app, targets, archive_path.parent)
+    sign_ad_hoc(app, targets, archive_path.parent)
     check(app, targets, team, build, exported=False)
 
 
@@ -148,6 +139,6 @@ def check_export(ios_dir, export_dir, team, build):
 if __name__ == "__main__":
     commands = {"archive": archive, "check-export": check_export}
     if len(sys.argv) != 6 or sys.argv[1] not in commands:
-        fail(__doc__.strip().splitlines()[2].strip())
+        fail("Usage: " + " | ".join(line.strip() for line in __doc__.splitlines()[2:4]))
     ios, path, team_id, build_number = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4], sys.argv[5]
     commands[sys.argv[1]](ios.resolve(), path.resolve(), team_id, build_number)

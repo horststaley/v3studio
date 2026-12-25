@@ -15,13 +15,9 @@ permissions:
 
 jobs:
   archive:
-    name: Archive ad hoc (${{ matrix.mode }})
+    name: Archive ad hoc
     runs-on: xcode-27
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [xcode, codesign]
     env:
       APP_VARIANT: production
       EXPO_NO_GIT_STATUS: "1"
@@ -29,7 +25,6 @@ jobs:
       T3CODE_APPLE_TEAM_ID: ABCDE12345
       T3CODE_IOS_BUILD_NUMBER: ${{ github.run_number }}
       NODE_OPTIONS: --max-old-space-size=4096
-      GEN174_MODE: ${{ matrix.mode }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -72,4 +67,5 @@ jobs:
             codesign -d --entitlements - --xml "$b" | plutil -p - || true
           done
           plutil -p "$RUNNER_TEMP/V3Studio.xcarchive/Info.plist"
+          ls "$RUNNER_TEMP/V3Studio.xcarchive/dSYMs" || true
           security find-identity -p codesigning || true

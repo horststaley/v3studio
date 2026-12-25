@@ -3,10 +3,11 @@ name: iOS TestFlight
 # Builds the iPhone app for the App Store on GitHub's macOS runner and uploads it to TestFlight
 # under the owner's Apple team. Started by hand only, from main, or from horststaley/workflows-loop
 # until that branch merges (see the ref check). Its job is the only one that runs in the
-# `apple-testflight` environment, which holds the App Store Connect key Xcode signs through:
-# Xcode registers what the app needs and signs with Apple's cloud-managed distribution
-# certificate, so no certificate or provisioning profile is stored in the repository or in
-# GitHub; what Xcode makes on the runner goes with it. See docs/operations/03_release.md.
+# `apple-testflight` environment, which holds the App Store Connect key Xcode signs through. The
+# archive is signed ad hoc, without the key; only the export signs for the App Store, with Apple's
+# cloud-managed distribution certificate, so no certificate or provisioning profile is stored in
+# the repository or in GitHub; what Xcode makes on the runner goes with it. See
+# docs/operations/03_release.md.
 on:
   workflow_dispatch:
     inputs:
@@ -117,10 +118,16 @@ jobs:
         working-directory: apps/mobile
         run: ./node_modules/.bin/expo prebuild --clean --platform ios
 
-      # The key is on disk only for this step. Xcode signs the archive through it, then signs the
-      # export for the App Store and uploads it.
-      - name: Build and upload
-        working-directory: apps/mobile/ios
+      # No Apple key and no certificate: archived unsigned, then signed ad hoc with each target's
+      # entitlements, for the export to sign with. Signing it for real would make a new Apple
+      # Development certificate on every run, its key lost with the runner, until Apple allows no more.
+      - name: Archive
+        run: python3 .github/scripts/ios-testflight.py archive apps/mobile/ios "$RUNNER_TEMP/V3Studio.xcarchive" "$T3CODE_APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
+
+      # The key is on disk only for this step. Xcode signs the export for the App Store with
+      # Apple's cloud-managed distribution certificate, first to a file that is checked, then to
+      # App Store Connect.
+      - name: Sign, check and upload
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -133,34 +140,11 @@ jobs:
           # Named as App Store Connect names it, which Xcode may expect.
           key_path="$work/AuthKey_${APPLE_API_KEY_ID}.p8"
           (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
-          auth=(
-            -allowProvisioningUpdates
-            -authenticationKeyPath "$key_path"
-            -authenticationKeyID "$APPLE_API_KEY_ID"
-            -authenticationKeyIssuerID "$APPLE_API_ISSUER"
-          )
-          # Xcode needs only the file. Nothing the archive runs, the JavaScript bundling among
-          # it, gets the key itself in its environment.
+          # Xcode needs only the file.
           unset APPLE_API_KEY
 
-          shopt -s nullglob
-          workspaces=(*.xcworkspace)
-          if [[ ${#workspaces[@]} -ne 1 ]]; then
-            echo "::error::Expected one Xcode workspace, found ${#workspaces[@]}."
-            exit 1
-          fi
-          workspace="${workspaces[0]}"
-
-          xcodebuild archive \
-            -workspace "$workspace" \
-            -scheme "${workspace%.xcworkspace}" \
-            -configuration Release \
-            -destination generic/platform=iOS \
-            -archivePath "$work/app.xcarchive" \
-            "${auth[@]}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
-
-          cat > "$work/ExportOptions.plist" <<EOF
+          export_to() {
+            cat > "$work/$1.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -168,7 +152,7 @@ jobs:
             <key>method</key>
             <string>app-store-connect</string>
             <key>destination</key>
-            <string>upload</string>
+            <string>$1</string>
             <key>signingStyle</key>
             <string>automatic</string>
             <key>teamID</key>
@@ -180,11 +164,35 @@ jobs:
           </dict>
           </plist>
           EOF
-          xcodebuild -exportArchive \
-            -archivePath "$work/app.xcarchive" \
-            -exportOptionsPlist "$work/ExportOptions.plist" \
-            -exportPath "$work/export" \
-            "${auth[@]}"
+            xcodebuild -exportArchive \
+              -archivePath "$RUNNER_TEMP/V3Studio.xcarchive" \
+              -exportOptionsPlist "$work/$1.plist" \
+              -exportPath "$work/$1" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$key_path" \
+              -authenticationKeyID "$APPLE_API_KEY_ID" \
+              -authenticationKeyIssuerID "$APPLE_API_ISSUER" 2>&1 | tee "$work/$1.log" && return
+            if grep -qi 'maximum number of certificates' "$work/$1.log"; then
+              echo "::error::Nothing was uploaded: the Apple Developer account has as many certificates as Apple allows. Revoke the Apple Development ones named Created via API under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list), then run this workflow again. See docs/operations/03_release.md."
+            fi
+            return 1
+          }
+          export_to export
+          python3 .github/scripts/ios-testflight.py check-export apps/mobile/ios "$work/export" "$APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
+          export_to upload
+
+      # A development certificate made here would have its key in this runner's keychain, which
+      # starts with none.
+      - name: Check that no development certificate was made
+        if: always()
+        run: |
+          if ! identities="$(security find-identity -p codesigning)"; then
+            echo "::warning::The keychain could not be read, so this run may have made an Apple Development certificate."
+          elif [[ "$identities" == *"Apple Development"* ]]; then
+            echo "::warning::This run made an Apple Development certificate, which nothing can use again: revoke it under Certificates, Identifiers & Profiles, Certificates (https://developer.apple.com/account/resources/certificates/list)."
+          else
+            echo "No development certificate was made."
+          fi
 
       - name: Summarize
         env:
