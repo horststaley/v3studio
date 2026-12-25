@@ -27,6 +27,8 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+
 export const KIND = IssueTrackerKind.make("v3studio");
 const HOST = "v3studio";
 const URL_PREFIX = "v3studio://tickets/";
@@ -77,7 +79,8 @@ const EVERYTHING: IssueViewerPermissions = {
 };
 
 const KEY = /^([A-Z][A-Z0-9]*)-([1-9][0-9]*)$/;
-const PULL_REQUEST_URL = /https?:\/\/[^\s/()<>]+\/([^\s/()<>]+\/[^\s/()<>]+)\/pull\/([1-9][0-9]*)/g;
+/** A web address in text, without the punctuation a sentence may end it with. */
+const WEB_URL = /https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/g;
 
 const issueUrl = (key: string) => `${URL_PREFIX}${key}`;
 
@@ -218,15 +221,16 @@ const toEvents = (rows: ReadonlyArray<HistoryRow>): IssueEvent[] =>
 function linkedPullRequests(texts: ReadonlyArray<string>): IssueLinkedPullRequest[] {
   const seen = new Map<string, IssueLinkedPullRequest>();
   for (const text of texts) {
-    for (const match of text.matchAll(PULL_REQUEST_URL)) {
-      const url = match[0];
-      if (seen.has(url)) continue;
-      const repository = match[1]!;
-      const number = Number(match[2]);
-      seen.set(url, {
-        repository,
-        number,
-        title: `${repository}#${number}`,
+    for (const [url] of text.matchAll(WEB_URL)) {
+      // Any git host's change request, as the source-control definitions read its address.
+      const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+      if (link === undefined) continue;
+      const id = `${link.host}/${link.repository}#${link.number}`;
+      if (seen.has(id)) continue;
+      seen.set(id, {
+        repository: link.repository,
+        number: link.number,
+        title: `${link.repository}#${link.number}`,
         url,
         state: "open",
         isDraft: false,
@@ -503,7 +507,13 @@ export const make = Effect.gen(function* () {
       const offset =
         input.cursor !== undefined && /^\d+$/.test(input.cursor) ? Number(input.cursor) : 0;
       const query = input.query?.trim() ?? "";
-      const reference = /^(?:[A-Z][A-Z0-9]*-|#)?([1-9][0-9]*)$/i.exec(query);
+      // A key or number names a ticket only under this prefix, not another prefix's same number.
+      const reference = /^(?:([A-Z][A-Z0-9]*)-|#)?([1-9][0-9]*)$/i.exec(query);
+      const number =
+        reference === null ||
+        (reference[1] !== undefined && reference[1].toUpperCase() !== input.scope)
+          ? null
+          : Number(reference[2]);
       const conditions = [
         sql`i.prefix = ${input.scope}`,
         ...(input.state === "all"
@@ -524,7 +534,7 @@ export const make = Effect.gen(function* () {
           ? []
           : [
               sql`(i.title LIKE ${likePattern(query)} ESCAPE '\\' OR i.body LIKE ${likePattern(query)} ESCAPE '\\'${
-                reference === null ? sql`` : sql` OR i.number = ${Number(reference[1])}`
+                number === null ? sql`` : sql` OR i.number = ${number}`
               })`,
             ]),
       ];

@@ -178,6 +178,14 @@ describe("BuiltInIssueTracker", () => {
                 body: "The loop opened https://github.com/acme/app/pull/12 for this.",
               }),
             );
+            // Any git host's change request counts, and a sentence's full stop is not part of it.
+            yield* as(owner)(
+              tracker.comment!({
+                ...at,
+                key,
+                body: "Also https://gitlab.com/acme/app/-/merge_requests/7. And https://github.com/acme/app/pull/12 again.",
+              }),
+            );
             return yield* tracker.getIssue({ ...at, key });
           }),
         );
@@ -202,7 +210,10 @@ describe("BuiltInIssueTracker", () => {
             pullRequest.repository,
             pullRequest.number,
           ]),
-          [["acme/app", 12]],
+          [
+            ["acme/app", 12],
+            ["acme/app", 7],
+          ],
         );
         assert.deepStrictEqual(
           detail.states.map((state) => state.name),
@@ -242,6 +253,7 @@ describe("BuiltInIssueTracker", () => {
               labelled: yield* list({ state: "all", labels: ["loop"] }),
               byWord: yield* list({ state: "all", query: "else" }),
               byKey: yield* list({ state: "all", query: loopTicket.key }),
+              byOtherPrefix: yield* list({ state: "all", query: "OPS-1000" }),
               refused: refused.detail,
             };
           }),
@@ -252,6 +264,7 @@ describe("BuiltInIssueTracker", () => {
         assert.deepStrictEqual(result.labelled, ["GEN-1000"]);
         assert.deepStrictEqual(result.byWord, ["GEN-1001"]);
         assert.deepStrictEqual(result.byKey, ["GEN-1000"]);
+        assert.deepStrictEqual(result.byOtherPrefix, []);
         assert.include(result.refused, "Shipped");
       }),
     ),
