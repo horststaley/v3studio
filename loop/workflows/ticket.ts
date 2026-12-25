@@ -590,11 +590,6 @@ export const ticket = workflow(
     // Heads whose checks the merge waited for once: a check that never reports goes to the owner.
     const waitedHeads = new Set<string>();
     /**
-     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
-     * stops.
-     */
-    /**
      * The PR read again before the owner is asked or the gate again: a closed or retargeted PR
      * stops the run, and `moved` when its head is no longer `head`.
      */
@@ -619,11 +614,17 @@ export const ticket = workflow(
       }
       return null;
     });
+    /**
+     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
+     * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
+     * stops.
+     */
     const gateAndLand = Effect.fn(function* (round: number, head: string, held: string | null) {
       // Screens no one who can see looked at: the owner decides before the gate is asked.
       if (held !== null && !askedHeads.has(head)) {
-        if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved")
+        if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
+        }
         yield* askMerge(round, head, proving.mergeWhy(proofs, head, held));
       }
       for (let attempt = 1; ; attempt++) {
