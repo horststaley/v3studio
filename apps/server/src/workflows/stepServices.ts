@@ -15,6 +15,7 @@ import { checkOptions } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
+import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
@@ -127,7 +128,13 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+/** The run's own pictures, from the step that is running: who took each, and who looked. */
+export class RunPictures extends Context.Service<
+  RunPictures,
+  { readonly seen: Effect.Effect<PicturesSeen> }
+>()("t3/workflows/stepServices/RunPictures") {}
+
+export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences | RunPictures;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -225,6 +232,7 @@ export const forStep = (
   keyValues: KeyValues["Service"],
   link: EngineLink["Service"],
   forge: WorkflowForge["Service"],
+  pictures: WorkflowPictures["Service"] | undefined,
   runId: string,
   name: string,
 ): Context.Context<InStep> => {
@@ -232,6 +240,16 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(
+      RunPictures,
+      RunPictures.of({
+        // A server without pictures has none, and no step was shown any.
+        seen:
+          pictures === undefined
+            ? Effect.succeed({ pictures: [], viewed: [] })
+            : pictures.seen(runId).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+      }),
+    ),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,
@@ -554,3 +572,10 @@ export const runs = (filter?: {
       limit,
     });
   });
+
+/**
+ * This run's pictures, which its agents took in loop boxes: each one's step, the role that took
+ * it and the commit its checkout started at, oldest first; and the steps that were shown at least
+ * one of them. Inside `step` or `onEnd` only: the answer changes.
+ */
+export const pictures = Effect.flatMap(RunPictures, (run) => run.seen);

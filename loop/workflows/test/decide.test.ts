@@ -7,7 +7,11 @@ import {
   gateDescription,
   gateStatusProblem,
   movesToStarted,
+  NO_PICTURES_LINE,
+  NOT_LOOKED_LINE,
   notOurs,
+  PHONE_LINE,
+  picturesHold,
 } from "../lib/decide.ts";
 import { verdictOutcome } from "../lib/words.ts";
 import type { Pull, Verdict } from "../lib/schemas.ts";
@@ -268,5 +272,62 @@ describe("a review's outcome", () => {
         verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
       ),
     ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+  });
+});
+
+describe("picturesHold", () => {
+  const held = (over: Partial<Parameters<typeof picturesHold>[0]> = {}) =>
+    picturesHold({
+      files: ["apps/web/src/page.tsx"],
+      complete: true,
+      paths: ["apps/web/**"],
+      phone: ["apps/mobile/**"],
+      pictures: 2,
+      viewed: ["review/1/kimi"],
+      reviewers: ["kimi", "glm"],
+      seeing: ["kimi"],
+      round: 1,
+      who: (name) => name.toUpperCase(),
+      ...over,
+    });
+
+  it("lets a screen change pass once a reviewer whose model reads images was shown its pictures", () => {
+    expect(held()).toEqual({
+      hold: null,
+      points: [
+        "KIMI looked at the pictures",
+        "GLM's model can't read images: it didn't look at the screens",
+      ],
+    });
+  });
+
+  it("holds a screen change with no pictures, or none a reviewer who can see was shown", () => {
+    expect(held({ pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
+    expect(held({ viewed: [] }).hold).toBe(NOT_LOOKED_LINE);
+    // Shown in an earlier round, or to a reviewer that can't read images, doesn't count.
+    expect(held({ viewed: ["review/0/kimi", "review/1/glm", "build"] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ seeing: [] }).hold).toBe(NOT_LOOKED_LINE);
+    expect(held({ viewed: [] }).points).toEqual([
+      "KIMI didn't look at the pictures",
+      "GLM's model can't read images: it didn't look at the screens",
+    ]);
+  });
+
+  it("always holds a phone app's change, with the screens' line too when they weren't seen", () => {
+    expect(held({ files: ["apps/mobile/App.tsx"] }).hold).toBe(PHONE_LINE);
+    expect(held({ files: ["apps/mobile/App.tsx", "apps/web/x.tsx"], pictures: 0 }).hold).toBe(
+      `${PHONE_LINE} ${NO_PICTURES_LINE}`,
+    );
+  });
+
+  it("passes a change that touches no screen, by its globs, and says nothing of the reviewers", () => {
+    expect(held({ files: ["apps/website/page.tsx", "apps/server/web.ts"], pictures: 0 })).toEqual({
+      hold: null,
+      points: [],
+    });
+  });
+
+  it("counts a list of files GitHub cut short as changing a screen", () => {
+    expect(held({ files: ["lib/a.ts"], complete: false, pictures: 0 }).hold).toBe(NO_PICTURES_LINE);
   });
 });
