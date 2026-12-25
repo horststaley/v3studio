@@ -257,6 +257,49 @@ What a maintainer could get wrong:
 }
 ```
 
+## A project's dispatcher
+
+A project that turns on "Project dispatcher" in the app gets one thread its runs wake: a run of
+`loop-dispatcher` makes it in its first agent step, in a loop box under the `dispatcher` role, and
+each wake is a later step that continues it, naming that role again. It is listed in the sidebar.
+Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_dispatch`, which reads
+the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
+store. Each new thread starts from that file.
+
+`loop-dispatch-watch` looks every minute. It tells the dispatcher once when a ticket's run ends,
+pauses on a failed step (each pause again is another event), asks the owner a question, or its
+review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
+are going and no open ticket of the project's labels is left without a run (the tracker is read
+for that at most every five minutes). Its first look at a project only notes the runs as they are.
+What a maintainer could get wrong:
+
+- Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
+  in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
+  batch took which events, so a batch run again after a restart sends the same ones, and journals
+  the message. Never move that bookkeeping into memory.
+- One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
+  oldest of the hour's wakes is an hour old, and events wait in the queue. A thread busy with a
+  turn, a question or background work is tried again each minute, for a day, then the run pauses
+  for the owner; a wake never interrupts a turn.
+- Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
+- A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
+  next run, which continues the same thread. A run stopped or cancelled by hand stays ended until
+  the owner turns the dispatcher off and on. Turning it off cancels the run.
+- The settings can name an earlier thread only if a dispatcher run of the project made it.
+
+Before a project turns it on, the server's machine needs:
+
+1. The warden and `loop-box` built from this version, which know the `dispatcher` role. The
+   warden gives its sessions a reviewer's token: the code, the PRs and their checks, read-only.
+2. An image for the `dispatcher` role in the project's `images` in the box config (the `dispatch`
+   image will do), so its steps start a box.
+3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
+   the dispatcher's steps: `thread`, `thread/new` and each `wake/<n>/<try>` and `wake/<n>`.
+4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
+   one named, it is Opus 5.5 on the builder's instance.
+
+A project whose agents run in a linked `environment` can't turn it on.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's

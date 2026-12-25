@@ -67,6 +67,15 @@ export interface RunSummary {
   readonly subject: WorkflowRunSubject | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
+  /** How many times in a row a failing step has paused it. */
+  readonly pauses: number;
+  /** The question it asks a person now, with that asking of it; null when it asks none. */
+  readonly question: {
+    readonly name: string;
+    readonly kind: string | null;
+    readonly title: string | null;
+    readonly asking: string | null;
+  } | null;
 }
 export interface RunFilter {
   readonly workflow?: string | undefined;

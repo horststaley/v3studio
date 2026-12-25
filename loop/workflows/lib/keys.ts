@@ -24,3 +24,18 @@ export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
 
 /** The trainer jobs an experiment run recorded before submitting them, which its cleanup ends. */
 export const experimentJobs = (runId: string) => `archimedes/jobs/${runId}/`;
+
+/** A project's dispatcher runs, one per generation: `<prefix><generation>/`. */
+export const dispatcherRuns = (project: string) => `loop/dispatcher/${project}/runs/`;
+
+/** What the watcher keeps for a project's dispatcher: the events told, queued and sent. */
+export const dispatcherWatched = (project: string) => `loop/dispatcher/${project}/watched/`;
+
+/** The threads a project's dispatcher runs made, and the last, which its next run goes on in. */
+export const dispatcherThread = (project: string) => `loop/dispatcher/${project}/thread/`;
+
+/** Where a project's dispatcher keeps its project file; the server's `t3_dispatch` writes it. */
+export const dispatcherNotes = (projectId: string) => `dispatcher/${projectId}/notes`;
+
+/** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
+export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
