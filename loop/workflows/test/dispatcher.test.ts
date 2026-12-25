@@ -321,6 +321,36 @@ describe("a project's dispatcher", () => {
     for (const title of ["GEN-1680", "GEN-1681", "GEN-1682"]) expect(told).toContain(title);
     expect(told).toContain("Runs going: 3 of 6.");
   });
+  it("tells a long backlog a batch at a time, the rest without waiting for news", async () => {
+    const w = world({ runs: 6, wakes: 6 }, { batch: 2 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            for (const title of ["GEN-1690 One", "GEN-1691 Two", "GEN-1692 Three"]) {
+              yield* w.ticket("end", title);
+            }
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns);
+    expect(told.map((turn) => turn.step)).toEqual(["wake/1/0", "wake/2/0", "wake/3/0"]);
+    // Two in the first message, the third in the next; each once.
+    const titles = (prompt = "") => prompt.match(/GEN-169\d/g) ?? [];
+    expect([titles(told[1]?.prompt).length, titles(told[2]?.prompt).length]).toEqual([2, 1]);
+    expect([...titles(told[1]?.prompt), ...titles(told[2]?.prompt)].toSorted()).toEqual([
+      "GEN-1690",
+      "GEN-1691",
+      "GEN-1692",
+    ]);
+  });
+
   it("ends a run whose thread takes no wake, without pausing, and the next run tells it once", async () => {
     const w = world({ runs: 1, wakes: 6 }, { refused: new Set(["wake/2/0"]) });
     let status: string | undefined;

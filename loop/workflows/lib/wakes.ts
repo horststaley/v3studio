@@ -186,16 +186,31 @@ export const watch = (
 };
 
 /**
- * The batch `n` of run `run` takes: what was queued since the last batch sent, or, when this batch
- * already took its events before a restart, the same ones again. They count as sent only once the
- * wake has gone (`sentAt`), so a run that ends first leaves them to the next. Events already sent
- * are dropped from the queue.
+ * The most events one message tells. A line is at most about 1,400 characters (two quotes of 300,
+ * each escaped at worst to double), so a batch stays well under the server's 120,000 a message:
+ * one over it would be refused every time, and its events never told.
  */
-export const take = (state: Watched, run: string, n: number) => {
+export const BATCH_MOST = 50;
+
+/**
+ * The batch `n` of run `run` takes: the oldest `most` queued since the last batch sent, or,
+ * when this batch already took its events before a restart, the same ones again. They count as
+ * sent only once the wake has gone (`sentAt`), so a run that ends first leaves them to the next.
+ * Events already sent are dropped from the queue; `more` is whether any are left for the next.
+ */
+export const take = (state: Watched, run: string, n: number, most = BATCH_MOST) => {
   const again = state.batch !== null && state.batch.run === run && state.batch.n === n;
   const from = again && state.batch !== null ? state.batch.from : state.delivered;
-  const upTo = again && state.batch !== null ? state.batch.upTo : state.next - 1;
+  const waiting = state.queue
+    .map((entry) => entry.seq)
+    .filter((seq) => seq > from)
+    .toSorted((a, b) => a - b);
+  const upTo =
+    again && state.batch !== null
+      ? state.batch.upTo
+      : Math.min(state.next - 1, waiting[most - 1] ?? state.next - 1);
   return {
+    more: state.next - 1 > upTo,
     state: {
       ...state,
       batch: { run, n, from, upTo },

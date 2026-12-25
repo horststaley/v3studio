@@ -40,6 +40,8 @@ export const world = (
     readonly busy?: ReadonlySet<string>;
     /** How many of the newest ticket runs a look reads. */
     readonly newest?: number;
+    /** The most events one message tells. */
+    readonly batch?: number;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
@@ -85,6 +87,7 @@ export const world = (
   write(dispatcher);
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
   process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
+  process.env["LOOP_TEST_BATCH"] = String(options.batch ?? 50);
 
   const turns: Array<Turn> = [];
   const threads = new Map<string, string>();

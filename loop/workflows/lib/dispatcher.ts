@@ -20,6 +20,7 @@ import {
   Watched,
   wakeText,
   watch as watchRuns,
+  BATCH_MOST,
 } from "./wakes.ts";
 
 const { workflow, step, agent, sleep, wait, title, stop, skip, start, store, issues, every } = T3;
@@ -59,7 +60,12 @@ const Earlier = Schema.Union([
   Schema.Struct({ thread: Schema.NullOr(Schema.String) }),
   Schema.Struct({ unknown: Schema.String }),
 ]);
-const Batch = Schema.Struct({ count: Schema.Number, text: Schema.String });
+const Batch = Schema.Struct({
+  count: Schema.Number,
+  text: Schema.String,
+  /** Whether events were left for the next batch, which then waits for no nudge. */
+  more: Schema.optional(Schema.Boolean),
+});
 const Clock = Schema.Struct({
   now: Schema.Number,
   sent: Schema.Array(Schema.Number),
@@ -75,6 +81,8 @@ export const dispatcherWorkflow = (
   ticketWorkflow: string,
   /** How many of the newest ticket runs a look reads; fewer in tests. */
   newest = 500,
+  /** The most events one message tells; fewer in tests. */
+  batchMost = BATCH_MOST,
 ) => {
   /** Every run of the project's with `status`, a page at a time. */
   const allWith = Effect.fn("allWith")(function* (
@@ -311,14 +319,18 @@ export const dispatcherWorkflow = (
         ),
       );
 
+      // Whether the last batch left events queued: the next takes them without a nudge.
+      let more = false;
       for (let n = 1; n <= WAKES_PER_RUN; n++) {
-        yield* wait(`events/${n}`, {
-          channel: `events/${name}`,
-          returns: Schema.Unknown,
-          // A lost nudge is made up for within the hour.
-          timeout: "1 hour",
-          label: kept,
-        });
+        if (!more) {
+          yield* wait(`events/${n}`, {
+            channel: `events/${name}`,
+            returns: Schema.Unknown,
+            // A lost nudge is made up for within the hour.
+            timeout: "1 hour",
+            label: kept,
+          });
+        }
         // Turned off with no project's on, no watcher cancels it, so it ends itself within the
         // hour. Moved to another V3 Studio project, it ends so the next run starts a thread there;
         // what is queued waits for that run.
@@ -331,19 +343,23 @@ export const dispatcherWorkflow = (
           { returns: Batch, label: kept },
           Effect.gen(function* () {
             let events: ReadonlyArray<WakeEvent> = [];
+            let left = false;
             yield* watched.update((state) => {
               if (Option.isNone(state)) return undefined;
-              const taken = take(state.value, run.id, n);
+              const taken = take(state.value, run.id, n, batchMost);
               events = taken.events;
+              left = taken.more;
               return taken.state;
             });
             const listed = yield* ticketRunsOf(name, d.project);
             return {
               count: events.length,
               text: wakeText(name, events, { going: listed.filter(going).length, number: d.runs }),
+              more: left,
             };
           }),
         );
+        more = batch.more === true;
         if (batch.count === 0) continue;
         let delivered = false;
         for (let k = 0; k < BUSY_TRIES && !delivered; k++) {

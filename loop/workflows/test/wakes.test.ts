@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { capDelay, eventOf, type Listed, quote, sentAt, take, watch } from "../lib/wakes.ts";
+import {
+  BATCH_MOST,
+  capDelay,
+  eventOf,
+  type Listed,
+  quote,
+  sentAt,
+  take,
+  wakeText,
+  watch,
+} from "../lib/wakes.ts";
 
 const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => ({
   id,
@@ -84,6 +94,23 @@ describe("waking a project's dispatcher", () => {
     expect(take(after, "run-1", 3).events).toEqual([]);
     // The brief a run goes on in the thread with counts for the cap, and sends no events.
     expect(sentAt(after, 300)).toMatchObject({ sent: [100, 200, 300], delivered: 3 });
+  });
+
+  it("tells at most a batch's worth in one message, well under the server's limit", () => {
+    const ids = Array.from({ length: BATCH_MOST + 7 }, (_, index) => String(index + 1));
+    const long = `"${"\\".repeat(400)}"`;
+    const told = watch(
+      watch(undefined, [], busy, 0).state,
+      ids.map((id) => run(id, "completed", { title: long, detail: long })),
+      busy,
+      1,
+    ).state;
+    const first = take(told, "run-1", 1);
+    expect([first.events.length, first.more]).toEqual([BATCH_MOST, true]);
+    expect(wakeText("example", first.events, { going: 6, number: 6 }).length).toBeLessThan(120_000);
+    const second = take(sentAt(first.state, 100, { run: "run-1", n: 1 }), "run-1", 2);
+    expect([second.events.length, second.more]).toEqual([7, false]);
+    expect(second.events[0]?.id).toBe(`${BATCH_MOST + 1}/ended`);
   });
 
   it("doesn't tell again the end of a run that comes back among the newest it reads", () => {
