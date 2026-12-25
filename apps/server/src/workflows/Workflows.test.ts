@@ -378,6 +378,8 @@ const fix = workflow(
       // Lands with a model of its own, which a continued thread cannot take.
       reshape: Schema.optional(Schema.Boolean),
       role: Schema.optional(Schema.String),
+      /** The role the step that continues the thread names, as its own. */
+      landRole: Schema.optional(Schema.String),
       /** The address of the issue the fix is for. */
       issue: Schema.optional(Schema.String),
     }),
@@ -408,6 +410,7 @@ const fix = workflow(
       const landed = yield* agent("land", {
         brief: "Land it.",
         thread: written.thread,
+        ...(payload.landRole === undefined ? {} : { role: payload.landRole as never }),
         ...(payload.reshape === true ? { model: { instanceId: "codex", model: "gpt" } } : {}),
       });
       return `${written.value.branch}: ${landed.value}`;
@@ -2248,6 +2251,53 @@ it.effect("a step's role marks the thread it starts, and a role that is none of 
         );
         assert.include(
           (yield* workflows.waitFor(owner.runId, status("paused"))).detail ?? "",
+          'has role "owner"',
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a step that continues a thread names its own role, or none, and only a real one", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const land = Effect.fn(function* (key: string, landRole: string | undefined) {
+          const { runId } = yield* workflows.start(
+            "fix",
+            { project: "p1", role: "reviewer", ...(landRole === undefined ? {} : { landRole }) },
+            { idempotencyKey: key },
+          );
+          yield* agents.end(runId, "write/0", { output: { branch: "fix/1" } });
+          yield* workflows.waitFor(runId, (run) => run.detail === "merge");
+          const { questions } = yield* workflows.get(runId);
+          yield* workflows.answer(runId, "merge", {
+            choice: "Merge",
+            asking: questions[0]?.asking ?? "",
+          });
+          return runId;
+        });
+        const named = yield* land("named", "builder");
+        const landed = yield* agents.started(named, "land/0");
+        assert.equal(landed.thread, "thread-1");
+        assert.deepStrictEqual(landed.origin, {
+          runId: named,
+          workflow: "fix",
+          step: "land",
+          role: "builder",
+        });
+        // Naming none gives the thread none, as the docs say.
+        const unnamed = yield* land("unnamed", undefined);
+        assert.deepStrictEqual((yield* agents.started(unnamed, "land/0")).origin, {
+          runId: unnamed,
+          workflow: "fix",
+          step: "land",
+        });
+        const owner = yield* land("owner", "owner");
+        assert.include(
+          (yield* workflows.waitFor(owner, status("paused"))).detail ?? "",
           'has role "owner"',
         );
       }),

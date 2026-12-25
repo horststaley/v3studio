@@ -18,10 +18,10 @@ nothing under another name.
 1. V3 Studio starts `loop-box-claude` in the session's worktree. A session that isn't a workflow
    step (no `T3CODE_WORKFLOW_RUN_ID`: a version probe, Claude's compaction, an ordinary thread)
    runs the provider's `host_program` unboxed, as it would without the launcher.
-2. The step must have a role, `T3CODE_WORKFLOW_ROLE` (`builder`, `reviewer` or `dispatch`),
-   which V3 Studio sets from the thread's workflow origin, held by the server alone. The worktree
-   must be a direct child of a project's `worktrees` folder in the config, and that project must
-   name an image for the role. A step with no role, or whose role has no image, starts no box,
+2. The step must have a role, `T3CODE_WORKFLOW_ROLE` (`builder`, `reviewer`, `dispatch` or
+   `dispatcher`), which V3 Studio sets from the thread's workflow origin, held by the server alone.
+   The worktree must be a direct child of a project's `worktrees` folder in the config, and that
+   project must name an image for the role. A step with no role, or whose role has no image, starts no box,
    and nothing runs unboxed in its place. The launcher reads where the worktree starts, its
    commit and branch, from the owner's repository, which must be the project's `checkout`, and
    gives `loop-agent` that repository's objects to read, by ACL (below). The box gets a
@@ -621,7 +621,7 @@ to start otherwise. `config.example.json` shows every field.
 - `projects`: for each, `worktrees` (the folder V3 Studio makes its worktrees in), `checkout`
   (the project's main checkout, whose `.git` folder its worktrees share), `repo`
   (`owner/name`, as the warden's policies name it) and `images`, the image for each role
-  (`builder`, `reviewer`, `dispatch`), pinned by digest (`name@sha256:…`). A role with no image
+  (`builder`, `reviewer`, `dispatch`, `dispatcher`), pinned by digest (`name@sha256:…`). A role with no image
   starts no box. Podman pulls a missing image as `loop-agent`.
 
 Paths that reach podman's options hold only letters, digits and `/ . _ + @ -`, so none can split

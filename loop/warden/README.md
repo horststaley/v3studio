@@ -101,8 +101,8 @@ refused, recorded (an over-rate request under its own op, run and PR), and close
 The launcher gets a proxy ticket and no token: the egress proxy trades the ticket for the
 session's first token, adds it on GitHub's routes, and renews it while the box may run (see "A
 box's session"). `role` is the step's role as the launcher was told it (`T3CODE_WORKFLOW_ROLE`):
-`builder`, `reviewer` or `dispatch`. A request naming no role, or another, is refused as it's
-read. `time_limit_secs` is the box's time limit, at least 1: the session ends then, or four hours
+`builder`, `reviewer`, `dispatch` or `dispatcher`. A request naming no role, or another, is refused
+as it's read. `time_limit_secs` is the box's time limit, at least 1: the session ends then, or four hours
 after the request, whichever is sooner (its `deadline`), and no renewal starts past that.
 The warden issues the ticket only when the first five of these hold, in this order, and mints
 the token, when the ticket is claimed and at each renewal, only when every one holds again:
@@ -136,6 +136,8 @@ the token, when the ticket is claimed and at each renewal, only when every one h
      can write: a review can't change what it reviews. Its verdict goes to V3 Studio as the
      step's result, where the gate reads it, never to GitHub.
    - **dispatch:** `contents: read`, to read the code it judges a ticket against.
+   - **dispatcher:** a reviewer's, for a project's dispatcher to read the code, the PRs and their
+     CI results it advises on. Its tickets and runs go through V3 Studio, never this token.
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
    session can't push a change to CI, unless it's a builder in a project `builders_change_ci`

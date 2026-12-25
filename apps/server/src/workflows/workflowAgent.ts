@@ -102,6 +102,7 @@ const AGENT_OPTIONS = [
 ];
 
 // What only shapes a new thread: a continued one keeps its project, machine, model and modes.
+// Not its role: the step that continues it gives it its own, as its tools must be that step's.
 const NEW_THREAD_OPTIONS = [
   "project",
   "environment",
@@ -110,7 +111,6 @@ const NEW_THREAD_OPTIONS = [
   "workspace",
   "runtimeMode",
   "interactionMode",
-  "role",
 ] as const;
 
 /** What the engine needs to see one turn of an agent step through to its end. */

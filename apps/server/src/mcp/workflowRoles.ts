@@ -42,10 +42,17 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_wait",
 ]);
 
+const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {
+  builder: BUILDER_TOOLS,
+  reviewer: ROLE_TOOLS,
+  dispatch: ROLE_TOOLS,
+  dispatcher: ROLE_TOOLS,
+};
+
 /** Whether a thread with `role` may list and call `tool`. No role is every tool. */
 export const roleAllows = (role: WorkflowAgentRole | undefined, tool: string): boolean => {
   if (role === undefined) return true;
-  return (role === "builder" ? BUILDER_TOOLS : ROLE_TOOLS).has(tool);
+  return TOOLS_OF[role].has(tool);
 };
 
 /** `roleAllows` for the thread calling now, read from the request fiber as `EnabledWhen` is. */

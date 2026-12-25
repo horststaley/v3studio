@@ -77,7 +77,7 @@ pub struct Project {
 }
 
 /// The roles V3 Studio gives a workflow step, in `T3CODE_WORKFLOW_ROLE`.
-pub const ROLES: [&str; 3] = ["builder", "reviewer", "dispatch"];
+pub const ROLES: [&str; 4] = ["builder", "reviewer", "dispatch", "dispatcher"];
 
 impl Project {
     /// The objects a box's checkout borrows.
@@ -309,6 +309,7 @@ mod tests {
         assert!(project.image_for("builder").is_ok());
         assert!(project.image_for("reviewer").is_ok());
         assert!(project.image_for("dispatch").is_err());
+        assert!(project.image_for("dispatcher").is_err());
         assert!(project.image_for("root").is_err());
         assert!(project.image_for("").is_err());
     }
