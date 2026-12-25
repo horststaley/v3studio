@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, type IssueUpdateInput, ProjectId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,11 +13,13 @@ import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
 const issueReads: Array<{ readonly refresh?: boolean | undefined }> = [];
+const issueUpdates: Array<IssueUpdateInput> = [];
 const forge = WorkflowForge.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(IssueService.IssueService)({
         comment: () => Effect.void,
+        update: (input) => Effect.sync(() => void issueUpdates.push(input)),
         detail: (input) =>
           Effect.sync(() => {
             issueReads.push(input);
@@ -112,5 +114,23 @@ it.effect("a step reads an issue from the tracker, never from a recent shared re
       issueReads.map((input) => input.refresh),
       [true],
     );
+  }).pipe(Effect.provide(forge)),
+);
+
+it.effect("a step rewrites only the issue fields it names", () =>
+  Effect.gen(function* () {
+    const { issues } = yield* WorkflowForge.WorkflowForge;
+    issueUpdates.length = 0;
+    const issue = {
+      projectId,
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+    };
+    yield* issues.update(issue, { title: "Minutes wrap past the hour", labels: ["loop"] });
+    assert.deepStrictEqual(issueUpdates, [
+      { ...issue, title: "Minutes wrap past the hour", labels: ["loop"] },
+    ]);
   }).pipe(Effect.provide(forge)),
 );

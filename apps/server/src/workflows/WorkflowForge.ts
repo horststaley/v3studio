@@ -303,6 +303,15 @@ export class WorkflowForge extends Context.Service<
         issue: IssueAddress,
         state: string,
       ) => Effect.Effect<void, WorkflowForgeError>;
+      /** Rewrites the fields given; `labels` is the whole set, as every tracker writes it. */
+      readonly update: (
+        issue: IssueAddress,
+        change: {
+          readonly title?: string | undefined;
+          readonly body?: string | undefined;
+          readonly labels?: ReadonlyArray<string> | undefined;
+        },
+      ) => Effect.Effect<void, WorkflowForgeError>;
       readonly create: (input: {
         readonly project: string;
         readonly title: string;
@@ -347,6 +356,7 @@ export const unavailable = WorkflowForge.of({
     read: missing("Issues"),
     comment: missing("Issues"),
     setState: missing("Issues"),
+    update: missing("Issues"),
     create: missing("Issues"),
   },
   pullRequests: {
@@ -533,6 +543,22 @@ export const layer = Layer.effect(
               Effect.mapError(
                 (cause) =>
                   new WorkflowForgeError({ reason: "Could not change the issue's state", cause }),
+              ),
+            );
+          yield* issueTouched(ref, issue);
+        }),
+        update: Effect.fn("WorkflowForge.issues.update")(function* (issue, change) {
+          const ref = yield* issueRef(issue);
+          yield* issues
+            .update({
+              ...ref,
+              ...(change.title === undefined ? {} : { title: change.title }),
+              ...(change.body === undefined ? {} : { body: change.body }),
+              ...(change.labels === undefined ? {} : { labels: [...change.labels] }),
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new WorkflowForgeError({ reason: "Could not change the issue", cause }),
               ),
             );
           yield* issueTouched(ref, issue);

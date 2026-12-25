@@ -44,6 +44,14 @@ export const issues = {
   /** Move the issue to one of its `states`, as `read` lists them. */
   setState: (issue: IssueAddress, state: string) =>
     forge((all) => all.issues.setState(issue, state)),
+  /** Rewrite the issue's `title`, `body` or `labels` (the whole set); the rest stay. */
+  update: (
+    issue: IssueAddress,
+    change: Parameters<WorkflowForge["Service"]["issues"]["update"]>[1],
+  ) => {
+    checkOptions("issues.update", change, ["title", "body", "labels"]);
+    return forge((all) => all.issues.update(issue, change));
+  },
   create: (input: Parameters<WorkflowForge["Service"]["issues"]["create"]>[0]) => {
     checkOptions("issues.create", input, ["project", "title", "body", "labels", "assignees"]);
     return forge((all) => all.issues.create(input));

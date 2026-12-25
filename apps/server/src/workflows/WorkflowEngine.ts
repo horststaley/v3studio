@@ -170,6 +170,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       read: plain(trackers.issues.read),
       comment: plain(trackers.issues.comment),
       setState: plain(trackers.issues.setState),
+      update: plain(trackers.issues.update),
       create: plain(trackers.issues.create),
     },
     pullRequests: {
