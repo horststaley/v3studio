@@ -44,6 +44,14 @@ One JSON object per line, answered by one JSON object per line:
 - `gate` posts `loop/gate` on a PR's head: `{"op":"gate","run":"run-41","pr":"owner/repo#7","head":"<40 hex>"}`.
   See "The gate" below.
 - `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
+- `settings` shows what the config holds that is safe to show, for V3 Studio's workflow settings
+  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`, the
+  `builders_change_ci` projects (both null without a config), the gate's `reviewers`, its
+  `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
+  (`gate` is null without one), and the policy files' names in `policies`. It never shows a key,
+  a token, the App's or an installation's id, or a session id, and reads neither GitHub nor V3
+  Studio. What it shows changes only as the config does: edit the config as root, then restart
+  the warden.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so

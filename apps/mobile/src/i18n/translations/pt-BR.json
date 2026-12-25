@@ -13717,7 +13717,6 @@
   ],
   "8da2cb2319c96a81": "Descartar",
   "59366e6830d55dbe": ["Desfazer a versão ", ["version"], "?"],
-  "2f181c9e91093970": "O que essa versão mudou é revertido, como uma nova versão. Mudanças posteriores ficam.",
   "0d090926f151eed5": "Desfazer",
   "f2b33d6152a1e2bb": "Alterado",
   "af2c9663141e8b97": "Somente leitura. Uma alteração aqui afrouxa uma verificação, então ela aguarda sua confirmação no warden. Até o app poder pedir isso, altere nos arquivos do fluxo de trabalho no servidor.",
@@ -13744,5 +13743,25 @@
   ],
   "6d755253c0ceca98": "Uma alteração vale para as execuções iniciadas depois de salvar. As execuções mantêm aquilo com que começaram.",
   "d77efea1b84e0574": "Desativado: nenhuma execução nova começa para ele. Suas configurações são mantidas.",
-  "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho."
+  "e017d356bebc3fe0": "Nada foi salvo ainda. As configurações mostradas são as do próprio fluxo de trabalho.",
+  "8f884f76c9a89ee7": "Começar a partir de",
+  "154e77071bbb9c81": "Os valores padrão",
+  "89e9e7823936e2fb": ["Uma cópia de ", ["from"]],
+  "ac600c025dc89e93": ["Adicionar ", ["noun"]],
+  "80a4dbed28cc2918": "Ele começa desligado. Escolha as configurações e salve; depois siga a lista de verificação no servidor. Configurações somente leitura nunca são copiadas.",
+  "023d555ef386a936": "Adicionar",
+  "2538513ad30fee21": "Esse nome já está em uso.",
+  "d7c08994b7c63ee2": "Letras, dígitos, hifens e sublinhados, começando com uma letra ou dígito.",
+  "a39ff22bb3732462": [["name"], " (aguardando)"],
+  "464ebe70e7bc0774": "Remover",
+  "08c41792a9c2ba89": "Cada configuração que essa versão alterou volta ao que era antes, mesmo que uma versão posterior também a tenha alterado. Alterações posteriores em outras configurações permanecem. O desfazer é salvo como uma nova versão.",
+  "f21c9317e60199ad": "Feito",
+  "b05898a627ef4f87": "A fazer",
+  "8a1e373581f2cdd8": "Verificar no servidor",
+  "13ce14553c9d0094": [
+    "Desligado até que ",
+    { "i": 1, "v": "v" },
+    " no servidor o liste. Suas configurações somente leitura também vêm de lá."
+  ],
+  "4c069cfee965a908": "Salve para ver o que ele precisa no servidor."
 }

@@ -182,6 +182,11 @@ impl Policies {
         Ok(())
     }
 
+    /// The policy files' names, in order.
+    pub fn file_names(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
     pub fn version(&self) -> &str {
         &self.version
     }

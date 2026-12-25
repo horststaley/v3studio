@@ -6,10 +6,13 @@ import {
 import {
   changedCount,
   fieldGroups,
+  newEntry,
+  newEntryProblem,
   pickedEntry,
   problemsAt,
   sameValue,
   valueText,
+  waitingEntries,
   withEntry,
   withValue,
   type WorkflowSettingsJson as Json,
@@ -19,6 +22,7 @@ import {
   type ProjectId,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
+  type WorkflowSettingsOutside,
   WorkflowSettingsError,
 } from "@t3tools/contracts";
 import { usePreventRemove, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -162,6 +166,7 @@ function GroupForm({
   const picked = pickedEntry(names, draft.entry, hasShared);
   const shownShared = picked === null;
   const changed = changedCount(declaration, group.values, draft.values);
+  const waiting = waitingEntries(group, draft.values);
 
   const fail = (error: unknown) => {
     if (isSettingsError(error)) {
@@ -208,6 +213,63 @@ function GroupForm({
 
   const shownEntry = shownShared ? undefined : draft.values.entries[picked];
   const savedEntry = shownShared ? undefined : group.values.entries[picked];
+  const shownWaiting = !shownShared && waiting.has(picked);
+  // Only an entry added in the app can be taken out here: the files bring back one they list.
+  const removable = !shownShared && (shownWaiting || savedEntry === undefined);
+  const noun = declaration.entryNoun;
+  const addEntry = (name: string, from: string | null) =>
+    update((current) => ({
+      ...current,
+      entry: name,
+      values: {
+        ...current.values,
+        entries: {
+          ...current.values.entries,
+          [name]: newEntry(declaration, from === null ? undefined : current.values.entries[from]),
+        },
+      },
+    }));
+  const startFrom = (name: string) =>
+    names.length === 0
+      ? addEntry(name, null)
+      : Dialog.choose(gt`Start from`, [
+          { text: gt`The defaults`, onPress: () => addEntry(name, null) },
+          ...names.map((other) => ({
+            text: gt`A copy of ${{ from: other }}`,
+            onPress: () => addEntry(name, other),
+          })),
+        ]);
+  const askName = (initialValue: string) =>
+    Dialog.prompt({
+      title: gt`Add ${{ noun: noun ?? "" }}`,
+      message: gt`It starts off. Pick its settings and save, then follow its checklist on the server. Read-only settings are never copied.`,
+      initialValue,
+      confirmText: gt({ context: "add a workflow project to the settings" })`Add`,
+      onConfirm: (typed) => {
+        const name = typed.trim();
+        const problem = newEntryProblem(name, names);
+        if (problem === null) return startFrom(name);
+        if (problem === "empty") return;
+        Dialog.alert(
+          problem === "taken"
+            ? gt`That name is taken.`
+            : gt`Letters, digits, dashes and underscores, starting with a letter or digit.`,
+          undefined,
+          [{ text: gt`OK`, onPress: () => askName(name) }],
+        );
+      },
+    });
+  const removeEntry = (name: string) =>
+    update((current) => ({
+      ...current,
+      entry: null,
+      values: {
+        ...current.values,
+        entries: Object.fromEntries(
+          Object.entries(current.values.entries).filter(([other]) => other !== name),
+        ),
+      },
+    }));
   const fields = shownShared ? declaration.shared : declaration.fields;
   const values = shownShared ? draft.values.shared : (shownEntry?.values ?? {});
   const savedValues = shownShared ? group.values.shared : (savedEntry?.values ?? {});
@@ -247,7 +309,11 @@ function GroupForm({
           actions={[
             ...names.map((name) => ({
               id: name,
-              title: draft.values.entries[name]?.on === false ? gt`${{ name }} (off)` : name,
+              title: waiting.has(name)
+                ? gt`${{ name }} (waiting)`
+                : draft.values.entries[name]?.on === false
+                  ? gt`${{ name }} (off)`
+                  : name,
               state: name === picked ? ("on" as const) : undefined,
             })),
             ...(hasShared
@@ -270,7 +336,7 @@ function GroupForm({
             <ThemedSwitch
               accessibilityLabel={gt`Starts runs`}
               value={shownEntry.on}
-              disabled={!canSave || busy}
+              disabled={!canSave || busy || (shownWaiting && !shownEntry.on)}
               onValueChange={(on) =>
                 update((current) => ({
                   ...current,
@@ -281,6 +347,26 @@ function GroupForm({
           </View>
         )}
       </SettingsSection>
+      {noun === undefined && !removable ? null : (
+        <View className="flex-row flex-wrap gap-3">
+          {noun === undefined ? null : (
+            <Button
+              tone="secondary"
+              disabled={!canSave || busy}
+              label={gt`Add ${{ noun }}`}
+              onPress={() => askName("")}
+            />
+          )}
+          {removable && picked !== null ? (
+            <Button
+              tone="secondary"
+              disabled={!canSave || busy}
+              label={gt({ context: "take a workflow project out of the settings" })`Remove`}
+              onPress={() => removeEntry(picked)}
+            />
+          ) : null}
+        </View>
+      )}
       <Text className="px-1 text-sm text-foreground-muted">
         {group.runsUnderWay > 0 ? (
           <T>
@@ -293,7 +379,14 @@ function GroupForm({
           </T>
         )}
       </Text>
-      {shownEntry !== undefined && !shownEntry.on ? (
+      {shownWaiting && group.waiting !== undefined ? (
+        <Text className="px-1 text-sm text-foreground-muted">
+          <T>
+            Off until <Var>{group.waiting.from}</Var> on the server lists it. Its read-only settings
+            come from there too.
+          </T>
+        </Text>
+      ) : shownEntry !== undefined && !shownEntry.on ? (
         <Text className="px-1 text-sm text-foreground-muted">
           <T>Turned off: no new runs start for it. Its settings are kept.</T>
         </Text>
@@ -367,13 +460,17 @@ function GroupForm({
         />
       </View>
 
+      {group.outside === undefined ? null : (
+        <Outside outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
+      )}
+
       <History
         group={group}
         busy={busy || !canSave}
         onUndo={(version) =>
           Dialog.alert(
             gt`Undo version ${{ version }}?`,
-            gt`What that version changed is set back, as a new version. Later changes stay.`,
+            gt`Each setting that version changed goes back to what it was before it, even if a later version changed it too. Later changes to other settings stay. The undo is saved as a new version.`,
             [
               { text: gt`Cancel`, style: "cancel" },
               {
@@ -385,6 +482,100 @@ function GroupForm({
         }
       />
     </View>
+  );
+}
+
+/** What the workflow says is set outside the app, read-only, and an entry's checklist. */
+function Outside({
+  outside,
+  entry,
+  saved,
+}: {
+  readonly outside: WorkflowSettingsOutside;
+  readonly entry: string | null;
+  readonly saved: boolean;
+}) {
+  const gt = useGT();
+  const own = entry === null ? undefined : outside.entries[entry];
+  const items = entry === null ? outside.shared : (own?.items ?? []);
+  const lines: Array<{ readonly key: string; readonly node: ReactNode }> = [];
+  if (outside.change !== "") {
+    lines.push({
+      key: "change",
+      node: <Text className="text-sm text-foreground-muted">{outside.change}</Text>,
+    });
+  }
+  if (outside.problem !== null) {
+    lines.push({
+      key: "problem",
+      node: <Text className="text-sm text-foreground-muted">{outside.problem}</Text>,
+    });
+  }
+  for (const item of items) {
+    lines.push({
+      key: `item:${item.label}`,
+      node: (
+        <View className="gap-0.5">
+          <Text className="text-sm text-foreground-muted">{item.label}</Text>
+          <Text textRole="body" className="text-foreground">
+            {item.value}
+          </Text>
+        </View>
+      ),
+    });
+  }
+  if (entry !== null && own === undefined && !saved) {
+    lines.push({
+      key: "unsaved",
+      node: (
+        <Text className="text-sm text-foreground-muted">
+          <T>Save it to see what it needs on the server.</T>
+        </Text>
+      ),
+    });
+  }
+  for (const item of own?.checklist ?? []) {
+    lines.push({
+      key: `check:${item.label}`,
+      node: (
+        <View className="gap-0.5">
+          <Text
+            className={cn(
+              "text-sm",
+              item.done === true
+                ? "text-foreground"
+                : item.done === false
+                  ? "text-warning-foreground"
+                  : "text-foreground-muted",
+            )}
+          >
+            {item.done === true
+              ? gt({ context: "a checklist item that is done" })`Done`
+              : item.done === false
+                ? gt({ context: "a checklist item still to do" })`To do`
+                : gt({ context: "a checklist item the app can't check" })`Check on the server`}
+          </Text>
+          <Text textRole="body" className="text-foreground">
+            {item.label}
+          </Text>
+          {item.done === true || item.how === undefined ? null : (
+            <Text className="text-sm text-foreground-muted">{item.how}</Text>
+          )}
+        </View>
+      ),
+    });
+  }
+  return (
+    <SettingsSection title={outside.title}>
+      {lines.map((line, index) => (
+        <View
+          key={line.key}
+          className={cn("px-4 py-3", index === 0 ? undefined : "border-t border-border-subtle")}
+        >
+          {line.node}
+        </View>
+      ))}
+    </SettingsSection>
   );
 }
 

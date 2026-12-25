@@ -13774,7 +13774,6 @@
   ],
   "8da2cb2319c96a81": "Abandonner",
   "59366e6830d55dbe": ["Annuler la version ", ["version"], " ?"],
-  "2f181c9e91093970": "Ce que cette version a changé est rétabli, sous forme de nouvelle version. Les changements ultérieurs restent.",
   "0d090926f151eed5": "Annuler",
   "f2b33d6152a1e2bb": "Modifié",
   "af2c9663141e8b97": "Lecture seule. Une modification ici assouplit une vérification : elle attend donc votre confirmation auprès du warden. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
@@ -13801,5 +13800,25 @@
   ],
   "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
   "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
-  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même."
+  "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même.",
+  "8f884f76c9a89ee7": "Partir de",
+  "154e77071bbb9c81": "Les valeurs par défaut",
+  "89e9e7823936e2fb": ["Une copie de ", ["from"]],
+  "ac600c025dc89e93": ["Ajouter ", ["noun"]],
+  "80a4dbed28cc2918": "Il démarre désactivé. Choisissez ses paramètres et enregistrez, puis suivez sa liste de vérification sur le serveur. Les paramètres en lecture seule ne sont jamais copiés.",
+  "023d555ef386a936": "Ajouter",
+  "2538513ad30fee21": "Ce nom est déjà pris.",
+  "d7c08994b7c63ee2": "Lettres, chiffres, tirets et tirets bas, en commençant par une lettre ou un chiffre.",
+  "a39ff22bb3732462": [["name"], " (en attente)"],
+  "464ebe70e7bc0774": "Retirer",
+  "08c41792a9c2ba89": "Chaque paramètre modifié par cette version revient à sa valeur d'avant, même si une version ultérieure l'a aussi modifié. Les modifications ultérieures des autres paramètres restent. L'annulation est enregistrée comme une nouvelle version.",
+  "f21c9317e60199ad": "Fait",
+  "b05898a627ef4f87": "À faire",
+  "8a1e373581f2cdd8": "À vérifier sur le serveur",
+  "13ce14553c9d0094": [
+    "Désactivé jusqu'à ce que ",
+    { "i": 1, "v": "v" },
+    " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
+  ],
+  "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur."
 }

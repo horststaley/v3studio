@@ -3,7 +3,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon, SlidersHorizontalIcon } from "lucide-react";
+import { EllipsisIcon, FileCode2Icon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -20,6 +20,7 @@ import {
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -232,7 +233,7 @@ export function WorkflowsPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
+          <WorkspacePageHeader electron={isElectron} className="gap-2 border-b sm:gap-3">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
@@ -360,27 +361,52 @@ export function WorkflowsPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="max-sm:hidden"
                 aria-label={gt({ context: "a workflow's settings" })`Settings`}
                 onClick={() => openSettings(null)}
               >
                 <SlidersHorizontalIcon />
-                <span className="hidden sm:inline">
-                  <T context="a workflow's settings">Settings</T>
-                </span>
+                <T context="a workflow's settings">Settings</T>
               </Button>
             )}
             {environmentId === null || editing ? null : (
               <Button
                 size="sm"
                 variant="outline"
+                className="max-sm:hidden"
                 aria-label={gt({ context: "workflow definition files" })`Definitions`}
                 onClick={() => openDefinitions(null)}
               >
                 <FileCode2Icon />
-                <span className="hidden sm:inline">
-                  <T context="workflow definition files">Definitions</T>
-                </span>
+                <T context="workflow definition files">Definitions</T>
               </Button>
+            )}
+            {/* A phone-wide header has no room for both, so they share one menu there. */}
+            {environmentId === null || editing ? null : (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="sm:hidden"
+                      aria-label={gt`More`}
+                    />
+                  }
+                >
+                  <EllipsisIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem onClick={() => openSettings(null)}>
+                    <SlidersHorizontalIcon />
+                    <T context="a workflow's settings">Settings</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => openDefinitions(null)}>
+                    <FileCode2Icon />
+                    <T context="workflow definition files">Definitions</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
             )}
           </WorkspacePageHeader>
           {settingsOpen && environmentId !== null ? (

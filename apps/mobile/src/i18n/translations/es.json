@@ -13729,7 +13729,6 @@
   ],
   "8da2cb2319c96a81": "Descartar",
   "59366e6830d55dbe": ["¿Deshacer la versión ", ["version"], "?"],
-  "2f181c9e91093970": "Lo que cambió esa versión se revierte, como una versión nueva. Los cambios posteriores se mantienen.",
   "0d090926f151eed5": "Deshacer",
   "f2b33d6152a1e2bb": "Cambiado",
   "af2c9663141e8b97": "Solo lectura. Un cambio aquí relaja una comprobación, así que espera tu confirmación en el warden. Hasta que la app pueda pedirla, cámbialo en los archivos del flujo de trabajo en el servidor.",
@@ -13756,5 +13755,25 @@
   ],
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
-  "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo."
+  "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
+  "8f884f76c9a89ee7": "Empezar desde",
+  "154e77071bbb9c81": "Los valores predeterminados",
+  "89e9e7823936e2fb": ["Una copia de ", ["from"]],
+  "ac600c025dc89e93": ["Añadir ", ["noun"]],
+  "80a4dbed28cc2918": "Empieza desactivado. Elige sus ajustes y guarda; luego sigue su lista de comprobación en el servidor. Los ajustes de solo lectura nunca se copian.",
+  "023d555ef386a936": "Añadir",
+  "2538513ad30fee21": "Ese nombre ya está en uso.",
+  "d7c08994b7c63ee2": "Letras, dígitos, guiones y guiones bajos, empezando por una letra o un dígito.",
+  "a39ff22bb3732462": [["name"], " (en espera)"],
+  "464ebe70e7bc0774": "Quitar",
+  "08c41792a9c2ba89": "Cada ajuste que cambió esa versión vuelve a lo que era antes, aunque una versión posterior también lo haya cambiado. Los cambios posteriores a otros ajustes se mantienen. Deshacer se guarda como una versión nueva.",
+  "f21c9317e60199ad": "Hecho",
+  "b05898a627ef4f87": "Pendiente",
+  "8a1e373581f2cdd8": "Comprobar en el servidor",
+  "13ce14553c9d0094": [
+    "Desactivado hasta que ",
+    { "i": 1, "v": "v" },
+    " en el servidor lo incluya. Sus ajustes de solo lectura también vienen de ahí."
+  ],
+  "4c069cfee965a908": "Guárdalo para ver lo que necesita en el servidor."
 }

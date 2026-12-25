@@ -8,6 +8,9 @@ import * as NodeURL from "node:url";
 
 import type { WorkflowSettingsValues } from "@t3tools/contracts";
 
+import { type WardenRead, wardenView } from "./outside.ts";
+import { settings as wardenSettings } from "./warden.ts";
+
 const Model = Schema.Struct({
   instanceId: Schema.String,
   model: Schema.String,
@@ -249,7 +252,7 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
 /** Today's rules, across a project's fields and across projects. */
 const problems = (values: WorkflowSettingsValues) => {
   const entries = Object.entries(values.entries).map(
-    ([name, entry]) => [name, entry.values as unknown as Fields] as const,
+    ([name, entry]) => [name, entry.values as unknown as Fields, entry.on] as const,
   );
   const machine = loadMachine();
   return [
@@ -262,8 +265,10 @@ const problems = (values: WorkflowSettingsValues) => {
             ]
           : [],
     ),
-    ...entries.flatMap(([entry, fields]) => {
-      const models = fields.reviewers.map(
+    ...entries.flatMap(([entry, fields, on]) => {
+      // A project added in the app has no reviewers until the file lists it, and stays off.
+      const reviewers = fields.reviewers ?? [];
+      const models = reviewers.map(
         (reviewer) => `${reviewer.model.instanceId} ${reviewer.model.model}`,
       );
       const found: Array<{ readonly field?: string; readonly message: string }> = [];
@@ -277,7 +282,7 @@ const problems = (values: WorkflowSettingsValues) => {
         });
       }
       // A run's `Project` and its step names take only these.
-      const badNames = fields.reviewers.filter((reviewer) => !REVIEWER_NAME.test(reviewer.name));
+      const badNames = reviewers.filter((reviewer) => !REVIEWER_NAME.test(reviewer.name));
       if (badNames.length > 0) {
         found.push({
           field: "reviewers",
@@ -299,7 +304,7 @@ const problems = (values: WorkflowSettingsValues) => {
           message: `write repo in lowercase, ${fields.repo.toLowerCase()}`,
         });
       }
-      if (machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
+      if (on && machine !== undefined && !Object.hasOwn(machine.projects, entry)) {
         found.push({
           message: `${settingsPath()} on the server has no entry for ${entry}, with its briefs folder and reviewers: add one there`,
         });
@@ -498,6 +503,27 @@ export const LOOP = {
     },
   },
   check: problems,
+  outside: (values) => {
+    const machine = loadMachine();
+    const read: Promise<WardenRead> =
+      machine === undefined
+        ? Promise.resolve({ settings: null })
+        : Effect.runPromise(
+            wardenSettings(machine.warden).pipe(
+              Effect.map((settings): WardenRead => ({ settings })),
+              Effect.catch((error) => Effect.succeed<WardenRead>({ problem: error.message })),
+            ),
+          );
+    return read.then((warden) =>
+      wardenView({
+        values,
+        machine,
+        from: NodePath.basename(settingsPath()),
+        warden,
+        exists: NodeFS.existsSync,
+      }),
+    );
+  },
   seed: () => {
     const machine = loadMachine();
     if (machine === undefined) return undefined;

@@ -8,6 +8,7 @@ import type {
   WorkflowSettingsEntry,
   WorkflowSettingsField,
   WorkflowSettingsFieldKind,
+  WorkflowSettingsOutside,
   WorkflowSettingsProblem,
   WorkflowSettingsSource,
   WorkflowSettingsValues,
@@ -64,6 +65,13 @@ export interface SettingsInput {
    * every `confirm` field each time the file loads, until the app can confirm such a change.
    */
   readonly seed?: () => Seed | undefined;
+  /**
+   * What is set outside the app, shown read-only beside the form (the warden's config, say), and
+   * for each entry what still needs a hand on the server. Read for the values saved now.
+   */
+  readonly outside?: (
+    values: WorkflowSettingsValues,
+  ) => WorkflowSettingsOutside | Promise<WorkflowSettingsOutside>;
 }
 
 /** The values saved last, and the version they were saved as; 0 for none. */
@@ -95,6 +103,7 @@ export interface SettingsHandle {
 export interface Declared {
   readonly declaration: WorkflowSettingsDeclaration;
   readonly check: SettingsInput["check"];
+  readonly outside: SettingsInput["outside"];
   /** What `seed` gave as the file loaded, checked; undefined when it gave nothing. */
   readonly seed: { readonly from: string; readonly values: WorkflowSettingsValues } | undefined;
   readonly handle: SettingsHandle;
@@ -418,6 +427,8 @@ const problemOf = (input: ProblemInput): WorkflowSettingsProblem =>
 export const problems = (
   declared: Pick<Declared, "declaration" | "check">,
   values: WorkflowSettingsValues,
+  /** Entries the files don't list yet, whose `confirm` fields the files give once they do. */
+  waiting: ReadonlySet<string> = new Set(),
 ): ReadonlyArray<WorkflowSettingsProblem> => {
   const { declaration } = declared;
   const own = [
@@ -430,6 +441,7 @@ export const problems = (
         ? []
         : [{ entry: name, field: null, message: `${name} is not a name an entry can have.` }]),
       ...declaration.fields.flatMap((field) => {
+        if (field.confirm && waiting.has(name)) return [];
         const wrong = valueProblem(field, entry.values[field.key]);
         return wrong === undefined ? [] : [{ entry: name, field: field.key, message: wrong }];
       }),
@@ -585,7 +597,17 @@ const withConfirmed = (
     return next;
   };
   const filesDecide = declaration.fields.some((field) => field.confirm);
-  const names = filesDecide ? Object.keys(from.entries) : Object.keys(values.entries);
+  // Where the files give each entry's confirm fields, they list the entries, beside those the app
+  // added that they don't list yet: those stay off, and their confirm fields wait for the files.
+  // One the files took out while it was on is hidden, as a save keeps it (see `keep`).
+  const names = filesDecide
+    ? [
+        ...Object.keys(from.entries),
+        ...Object.entries(values.entries).flatMap(([name, entry]) =>
+          entryOf(from, name) === undefined && !entry.on ? [name] : [],
+        ),
+      ]
+    : Object.keys(values.entries);
   return {
     shared: take(declaration.shared, values.shared, from.shared),
     entries: Object.fromEntries(
@@ -596,9 +618,10 @@ const withConfirmed = (
         return [
           [
             name,
-            source === undefined
-              ? entry
-              : { on: entry.on, values: take(declaration.fields, entry.values, source.values) },
+            {
+              on: entry.on,
+              values: take(declaration.fields, entry.values, source?.values ?? {}),
+            },
           ],
         ];
       }),
@@ -627,6 +650,21 @@ export const entriesFromFiles = (declared: Pick<Declared, "declaration" | "seed"
   declared.seed !== undefined && declared.declaration.fields.some((field) => field.confirm)
     ? declared.seed.values.entries
     : undefined;
+
+/** The entries of `values` the files don't list yet, where they say which entries there are. */
+export const waitingIn = (
+  declared: Pick<Declared, "declaration" | "seed">,
+  values: WorkflowSettingsValues,
+): ReadonlySet<string> => {
+  const listed = entriesFromFiles(declared);
+  return new Set(
+    listed === undefined
+      ? []
+      : Object.keys(values.entries).filter(
+          (name) => entryOf({ shared: {}, entries: listed }, name) === undefined,
+        ),
+  );
+};
 
 /**
  * Two versions read for what the later one changed (its history, its undo), leaving out what the
@@ -661,13 +699,19 @@ export const compared = (
       ),
     };
   };
+  // An entry the files list came and goes with them; one they don't is the app's to add.
+  const listed = entriesFromFiles(declared);
   const both = (one: WorkflowSettingsValues, other: WorkflowSettingsValues) =>
-    entriesFromFiles(declared) === undefined
+    listed === undefined
       ? one
       : {
           ...one,
           entries: Object.fromEntries(
-            Object.entries(one.entries).filter(([name]) => entryOf(other, name) !== undefined),
+            Object.entries(one.entries).filter(
+              ([name]) =>
+                entryOf(other, name) !== undefined ||
+                entryOf({ shared: {}, entries: listed }, name) === undefined,
+            ),
           ),
         };
   const [was, made] = [read(before), read(after)];
@@ -719,6 +763,7 @@ export const declare = (
     "fields",
     "check",
     "seed",
+    "outside",
   ]);
   if (typeof input.title !== "string" || input.title.trim() === "") {
     throw new Error(`${where} needs a title, its name in plain words.`);
@@ -739,6 +784,11 @@ export const declare = (
   }
   if (input.check !== undefined && typeof input.check !== "function") {
     throw new Error(`${where}'s check is a function of the values that returns their problems.`);
+  }
+  if (input.outside !== undefined && typeof input.outside !== "function") {
+    throw new Error(
+      `${where}'s outside is a function of the values that returns what is set outside the app.`,
+    );
   }
   if (input.seed !== undefined && typeof input.seed !== "function") {
     throw new Error(`${where}'s seed is a function that returns what the workflow's files hold.`);
@@ -840,7 +890,7 @@ export const declare = (
       return found === undefined || !found.on ? undefined : found.values;
     },
   };
-  return { declaration, check: input.check, seed, handle };
+  return { declaration, check: input.check, outside: input.outside, seed, handle };
 };
 
 /**

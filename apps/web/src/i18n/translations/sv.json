@@ -23368,5 +23368,27 @@
   "709c52f644d0a54d": "av",
   "0d20e4ad54010fe6": "Välj en modell",
   "dba53c16b76c885d": [["view"], " · tagen av ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tagen av ", ["role"], " vid ", ["commit"], ", ", ["when"]],
+  "8f884f76c9a89ee7": "Utgå från",
+  "154e77071bbb9c81": "Standardvärdena",
+  "89e9e7823936e2fb": ["En kopia av ", ["from"]],
+  "a618e5a51b11adb5": ["Lägg till ", { "i": 1, "v": "v" }],
+  "5b564b208fc73c46": "Väntar",
+  "60bd4635e6f42da1": "Ta bort",
+  "13ce14553c9d0094": [
+    "Av tills ",
+    { "i": 1, "v": "v" },
+    " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
+  ],
+  "c984810134fa98b2": "Den börjar avstängd. Välj dess inställningar och spara, följ sedan dess checklista på servern. Skrivskyddade inställningar kopieras aldrig.",
+  "a437672b1e4954c5": "Namnet är upptaget.",
+  "54464d1b8a840457": "Bokstäver, siffror, bindestreck och understreck, med en bokstav eller siffra först.",
+  "b886153a3cdc90e4": "Utgå från",
+  "07e218b0d6c395f7": "Standardvärdena",
+  "1f3ba9d930ec9dd9": "Lägg till",
+  "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
+  "d8007cf19d4f0a9e": "Innan den kan köras",
+  "36fd0d2015ef155d": "Klart",
+  "529164e82fbd355e": "Att göra",
+  "c960fec0d47e6536": "Kontrollera på servern"
 }

@@ -23533,5 +23533,27 @@
   "709c52f644d0a54d": "desligado",
   "0d20e4ad54010fe6": "Escolher um modelo",
   "dba53c16b76c885d": [["view"], " · tirada por ", ["role"], ", ", ["when"]],
-  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]]
+  "a97d109a3db2a776": [["view"], " · tirada por ", ["role"], " em ", ["commit"], ", ", ["when"]],
+  "8f884f76c9a89ee7": "Começar a partir de",
+  "154e77071bbb9c81": "Os valores padrão",
+  "89e9e7823936e2fb": ["Uma cópia de ", ["from"]],
+  "a618e5a51b11adb5": ["Adicionar ", { "i": 1, "v": "v" }],
+  "5b564b208fc73c46": "Aguardando",
+  "60bd4635e6f42da1": "Remover",
+  "13ce14553c9d0094": [
+    "Desligado até que ",
+    { "i": 1, "v": "v" },
+    " no servidor o liste. Suas configurações somente leitura também vêm de lá."
+  ],
+  "c984810134fa98b2": "Ele começa desligado. Escolha as configurações e salve; depois siga a lista de verificação no servidor. Configurações somente leitura nunca são copiadas.",
+  "a437672b1e4954c5": "Esse nome já está em uso.",
+  "54464d1b8a840457": "Letras, dígitos, hifens e sublinhados, começando com uma letra ou dígito.",
+  "b886153a3cdc90e4": "Começar a partir de",
+  "07e218b0d6c395f7": "Os valores padrão",
+  "1f3ba9d930ec9dd9": "Adicionar",
+  "4c069cfee965a908": "Salve para ver o que ele precisa no servidor.",
+  "d8007cf19d4f0a9e": "Antes de poder rodar",
+  "36fd0d2015ef155d": "Feito",
+  "529164e82fbd355e": "A fazer",
+  "c960fec0d47e6536": "Verificar no servidor"
 }

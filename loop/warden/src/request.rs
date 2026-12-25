@@ -29,6 +29,7 @@ pub enum Request {
     Renew(RenewRequest),
     End(EndRequest),
     Revoke(RevokeRequest),
+    Settings(SettingsRequest),
 }
 
 /// Longest run id or step name a credentials or spend request may carry.
@@ -322,6 +323,11 @@ pub struct HoldsRequest {
     pub pr: Option<String>,
 }
 
+/// What the config holds that is safe to show: `{"op":"settings"}`, nothing more.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsRequest {}
+
 /// Longest reason a hold set over the socket may give, in characters.
 pub const MAX_HOLD_REASON: usize = 200;
 
@@ -548,6 +554,7 @@ fn validate(request: &Request) -> Result<(), ParseError> {
                 "release takes run and question, or pr and hold".into(),
             )),
         },
+        Request::Settings(_) => Ok(()),
         Request::Holds(h) => match &h.pr {
             Some(pr) => PrRef::parse(pr).map(|_| ()),
             None => Ok(()),
