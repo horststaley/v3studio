@@ -722,6 +722,21 @@ describe("superseded models", () => {
     }
   });
 
+  it.each([
+    ["claude-opus-5-5", [], "claude-opus-5-5"],
+    ["claude-opus-5-5", ["claude-opus-5-5"], "claude-haiku-5-5"],
+    ["no-longer-listed", [], "claude-haiku-5-5"],
+  ])(
+    "resolves a saved text generation model %s with %j hidden",
+    (model, hiddenModels, expected) => {
+      const settings = {
+        ...settingsWith({ hiddenModels }),
+        textGenerationModelSelection: createModelSelection(instanceId, model),
+      };
+      expect(resolveAppModelSelectionState(settings, providers).model).toBe(expected);
+    },
+  );
+
   it("starts a chat with no saved choice on the newest", () => {
     expect(resolveAppModelSelectionForInstance(instanceId, settingsWith(), providers, null)).toBe(
       "claude-opus-5-6",

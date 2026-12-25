@@ -352,7 +352,9 @@ export function resolveClaudeModelsForVersion(
 
 /** An Opus or Sonnet id, dated or not, as its family and a comparable version. */
 function parseClaudeModelLine(slug: string): { family: string; version: number } | undefined {
-  const match = /^claude-(opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(slug);
+  const match = /^claude-(opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(
+    stripClaudeContextWindowSuffix(slug),
+  );
   if (!match) return undefined;
   return { family: match[1]!, version: Number(match[2]) * 100 + Number(match[3] ?? 0) };
 }

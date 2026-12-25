@@ -1921,9 +1921,9 @@ const make = Effect.gen(function* () {
         .filter((favorite) => favorite.provider === provider.instanceId)
         .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
     );
-    const models = visibleModels(
-      provider,
-      settings.providerModelPreferences?.[provider.instanceId],
+    const preferences = settings.providerModelPreferences?.[provider.instanceId];
+    const models = visibleModels(provider, preferences).filter(
+      (model) => !isModelHidden(model, preferences),
     );
     return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
       ?.slug;
@@ -3238,14 +3238,19 @@ const make = Effect.gen(function* () {
                 favorite.provider === provider.instanceId &&
                 resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
+          const preferences = settings.providerModelPreferences?.[provider.instanceId];
+          const inheritedSlug =
+            inherited?.instanceId === provider.instanceId
+              ? advertisedModel(provider, inherited.model)?.slug
+              : undefined;
           const { listed, omitted } = listCapabilityModels({
             provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
+            preferences,
             searchTerms,
             isPinned: (model) =>
               model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
+              model.slug === inheritedSlug ||
+              (isFavorite(model) && !isModelHidden(model, preferences)),
           });
           return {
             providerInstanceId: provider.instanceId,

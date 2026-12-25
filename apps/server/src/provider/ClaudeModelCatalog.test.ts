@@ -453,11 +453,11 @@ describe("Claude model catalog", () => {
         model("claude-opus-5-10"),
         model("claude-opus-5-6", { isDefault: true }),
         model("claude-opus-5-5"),
-        model("claude-sonnet-6"),
+        model("claude-sonnet-6[1m]"),
         model("claude-sonnet-5-6"),
         model("claude-sonnet-4-5-20250929"),
       ]),
-      ["claude-opus-5-10", "claude-opus-5-6", "claude-sonnet-6"],
+      ["claude-opus-5-10", "claude-opus-5-6", "claude-sonnet-6[1m]"],
     );
     // A custom model neither supersedes nor is superseded, and gateway ids are left alone.
     assert.deepStrictEqual(
