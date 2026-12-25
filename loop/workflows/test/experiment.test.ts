@@ -328,9 +328,10 @@ describe("the Archimedes experiment", () => {
       answer: () => null,
     });
     expect(stopped(ended)).toMatch(/^the trainer couldn't read job job-[0-9a-f]{16}/);
-    // The question closed at the time limit, and the cleanup cancelled the job then.
+    // The question closed at the time limit, not the project's day, and the cleanup cancelled the
+    // job then: the engine's sweep, every 15 seconds, closes an unanswered question.
     const job = ended.jobs[0]!;
-    expect(Number(job["cancelledAt"]) - Number(job["at"])).toBeLessThanOrEqual(24 + 5);
+    expect(Number(job["cancelledAt"]) - Number(job["at"])).toBeLessThanOrEqual(24 + 15 + 5);
     expect(step(ended, "onEnd")?.status).toBe("completed");
     expect(ended.stored).toEqual([]);
   });
