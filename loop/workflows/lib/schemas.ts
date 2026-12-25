@@ -111,3 +111,90 @@ export const TicketFacts = Schema.Struct({
   closed: Schema.Boolean,
 });
 export type TicketFacts = typeof TicketFacts.Type;
+
+/** The builder's answer to whether an approved PR has a part worth proving. */
+export const Offer = Schema.Struct({
+  worth: Schema.Boolean,
+  /** Why, in a sentence. */
+  why: Schema.String,
+  /** The files to prove, at least one of them the PR's: empty when nothing is worth proving. */
+  files: Schema.Array(Schema.String),
+  /** Unchanged files the code needs, such as its headers and build files. */
+  context: Schema.Array(Schema.String),
+  /** Each property in plain English. */
+  properties: Schema.Array(Schema.String),
+});
+export type Offer = typeof Offer.Type;
+
+/** The builder's reply to Aristotle's question: an answer, or the owner's to decide. */
+export const ProofReply = Schema.Struct({
+  decision: Schema.Literals(["answer", "owner"]),
+  /** The answer, or for the owner the builder's recommendation. */
+  answer: Schema.String,
+  /** Why, in a sentence: for the owner, what the ticket leaves open. */
+  why: Schema.String,
+});
+export type ProofReply = typeof ProofReply.Type;
+
+const Property = Schema.Struct({
+  id: Schema.String,
+  mark: Schema.String,
+  name: Schema.String,
+  outcome: Schema.Literals(["proved", "refuted", "in_progress", "unresolved", "unknown"]),
+  why: Schema.String,
+});
+
+/** How an Aristotle run ended, as the run keeps it. */
+export const ProofResult = Schema.Struct({
+  status: Schema.String,
+  updated: Schema.NullOr(Schema.String),
+  summary: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  properties: Schema.Array(Property),
+});
+
+/** A continued project before the send: its tasks, and its properties as they stood. */
+export const ProofBefore = Schema.NullOr(
+  Schema.Struct({
+    tasks: Schema.Array(Schema.String),
+    properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+  }),
+);
+
+/** A proof's start: its project and task, or why it didn't start, or that the CLI can't say. */
+export const ProofStarted = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("started"),
+    project: Schema.String,
+    task: Schema.NullOr(Schema.String),
+    files: Schema.Union([
+      Schema.Struct({ kind: Schema.Literals(["sent", "unsure"]) }),
+      Schema.Struct({ kind: Schema.Literal("older"), why: Schema.String }),
+    ]),
+  }),
+  Schema.Struct({ state: Schema.Literal("unknown") }),
+  Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
+]);
+
+/** One watch of a proof: questions waiting, the run ended, or still going after so long. */
+export const ProofWatched = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("asked"),
+    questions: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        content: Schema.String,
+        suggestions: Schema.Array(Schema.String),
+      }),
+    ),
+    waited: Schema.Number,
+  }),
+  Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, waited: Schema.Number }),
+  Schema.Struct({ state: Schema.Literal("running"), waited: Schema.Number }),
+]);
+
+/** What the run checked before asking to prove: the files it may send, or why none can go. */
+export const ProofChecked = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
+  Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
+]);

@@ -231,6 +231,93 @@ const ciAt = async (
 };
 
 /**
+ * The paths the PR changes, as GitHub has them at `head`; `moved` when the PR's head is no longer
+ * `head`, so nothing read here is another commit's; `cut` when GitHub's list of 3,000 is full.
+ */
+export const changedFiles = (config: GitHubConfig, repo: string, number: number, head: string) =>
+  withRepo(config, repo, async (call) => {
+    const changed: Array<string> = [];
+    let cut = false;
+    // GitHub lists at most 3,000 files of a PR, 100 a page.
+    for (let page = 1; page <= 30; page++) {
+      const listed = (await ok(
+        call,
+        `/pulls/${number}/files?per_page=100&page=${page}`,
+      )) as ReadonlyArray<{ readonly filename: string; readonly status: string }>;
+      changed.push(
+        ...listed.filter((file) => file.status !== "removed").map((file) => file.filename),
+      );
+      if (listed.length < 100) break;
+      cut = page === 30;
+    }
+    const pull = pullOf(await readPullWith(call, number));
+    return pull.head === head ? { moved: false, changed, cut } : { moved: true, changed: [], cut };
+  });
+
+/** `bytes` as UTF-8 text, a BOM kept, or undefined when they aren't: a file may hold U+FFFD itself. */
+const utf8 = (bytes: Uint8Array) => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
+/** GitHub's refusal of a file over 1 MB, which its contents API gives only raw. */
+const tooLarge = (body: unknown) => {
+  const errors = (body as { readonly errors?: unknown } | null)?.errors;
+  return (
+    Array.isArray(errors) &&
+    errors.some((error) => (error as { readonly code?: unknown } | null)?.code === "too_large")
+  );
+};
+
+/**
+ * Each file at exactly commit `head`, as text, or why it can't be read: one GitHub has no file
+ * at, one larger than its contents API gives, one that isn't UTF-8.
+ */
+export const filesAt = (
+  config: GitHubConfig,
+  repo: string,
+  head: string,
+  paths: ReadonlyArray<string>,
+) =>
+  withRepo(config, repo, async (call) => {
+    const read: Array<{ readonly path: string; readonly content: string }> = [];
+    const problems: Array<string> = [];
+    for (const path of paths) {
+      const route = `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`;
+      const answer = await call("GET", route);
+      if (answer.status === 404) {
+        problems.push(`${path}: no such file at ${head.slice(0, 7)}`);
+        continue;
+      }
+      if (answer.status === 403 && tooLarge(answer.json)) {
+        problems.push(`${path}: larger than the 1 MB GitHub's contents API gives`);
+        continue;
+      }
+      if (answer.status !== 200) throw failed("GET", route, answer);
+      const file = answer.json as {
+        readonly type?: string;
+        readonly encoding?: string;
+        readonly content?: string;
+      } | null;
+      if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
+        problems.push(`${path}: not a file GitHub gives whole`);
+        continue;
+      }
+      const bytes = Buffer.from(file.content, "base64");
+      const content = utf8(bytes);
+      if (content === undefined || bytes.includes(0)) {
+        problems.push(`${path}: not text`);
+        continue;
+      }
+      read.push({ path, content });
+    }
+    return { read, problems };
+  });
+
+/**
  * Posts `body` on the PR once: a comment carrying `marker` already there is the same step's,
  * run again, and nothing more is posted.
  */

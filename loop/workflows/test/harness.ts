@@ -105,6 +105,12 @@ export class GitHubState {
   refuseMerge: string | undefined;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
+  /** The paths the PR changes. */
+  changed: Array<string> = ["a.ts"];
+  /** Each file's text, the same at every commit. */
+  readonly files = new Map<string, string>();
+  /** The commit each read of a file's text asked for, so a test can check it read the right one. */
+  readonly refs: Array<string> = [];
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -142,8 +148,14 @@ export interface Scenario {
   readonly agent: (turn: Turn, world: World) => unknown;
   /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
   readonly worktree?: (turn: Turn) => string | undefined;
-  /** The owner's answer to each question, by name; undefined is a question the test didn't expect. */
-  readonly answer: (name: string, world: World) => string | undefined;
+  /**
+   * The owner's answer to each question, by name, with a reason where the choice needs one;
+   * undefined is a question the test didn't expect.
+   */
+  readonly answer: (
+    name: string,
+    world: World,
+  ) => string | { readonly choice: string; readonly reason: string } | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -164,7 +176,117 @@ export interface Scenario {
    * first waits at the question `at`, as an update that lands while a run is in flight.
    */
   readonly upgrade?: { readonly from: string; readonly at: string };
+  /**
+   * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
+   * run is doing. It's checked each time the fake's state changes.
+   */
+  readonly restart?: { readonly when: (fake: FakeAristotle) => boolean };
+  /** Sets GitHub up before the run starts. */
+  readonly github?: (state: GitHubState) => void;
+  /** What the fake Aristotle does with each task, in the order they're made. */
+  readonly aristotle?: {
+    readonly script: ReadonlyArray<FakeTask>;
+    /** The first submit makes its project, then its reply is lost (exit 7). */
+    readonly loseSubmit?: boolean;
+    /** The first continue goes in, then its reply is lost (exit 7). */
+    readonly loseContinue?: boolean;
+    /**
+     * An account whose new projects are conversation projects: `new` makes one at each submit,
+     * and `move` makes an older project with tasks one at its next continue.
+     */
+    readonly conversation?: "new" | "move";
+    /** An older server, which starts a continue's task without its folder (exit 3). */
+    readonly oldServer?: boolean;
+    /** A lookup by name is rate limited (exit 6). */
+    readonly lookupLimited?: boolean;
+    /** The last proof's project is gone by the time of a continue (exit 4). */
+    readonly goneProject?: boolean;
+    /** No uploaded file reads back, as if none arrived. */
+    readonly dropUploads?: boolean;
+    /** A proxy refuses every `download`, so nothing reads back. */
+    readonly downloadRefused?: boolean;
+    /** The CLI's dry run finds nothing it would send (exit 2). */
+    readonly dryRunRefused?: boolean;
+    /** A conversation project's first watch after a continue still shows its last run. */
+    readonly staleFirstWatch?: boolean;
+    /** ...or shows its last run at every watch, its time never moving. */
+    readonly staleAlways?: boolean;
+  };
 }
+
+/** One task the fake Aristotle runs. */
+export interface FakeTask {
+  readonly questions?: ReadonlyArray<{
+    readonly id: string;
+    readonly content: string;
+    readonly suggestions?: ReadonlyArray<string>;
+  }>;
+  /** Its questions take no answer any more. */
+  readonly closed?: boolean;
+  /**
+   * Answers to its questions are lost or cut off after they may have gone in, or surely aren't
+   * sent: rate limited, or blocked by a proxy.
+   */
+  readonly answers?:
+    | "lost"
+    | "unsent"
+    | "blocked"
+    | "interrupted"
+    | "refusedByProxy"
+    | "refused"
+    | "limited";
+  /** Its first this many watches find it ended, but can't read its properties. */
+  readonly unreadFor?: number;
+  /** How many watches show no task at first, as before Aristotle lists it. */
+  readonly unlistedFor?: number;
+  /** How those watches exit: 130 is a wait cut off that printed its last state. */
+  readonly unlistedExit?: number;
+  /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
+  readonly hold?: boolean;
+  readonly endOnWatch?: number;
+  readonly result?: {
+    readonly status: string;
+    readonly summary: string;
+    readonly properties: ReadonlyArray<{
+      readonly name: string;
+      readonly outcome: string;
+      readonly evidence_message?: string;
+    }>;
+  };
+}
+
+/** The fake Aristotle's state: what was sent to it, and every call. */
+export interface FakeAristotle {
+  readonly key: string;
+  readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+  readonly envs: ReadonlyArray<ReadonlyArray<string>>;
+  readonly authed: ReadonlyArray<boolean>;
+  readonly projects: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly conversation: boolean;
+    /** The project's properties as they stand, every run's. */
+    readonly properties?: ReadonlyArray<{
+      readonly declaration_id: string;
+      readonly name: string;
+      readonly outcome: string;
+    }>;
+    /** The project's files as they stand. */
+    readonly files: Readonly<Record<string, string>>;
+    readonly tasks: ReadonlyArray<{
+      readonly id: string;
+      /** The project's files when it started. */
+      readonly files: Readonly<Record<string, string>>;
+      readonly prompt: string;
+      readonly answers: Readonly<Record<string, string>>;
+      readonly watches: number;
+    }>;
+  }>;
+}
+
+/** The key the fake Aristotle's login holds, which nothing the run keeps may show. */
+// Built from parts, so no whole key shape is in the source.
+export const ARISTOTLE_KEY = ["arstl", "fake", "key", "never", "shown", "0".repeat(10)].join("_");
 
 export interface World {
   readonly github: GitHubState;
@@ -183,6 +305,8 @@ export interface World {
     readonly choice: string;
     readonly request: unknown;
   }>;
+  /** The fake Aristotle as it stands; undefined without one. */
+  readonly aristotle: () => FakeAristotle | undefined;
 }
 
 export const issue: Issue = {
@@ -348,6 +472,37 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     }
     match = /^\/commits\/([0-9a-f]{40})\/statuses$/.exec(path);
     if (match !== null) return send(200, state.statuses.get(match[1]!) ?? []);
+    match = /^\/pulls\/(\d+)\/files$/.exec(path);
+    if (match !== null) {
+      // 100 a page, as the client asks; GitHub lists no more than 3,000.
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return send(
+        200,
+        state.changed
+          .slice(0, 3000)
+          .slice((page - 1) * 100, page * 100)
+          .map((filename) => ({ filename, status: "modified" })),
+      );
+    }
+    match = /^\/contents\/(.+)$/.exec(path);
+    if (match !== null) {
+      const file = state.files.get(decodeURIComponent(match[1]!));
+      state.refs.push(url.searchParams.get("ref") ?? "");
+      if (file === undefined || !/^[0-9a-f]{40}$/.test(url.searchParams.get("ref") ?? "")) {
+        return send(404, { message: "Not Found" });
+      }
+      if (file.length > 1_000_000) {
+        return send(403, {
+          message: "This API returns blobs up to 1 MB in size.",
+          errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+        });
+      }
+      return send(200, {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(file).toString("base64"),
+      });
+    }
     match = /^\/issues\/(\d+)\/comments$/.exec(path);
     if (match !== null) {
       const number = Number(match[1]);
@@ -487,7 +642,8 @@ const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "cancelled",
   "paused",
 ];
-const QUESTION = /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+)$/;
+const QUESTION =
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
 
 let lifetimes = 0;
 
@@ -518,6 +674,46 @@ const sweepTwice = Effect.fn("test.sweepTwice")(function* (
 });
 
 /**
+ * Puts the fake Aristotle in `folder`: a launcher `aristotle` for its script, and the login folder
+ * `aristotle-login` it keeps its state in, with the key `aristotle login` would have stored.
+ */
+export const installAristotle = (folder: string, aristotle: NonNullable<Scenario["aristotle"]>) => {
+  const login = NodePath.join(folder, "aristotle-login");
+  const fakeState = NodePath.join(login, "fake.json");
+  const cli = NodePath.join(folder, "aristotle");
+  NodeFS.mkdirSync(NodePath.join(login, "aristotle"), { recursive: true, mode: 0o700 });
+  NodeFS.writeFileSync(
+    NodePath.join(login, "aristotle", "credentials.json"),
+    JSON.stringify({ api_key: ARISTOTLE_KEY }),
+    { mode: 0o600 },
+  );
+  NodeFS.writeFileSync(
+    fakeState,
+    JSON.stringify({
+      key: ARISTOTLE_KEY,
+      ...aristotle,
+      projects: [],
+      calls: [],
+      envs: [],
+      authed: [],
+    }),
+  );
+  NodeFS.writeFileSync(
+    cli,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
+    { mode: 0o700 },
+  );
+  return {
+    config: { cli, config: login },
+    /** Its state, or nothing once its folder is gone. */
+    read: () =>
+      NodeFS.existsSync(fakeState)
+        ? (JSON.parse(NodeFS.readFileSync(fakeState, "utf8")) as FakeAristotle)
+        : undefined,
+  };
+};
+
+/**
  * Runs the scenario's ticket from its start to its end on a fresh server, answering each question
  * as the scenario says, and returns the world and how the run ended.
  */
@@ -532,6 +728,9 @@ export const runTicket = async (scenario: Scenario) => {
     recursive: true,
   });
 
+  const fake =
+    scenario.aristotle === undefined ? undefined : installAristotle(folder, scenario.aristotle);
+  let lastFake: FakeAristotle | undefined;
   const world: World = {
     github: new GitHubState(),
     warden: {
@@ -547,7 +746,13 @@ export const runTicket = async (scenario: Scenario) => {
     ticketStates: [],
     refusedMoves: [],
     answered: [],
+    aristotle: () => {
+      // Read while the run's folder is there, and kept for after.
+      lastFake = fake?.read() ?? lastFake;
+      return lastFake;
+    },
   };
+  scenario.github?.(world.github);
   const github = gitHubServer(world.github, publicKey);
   const warden = wardenServer(world);
   const [githubPort, wardenPort] = await Promise.all([listen(github), listen(warden)]);
@@ -557,6 +762,7 @@ export const runTicket = async (scenario: Scenario) => {
     projects: { example: Record<string, unknown> };
   };
   const settings = {
+    ...(fake === undefined ? {} : { aristotle: fake.config }),
     warden: { port: wardenPort },
     github: {
       api: `http://127.0.0.1:${githubPort}`,
@@ -701,17 +907,18 @@ export const runTicket = async (scenario: Scenario) => {
         if (name === until) return undefined;
         asked.add(name);
         const question = read.questions.find((open) => open.name === name);
-        const choice = scenario.answer(name, world);
-        if (question === undefined || choice === undefined) {
+        const given = scenario.answer(name, world);
+        if (question === undefined || given === undefined) {
           return yield* Effect.die(
             new Error(`The run asked ${name}, which the test didn't expect.`),
           );
         }
-        world.answered.push({ name, choice, request: question.request });
+        const answer = typeof given === "string" ? { choice: given } : given;
+        world.answered.push({ name, choice: answer.choice, request: question.request });
         yield* workflows.answer(
           runId,
           name,
-          { choice, asking: question.asking ?? "" },
+          { ...answer, asking: question.asking ?? "" },
           { label: "test", sessionId: OWNER_SESSION },
         );
       }
@@ -727,26 +934,62 @@ export const runTicket = async (scenario: Scenario) => {
           )).runId;
     });
     const upgrade = scenario.upgrade;
+    const restart = scenario.restart;
+    /** Waits until `when` holds of the fake's state, woken by each change to its folder. */
+    const until = (when: (fake: FakeAristotle) => boolean) =>
+      Effect.callback<void>((resume) => {
+        const check = () => {
+          const fake = world.aristotle();
+          if (fake !== undefined && when(fake)) {
+            watcher.close();
+            resume(Effect.void);
+          }
+        };
+        const watcher = NodeFS.watch(fake!.config.config, check);
+        check();
+        return Effect.sync(() => watcher.close());
+      });
     const runId =
-      upgrade === undefined
-        ? undefined
-        : yield* Effect.scoped(
+      restart !== undefined
+        ? yield* Effect.scoped(
             Effect.provide(
               Effect.gen(function* () {
                 const started = yield* startRun;
-                const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
-                if (ended !== undefined) {
+                const first = yield* Effect.raceFirst(
+                  Effect.map(drive(yield* Workflows.Workflows, started), (ended) => ended ?? null),
+                  Effect.as(until(restart.when), undefined),
+                );
+                if (first !== undefined) {
                   return yield* Effect.die(
                     new Error(
-                      `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                      `The run ended ${first?.run.status} before the restart: ${first?.run.detail}`,
                     ),
                   );
                 }
                 return started;
               }),
-              yield* serve(upgrade.from),
+              yield* serve(TICKET),
             ),
-          );
+          )
+        : upgrade === undefined
+          ? undefined
+          : yield* Effect.scoped(
+              Effect.provide(
+                Effect.gen(function* () {
+                  const started = yield* startRun;
+                  const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
+                  if (ended !== undefined) {
+                    return yield* Effect.die(
+                      new Error(
+                        `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                      ),
+                    );
+                  }
+                  return started;
+                }),
+                yield* serve(upgrade.from),
+              ),
+            );
     return yield* Effect.scoped(
       Effect.provide(
         Effect.gen(function* () {
@@ -762,6 +1005,7 @@ export const runTicket = async (scenario: Scenario) => {
     const ended = await Effect.runPromise(Effect.provide(program, NodeServices.layer));
     return { world, ...ended };
   } finally {
+    world.aristotle();
     github.close();
     warden.close();
     NodeFS.rmSync(folder, { recursive: true, force: true });

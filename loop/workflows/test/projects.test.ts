@@ -16,12 +16,17 @@ afterEach(() => {
   delete process.env["LOOP_PROJECTS"];
 });
 
-const settingsWith = (entry: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+const settingsWith = (
+  entry: Record<string, unknown>,
+  more: Record<string, unknown> = {},
+  top: Record<string, unknown> = {},
+) => {
   const file = NodePath.join(folder, "projects.json");
   NodeFS.writeFileSync(
     file,
     JSON.stringify({
       ...example,
+      ...top,
       projects: { example: { ...example.projects.example, ...entry }, ...more },
     }),
   );
@@ -50,5 +55,48 @@ describe("loadSettings", () => {
   it("refuses a repo not written in lowercase, as the warden names it", () => {
     settingsWith({ repo: "Owner/Example" });
     expect(() => loadSettings()).toThrow("example: write repo in lowercase, owner/example");
+  });
+  it("proves nothing unless an entry asks, and refuses proving without Aristotle's CLI", () => {
+    settingsWith({});
+    expect(loadSettings()?.projects["example"]?.prove).toBeUndefined();
+    settingsWith({ prove: { wait: "6 hours" } });
+    expect(() => loadSettings()).toThrow(
+      "example: prove needs aristotle's cli and config at the top of the settings",
+    );
+    settingsWith(
+      { prove: { wait: "6 hours", watch: "20 minutes" } },
+      {},
+      {
+        aristotle: {
+          cli: "/usr/local/bin/aristotle",
+          config: "/home/OWNER/.config/loop/aristotle",
+        },
+      },
+    );
+    expect(loadSettings()?.projects["example"]?.prove).toEqual({
+      wait: "6 hours",
+      watch: "20 minutes",
+    });
+  });
+  it("refuses a relative path to Aristotle's CLI or login", () => {
+    settingsWith(
+      { prove: { wait: "6 hours" } },
+      {},
+      { aristotle: { cli: "/usr/local/bin/aristotle", config: "./aristotle-login" } },
+    );
+    expect(() => loadSettings()).toThrow();
+  });
+  it("refuses a proof wait that isn't a span", () => {
+    settingsWith(
+      { prove: { wait: "soon" } },
+      {},
+      {
+        aristotle: {
+          cli: "/usr/local/bin/aristotle",
+          config: "/home/OWNER/.config/loop/aristotle",
+        },
+      },
+    );
+    expect(() => loadSettings()).toThrow();
   });
 });
