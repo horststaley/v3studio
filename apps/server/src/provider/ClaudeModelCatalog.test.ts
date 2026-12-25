@@ -459,15 +459,38 @@ describe("Claude model catalog", () => {
       ]),
       ["claude-opus-5-10", "claude-opus-5-6", "claude-sonnet-6[1m]"],
     );
-    // A custom model neither supersedes nor is superseded, and gateway ids are left alone.
+    // A custom model neither supersedes nor is superseded.
     assert.deepStrictEqual(
       kept([
         model("claude-opus-9", { isCustom: true }),
         model("claude-opus-5-6"),
         model("claude-opus-4-1", { isCustom: true }),
-        model("us.anthropic.claude-opus-4-6-v1"),
       ]),
-      ["claude-opus-9", "claude-opus-5-6", "claude-opus-4-1", "us.anthropic.claude-opus-4-6-v1"],
+      ["claude-opus-9", "claude-opus-5-6", "claude-opus-4-1"],
+    );
+    // Bedrock and Vertex don't accept our ids, so only what they report supersedes their models.
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-5-6"),
+        model("us.anthropic.claude-opus-4-6-v1"),
+        model("claude-sonnet-5-6"),
+        model("claude-sonnet-4-5@20250929"),
+      ]),
+      [
+        "claude-opus-5-6",
+        "us.anthropic.claude-opus-4-6-v1",
+        "claude-sonnet-5-6",
+        "claude-sonnet-4-5@20250929",
+      ],
+    );
+    assert.deepStrictEqual(
+      kept([
+        model("claude-opus-5-6"),
+        model("us.anthropic.claude-opus-5-10-v1:0"),
+        model("us.anthropic.claude-opus-4-6-v1[1m]"),
+        model("us.anthropic.claude-opus-4-5-20251101-v1:0"),
+      ]),
+      ["us.anthropic.claude-opus-5-10-v1:0"],
     );
   });
 });
