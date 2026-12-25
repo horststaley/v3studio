@@ -1,9 +1,51 @@
 import type {
   WorkflowSettingsDeclaration,
+  WorkflowSettingsEntry,
   WorkflowSettingsField,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
+
+export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
+
+/** `values` with `key` set to `value`, or without `key` when `value` is undefined. */
+export const withValue = (
+  values: Readonly<Record<string, WorkflowSettingsJson>>,
+  key: string,
+  value: WorkflowSettingsJson | undefined,
+): Record<string, WorkflowSettingsJson> => {
+  const next = { ...values };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+};
+
+/** `draft` with entry `name` changed, or as it is when it has no such entry. */
+export const withEntry = (
+  draft: WorkflowSettingsValues,
+  name: string,
+  change: (entry: WorkflowSettingsEntry) => WorkflowSettingsEntry,
+): WorkflowSettingsValues => {
+  const was = draft.entries[name];
+  return was === undefined
+    ? draft
+    : { ...draft, entries: { ...draft.entries, [name]: change(was) } };
+};
+
+/**
+ * The entry a form shows when `asked` is wanted: that entry, the shared fields for "" (null), and
+ * otherwise the first entry, so an address naming one that isn't there still shows something.
+ */
+export const pickedEntry = (
+  names: ReadonlyArray<string>,
+  asked: string | null,
+  hasShared: boolean,
+): string | null =>
+  asked !== null && names.includes(asked)
+    ? asked
+    : hasShared && asked === ""
+      ? null
+      : (names[0] ?? null);
 
 export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds", "millis"] as const;
 export type SpanUnit = (typeof SPAN_UNITS)[number];
@@ -54,9 +96,7 @@ const canonical = (value: unknown): string =>
   JSON.stringify(value ?? null, (_key, inner: unknown) =>
     typeof inner === "object" && inner !== null && !Array.isArray(inner)
       ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>).toSorted(([a], [b]) =>
-            a.localeCompare(b),
-          ),
+          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
         )
       : inner,
   );

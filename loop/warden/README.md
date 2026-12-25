@@ -130,14 +130,17 @@ the token, when the ticket is claimed and at each renewal, only when every one h
    - **dispatch:** `contents: read`, to read the code it judges a ticket against.
 
    GitHub adds `metadata: read` to every token. Nothing else is asked for: not `workflows`, so a
-   session can't push a change to CI, nor `statuses` (the gate's), `administration` (branch
-   rules), `issues` (labels) or `secrets`. Holds live in the warden, out of any token's reach. The
-   table is a constant in the code, not config, so config can't widen it. GitHub's answer
-   is checked against the role's permissions: a token that isn't limited to that one repo, lacks
+   session can't push a change to CI, unless it's a builder in a project `builders_change_ci`
+   names, which gets `workflows: write` beside the builder's list; nor `statuses` (the gate's),
+   `administration` (branch rules), `issues` (labels) or `secrets`, which no session gets. Holds
+   live in the warden, out of any token's reach. Both builder lists and the table are constants
+   in the code: config only picks a project's builders' list, and can't widen any other role's
+   token or add any other permission. GitHub's answer
+   is checked against the permissions asked for: a token that isn't limited to that one repo, lacks
    a permission asked for or has one not asked for, or doesn't expire within the hour is revoked
    and refused, and so is a token in a refusal. An answer that gives the App's own JWT back as the token is refused, and so is a token that is text the record holds anyway (the run, step or repo asked for, or the chain digest the line carries): handed out, it would be a live token the log spells out. The refusal's record still holds that text, as every record must, so such a token is only refused and revoked; it was never secret. GitHub's tokens last an hour, which can't be shortened. V3 Studio is then asked
-   again, and a run stopped, or a step's role changed, while GitHub answered gets nothing: its
-   token is revoked. A reason
+   again, and a run stopped, or a step's role, or its project's builders' list, changed while
+   GitHub answered gets nothing: its token is revoked. A reason
    quotes V3 Studio's words only when they're ones the contract names (a run's status, a step's
    kind or status), and names a project only once it's one `daily_floors` names, so V3 Studio
    can't put anything else, a secret included, in the record.
@@ -286,6 +289,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
     "token": "/var/lib/loop-warden/studio-token"
   },
   "daily_floors": { "<V3 Studio project id>": 20000000 },
+  "builders_change_ci": [],
   "gate": {
     "confirmed_sessions": ["<the phone's session id>"],
     "reviewers": ["glm", "kimi"],
@@ -317,6 +321,15 @@ them, and won't start if any of them isn't so; its errors name the file, never w
   prints. Revoke it with `v3studio auth session revoke` when the warden no longer needs it.
 - `daily_floors`: the most each project may spend in a UTC day, its model requests' usage
   included. Floors stay in the config on the machine.
+- `builders_change_ci`: the projects, by the same V3 Studio project ids as `daily_floors`, whose
+  builders' tokens also get `workflows: write`, so their pushes may add or change the repo's CI
+  files (`.github/workflows`). Empty unless given, and a config without it works as before.
+  Reviewers, dispatchers and the gate never get `workflows`, whatever it names. A project
+  `daily_floors` doesn't name, or a value that isn't a list of ids, stops the warden at start.
+  The risk: a builder that can change CI can also weaken the checks its own PR must pass, by
+  editing or removing a workflow in its branch, so CI going green on such a PR says less. The
+  owner still answers every merge; read a chosen project's CI changes before saying yes. It
+  needs the App to have the Workflows permission (below).
 - `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
 - `gate.reviewers`: the last part of each round's review step names, `review/<round>/<name>`.
 - `gate.repos`: the repos the gate serves, in lower case; it refuses any other, including one
@@ -343,6 +356,11 @@ session's token has `statuses`, so a session can't post `loop/gate` itself. Make
 required from this App alone (see "The gate"), so no other status writer can stand in for it.
 To check a rule that does, the warden reads the App's own id once, with the App's JWT
 (`GET /app`).
+
+For a project `builders_change_ci` names, the App needs Workflows: read and write too, granted
+on GitHub in the App's settings and accepted on each installation. Until it has it, GitHub
+refuses those builders' tokens (HTTP 422), and the warden refuses the grant with GitHub's words
+and a note that the App needs the Workflows permission; every other token is as before.
 
 **V3 Studio's token** is the one credentials use, with only `orchestration:read`. The gate
 reads a run's step names with `GET /api/workflows/runs/:runId/steps`, then each step it needs

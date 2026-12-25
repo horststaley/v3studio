@@ -91,6 +91,8 @@ pub struct Credentials {
     proxies: BTreeSet<u32>,
     /// The most each V3 Studio project may spend in a UTC day, in millionths of a US dollar.
     floors: BTreeMap<String, u64>,
+    /// The V3 Studio projects whose builders' tokens may change CI files.
+    builders_changing_ci: BTreeSet<String>,
     tickets: Mutex<Tickets>,
     sessions: Mutex<Sessions>,
     ledger: Mutex<Ledger>,
@@ -109,6 +111,7 @@ impl Credentials {
             callers,
             proxies: BTreeSet::new(),
             floors,
+            builders_changing_ci: BTreeSet::new(),
             tickets: Mutex::new(Tickets::default()),
             sessions: Mutex::new(Sessions::default()),
             ledger: Mutex::new(Ledger::default()),
@@ -122,6 +125,12 @@ impl Credentials {
     /// The egress proxy's uids, which may claim proxy tickets.
     pub fn with_proxies(mut self, proxies: BTreeSet<u32>) -> Self {
         self.proxies = proxies;
+        self
+    }
+
+    /// The V3 Studio projects whose builders' tokens also get `workflows: write`.
+    pub fn with_builders_changing_ci(mut self, projects: BTreeSet<String>) -> Self {
+        self.builders_changing_ci = projects;
         self
     }
 
@@ -182,20 +191,25 @@ impl Credentials {
     }
 
     /// The permissions of the step's token: those of the role V3 Studio names for the step, if
-    /// the warden mints for it and it's the role `asked`. A step with no role gets none, and a
-    /// session can't claim another role than its step's. A role the warden doesn't know isn't
-    /// quoted: it's V3 Studio's text.
-    pub fn step_role(view: &StepView, asked: &str) -> Result<Permissions, String> {
+    /// the warden mints for it and it's the role `asked`, a builder's with `workflows` in a
+    /// project the config names for it. A step with no role gets none, and a session can't claim
+    /// another role than its step's. A role the warden doesn't know isn't quoted: it's V3
+    /// Studio's text.
+    pub fn step_role(&self, view: &StepView, asked: &str) -> Result<Permissions, String> {
         let theirs = view
             .role
             .as_deref()
             .ok_or("V3 Studio names no role for the step, so it gets no token")?;
-        let permissions = permissions_for(theirs)
+        let changes_ci = view
+            .project
+            .as_ref()
+            .is_some_and(|project| self.builders_changing_ci.contains(project));
+        let permissions = permissions_for(theirs, changes_ci)
             .ok_or("the step's role in V3 Studio isn't one the warden mints tokens for")?;
         if theirs != asked {
             return Err(format!(
                 "the step's role in V3 Studio is {theirs}, not the {} asked for",
-                if permissions_for(asked).is_some() {
+                if permissions_for(asked, false).is_some() {
                     asked
                 } else {
                     "role"

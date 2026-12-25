@@ -41,6 +41,10 @@ pub struct Config {
     /// by project id. A project not named here may spend nothing.
     #[serde(default)]
     pub daily_floors: BTreeMap<String, u64>,
+    /// The V3 Studio projects, by id, whose builders' tokens also get `workflows: write`, so
+    /// their pushes may change CI files. Each must have a daily floor. Empty unless given.
+    #[serde(default)]
+    pub builders_change_ci: BTreeSet<String>,
     /// The gate's settings. Without them, gate and permit requests are refused.
     #[serde(default)]
     pub gate: Option<GateConfig>,
@@ -167,7 +171,8 @@ impl Config {
             self.callers.clone(),
             self.daily_floors.clone(),
         )
-        .with_proxies(self.proxies.clone()))
+        .with_proxies(self.proxies.clone())
+        .with_builders_changing_ci(self.builders_change_ci.clone()))
     }
 
     /// What the gate reads and writes, through the same App and V3 Studio token, if the config
@@ -233,6 +238,18 @@ impl Config {
         if self.daily_floors.values().any(|floor| *floor == 0) {
             return Err(
                 "daily_floors: a project's floor is 0; leave it out to let it spend nothing".into(),
+            );
+        }
+        // Not quoted either: a project the floors don't name is a mistake, maybe a pasted secret.
+        if !self
+            .builders_change_ci
+            .iter()
+            .all(|project| self.daily_floors.contains_key(project))
+        {
+            return Err(
+                "builders_change_ci: a project isn't one daily_floors names, so the warden \
+                 doesn't know it"
+                    .into(),
             );
         }
         if let Some(gate) = &self.gate {
@@ -422,6 +439,8 @@ mod tests {
         assert_eq!(config.github.api, "https://api.github.com");
         assert_eq!(config.github.host().unwrap(), "github.com");
         assert_eq!(config.daily_floors["p"], 5_000_000);
+        // A config without `builders_change_ci` names no project whose builders change CI.
+        assert!(config.builders_change_ci.is_empty());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(Config::load(&path).unwrap_err().contains("lets others in"));
         // A secret pasted in the wrong place isn't quoted back.
@@ -465,9 +484,12 @@ mod tests {
             ("/studio/url", serde_json::json!("http://studio.example")),
             ("/studio/token", serde_json::json!("t")),
             ("/daily_floors", serde_json::json!({"p": 0})),
+            ("/builders_change_ci", serde_json::json!(["q"])),
+            ("/builders_change_ci", serde_json::json!(["p", ""])),
         ];
         for (pointer, value) in bad {
             let mut config = good.clone();
+            config["builders_change_ci"] = serde_json::json!([]);
             *config.pointer_mut(pointer).unwrap() = value.clone();
             let parsed: Config = serde_json::from_value(config).unwrap();
             assert!(parsed.check().is_err(), "{pointer} = {value}");
@@ -498,6 +520,33 @@ mod tests {
             config["github"][field] = value.clone();
             assert!(serde_json::from_value::<Config>(config).is_err(), "{field}");
         }
+    }
+
+    #[test]
+    fn names_projects_whose_builders_change_ci_by_their_floors() {
+        let good: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        let mut config = good.clone();
+        config["builders_change_ci"] = serde_json::json!(["p"]);
+        let parsed: Config = serde_json::from_value(config).unwrap();
+        parsed.check().unwrap();
+        assert!(parsed.builders_change_ci.contains("p"));
+        // A setting that isn't a list of project ids isn't read.
+        for value in [
+            serde_json::json!("p"),
+            serde_json::json!([1]),
+            serde_json::json!({"p": true}),
+        ] {
+            let mut config = good.clone();
+            config["builders_change_ci"] = value.clone();
+            assert!(serde_json::from_value::<Config>(config).is_err(), "{value}");
+        }
+        // A project the floors don't name is refused, and not quoted.
+        let mut config = good.clone();
+        config["builders_change_ci"] = serde_json::json!(["ghs_pasted"]);
+        let parsed: Config = serde_json::from_value(config).unwrap();
+        let why = parsed.check().unwrap_err();
+        assert!(why.contains("builders_change_ci"), "{why}");
+        assert!(!why.contains("pasted"), "{why}");
     }
 
     #[test]
