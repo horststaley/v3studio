@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,29 @@ export interface SelectableModelOption {
   slug: string;
   name: string;
   aliases?: ReadonlyArray<string> | undefined;
+}
+
+/**
+ * Whether pickers leave a model out: hidden by hand, or superseded and not shown again by hand.
+ * A superseded `selectedModel` stays listed, so a saved choice keeps its name.
+ */
+export function isModelHidden(
+  model: Pick<ServerProviderModel, "slug" | "isCustom" | "isSuperseded">,
+  preferences:
+    | {
+        readonly hiddenModels?: ReadonlyArray<string>;
+        readonly shownModels?: ReadonlyArray<string>;
+      }
+    | undefined,
+  selectedModel?: string | null,
+): boolean {
+  if (model.isCustom) return false;
+  if (preferences?.hiddenModels?.includes(model.slug)) return true;
+  return (
+    model.isSuperseded === true &&
+    model.slug !== selectedModel &&
+    !preferences?.shownModels?.includes(model.slug)
+  );
 }
 
 export function createModelCapabilities(input: {

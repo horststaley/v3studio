@@ -307,7 +307,7 @@ Before a project turns it on, the server's machine needs:
 3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
    the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
 4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
-   one named, it is Opus 5.5 on the builder's instance.
+   one named, it is Opus 5.6 on the builder's instance.
 
 A project whose agents run in a linked `environment` can't turn it on.
 

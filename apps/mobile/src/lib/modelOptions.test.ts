@@ -382,6 +382,54 @@ describe("synchronized mobile model visibility", () => {
     ).toEqual(["hidden", "first", "second", "custom"]);
   });
 
+  it("leaves superseded models out unless shown by hand or saved", () => {
+    const withPreferences = (preferences: object) =>
+      ({
+        ...config,
+        settings: {
+          ...config.settings,
+          providerModelPreferences: {
+            [provider]: { hiddenModels: [], modelOrder: [], ...preferences },
+          },
+        },
+        providers: [
+          {
+            ...config.providers[0],
+            driver: "claudeAgent",
+            models: [
+              { slug: "claude-opus-5-6", name: "Claude Opus 5.6", isDefault: true },
+              { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isSuperseded: true },
+              {
+                slug: "claude-opus-4-8",
+                name: "Claude Opus 4.8",
+                isLegacy: true,
+                isSuperseded: true,
+              },
+            ].map((model) => ({ ...model, isCustom: false, capabilities: null })),
+          },
+        ],
+      }) as unknown as ServerConfig;
+    const saved = { instanceId: provider, model: "claude-opus-5-5" };
+    const slugs = (config: ServerConfig, selection: typeof saved | null = null) =>
+      buildModelOptions(config, selection, undefined, null).map((row) => row.slug);
+
+    const untouched = withPreferences({});
+    expect(slugs(untouched)).toEqual(["claude-opus-5-6"]);
+    expect(slugs(withPreferences({ shownModels: ["claude-opus-5-5"] }))).toEqual([
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+    ]);
+    expect(buildModelOptions(untouched, saved, undefined, null)[1]).toMatchObject({
+      label: "Claude Opus 5.5",
+      isHidden: false,
+      selection: saved,
+    });
+    expect(resolveDefaultableModelSelection(untouched, saved, null)).toBe(saved);
+    expect(slugs(withPreferences({ hiddenModels: ["claude-opus-5-5"] }), saved)).toEqual([
+      "claude-opus-5-6",
+    ]);
+  });
+
   it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
     const saved = {
       instanceId: provider,

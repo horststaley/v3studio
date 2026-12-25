@@ -62,6 +62,8 @@ export function useScopedModelDisabledReason(
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
         providers,
+        instanceId,
+        model,
       ).get(instanceId);
       if (
         !entry?.enabled ||

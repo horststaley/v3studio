@@ -284,6 +284,33 @@ describe("EnvironmentProviderSettings routing", () => {
     );
   });
 
+  it("lists a superseded model as off and remembers showing it", async () => {
+    await setup();
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    await setProviders([
+      {
+        ...provider(),
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        models: [
+          { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isSuperseded: true },
+        ].map((model) => ({ ...model, isCustom: false, capabilities: null })),
+      },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+    const toggle = (name: string) =>
+      page.getByRole("switch", { name: `Show ${name} in the model picker` });
+    await expect.element(toggle("Claude Opus 5.6")).toBeChecked();
+    await expect.element(toggle("Claude Opus 5.5")).not.toBeChecked();
+    await userEvent.click(toggle("Claude Opus 5.5"));
+    expect(state.updateModelPreferences).toHaveBeenCalledWith({
+      setModelsHidden: [
+        { provider: instanceId, model: "claude-opus-5-5", hidden: false, superseded: true },
+      ],
+    });
+  });
+
   it("routes explicit ACP browser authentication consent to the selected environment", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");

@@ -560,7 +560,7 @@ export const LOOP = {
     dispatcher_model: {
       kind: "model",
       title: "Its model",
-      help: "None is Opus 5.5 on the builder's provider",
+      help: "None is Opus 5.6 on the builder's provider",
       optional: true,
       group: DISPATCHER,
     },
@@ -735,8 +735,8 @@ export const Dispatching = Schema.Struct({
 });
 export type Dispatching = typeof Dispatching.Type;
 
-/** Opus 5.5 on the builder's provider, for a dispatcher whose settings name no model. */
-const DISPATCHER_MODEL = "claude-opus-5-5";
+/** Opus 5.6 on the builder's provider, for a dispatcher whose settings name no model. */
+const DISPATCHER_MODEL = "claude-opus-5-6";
 
 /**
  * Each project's dispatcher as the watcher sees it: on only while the project and its dispatcher

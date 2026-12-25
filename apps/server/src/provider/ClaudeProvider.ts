@@ -74,6 +74,7 @@ import {
   type ClaudeEffortLevel,
   type ClaudeModelCatalog,
   claudeReportedModels,
+  markSupersededClaudeModels,
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
@@ -88,10 +89,8 @@ function claudeProviderModels(
   builtInModels: ReadonlyArray<ServerProviderModel>,
   customModels: ClaudeSettings["customModels"],
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings(
-    builtInModels,
-    customModels,
-    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
+  return markSupersededClaudeModels(
+    providerModelsFromSettings(builtInModels, customModels, DEFAULT_CLAUDE_MODEL_CAPABILITIES),
   ).map((model) =>
     model.isCustom ? { ...model, capabilities: withUltracodeToggle(model.capabilities) } : model,
   );

@@ -1211,6 +1211,41 @@ it.layer(
       );
     });
 
+    it("marks Claude models again after keeping ones an incomplete check left out", () => {
+      const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      const provider = (models: ServerProvider["models"]): ServerProvider => ({
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-30T00:00:00.000Z",
+        version: "1.0.0",
+        models,
+        slashCommands: [],
+        skills: [],
+        modelsIncomplete: true,
+      });
+      const supersededIn = (previous: ServerProvider["models"], next: ServerProvider["models"]) =>
+        ProviderRegistry.mergeProviderSnapshot(provider(previous), provider(next))
+          .models.filter((entry) => entry.isSuperseded)
+          .map((entry) => entry.slug);
+
+      assert.deepStrictEqual(
+        supersededIn([model("claude-opus-4-5-20251101")], [model("claude-opus-5-6")]),
+        ["claude-opus-4-5-20251101"],
+      );
+      // The model that superseded it is gone, so it is the newest again.
+      assert.deepStrictEqual(
+        supersededIn(
+          [{ ...model("claude-sonnet-5-6"), isSuperseded: true }],
+          [model("claude-opus-5-6")],
+        ),
+        [],
+      );
+    });
+
     it.each(["kiro", "claudeAgent"] as const)(
       "keeps %s models a ready probe can omit",
       (driver) => {
@@ -3209,6 +3244,42 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("lists a built-in model once when the settings also add it as a custom model", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          {
+            ...defaultClaudeSettings,
+            customModels: [
+              "claude-opus-5-6",
+              { slug: "claude-sonnet-5-6", name: "Sonnet (mine)" },
+              "claude-opus-4-1",
+            ],
+          },
+          claudeCapabilities(),
+        );
+        const listed = status.models.filter(
+          (model) => /opus|sonnet/.test(model.slug) && !model.isSuperseded,
+        );
+        assert.deepStrictEqual(
+          listed.map(({ slug, name, isCustom }) => ({ slug, name, isCustom })),
+          [
+            { slug: "claude-opus-5-6", name: "Claude Opus 5.6", isCustom: false },
+            { slug: "claude-sonnet-5-6", name: "Sonnet (mine)", isCustom: false },
+            { slug: "claude-opus-4-1", name: "claude-opus-4-1", isCustom: true },
+          ],
+        );
+        assert.isTrue(status.models.some((model) => model.slug === "claude-opus-5-5"));
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.357\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
