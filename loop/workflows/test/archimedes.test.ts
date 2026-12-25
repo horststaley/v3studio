@@ -79,6 +79,12 @@ describe("the evaluator's report", () => {
     expect(readReport(signed(body(accepted.with(1, "status rejected")), "checksum"))).toEqual({
       kind: "rejected",
     });
+    // A verdict, or a split, with nothing after its name.
+    const bare = accepted.with(2, "split dev").with(3, "verdict improvement");
+    expect(readReport(signed(body(bare), "checksum"))).toEqual({
+      kind: "accepted",
+      verdict: "improvement",
+    });
   });
 
   it("checks the checksum over the file's bytes, whatever characters they make", () => {

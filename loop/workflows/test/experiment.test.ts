@@ -88,7 +88,7 @@ describe("the Archimedes experiment", () => {
   it("stops at the time limit, cancelling the job it was running", async () => {
     const ended = await runExperiment({
       script: { faults: { "1": "overrun" } },
-      // The job's deadline, 3 steps + 1 + 2 polls after its submit, is never before the time limit.
+      // The job's deadline, 3 steps + 1 + 2 polls after its record, is never before the time limit.
       payload: { poll_seconds: 2 },
       limits: { time_seconds: 8 },
       agent: () => ({ experiments: [experiment("Three steps", "baseline", 3)] }),
@@ -177,6 +177,35 @@ describe("the Archimedes experiment", () => {
     expect(callsOf(ended, "trainer", "delete")).toHaveLength(1);
     expect(ended.jobs.map((job) => typeof job["cancelledAt"])).toEqual(["number"]);
     expect(ended.stored).toEqual([]);
+  });
+
+  it("ends every job when the run is cancelled, though an earlier one's cleanup fails", async () => {
+    const requestOf = (call: { readonly args: ReadonlyArray<string> }) =>
+      call.args[call.args.indexOf("--request") + 1] ?? "";
+    const ended = await runExperiment({
+      script: { faults: { "2": "overrun" }, failDelete: ["1"] },
+      agent: (turn) =>
+        turn.step === "hypothesis/1"
+          ? { experiments: [experiment("Probe the cheapest arm first", "baseline")] }
+          : { experiments: [experiment("Many steps", "bad", 100)] },
+      cancelWhen: (calls) =>
+        calls.some(
+          (call) =>
+            call.tool === "trainer" && call.args[1] === "submit" && requestOf(call).endsWith("-r2"),
+        ),
+    });
+    expect(ended.run.status).toBe("cancelled");
+    expect(step(ended, "onEnd")?.status).toBe("failed");
+    // Round 2's job is cancelled and removed although round 1's checkpoint can't be.
+    const jobOf = (round: string) =>
+      ended.jobs.find((job) => String(job["request"]).endsWith(`-r${round}`));
+    expect(jobOf("2")?.["cancelledAt"]).toEqual(expect.any(Number));
+    expect(jobOf("2")?.["deleted"]).toBe(true);
+    expect(jobOf("1")?.["deleted"]).toBeUndefined();
+    expect(ended.boxes).toEqual([`clean ${ended.run.runId}`]);
+    // Only round 1's job keeps its record.
+    const kept = ended.stored.flatMap((entry) => entry.value as ReadonlyArray<{ request: string }>);
+    expect(kept.map((job) => job.request)).toEqual([expect.stringMatching(/-r1$/)]);
   });
 
   it.each(["no-result", "partial", "bad-checkpoint", "damaged-result"])(

@@ -242,7 +242,7 @@ export const result = async (
     : { kind: "invalid", why: `the checkpoint is invalid: ${problem}` };
 };
 
-// The controller: `archimedes-controller FILE`, an input file in, a decision file out.
+// The controller: `archimedes-controller FILE`, an input file in, its decision on standard output.
 
 export const VERDICTS = ["improvement", "regression", "equivalence", "insufficient"] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -384,13 +384,13 @@ export const readReport = (text: string): Evidence => {
   const lines = body.split("\n");
   const status = lines.find((line) => line.startsWith("status "));
   const split = lines.find((line) => line.startsWith("split "));
-  if (split === undefined || !split.startsWith("split dev ")) {
+  if (split === undefined || (split !== "split dev" && !split.startsWith("split dev "))) {
     return { kind: "invalid", why: "the report isn't of the dev split" };
   }
   if (status === "status rejected") return { kind: "rejected" };
   if (status !== "status accepted") return { kind: "invalid", why: "the report has no status" };
   const said = lines.find((line) => line.startsWith("verdict "))?.slice("verdict ".length);
-  const found = REPORT_VERDICTS.find(([name]) => said?.startsWith(`${name} `));
+  const found = REPORT_VERDICTS.find(([name]) => said === name || said?.startsWith(`${name} `));
   if (said === undefined || found === undefined) {
     return { kind: "invalid", why: "the report has no verdict" };
   }

@@ -282,7 +282,7 @@ const reportOf = (
       `- Candidate: ${one.experiment.candidate}, predicted gain ${one.experiment.predicted_gain} millionths`,
       `- Job ${one.job.job} (request ${one.job.request}): seed ${one.job.seed}, ${one.job.steps} steps at ${one.job.stepCost}, cost limit ${one.job.costLimit}`,
       one.ended === UNREAD
-        ? `- Job's end unknown: at its last read, ${one.stepsDone} steps and ${one.charged} micro-dollars charged`
+        ? `- Job's end unknown when the run stopped; the run had seen ${one.stepsDone} steps and ${one.charged} micro-dollars charged, and its cleanup ends the job`
         : `- Job ended ${one.ended} after ${one.stepsDone} steps, charged ${one.charged} micro-dollars`,
       `- Checkpoint: ${one.checkpoint}`,
       `- Evaluation: ${one.evidence}`,
@@ -315,33 +315,41 @@ const endJobs = Effect.fn("experiment.endJobs")(function* (
   }
   const { trainer } = programs(settings.checkout);
   const dir = NodePath.join(folderOf(settings, runId), "jobs");
-  yield* Effect.tryPromise({
-    try: async () => {
-      // A job is done with once the trainer shows it ended, or has no such job (its submit never
-      // landed); otherwise the cleanup fails and keeps the record for another try.
-      for (const job of jobs) {
+  // A job is done with once the trainer shows it ended and its checkpoint is removed, or has no
+  // such job (its submit never landed). Every job is tried, whatever an earlier one did; those
+  // left keep their records for another try, and the cleanup fails.
+  const left = yield* Effect.promise(async () => {
+    const kept: Array<{ readonly job: JobRecord; readonly why: string }> = [];
+    for (const job of jobs) {
+      try {
         let now = await archimedes.status(trainer, dir, job.job, seconds());
-        if (now.kind === "missing") continue;
+        // No such job: its checkpoint, if any, still goes (a delete of no job is no error).
+        if (now.kind === "missing") {
+          await archimedes.remove(trainer, dir, job.job);
+          continue;
+        }
         // Cancelled whenever it isn't shown ended: a status the trainer can't read may still
         // leave a cancel it can do.
         if (now.kind !== "read" || !ENDED_STATES.has(now.state)) {
           now = await archimedes.cancel(trainer, dir, job.job, seconds());
         }
-        if (now.kind !== "read" || !ENDED_STATES.has(now.state)) {
-          const why =
-            now.kind === "read"
-              ? `it is still ${now.state}`
-              : now.kind === "missing"
-                ? "it went missing"
-                : now.why;
-          throw new Error(`Couldn't end job ${job.job}: ${why}`);
+        // A cancel that finds no such job leaves nothing to end, as a status that finds none does.
+        if (now.kind === "damaged" || (now.kind === "read" && !ENDED_STATES.has(now.state))) {
+          kept.push({ job, why: now.kind === "read" ? `it is still ${now.state}` : now.why });
+          continue;
         }
         await archimedes.remove(trainer, dir, job.job);
+      } catch (error) {
+        kept.push({ job, why: failure(error).message });
       }
-    },
-    catch: failure,
+    }
+    return kept;
   });
-  yield* recorded.delete;
+  if (left.length === 0) return yield* recorded.delete;
+  yield* recorded.update(() => left.map((one) => one.job));
+  return yield* Effect.fail(
+    new Error(left.map((one) => `Couldn't end job ${one.job.job}: ${one.why}`).join("; ")),
+  );
 });
 
 /** Removes the run's boxes and the worktrees the server made for its agents. */
@@ -353,12 +361,16 @@ const removeBoxes = Effect.fn("experiment.removeBoxes")(function* (
   const project = machine.projects[projectName];
   const worktrees = worktreesOf(runId);
   const paths = Option.getOrElse(yield* worktrees.get, () => []);
-  if (machine.boxes !== undefined) {
-    const boxes = machine.boxes;
-    yield* Effect.tryPromise({ try: () => exec(boxes, ["clean", runId]), catch: failure });
-  }
+  const boxes = machine.boxes;
+  // The worktrees are removed whether or not the boxes are cleaned; either failing fails the end.
+  const cleaned = yield* Effect.result(
+    boxes === undefined
+      ? Effect.void
+      : Effect.tryPromise({ try: () => exec(boxes, ["clean", runId]), catch: failure }),
+  );
+  const failed = cleaned._tag === "Failure" ? Effect.fail(cleaned.failure) : Effect.void;
   // A project gone from projects.json leaves its worktrees, and their record, to the owner.
-  if (project === undefined) return;
+  if (project === undefined) return yield* failed;
   const { checkout, worktrees: folder } = project;
   if (checkout !== undefined && folder !== undefined && paths.length > 0) {
     yield* Effect.tryPromise({
@@ -380,6 +392,7 @@ const removeBoxes = Effect.fn("experiment.removeBoxes")(function* (
     });
   }
   yield* worktrees.delete;
+  return yield* failed;
 });
 
 /** Ends the run's jobs, then removes its boxes and worktrees, whichever part fails. */
@@ -530,6 +543,15 @@ export const experimentWorkflow = (loop: Loop) =>
         // no more looks.
         if (round > limits.rounds)
           return yield* finish(`the rounds limit, after round ${round - 1}`);
+        // The controller's last decision was made in time, but a restart can come after the time
+        // limit: no agent starts then.
+        const roundAt = yield* step(
+          `clock/${round}`,
+          { returns: Count, label: { title: "Reading the clock", ...kept } },
+          Effect.sync(seconds),
+        );
+        if (roundAt - prepared.startedAt >= limits.time_seconds)
+          return yield* finish(`the time limit, before round ${round}`);
         const tried = rounds.map((one) => one.experiment);
         const proposed = yield* agent(`hypothesis/${round}`, {
           role: "dispatch",
@@ -571,7 +593,7 @@ export const experimentWorkflow = (loop: Loop) =>
           costLimit: Math.max(0, limits.money_micros - spent),
         };
         // Its time is the job's earliest start, which a later submit of the same request (after a
-        // lost reply or a restart) doesn't move.
+        // lost reply or a restart) doesn't move: the job's deadline counts from it.
         const recordedAt = yield* step(
           `record/${round}`,
           {
@@ -585,6 +607,7 @@ export const experimentWorkflow = (loop: Loop) =>
             ])
             .pipe(Effect.map(seconds)),
         );
+        const deadline = recordedAt + job.steps + 1 + 2 * payload.poll_seconds;
         const submitted = yield* step(
           `submit/${round}`,
           {
@@ -597,14 +620,16 @@ export const experimentWorkflow = (loop: Loop) =>
                   ? `Submitted ${s.job}`
                   : s.kind === "refused"
                     ? `The trainer refused it: ${s.why}`
-                    : "Not submitted: the time limit had passed",
+                    : "Not submitted: the time limit or the job's deadline had passed",
             },
           },
           Effect.tryPromise({
             try: async () => {
               const at = seconds();
-              // A plan made in time but submitted after the time limit (after a restart) isn't.
-              if (at - prepared.startedAt >= limits.time_seconds) return { kind: "late" as const };
+              // A plan made in time but submitted after the time limit or the job's deadline
+              // (after a restart) isn't.
+              if (at - prepared.startedAt >= limits.time_seconds || at >= deadline)
+                return { kind: "late" as const };
               const answer = await archimedes.submit(tools.trainer, jobsDir, at, job);
               return answer.kind === "taken" ? { ...answer, at } : answer;
             },
@@ -620,9 +645,8 @@ export const experimentWorkflow = (loop: Loop) =>
         // A late submit may follow one whose reply was lost: its job's end is unknown, and the
         // cleanup cancels it if it is there.
         if (submitted.kind === "late")
-          stopReason = `the time limit, before round ${round}'s job was submitted`;
+          stopReason = `the time limit or the job's deadline, before round ${round}'s job was submitted`;
         if (submitted.kind === "taken") {
-          const deadline = recordedAt + job.steps + 1 + 2 * payload.poll_seconds;
           let unread = 0;
           for (let poll = 1; ; poll++) {
             const status = yield* step(

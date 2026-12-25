@@ -124,6 +124,8 @@ const trainer = () => {
     return out([`job ${job.job}`, `checkpoint ${file}`]);
   }
   if (command === "delete") {
+    if ((script.failDelete ?? []).includes(roundOf(job.request)))
+      fail(1, `job file ${job.job} is damaged`);
     const already = job.deleted === true;
     job.deleted = true;
     write(job);

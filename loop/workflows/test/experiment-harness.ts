@@ -51,6 +51,8 @@ export interface Scenario {
     readonly damagedStatus?: number;
     /** Every cancel fails as damaged. */
     readonly damagedCancel?: boolean;
+    /** The rounds whose jobs' deletes fail as damaged. */
+    readonly failDelete?: ReadonlyArray<string>;
   };
   /** The hypothesis agent's answer to each turn; by default two different experiments. */
   readonly agent?: (turn: Turn) => unknown;
