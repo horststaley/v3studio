@@ -199,15 +199,17 @@ against its checksum and its request, the evaluator scores the candidate on the 
 controller decides whether to go on. A missing, failed or damaged result is never evaluated. A
 refused, missing or damaged evaluation gives the controller no evidence. The run ends with a report,
 written by the workflow, not an agent, both as the run's result and as `report.md` in the run's
-folder. Each limit in the payload is required. The controller decides on them; the run also cancels
-a job past the time limit or its own deadline, and gives each job the money left as its cost
-limit, whether or not the trainer can read the job then. When the trainer can't read a job's
-state three times in a row, the owner is asked "Try
-again" or "Stop"; when it can't cancel a job, the run stops there. When the run ends, however it
-ends, its jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees
-removed. A job the trainer won't show ended keeps its record, and the cleanup fails, so the run
-pauses for the owner. As with a ticket's run, a hypothesis step that fails keeps no record of its
-worktree, so that worktree is left for the owner. The jobs' files, the evaluator's reports and the
+folder. Each limit in the payload is required, and a run has at most 10 rounds, the dev split's
+looks. The controller decides on them; the run also stops at the rounds limit itself, cancels a
+job at the time limit or its own deadline whether or not the trainer can read the job then, and
+gives each job the money left as its cost limit. When the trainer can't read a job's state three
+times in a row, the owner is asked "Try again" or "Stop", until the time limit or the job's
+deadline; when it can't cancel a job, the run stops there. When the run ends, however it ends, its
+jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees removed. A job the
+trainer won't show ended keeps its record, and the cleanup fails: a stopped run pauses for the
+owner, and a cancelled one stays cancelled while the server retries its cleanup a few times. As
+with a ticket's run, a hypothesis step that fails keeps no record of its worktree, so that worktree
+is left for the owner. The jobs' files, the evaluator's reports and the
 report stay in the run's folder.
 
 What a maintainer could get wrong:
@@ -334,6 +336,7 @@ real one.
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,
 and hold none of Archimedes' code, tasks or results. They cover two rounds to a report, a restart
-between a job's submission and its result, a lost reply, each limit, a cancelled run's cleanup,
+between a job's submission and its result, a lost reply, each limit but the evidence age (which the stand-in controller doesn't apply), a
+cancelled run's cleanup,
 missing, failed and damaged results and evaluations, the trainer question, and the agent held to
 the owner's candidates.

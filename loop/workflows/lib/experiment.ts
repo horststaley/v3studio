@@ -165,7 +165,14 @@ interface Round {
   readonly decision?: Decided;
 }
 
-const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+/** A command that can't hold a step, or the build lock, for ever: stopped after `ms`. */
+const exec = (
+  file: string,
+  args: ReadonlyArray<string>,
+  options: NodeChildProcess.ExecFileOptions = {},
+  ms = 5 * 60_000,
+) => execFile(file, args, { ...options, encoding: "utf8", timeout: ms, killSignal: "SIGKILL" });
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 const seconds = () => Math.floor(Date.now() / 1000);
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
@@ -294,7 +301,6 @@ const evidenceText = (evidence: Evidence | undefined, checked: string) =>
         ? "the evaluator refused the evidence"
         : `no evidence: ${evidence.why}`;
 
-/** Ends the run's jobs, removes their checkpoints, its boxes and its agents' worktrees. */
 /** Ends a run's jobs and removes their checkpoints, forgetting only jobs the trainer shows ended. */
 const endJobs = Effect.fn("experiment.endJobs")(function* (
   runId: string,
