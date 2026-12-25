@@ -316,12 +316,13 @@ A project whose agents run in a linked `environment` can't turn it on.
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
 workflows folder at this folder, or copy `ticket.ts` and `lib/` into it.
 
-The loop's settings are changed in the app: Workflows, then Settings. `ticket.ts` declares
-them with `T3.settings("loop", …)` (in `lib/projects.ts`), and the server keeps every version
-in its own database, with who saved it, a history and undo. Only a signed-in app can save
-them; an MCP client, a thread, a run or a token issued from the command line can't. A save
-is checked whole first, so a refused one changes nothing, and a run keeps the settings it
-started with.
+The loop's settings are changed in the app: Workflows, then Settings, or Settings, then
+Workflows. `ticket.ts` declares them with `T3.settings("loop", …)` (in `lib/projects.ts`), and
+the server keeps every version in its own database, with who saved it, a history and undo. Only
+a signed-in app can save them; an MCP client, a thread, a run or a token issued from the command
+line can't. A save is checked whole first, so a refused one changes nothing, and a run keeps the
+settings it started with. A brief's page there lists its blanks, such as `{{ticket.body}}`:
+`BLANKS` in `lib/briefs.ts` names them, beside the code that fills them in.
 
 `projects.json` next to `ticket.ts`, or the file `LOOP_PROJECTS` names, still holds what
 belongs to the machine (the warden, the GitHub App, the box command, each project's

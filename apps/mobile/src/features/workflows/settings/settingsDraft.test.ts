@@ -35,4 +35,17 @@ describe("a settings form on the phone", () => {
     expect(next).toMatchObject({ entry: "app", made: null, saving: false, problems: [] });
     expect(settled(before, group(2, 9)).values.entries.app?.values.rounds).toBe(9);
   });
+
+  it("makes its edits again on the version one text's own save made", () => {
+    const at = (rounds: number) => ({
+      shared: {},
+      entries: { app: { on: true, values: { rounds } } },
+    });
+    const before = {
+      ...settled(undefined, group(2, 3)),
+      carried: { version: 3, saved: at(3), draft: at(5) },
+    };
+    expect(settled(before, group(3, 3)).values).toEqual(at(5));
+    expect(settled(before, group(4, 3)).values).toEqual(at(3));
+  });
 });

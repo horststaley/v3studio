@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { changedCount, formKey } from "@t3tools/client-runtime/workflow-settings";
+import {
+  type CarriedEdits,
+  changedCount,
+  formKey,
+  startingValues,
+} from "@t3tools/client-runtime/workflow-settings";
 import type {
   EnvironmentId,
   WorkflowSettingsGroup,
@@ -22,6 +27,8 @@ export type SettingsDraft = {
   readonly saving: boolean;
   /** What the server found wrong with the last save. */
   readonly problems: ReadonlyArray<WorkflowSettingsProblem>;
+  /** The form's edits while one of its texts is saved on its own: they come back on that version. */
+  readonly carried: CarriedEdits | null;
 };
 
 type Drafts = Readonly<Record<string, Readonly<Record<string, SettingsDraft>>>>;
@@ -42,15 +49,17 @@ export const settled = (
   group: WorkflowSettingsGroup,
 ): SettingsDraft => {
   const basis = basisOf(group);
+  const carried = stored?.carried ?? null;
   return stored?.basis === basis
     ? stored
     : {
         basis,
-        values: group.values,
+        values: startingValues(group, carried),
         made: null,
         entry: stored?.entry ?? null,
         saving: false,
         problems: [],
+        carried,
       };
 };
 

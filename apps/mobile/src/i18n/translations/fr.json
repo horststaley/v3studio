@@ -2588,6 +2588,7 @@
   "6422aaf10e826a7a": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
   "b35682794f0edef1": "Connexions",
   "e629567149ce1724": "Compte T3",
+  "b43641ed4dc3539a": "Workflows",
   "d29aa6295b2ed960": "se connecter",
   "15368ca423bc9cd5": "se déconnecter",
   "d84e696bb1658803": "identifiant",
@@ -2684,6 +2685,12 @@
   "d35062d3bf8aee3b": "mises à jour des fournisseurs",
   "231fe0fdc5cf87a1": "redémarrer",
   "75ae5b22718a4133": "gérer les environnements",
+  "5f7021677afdbfe7": "paramètres des workflows",
+  "c18bf1cc241b9f4a": "consignes",
+  "564b15b4714cef8f": "relecteurs",
+  "5a4824588f511bd9": "modèles",
+  "ba6805312b0f0622": "projets",
+  "08d8265599e385e6": "exécutions",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "bêta",
   "90e1ef609e516583": "environnements associés",
@@ -3714,6 +3721,7 @@
   "ae256243ff39801c": "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un sur votre ordinateur, dans Workflows, puis Définitions.",
   "4a5656545d7afcc7": "Tous les types",
   "4ac409f8bf70ce6e": "Autres",
+  "c3f03d0b4ae76271": "Paramètres des workflows sur",
   "3abbdc3094b1008f": "Guide de revue",
   "05b8028688fb47d5": "Reconnectez-vous ou demandez à une personne ayant un accès en écriture de réessayer.",
   "3fecff5649026a6e": "Rédiger un guide nécessite une connexion et un accès en écriture.",
@@ -13711,11 +13719,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Paramètres des workflows",
+  "3df2e56fc246af72": "Consignes",
   "e297ea9f42f1cde6": "Branche",
   "40454d4efae95caa": "Choix",
-  "14dec6b00c100151": ["Paramètres sur ", ["environment"]],
-  "aa0937fd21569dcb": "Paramètres",
-  "414e3f6e0e5b0df9": "Vide",
   "82148bd9b30f6361": "millisecondes",
   "4f1bf962db0f6499": "secondes",
   "3079611f0353811f": "minutes",
@@ -13740,6 +13746,7 @@
     " n'est plus une branche du projet. Elle reste jusqu'à ce que vous en choisissiez une autre."
   ],
   "52907942889a7b58": "Aucun modèle n'est défini.",
+  "5c07d8f2e865bc06": "Indisponible",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " n'est pas sur ce serveur (introuvable)"],
   "764e4eda5359cb6c": "Utiliser la valeur par défaut du serveur",
   "4573ce0bfd2c892f": "Le projet n'est pas sur ce serveur, ses branches ne peuvent donc pas être listées.",
@@ -13754,6 +13761,20 @@
   "27dbf61897f2a0f6": "Aucun workflow n'a de paramètres",
   "ad22a0e4e5000e69": "Un fichier de workflow qui déclare des paramètres avec T3.settings a son formulaire ici.",
   "1ce275e97ca6fa95": "Rien n'a été enregistré",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Enregistrer sans cet espace réservé ?",
+        "other": ["Enregistrer sans ces ", ["count"], " espaces réservés ?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Votre texte omet ceci, l'agent n'en sera donc pas informé :",
+  "482a43e2349044b5": "Enregistrer quand même",
+  "b92d2b0e82ff4001": "Garder le texte",
+  "9997e7130ebb9b78": "Enregistrer",
   "ffff0edf7a09cc98": "Paramètres de",
   "cc059f86f0920d11": "Partagé",
   "d2ed399c49f37145": [["name"], " (désactivé)"],
@@ -13774,6 +13795,19 @@
   "0d090926f151eed5": "Annuler",
   "f2b33d6152a1e2bb": "Modifié",
   "af2c9663141e8b97": "Lecture seule. Une modification ici assouplit une vérification : elle attend donc votre confirmation auprès du warden. Tant que l'app ne peut pas la demander, modifiez-la dans les fichiers du workflow sur le serveur.",
+  "f480d45a2686f5a3": "Modifier",
+  "12385de315b73dba": "Espaces réservés remplis par l'app",
+  "58fea0f43e194bb3": "Écrivez-en un dans le texte et chaque exécution y met son propre contenu.",
+  "72036b12d3314ae8": "Ce paramètre n'est plus ici. Revenez en arrière pour voir les paramètres actuels.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " n'est pas connecté. Votre texte reste ici jusqu'à ce qu'il le soit."
+  ],
+  "9c0c1f026274ec40": "Ce texte a été modifié sur le serveur pendant que vous l'éditiez. Enregistrer remplace cette modification ; Annuler l'affiche.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " n'est pas encore enregistré. Ce texte est gardé dans le formulaire et enregistré avec lui."
+  ],
   "9084b2a2c6b50f15": ["Par défaut : ", ["value"]],
   "0e328ee93d34b41d": "Par défaut : activé",
   "a0682509427745f6": "Par défaut : désactivé",
@@ -13796,6 +13830,7 @@
     ") gardent les paramètres avec lesquels elles ont démarré. Une modification s'applique aux exécutions lancées après l'enregistrement."
   ],
   "6d755253c0ceca98": "Une modification s'applique aux exécutions lancées après l'enregistrement. Les exécutions gardent ce avec quoi elles ont démarré.",
+  "3e8b97d38d2c6ced": "Vide",
   "d77efea1b84e0574": "Désactivé : aucune nouvelle exécution ne démarre pour lui. Ses paramètres sont conservés.",
   "e017d356bebc3fe0": "Rien n'a encore été enregistré. Les paramètres affichés sont ceux du workflow lui-même.",
   "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
@@ -13848,6 +13883,8 @@
     " sur le serveur le liste. Ses paramètres en lecture seule viennent aussi de là."
   ],
   "4c069cfee965a908": "Enregistrez-le pour voir ce dont il a besoin sur le serveur.",
+  "05f187fb9e8beda0": "Modifié",
+  "58eedc0166d16a3e": "Lecture seule",
   "325e7764724adb29": "Vous attendent",
   "022900589d616a01": "Impossible d’envoyer la réponse.",
   "b0c9e883d8069750": ["Réponse à ", ["header"]],

@@ -35,6 +35,14 @@ export const WorkflowSettingsOption = Schema.Struct({
 });
 export type WorkflowSettingsOption = typeof WorkflowSettingsOption.Type;
 
+/** A part of a long text the workflow fills in each time it uses it, written there as `{{name}}`. */
+export const WorkflowSettingsBlank = Schema.Struct({
+  name: Schema.String,
+  /** What it becomes, in plain words: "The ticket's title". */
+  becomes: Schema.String,
+});
+export type WorkflowSettingsBlank = typeof WorkflowSettingsBlank.Type;
+
 export const WorkflowSettingsField = Schema.Struct({
   key: Schema.String,
   kind: WorkflowSettingsFieldKind,
@@ -63,6 +71,8 @@ export const WorkflowSettingsField = Schema.Struct({
   project: Schema.optional(Schema.String),
   /** Spans offered before "Custom", as in "30 minutes". */
   spans: Schema.optional(Schema.Array(Schema.String)),
+  /** For a long text: every blank the workflow fills in. Absent when it names none. */
+  blanks: Schema.optionalKey(Schema.Array(WorkflowSettingsBlank)),
 });
 export type WorkflowSettingsField = typeof WorkflowSettingsField.Type;
 

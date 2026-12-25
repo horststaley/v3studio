@@ -2549,6 +2549,7 @@
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "b35682794f0edef1": "Anslutningar",
   "e629567149ce1724": "T3-konto",
+  "b43641ed4dc3539a": "Arbetsflöden",
   "d29aa6295b2ed960": "logga in",
   "15368ca423bc9cd5": "logga ut",
   "d84e696bb1658803": "inloggning",
@@ -2645,6 +2646,12 @@
   "d35062d3bf8aee3b": "leverantörsuppdateringar",
   "231fe0fdc5cf87a1": "starta om",
   "75ae5b22718a4133": "hantera miljöer",
+  "5f7021677afdbfe7": "arbetsflödesinställningar",
+  "c18bf1cc241b9f4a": "instruktioner",
+  "564b15b4714cef8f": "granskare",
+  "5a4824588f511bd9": "modeller",
+  "ba6805312b0f0622": "projekt",
+  "08d8265599e385e6": "körningar",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "länkade miljöer",
@@ -3658,6 +3665,7 @@
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
   "4a5656545d7afcc7": "Alla typer",
   "4ac409f8bf70ce6e": "Övrigt",
+  "c3f03d0b4ae76271": "Arbetsflödesinställningar på",
   "3abbdc3094b1008f": "Granskningsguide",
   "05b8028688fb47d5": "Återanslut eller be någon med skrivåtkomst att försöka igen.",
   "3fecff5649026a6e": "Att skriva en guide kräver en anslutning och skrivåtkomst.",
@@ -13527,11 +13535,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Arbetsflödesinställningar",
+  "3df2e56fc246af72": "Instruktion",
   "e297ea9f42f1cde6": "Gren",
   "40454d4efae95caa": "Val",
-  "14dec6b00c100151": ["Inställningar på ", ["environment"]],
-  "aa0937fd21569dcb": "Inställningar",
-  "414e3f6e0e5b0df9": "Tom",
   "82148bd9b30f6361": "millisekunder",
   "4f1bf962db0f6499": "sekunder",
   "3079611f0353811f": "minuter",
@@ -13556,6 +13562,7 @@
     " är inte en gren i projektet nu. Den står kvar tills du väljer en annan."
   ],
   "52907942889a7b58": "Ingen modell är vald.",
+  "5c07d8f2e865bc06": "Inte tillgänglig",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " finns inte på den här servern (hittades inte)"],
   "764e4eda5359cb6c": "Använd serverns standard",
   "4573ce0bfd2c892f": "Projektet finns inte på den här servern, så dess grenar kan inte listas.",
@@ -13570,6 +13577,20 @@
   "27dbf61897f2a0f6": "Inget arbetsflöde har inställningar",
   "ad22a0e4e5000e69": "En arbetsflödesfil som deklarerar inställningar med T3.settings får sitt formulär här.",
   "1ce275e97ca6fa95": "Inget sparades",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Spara utan den här platshållaren?",
+        "other": ["Spara utan de här ", ["count"], " platshållarna?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "Din text saknar detta, så agenten får inte veta det:",
+  "482a43e2349044b5": "Spara ändå",
+  "b92d2b0e82ff4001": "Behåll texten",
+  "9997e7130ebb9b78": "Spara",
   "ffff0edf7a09cc98": "Inställningar för",
   "cc059f86f0920d11": "Gemensamt",
   "d2ed399c49f37145": [["name"], " (av)"],
@@ -13590,6 +13611,19 @@
   "0d090926f151eed5": "Ångra",
   "f2b33d6152a1e2bb": "Ändrad",
   "af2c9663141e8b97": "Endast läsning. En ändring här lättar på en kontroll, så den väntar på din bekräftelse i warden. Tills appen kan be om det, ändra det i arbetsflödets filer på servern.",
+  "f480d45a2686f5a3": "Redigera",
+  "12385de315b73dba": "Platshållare som appen fyller i",
+  "58fea0f43e194bb3": "Skriv en i texten så sätter varje körning in sitt eget innehåll där.",
+  "72036b12d3314ae8": "Den här inställningen finns inte längre här. Gå tillbaka för att se de aktuella inställningarna.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " är inte ansluten. Din text finns kvar här tills den är det."
+  ],
+  "9c0c1f026274ec40": "Den här texten ändrades på servern medan du redigerade. Spara ersätter den ändringen, Avbryt visar den.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " är inte sparat än. Den här texten finns kvar i formuläret och sparas med det."
+  ],
   "9084b2a2c6b50f15": ["Standard: ", ["value"]],
   "0e328ee93d34b41d": "Standard: på",
   "a0682509427745f6": "Standard: av",
@@ -13612,6 +13646,7 @@
     ") behåller inställningarna de startade med. En ändring gäller körningar som startar efter att du sparat."
   ],
   "6d755253c0ceca98": "En ändring gäller körningar som startar efter att du sparat. Körningar behåller det de startade med.",
+  "3e8b97d38d2c6ced": "Tom",
   "d77efea1b84e0574": "Avstängd: inga nya körningar startar för den. Inställningarna behålls.",
   "e017d356bebc3fe0": "Inget har sparats än. Inställningarna som visas är arbetsflödets egna.",
   "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
@@ -13667,6 +13702,8 @@
     " på servern listar den. Dess skrivskyddade inställningar kommer också därifrån."
   ],
   "4c069cfee965a908": "Spara för att se vad den behöver på servern.",
+  "05f187fb9e8beda0": "Ändrad",
+  "58eedc0166d16a3e": "Endast läsning",
   "325e7764724adb29": "Behöver dig",
   "022900589d616a01": "Svaret kunde inte skickas.",
   "b0c9e883d8069750": ["Svar på ", ["header"]],

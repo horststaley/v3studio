@@ -218,6 +218,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
+  WorkflowSettings: [
+    msg({ context: "settings search keyword" })`workflow settings`,
+    msg({ context: "settings search keyword" })`briefs`,
+    msg({ context: "settings search keyword" })`reviewers`,
+    msg({ context: "settings search keyword" })`models`,
+    msg({ context: "settings search keyword" })`projects`,
+    msg({ context: "settings search keyword" })`runs`,
+  ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
     msg({ context: "settings search keyword" })`client storage`,
@@ -227,7 +235,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`terms`,
     msg({ context: "settings search keyword" })`open source licenses`,
   ],
-} satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;
+} satisfies Partial<
+  Record<SettingsPageTarget | "account" | "WorkflowSettings", readonly (string | Msg)[]>
+>;
 const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
 );

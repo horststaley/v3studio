@@ -1,4 +1,5 @@
 import type {
+  WorkflowSettingsBlank,
   WorkflowSettingsDeclaration,
   WorkflowSettingsEntry,
   WorkflowSettingsField,
@@ -235,3 +236,115 @@ export const waitingEntries = (
             !Object.hasOwn(group.values.entries, name),
         ),
   );
+
+/** The first line of a long text with words on it, as its row shows it; "" when it has none. */
+export const firstLine = (text: unknown): string =>
+  typeof text === "string"
+    ? (text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line !== "") ?? "")
+    : "";
+
+// As the loop's briefs are filled in: `{{name}}`, spaces allowed inside the braces.
+const blankNames = (text: string) =>
+  new Set([...text.matchAll(/\{\{\s*([A-Za-z][\w.]*)\s*\}\}/g)].map((match) => match[1]));
+
+/** The blanks `field` declares that `before` has and `after` lost, in the order it declares them. */
+export const lostBlanks = (
+  field: WorkflowSettingsField,
+  before: string,
+  after: string,
+): ReadonlyArray<WorkflowSettingsBlank> => {
+  const had = blankNames(before);
+  const has = blankNames(after);
+  return (field.blanks ?? []).filter((blank) => had.has(blank.name) && !has.has(blank.name));
+};
+
+/** `values` with one field set, in the entry named, or among the shared ones when `entry` is null. */
+export const withField = (
+  values: WorkflowSettingsValues,
+  entry: string | null,
+  key: string,
+  value: WorkflowSettingsJson | undefined,
+): WorkflowSettingsValues =>
+  entry === null
+    ? { ...values, shared: withValue(values.shared, key, value) }
+    : withEntry(values, entry, (was) => ({ ...was, values: withValue(was.values, key, value) }));
+
+/** A form's edits when one of its fields was saved on its own, as `version`. */
+export interface CarriedEdits {
+  readonly version: number;
+  /** What that save sent. */
+  readonly saved: WorkflowSettingsValues;
+  /** The form as it was edited then. */
+  readonly draft: WorkflowSettingsValues;
+}
+
+/**
+ * One field saved on its own from a form with other edits: the values to send, which are the
+ * server's with only that field changed, and those edits to make again on the version it makes.
+ */
+export const savedAlone = (
+  group: Pick<WorkflowSettingsGroup, "declaration" | "values" | "version">,
+  draft: WorkflowSettingsValues,
+  entry: string | null,
+  key: string,
+  value: WorkflowSettingsJson,
+): { readonly values: WorkflowSettingsValues; readonly carried: CarriedEdits | null } => {
+  const values = withField(group.values, entry, key, value);
+  return {
+    values,
+    carried:
+      changedCount(group.declaration, group.values, draft) === 0
+        ? null
+        : {
+            version: group.version + 1,
+            saved: values,
+            draft: withField(draft, entry, key, value),
+          },
+  };
+};
+
+/**
+ * What a form starts from: the server's values, and on the version a field's own save made, the
+ * form's other edits made again on top, so that save loses none of them.
+ */
+export const startingValues = (
+  group: Pick<WorkflowSettingsGroup, "declaration" | "values" | "version">,
+  carried: CarriedEdits | null,
+): WorkflowSettingsValues => {
+  if (carried === null || carried.version !== group.version) return group.values;
+  const { saved, draft } = carried;
+  const edited = (
+    fields: ReadonlyArray<WorkflowSettingsField>,
+    from: Readonly<Record<string, WorkflowSettingsJson>>,
+    to: Readonly<Record<string, WorkflowSettingsJson>>,
+    onto: Readonly<Record<string, WorkflowSettingsJson>>,
+  ) =>
+    fields.reduce(
+      (values, { key }) =>
+        sameValue(from[key], to[key]) ? values : withValue(values, key, to[key]),
+      onto,
+    );
+  const entries = { ...group.values.entries };
+  for (const name of Object.keys(saved.entries)) {
+    if (!Object.hasOwn(draft.entries, name)) delete entries[name];
+  }
+  for (const [name, entry] of Object.entries(draft.entries)) {
+    const was = saved.entries[name];
+    const now = entries[name];
+    if (now === undefined) {
+      if (was === undefined) entries[name] = entry;
+    } else if (was !== undefined) {
+      entries[name] = {
+        on: was.on === entry.on ? now.on : entry.on,
+        values: edited(group.declaration.fields, was.values, entry.values, now.values),
+      };
+    }
+  }
+  return {
+    shared: edited(group.declaration.shared, saved.shared, draft.shared, group.values.shared),
+    entries,
+  };
+};

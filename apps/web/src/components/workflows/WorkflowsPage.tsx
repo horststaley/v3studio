@@ -56,6 +56,8 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** Show the workflows' settings instead of the runs, at `entry` when it names one. */
   readonly settings?: boolean;
   readonly entry?: string | undefined;
+  /** One of the settings' long texts, open on a page of its own. */
+  readonly brief?: string | undefined;
   /** Only what needs you, worked through as a queue, instead of every run. */
   readonly view?: "queue";
   /** The picked question's run shows in place of the question. */
@@ -152,6 +154,9 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+  // So does a brief, whose edited text is not lost while its server is away.
+  const settingsEnvironmentId =
+    environmentId ?? (search.brief === undefined || turnedOff ? null : asked);
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -201,6 +206,14 @@ export function WorkflowsPage() {
       ...run,
       settings: true,
       ...(entry === null ? {} : { entry }),
+    });
+  const openBrief = (entry: string, brief: string | null) =>
+    (brief === null ? select : go)({
+      ...env,
+      ...run,
+      settings: true,
+      entry,
+      ...(brief === null ? {} : { brief }),
     });
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
@@ -258,7 +271,17 @@ export function WorkflowsPage() {
                     <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                   </WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbItem current={search.file === undefined}>
-                    {settingsOpen ? (
+                    {settingsOpen && search.brief !== undefined ? (
+                      <button
+                        type="button"
+                        onClick={() => openBrief(search.entry ?? "", null)}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <WorkspaceBreadcrumbText>
+                          <T context="a workflow's settings">Settings</T>
+                        </WorkspaceBreadcrumbText>
+                      </button>
+                    ) : settingsOpen ? (
                       <h1 className="truncate">
                         <T context="a workflow's settings">Settings</T>
                       </h1>
@@ -409,12 +432,15 @@ export function WorkflowsPage() {
               </Menu>
             )}
           </WorkspacePageHeader>
-          {settingsOpen && environmentId !== null ? (
+          {settingsOpen && settingsEnvironmentId !== null ? (
             <WorkflowSettingsPage
-              key={environmentId}
-              environmentId={environmentId}
+              key={settingsEnvironmentId}
+              environmentId={settingsEnvironmentId}
               entry={search.entry ?? null}
+              brief={search.brief ?? null}
+              away={away}
               onPickEntry={openSettings}
+              onOpenBrief={openBrief}
             />
           ) : editing && !settingsOpen && fileEnvironmentId !== null ? (
             <Suspense

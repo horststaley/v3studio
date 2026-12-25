@@ -77,7 +77,6 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 }
 
 export function FieldControl(props: ControlProps) {
-  const gt = useGT();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -145,16 +144,8 @@ export function FieldControl(props: ControlProps) {
         />
       );
     case "long-text":
-      return (
-        <FormField
-          label={field.title}
-          multiline
-          value={typeof value === "string" ? value : ""}
-          placeholder={gt`Empty`}
-          disabled={disabled}
-          onChange={(text) => onChange(text)}
-        />
-      );
+      // Read and edited on a screen of its own.
+      return null;
   }
 }
 
@@ -604,7 +595,9 @@ function ModelRow({
         </Note>
       ) : null}
       {modelGone ? (
-        <Note warning>{gt`${{ value: selection?.model ?? "" }} (not found)`}</Note>
+        <Note warning>
+          <T context="badge on a model that cannot be selected">Unavailable</T>
+        </Note>
       ) : null}
       {notFound ? (
         <Note warning>

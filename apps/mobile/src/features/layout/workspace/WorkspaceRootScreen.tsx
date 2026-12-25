@@ -139,7 +139,9 @@ function WorkspaceRootContent() {
                 : 16
               : WORKSPACE_DOCK.height + WORKSPACE_DOCK.bottomGap + 16);
   const sectionCompose = useSectionHeaderCompose();
-  const usageComposeButton =
+  // These tabs draw their own header buttons, and a second set would replace the first.
+  const ownsHeader = state.selectedTab === "usage" || state.selectedTab === "workflows";
+  const composeButton =
     sectionCompose !== null ? (
       <Toolbar.Button
         identifier="workspace-compose"
@@ -187,8 +189,8 @@ function WorkspaceRootContent() {
           }}
         />
         <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-          {/* Usage draws its own header, and skips its body itself. */}
-          {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
+          {/* Usage and Workflows draw their own header, and skip their body themselves. */}
+          {headerOnly && (settingsOpen || !ownsHeader) ? null : settingsOpen ? (
             <WorkspaceSettingsList />
           ) : enabled.length === 0 ? (
             <WorkspaceNoTabs />
@@ -201,7 +203,7 @@ function WorkspaceRootContent() {
           ) : (
             <WorkspaceExtraTab
               tab={state.selectedTab}
-              headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
+              headerTrailing={ownsHeader ? composeButton : undefined}
             />
           )}
         </SafeAreaInsetsContext>
@@ -212,7 +214,7 @@ function WorkspaceRootContent() {
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (
-          <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
+          <WorkspaceSectionToolbar showCompose={!ownsHeader} />
         )}
       </View>
     </WorkspaceTabsContext>

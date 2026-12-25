@@ -32,7 +32,9 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { openSettings } from "./settings-navigation";
 import { filterSettingsSections } from "./settings-search";
+import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -180,7 +182,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections();
+  const indexSections = useSettingsIndexSections(
+    // The Workflows tab is listed above the pages then, so its settings need a name of their own.
+    overflowRows.some(({ id }) => id === "workflows") ? gt`Workflow settings` : gt`Workflows`,
+  );
   const sections = filterSettingsSections(
     [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
     query,
@@ -224,8 +229,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(workflowSettingsLabel: string): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -251,6 +257,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
+  const openWorkflowSettings = useWorkflowSettingsOpener((environmentId) =>
+    openSettings(navigation, "WorkflowSettings", { environmentId }),
+  );
   // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {
@@ -270,6 +279,17 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        ...(openWorkflowSettings === null
+          ? []
+          : [
+              {
+                id: "WorkflowSettings",
+                icon: NAVIGATION_TAB_ICONS.workflows,
+                label: workflowSettingsLabel,
+                opens: "WorkflowSettings" as const,
+                onPress: openWorkflowSettings,
+              },
+            ]),
       ],
     },
     {

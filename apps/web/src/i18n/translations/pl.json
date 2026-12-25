@@ -22679,6 +22679,7 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "2d4542093559e164": "workflow przepływ pracy ustawienia projekty modele instrukcje recenzenci przebiegi",
   "b626808fb60dc6ad": "html renderowanie podgląd cdn skrypty style czcionki obrazy blokuj prywatność osadź",
   "dfe998438f4bbf31": "chrome for testing headless shell instaluj pobierz google storage renderowanie",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
@@ -24310,6 +24311,31 @@
     " wymaga podania powodu."
   ],
   "5b89593fcd070edf": "możliwe zawieszenie",
+  "1e99d2ded339d734": "Odrzucić zmiany w tym tekście?",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Zapisać bez tego symbolu zastępczego?",
+        "few": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "many": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"],
+        "other": ["Zapisać bez tych ", ["count"], " symboli zastępczych?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "W Twoim tekście tego brakuje, więc agent się o tym nie dowie:",
+  "482a43e2349044b5": "Zapisz mimo to",
+  "12385de315b73dba": "Symbole zastępcze, które wypełnia aplikacja",
+  "58fea0f43e194bb3": "Wpisz jeden w tekście, a każdy przebieg wstawi tam własną treść.",
+  "d8d7cef1907577d1": "Ustawienia",
+  "d4bcd303dc164ab1": "Zachowaj tekst",
+  "1bffaf4c4dd55e03": "Zapisz",
+  "13aa942f138b3f01": "Edytuj",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " nie jest jeszcze zapisany. Ten tekst zostaje w formularzu i zostanie zapisany razem z nim."
+  ],
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",
@@ -25094,6 +25120,13 @@
     ") zachowują ustawienia, z którymi wystartowały. Zmiana dotyczy przebiegów uruchomionych po zapisaniu."
   ],
   "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " nie jest połączony. Twój tekst zostanie tutaj do czasu połączenia."
+  ],
+  "9c0c1f026274ec40": "Ten tekst zmieniono na serwerze, gdy go edytowano. Zapisanie zastąpi tamtą zmianę, a „Anuluj” ją pokaże.",
+  "3e8b97d38d2c6ced": "Pusty",
+  "f5d18d40a77209f1": "Wyjść bez zapisywania? Zmiany w tym tekście zostaną utracone.",
   "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
   "05f187fb9e8beda0": "Zmienione",
   "58eedc0166d16a3e": "Tylko odczyt",

@@ -2541,6 +2541,7 @@
   "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "b35682794f0edef1": "Verbindungen",
   "e629567149ce1724": "T3-Konto",
+  "b43641ed4dc3539a": "Workflows",
   "d29aa6295b2ed960": "anmelden",
   "15368ca423bc9cd5": "abmelden",
   "d84e696bb1658803": "login",
@@ -2637,6 +2638,12 @@
   "d35062d3bf8aee3b": "anbieter-updates",
   "231fe0fdc5cf87a1": "neustart",
   "75ae5b22718a4133": "umgebungen verwalten",
+  "5f7021677afdbfe7": "workflow-einstellungen",
+  "c18bf1cc241b9f4a": "anweisungen",
+  "564b15b4714cef8f": "reviewer",
+  "5a4824588f511bd9": "modelle",
+  "ba6805312b0f0622": "projekte",
+  "08d8265599e385e6": "läufe",
   "65be55ab7a5695a0": "Labs",
   "6200e29a6517a89e": "beta",
   "90e1ef609e516583": "verknüpfte umgebungen",
@@ -3670,6 +3677,7 @@
   "ae256243ff39801c": "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen auf deinem Computer, unter Workflows, dann Definitionen.",
   "4a5656545d7afcc7": "Alle Arten",
   "4ac409f8bf70ce6e": "Sonstige",
+  "c3f03d0b4ae76271": "Workflow-Einstellungen auf",
   "3abbdc3094b1008f": "Review-Leitfaden",
   "05b8028688fb47d5": "Verbinde dich erneut oder bitte jemanden mit Schreibzugriff, es erneut zu versuchen.",
   "3fecff5649026a6e": "Zum Schreiben eines Leitfadens sind eine Verbindung und Schreibzugriff nötig.",
@@ -13700,11 +13708,9 @@
     { "i": 4, "v": "v" }
   ],
   "1ce920b89708c841": "Workflow-Einstellungen",
+  "3df2e56fc246af72": "Anweisung",
   "e297ea9f42f1cde6": "Branch",
   "40454d4efae95caa": "Auswahlmöglichkeiten",
-  "14dec6b00c100151": ["Einstellungen auf ", ["environment"]],
-  "aa0937fd21569dcb": "Einstellungen",
-  "414e3f6e0e5b0df9": "Leer",
   "82148bd9b30f6361": "Millisekunden",
   "4f1bf962db0f6499": "Sekunden",
   "3079611f0353811f": "Minuten",
@@ -13729,6 +13735,7 @@
     " ist gerade kein Branch des Projekts. Er bleibt, bis du einen anderen wählst."
   ],
   "52907942889a7b58": "Kein Modell festgelegt.",
+  "5c07d8f2e865bc06": "Nicht verfügbar",
   "5fd07b52c386807b": [{ "i": 1, "v": "v" }, " ist nicht auf diesem Server (nicht gefunden)"],
   "764e4eda5359cb6c": "Standard des Servers verwenden",
   "4573ce0bfd2c892f": "Das Projekt ist nicht auf diesem Server, daher können seine Branches nicht aufgelistet werden.",
@@ -13743,6 +13750,20 @@
   "27dbf61897f2a0f6": "Kein Workflow hat Einstellungen",
   "ad22a0e4e5000e69": "Eine Workflow-Datei, die mit T3.settings Einstellungen deklariert, bekommt hier ihr Formular.",
   "1ce275e97ca6fa95": "Nichts wurde gespeichert",
+  "8fe6bae5b14a0d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ohne diesen Platzhalter speichern?",
+        "other": ["Ohne diese ", ["count"], " Platzhalter speichern?"]
+      }
+    ]
+  ],
+  "946cf1f8ea02d02d": "In deinem Text fehlt Folgendes, der Agent erfährt es also nicht:",
+  "482a43e2349044b5": "Trotzdem speichern",
+  "b92d2b0e82ff4001": "Text behalten",
+  "9997e7130ebb9b78": "Speichern",
   "ffff0edf7a09cc98": "Einstellungen für",
   "cc059f86f0920d11": "Gemeinsam",
   "d2ed399c49f37145": [["name"], " (aus)"],
@@ -13763,6 +13784,19 @@
   "0d090926f151eed5": "Rückgängig",
   "f2b33d6152a1e2bb": "Geändert",
   "af2c9663141e8b97": "Nur lesen. Eine Änderung hier lockert eine Prüfung und wartet deshalb auf deine Bestätigung beim Warden. Bis die App danach fragen kann, ändere es in den Dateien des Workflows auf dem Server.",
+  "f480d45a2686f5a3": "Bearbeiten",
+  "12385de315b73dba": "Platzhalter, die die App ausfüllt",
+  "58fea0f43e194bb3": "Schreib einen in den Text, und jeder Lauf setzt dort seinen eigenen Inhalt ein.",
+  "72036b12d3314ae8": "Diese Einstellung gibt es hier nicht mehr. Geh zurück, um die aktuellen Einstellungen zu sehen.",
+  "b0497bc15c4ddd4e": [
+    { "i": 1, "v": "v" },
+    " ist nicht verbunden. Dein Text bleibt hier, bis die Verbindung steht."
+  ],
+  "9c0c1f026274ec40": "Dieser Text wurde auf dem Server geändert, während du ihn bearbeitet hast. Speichern ersetzt diese Änderung, „Abbrechen“ zeigt sie.",
+  "27c7a50648c9beda": [
+    { "i": 1, "v": "v" },
+    " ist noch nicht gespeichert. Dieser Text bleibt im Formular und wird damit gespeichert."
+  ],
   "9084b2a2c6b50f15": ["Standard: ", ["value"]],
   "0e328ee93d34b41d": "Standard: an",
   "a0682509427745f6": "Standard: aus",
@@ -13785,6 +13819,7 @@
     ") behalten die Einstellungen, mit denen sie gestartet sind. Eine Änderung gilt für Läufe, die nach dem Speichern starten."
   ],
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
+  "3e8b97d38d2c6ced": "Leer",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
   "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
@@ -13841,6 +13876,8 @@
     " auf dem Server es aufführt. Seine schreibgeschützten Einstellungen kommen ebenfalls von dort."
   ],
   "4c069cfee965a908": "Speichere es, um zu sehen, was es auf dem Server braucht.",
+  "05f187fb9e8beda0": "Geändert",
+  "58eedc0166d16a3e": "Nur lesen",
   "325e7764724adb29": "Braucht dich",
   "022900589d616a01": "Die Antwort konnte nicht gesendet werden.",
   "b0c9e883d8069750": ["Antwort auf ", ["header"]],

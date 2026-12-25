@@ -58,6 +58,36 @@ export const ticketValues = (ticket: Ticket, repo: string, base: string) => ({
   base,
 });
 
+const TICKET_BLANKS = [
+  { name: "ticket.key", becomes: "The ticket's number, such as GEN-12" },
+  { name: "ticket.title", becomes: "The ticket's title" },
+  { name: "ticket.url", becomes: "A link to the ticket" },
+  { name: "ticket.body", becomes: "The ticket's text, as its author wrote it" },
+  { name: "repo", becomes: "The repository's name on GitHub, as owner/name" },
+  { name: "base", becomes: "The branch the pull request merges into" },
+];
+const BRANCH = { name: "branch", becomes: "The branch the change is built on" };
+
+/** Each template's blanks, every one `fill` is given a value for, as the settings page lists them. */
+export const BLANKS = {
+  dispatch: TICKET_BLANKS,
+  builder: [
+    ...TICKET_BLANKS,
+    BRANCH,
+    {
+      name: "plan",
+      becomes: "The dispatcher's plan for the change; once it is approved, a line that says so",
+    },
+  ],
+  reviewer: [
+    ...TICKET_BLANKS,
+    BRANCH,
+    { name: "pr", becomes: "The pull request's number" },
+    { name: "head", becomes: "The exact commit to review" },
+    { name: "round", becomes: "Which round of review this is, counted from 1" },
+  ],
+};
+
 const section = (lines: ReadonlyArray<string>) =>
   `\n\n## This step\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
 
