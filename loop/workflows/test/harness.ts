@@ -332,7 +332,7 @@ export const issue: Issue = {
 /** The branch the loop names for `issue`. */
 export const BRANCH = branchOf(issue);
 
-const MIGRATIONS = WorkflowsMigration.pipe(
+export const MIGRATIONS = WorkflowsMigration.pipe(
   Effect.andThen(WorkflowSkippedRunsMigration),
   Effect.andThen(WorkflowRunIndexesMigration),
   Effect.andThen(WorkflowRunTagsMigration),
@@ -635,7 +635,7 @@ export interface Ended {
   }>;
 }
 
-const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
+export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "completed",
   "stopped",
   "skipped",

@@ -14,6 +14,9 @@ head the warden gated.
   question, `projects.ts` reads a project's entry and `briefs.ts` fills the role briefs.
   `proving.ts` has the proof steps, `proof.ts` what may go to Aristotle and how a proof reads,
   and `aristotle.ts` runs Aristotle's CLI.
+- `lib/experiment.ts` holds `archimedes-experiment`, which `ticket.ts` registers beside its own,
+  as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
+  reads their files.
 
 ## A ticket's run
 
@@ -149,6 +152,80 @@ To set it up for a project:
 
 4. After editing `projects.json`, touch `ticket.ts` so the server reads it again.
 
+## An Archimedes experiment
+
+`archimedes-experiment` runs one budgeted experiment with Archimedes' controller, evaluator and
+stand-in trainer. Start it from the Workflows page with a payload like this:
+
+```json
+{
+  "project": "archimedes",
+  "objective": "Raise success on the dev split",
+  "change": "decision",
+  "candidates": ["baseline", "bad"],
+  "step_cost_micros": 250,
+  "poll_seconds": 10,
+  "limits": {
+    "time_seconds": 3600,
+    "rounds": 3,
+    "money_micros": 50000,
+    "patience_rounds": 2,
+    "max_evidence_age_seconds": 3600
+  }
+}
+```
+
+**The trainer is a stand-in, and the scores are of built-in example policies.** The trainer
+trains nothing and charges a pretend price. Each candidate is one of the evaluator's built-in
+policies, named in `candidates`. A report says whether one policy beat another on Archimedes'
+synthetic tasks. It never shows a model improving. The only real money is the hypothesis agent's
+model use, which the egress proxy meters against the project's daily floor at the warden.
+
+Each round, an agent in a box (the project's `dispatch` role and model) proposes one to three
+experiments. The workflow accepts only candidates from the payload's list, and never one an earlier
+round tried with the same change. The controller picks one or says stop. The run records the job
+before it submits it, so a restart or a lost reply submits that same request again, which the
+trainer answers with the same job: one job, one charge. Then the job runs, its checkpoint is checked
+against its checksum and its request, the evaluator scores the candidate on the dev split, and the
+controller decides whether to go on. A missing, failed or damaged result is never evaluated. A
+refused, missing or damaged evaluation gives the controller no evidence. The run ends with a report,
+written by the workflow, not an agent, both as the run's result and as `report.md` in the run's
+folder. Each limit in the payload is required. The controller decides on them; the run also cancels
+a job past the time limit or its own deadline, and gives each job the money left as its cost
+limit. When the trainer can't read a job's state, the owner is asked "Try again" or "Stop". When
+the run ends, however it ends, its jobs are cancelled, their checkpoints deleted, and its boxes
+and agent worktrees removed. The jobs' files, the evaluator's reports and the report stay in the
+run's folder.
+
+What a maintainer could get wrong:
+
+- Archimedes' programs run in steps on this machine, outside every box, with an environment built
+  from nothing. The evaluator holds the task keys, so nothing it prints is kept, not even its first
+  line of errors. Only the fields the workflow reads from its report reach the run.
+- `projects.json` names the checkout, the commit a run requires, and the folder for the runs'
+  files. A run refuses a checkout at any other commit, or with changes, and builds it with `make`.
+  No box may mount either folder.
+- The agent's box checks out the payload project's repo. For now that is Archimedes' own project,
+  whose code can rebuild the dev and confirmation keys. That can't change a score while the agent
+  only picks from a fixed list of built-in policies. Before agents write their own candidates
+  (GEN-168), the project must become one whose repo holds no Archimedes code.
+- The box needs the owner's setup: the project's entry, an image for its `dispatch` role, a daily
+  floor at the warden, and a permit for the `hypothesis/*` steps' credentials on its repo.
+- A real provider (GEN-116) replaces the trainer behind the same five commands. Boxed candidates,
+  the one-look record and the confirmation and final splits (GEN-168) change where the evaluated
+  candidate comes from and which split it reads. The controller's candidate record already carries
+  the run kind.
+
+```json
+{
+  "archimedes": {
+    "checkout": "/home/OWNER/src/archimedes",
+    "commit": "<the 40-hex commit to run>",
+    "data": "/home/OWNER/.local/share/loop/archimedes"
+  }
+}
+```
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's
@@ -234,3 +311,10 @@ over loopback TCP, because some sandboxes refuse Unix sockets. Real runs use the
 
 The proof tests run a fake of Aristotle's CLI that behaves as its reference describes, never the
 real one.
+
+The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
+(`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,
+and hold none of Archimedes' code, tasks or results. They cover two rounds to a report, a restart
+between a job's submission and its result, a lost reply, each limit, a cancelled run's cleanup,
+missing, failed and damaged results and evaluations, the trainer question, and the agent held to
+the owner's candidates.

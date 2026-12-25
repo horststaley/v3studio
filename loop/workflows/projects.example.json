@@ -10,6 +10,11 @@
     "gate_app": "loop-gate[bot]"
   },
   "boxes": "/usr/local/bin/loop-box",
+  "archimedes": {
+    "checkout": "/home/OWNER/src/archimedes",
+    "commit": "0000000000000000000000000000000000000000",
+    "data": "/home/OWNER/.local/share/loop/archimedes"
+  },
   "sweep": "15 minutes",
   "projects": {
     "example": {
