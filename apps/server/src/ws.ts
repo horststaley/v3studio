@@ -160,6 +160,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as WorkflowPictures from "./workflows/WorkflowPictures.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as PushNotifier from "./push/PushNotifier.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowSettings from "./workflows/WorkflowSettings.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1984,6 +1985,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
+      const push = yield* PushNotifier.PushNotifier;
       const workflowPictures = yield* WorkflowPictures.WorkflowPictures;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
@@ -3098,6 +3100,15 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
+        [WS_METHODS.pushRegister]: (input) => push.register(currentSessionId, input),
+        [WS_METHODS.pushUnregister]: (input) => push.unregister(currentSessionId, input.token),
+        [WS_METHODS.pushQuestion]: (input) =>
+          workflows.questions.pipe(
+            Effect.map(
+              (questions) => questions.find((question) => question.asking === input.asking) ?? null,
+            ),
+            Effect.mapError(toWorkflowRequestError),
+          ),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

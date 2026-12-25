@@ -13927,5 +13927,12 @@
     ["tracker"],
     ". Le préfixe commence le numéro de chaque ticket, comme GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Déplacer"
+  "284c4a2bdbe49ac0": "Déplacer",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "M’avertir quand un workflow attend ma réponse",
+  "2cf1efe32569e7d3": "Chaque serveur associé l’envoie via Apple : « Needs your answer » et le nom du projet.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " ne peut pas encore envoyer de notifications : aucune clé push n’y est configurée."
+  ]
 }

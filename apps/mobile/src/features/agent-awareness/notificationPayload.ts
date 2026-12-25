@@ -96,6 +96,11 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
   if (typeof environmentId === "string" && typeof threadId === "string") {
     return encodeThreadDeepLink({ environmentId, threadId });
   }
+  // A server's push for a workflow question names only its random asking ID.
+  const asking = data?.asking;
+  if (typeof asking === "string" && /^[0-9a-f]{1,64}$/i.test(asking)) {
+    return `/needs-you/${asking}`;
+  }
   return null;
 }
 

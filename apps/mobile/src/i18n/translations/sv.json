@@ -13746,5 +13746,12 @@
     ["tracker"],
     ". Prefixet inleder varje ärendes nummer, till exempel GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Flytta"
+  "284c4a2bdbe49ac0": "Flytta",
+  "b43641ed4dc3539a": "Arbetsflöden",
+  "279b85a503f38209": "Meddela mig när ett arbetsflöde behöver mitt svar",
+  "2cf1efe32569e7d3": "Varje parkopplad server skickar den via Apple: ”Needs your answer” och projektets namn.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " kan inte skicka aviseringar än: ingen push-nyckel är konfigurerad på den."
+  ]
 }

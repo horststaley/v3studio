@@ -37,6 +37,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { WorkflowPushCoordinator } from "./features/needs-you/WorkflowPushCoordinator";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -358,6 +359,7 @@ function AppContent() {
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
+      <WorkflowPushCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"

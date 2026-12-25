@@ -15013,5 +15013,12 @@
     ["tracker"],
     ". Prefiks zaczyna numer każdego zgłoszenia, np. GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Przenieś"
+  "284c4a2bdbe49ac0": "Przenieś",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Powiadamiaj mnie, gdy workflow potrzebuje mojej odpowiedzi",
+  "2cf1efe32569e7d3": "Każdy sparowany serwer wysyła je przez Apple: „Needs your answer” i nazwę projektu.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " nie może jeszcze wysyłać powiadomień: nie ma na nim klucza push."
+  ]
 }

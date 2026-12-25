@@ -13885,5 +13885,12 @@
     ["tracker"],
     ". El prefijo encabeza el número de cada ticket, como GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Mover"
+  "284c4a2bdbe49ac0": "Mover",
+  "b43641ed4dc3539a": "Flujos de trabajo",
+  "279b85a503f38209": "Avísame cuando un flujo de trabajo necesite mi respuesta",
+  "2cf1efe32569e7d3": "Cada servidor emparejado la envía a través de Apple: «Needs your answer» y el nombre del proyecto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " aún no puede enviar notificaciones: no tiene configurada una clave de push."
+  ]
 }

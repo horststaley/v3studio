@@ -1233,6 +1233,30 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   );
 
+  const askingsOf = (
+    open: ReadonlyArray<{
+      readonly runId: string;
+      readonly name: string;
+      readonly asking?: string;
+    }>,
+  ) => open.map((question) => question.asking ?? `${question.runId}:${question.name}`).join(",");
+  const openQuestions: Workflows["Service"]["openQuestions"] = Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* PubSub.subscribe(store.changes);
+      const read = questions.pipe(Effect.orElseSucceed(() => undefined));
+      return Stream.concat(
+        Stream.fromEffect(read),
+        Stream.fromSubscription(changes).pipe(
+          Stream.debounce(WATCH_SETTLE),
+          Stream.mapEffect(() => read),
+        ),
+      ).pipe(
+        Stream.filter((open) => open !== undefined),
+        Stream.changesWith((left, right) => askingsOf(left) === askingsOf(right)),
+      );
+    }),
+  );
+
   /**
    * A signal to a question, as its wait receives it: with who sent it and when, which the sender
    * does not get to say, and the asking it answers. Refused unless it names the asking open now:
@@ -1726,6 +1750,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }, Effect.scoped),
     questions,
     counts,
+    openQuestions,
     stored: Effect.fn("Workflows.stored")(function* (prefix) {
       return (yield* keyValues.list(prefix)).map((row) => ({
         key: row.key,

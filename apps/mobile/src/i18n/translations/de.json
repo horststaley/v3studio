@@ -13920,5 +13920,12 @@
     ["tracker"],
     " führen. Das Präfix steht vor jeder Ticketnummer, etwa GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Verschieben"
+  "284c4a2bdbe49ac0": "Verschieben",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Benachrichtige mich, wenn ein Workflow meine Antwort braucht",
+  "2cf1efe32569e7d3": "Jeder gekoppelte Server sendet sie über Apple: „Needs your answer“ und den Namen des Projekts.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " kann noch keine Benachrichtigungen senden: Auf ihm ist kein Push-Schlüssel eingerichtet."
+  ]
 }

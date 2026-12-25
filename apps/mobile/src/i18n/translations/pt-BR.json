@@ -13876,5 +13876,12 @@
     ["tracker"],
     ". O prefixo inicia o número de cada ticket, como GEN-1000."
   ],
-  "284c4a2bdbe49ac0": "Mover"
+  "284c4a2bdbe49ac0": "Mover",
+  "b43641ed4dc3539a": "Workflows",
+  "279b85a503f38209": "Me avise quando um workflow precisar da minha resposta",
+  "2cf1efe32569e7d3": "Cada servidor pareado envia pela Apple: \"Needs your answer\" e o nome do projeto.",
+  "ddc5fbd1ce37826d": [
+    ["server"],
+    " ainda não pode enviar notificações: nenhuma chave de push está configurada nele."
+  ]
 }
