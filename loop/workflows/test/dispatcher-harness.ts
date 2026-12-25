@@ -31,13 +31,18 @@ export interface Ticket {
   body: string;
   closed: boolean;
   labels: ReadonlyArray<string>;
+  /** Another V3 Studio project's ticket, as its link resolves. */
+  readonly projectId?: string;
+  /** In a team the project's account reaches but no binding of the project names. */
+  readonly unbound?: boolean;
 }
 
-const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
+export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
 
 const detailOf = (ticket: Ticket) =>
   ({
     ...sample,
+    ...(ticket.projectId === undefined ? {} : { projectId: ticket.projectId }),
     key: ticket.key,
     displayKey: ticket.key,
     title: ticket.title,
@@ -194,6 +199,7 @@ export const world = (
       ...unavailable.issues,
       list: () => Effect.succeed([]),
       read: (address) => Effect.map(found(address), detailOf),
+      bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
       create: (input) =>
         Effect.sync(() => {
           const key = `GEN-${1900 + tracker.size + 1}`;

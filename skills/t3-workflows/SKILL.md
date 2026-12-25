@@ -303,6 +303,7 @@ Reads and writes the project's configured tracker (GitHub, GitLab, Linear, etc.)
 | `issues.read(issue)`                                                          | `step` / `onEnd` | `IssueDetail` (body, comments, valid `states`)                         |
 | `issues.comment(issue, body)`                                                 | `step` / `onEnd` | `void`                                                                 |
 | `issues.setState(issue, name)`                                                | `step` / `onEnd` | `void` (`name` from `issues.read(issue).states`)                       |
+| `issues.bound(issue)`                                                         | `step` / `onEnd` | `boolean`: in one of its project's own tracker bindings                |
 | `issues.update(issue, { title?, body?, labels? })`                            | `step` / `onEnd` | `void` (`labels` is the whole set)                                     |
 | `issues.create({ project, title, body?, labels?, assignees? })`               | `step` / `onEnd` | `{ key, displayKey, url }`                                             |
 | `pullRequests.list({ project, state?, query?, limit? })`                      | `step` / `onEnd` | `PullRequest[]` (`state` defaults to `"open"`)                         |

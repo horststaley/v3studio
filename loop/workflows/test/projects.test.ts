@@ -157,6 +157,31 @@ describe("the loop's settings", () => {
       }),
     );
   });
+  it("refuses two dispatchers in one V3 Studio project", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const values = saved.entries["example"]!.values;
+    const two = (dispatcher: boolean, project: string) => ({
+      ...saved,
+      entries: {
+        example: { on: true, values: { ...values, dispatcher: true } },
+        web: { on: true, values: { ...values, project, repo: "owner/web", dispatcher } },
+      },
+    });
+    const refusals = (settings: ReturnType<typeof two>) =>
+      (LOOP.check?.(settings) ?? []).filter(
+        (problem) => typeof problem !== "string" && problem.field === "dispatcher",
+      );
+    expect(refusals(two(true, values["project"] as string))).toEqual([
+      expect.objectContaining({
+        entry: "example",
+        message: expect.stringContaining("example and web"),
+      }),
+      expect.objectContaining({ entry: "web" }),
+    ]);
+    expect(refusals(two(false, values["project"] as string))).toEqual([]);
+    expect(refusals(two(true, "another"))).toEqual([]);
+  });
   it("leaves a value the app holds now be in the file, but checks it as the first settings", () => {
     settingsWith({});
     const saved = declared().now();

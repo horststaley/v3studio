@@ -27,7 +27,7 @@ import {
   prName,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
-import { approvedAsItReads, dispatcherActions } from "./lib/dispatcherActions.ts";
+import { approvedNow, dispatcherActions } from "./lib/dispatcherActions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -316,7 +316,7 @@ export const ticket = workflow(
           ...kept,
         },
       },
-      Effect.flatMap(approvedAsItReads(name, issue, facts), (approved) =>
+      Effect.flatMap(approvedNow(name, issue), (approved) =>
         approved
           ? Effect.succeed(true)
           : warden.allows(p.warden, {
@@ -1050,7 +1050,12 @@ workflow(
         returns: Schema.NullOr(Schema.String),
         label: {
           title: "Starting the ticket's run",
-          outcome: (runId) => (runId === null ? undefined : "Started the ticket's run"),
+          outcome: (runId) =>
+            runId === null
+              ? undefined
+              : runId === "dispatcher"
+                ? "Left it to the project's dispatcher"
+                : "Started the ticket's run",
         },
       },
       Effect.gen(function* () {

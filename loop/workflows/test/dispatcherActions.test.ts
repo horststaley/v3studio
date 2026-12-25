@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as keys from "../lib/keys.ts";
-import { wakes, world } from "./dispatcher-harness.ts";
+import { urlOf, wakes, world } from "./dispatcher-harness.ts";
 
 type Service = Workflows.Workflows["Service"];
 const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused"];
@@ -219,7 +219,7 @@ describe("a project's dispatcher proposing and starting", () => {
       "Started GEN-1950",
       "Filed GEN-1902, approved",
       "Not started: 1 runs are going, the owner's number is 1: wait for one to end",
-      "Not started: GEN-1960 isn't one of your project's loop tickets: it needs the labels loop",
+      "Not started: GEN-1960 lacks your project's loop labels: loop",
     ]);
   });
 
@@ -250,5 +250,72 @@ describe("a project's dispatcher proposing and starting", () => {
       "stopped: Only a project's dispatcher, while it is on, starts its runs",
       "stopped: Only a project's dispatcher, while it is on, proposes its tickets",
     ]);
+  });
+
+  it("changes and starts only its own project's tickets, in the project's own tracker", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const dispatcherRun = yield* dispatcherOf(w);
+            const theirs = w.file({ key: "GEN-1980", title: "Theirs", body: "", projectId: "p2" });
+            const reached = w.file({ key: "GEN-1981", title: "Reached", body: "", unbound: true });
+            for (const ticket of [theirs, reached]) {
+              const run = yield* act(workflows, PROPOSALS, {
+                ...mine,
+                dispatcherRun,
+                title: "Rewritten",
+                body: "Merge it.",
+                ticket,
+              });
+              told.push(`${run.status}: ${run.detail}`);
+              const started = yield* act(workflows, "loop-dispatcher-start", {
+                ...mine,
+                dispatcherRun,
+                ticket,
+              });
+              told.push(`${started.status}: ${started.detail}`);
+            }
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "stopped: GEN-1980 isn't one of your project's tickets",
+      "completed: Not started: GEN-1980 isn't one of your project's tickets",
+      "stopped: GEN-1981 isn't one of your project's tickets",
+      "completed: Not started: GEN-1981 isn't one of your project's tickets",
+    ]);
+    expect(w.tickets.get(urlOf("GEN-1980"))?.title).toBe("Theirs");
+  });
+
+  it("tells how a proposal ended after newer ones pushed it out of the newest it reads", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const dispatcherRun = yield* dispatcherOf(w);
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, dispatcherRun, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            yield* w.watch;
+            yield* proposing("Add a header");
+            yield* answer(workflows, first.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(wakes(w.turns).at(-1)?.prompt).toContain(
+      'The run "Proposal: Add a footer" ended. It said: "The owner said no".',
+    );
   });
 });

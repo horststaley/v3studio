@@ -44,6 +44,8 @@ export const issues = {
   /** Move the issue to one of its `states`, as `read` lists them. */
   setState: (issue: IssueAddress, state: string) =>
     forge((all) => all.issues.setState(issue, state)),
+  /** Whether the issue is in one of its project's own tracker bindings, not only one it can read. */
+  bound: (issue: IssueAddress) => forge((all) => all.issues.bound(issue)),
   /** Rewrite the issue's `title`, `body` or `labels` (the whole set); the rest stay. */
   update: (
     issue: IssueAddress,

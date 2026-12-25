@@ -304,6 +304,22 @@ const problems = (values: WorkflowSettingsValues) => {
             ]
           : [],
     ),
+    // One dispatcher for each V3 Studio project: its thread, proposals and starts are the
+    // project's, and two would each be told of the other's.
+    ...Object.entries(
+      Object.groupBy(
+        entries.filter(([, fields, on]) => on && fields.dispatcher === true),
+        ([, fields]) => fields.project,
+      ),
+    ).flatMap(([, shared]) =>
+      (shared?.length ?? 0) > 1
+        ? (shared ?? []).map(([entry]) => ({
+            entry,
+            field: "dispatcher",
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project: turn on the dispatcher for one of them`,
+          }))
+        : [],
+    ),
     ...entries.flatMap(([entry, fields, on]) => {
       // A project added in the app has no reviewers until the file lists it, and stays off.
       const reviewers = fields.reviewers ?? [];

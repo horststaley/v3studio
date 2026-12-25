@@ -141,11 +141,14 @@ export const watch = (
   runs: ReadonlyArray<Listed>,
   idle: { readonly now: boolean; readonly number: number } | undefined,
   now: number,
-  /** Runs only whose end is news, which hold no place: the dispatcher's own proposals. */
+  /**
+   * The dispatcher's own proposals, which hold no place: only how one ended, or that it paused,
+   * is news, never the question it asks the owner.
+   */
   proposals: ReadonlyArray<Listed> = [],
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? FRESH;
-  const ended = proposals.filter((run) => !going(run));
+  const ended = proposals.filter((run) => run.status !== "waiting");
   const events = [...runs, ...ended].flatMap((run) => eventOf(run) ?? []);
   const told = new Set(before.told);
   const wasGoing = new Set(before.going);
@@ -179,7 +182,8 @@ export const watch = (
     state: {
       ...before,
       told: [...new Set([...kept, ...events.map((event) => event.id)])],
-      going: runs.filter(going).map((run) => run.key),
+      // Proposals too, so one that ends out of the newest is looked up by its key.
+      going: [...runs, ...proposals].filter(going).map((run) => run.key),
       idle: nowIdle,
       checked: idle === undefined ? before.checked : now,
       looked: now,

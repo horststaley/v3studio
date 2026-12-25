@@ -20,6 +20,14 @@ const forge = WorkflowForge.layer.pipe(
       Layer.mock(IssueService.IssueService)({
         comment: () => Effect.void,
         update: (input) => Effect.sync(() => void issueUpdates.push(input)),
+        // The project is bound to one GitHub repository.
+        projectScope: (id) =>
+          Effect.succeed({
+            projectId: id,
+            tracker: IssueTrackerKind.make("github"),
+            host: "github.com",
+            scope: "me/app",
+          }),
         detail: (input) =>
           Effect.sync(() => {
             issueReads.push(input);
@@ -133,4 +141,22 @@ it.effect("a step rewrites only the issue fields it names", () =>
       { ...issue, title: "Minutes wrap past the hour", labels: ["loop"] },
     ]);
   }).pipe(Effect.provide(forge)),
+);
+
+it.effect(
+  "a step tells an issue of its project's own binding from one its account only reaches",
+  () =>
+    Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const issue = (tracker: string, scope: string) => ({
+        projectId,
+        tracker: IssueTrackerKind.make(tracker),
+        host: tracker === "github" ? "github.com" : "linear.app",
+        scope,
+        key: "3",
+      });
+      assert.isTrue(yield* issues.bound(issue("github", "Me/App")));
+      assert.isFalse(yield* issues.bound(issue("github", "me/other")));
+      assert.isFalse(yield* issues.bound(issue("linear", "me/app")));
+    }).pipe(Effect.provide(forge)),
 );

@@ -46,7 +46,7 @@ const Acting = Schema.NullOr(
  * Whether the ticket still reads as the owner approved it: its title and body exactly. A Yes
  * covers the text the owner saw, never what the ticket became after.
  */
-export const approvedAsItReads = (
+const approvedAsItReads = (
   name: string,
   issue: { readonly scope: string; readonly key: string },
   now: { readonly title: string; readonly body: string },
@@ -58,12 +58,39 @@ export const approvedAsItReads = (
     }),
   );
 
+/**
+ * Whether the owner approved the ticket as it reads now. Read afresh only when there is an
+ * approval: a run that read the ticket before planning may hold text edited since.
+ */
+export const approvedNow = (name: string, issue: Issue) =>
+  Effect.flatMap(store.entry(keys.dispatcherApproval(name, issue), Approval).get, (approval) =>
+    Option.isNone(approval)
+      ? Effect.succeed(false)
+      : Effect.map(
+          issues.read(issue),
+          (now) => approval.value.title === now.title && approval.value.body === now.body,
+        ),
+  );
+
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
 /** The ticket's text as the card shows it, and as the approval keeps it. */
 const shown = (text: { readonly title: string; readonly body: string }) =>
   text.body.trim() === "" ? `# ${text.title}` : `# ${text.title}\n\n${text.body}`;
+
+/**
+ * Whether a ticket is the project's own: resolved to it, writable, and in one of its own tracker
+ * bindings, not merely a team or repository its account can reach.
+ */
+const ownTicket = (
+  who: { readonly project: string },
+  ticket: { readonly project: string; readonly url: string },
+  detail: { readonly projectId: string; readonly writable: boolean },
+) =>
+  detail.projectId !== who.project || !detail.writable
+    ? Effect.succeed(false)
+    : issues.bound(ticket);
 
 export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   const ticketWorkflow = ticket.name;
@@ -121,20 +148,33 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");
       }
+      const changing = proposal.ticket;
       const before =
-        proposal.ticket === undefined
+        changing === undefined
           ? null
           : yield* step(
               "before",
               {
-                returns: Schema.Struct({ displayKey: Schema.String, closed: Schema.Boolean }),
+                returns: Schema.Struct({
+                  displayKey: Schema.String,
+                  closed: Schema.Boolean,
+                  own: Schema.Boolean,
+                }),
                 label: { title: "Reading the ticket it would change", ...kept },
               },
-              Effect.map(issues.read({ project: who.project, url: proposal.ticket }), (detail) => ({
-                displayKey: detail.displayKey,
-                closed: detail.state.category === "closed",
-              })),
+              Effect.gen(function* () {
+                const ticket = { project: who.project, url: changing };
+                const detail = yield* issues.read(ticket);
+                return {
+                  displayKey: detail.displayKey,
+                  closed: detail.state.category === "closed",
+                  own: yield* ownTicket(who, ticket, detail),
+                };
+              }),
             );
+      if (before?.own === false) {
+        return yield* stop(`${before.displayKey} isn't one of your project's tickets`);
+      }
       if (before?.closed === true) return yield* stop(`${before.displayKey} is closed`);
       const text = { title: proposal.title, body: proposal.body };
       const answer = yield* ask("proposal", {
@@ -262,15 +302,14 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         Effect.gen(function* () {
           const detail = yield* issues.read({ project: who.project, url: asked.ticket });
           const issue: Issue = yield* asIssue(detail);
-          // Its project's own, read through no other, with the loop's labels the owner set.
+          if (!(yield* ownTicket(who, { project: who.project, url: asked.ticket }, detail))) {
+            return { refused: `${detail.displayKey} isn't one of your project's tickets` };
+          }
+          // With the loop's labels the owner set.
           const labels = new Set(detail.labels.map((label) => label.name));
-          if (
-            detail.projectId !== who.project ||
-            !detail.writable ||
-            !who.labels.every((label) => labels.has(label))
-          ) {
+          if (!who.labels.every((label) => labels.has(label))) {
             return {
-              refused: `${detail.displayKey} isn't one of your project's loop tickets: it needs the labels ${who.labels.join(", ")}`,
+              refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
             };
           }
           if (detail.state.category === "closed") {

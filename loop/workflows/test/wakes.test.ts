@@ -139,4 +139,30 @@ describe("waking a project's dispatcher", () => {
     );
     expect(JSON.parse(quote("x".repeat(500)))).toHaveLength(300);
   });
+
+  it("tells how a proposal ended or that it paused, never that it asks, and holds no place", () => {
+    const proposal = (id: string, status: string, more: Partial<Listed> = {}) =>
+      run(id, status, { key: `loop/dispatcher-proposals/project-1/${id}/`, ...more });
+    const first = watch(undefined, [], { now: false, number: 1 }, 0, [
+      proposal("p1", "waiting"),
+      proposal("p2", "running"),
+    ]);
+    // Waiting ones are remembered by key, so one that ends out of the newest is looked up.
+    expect(first.state.going).toEqual([
+      "loop/dispatcher-proposals/project-1/p1/",
+      "loop/dispatcher-proposals/project-1/p2/",
+    ]);
+    const later = watch(first.state, [], { now: true, number: 1 }, 1, [
+      proposal("p1", "completed", { detail: "Filed GEN-1, approved" }),
+      proposal("p2", "paused", { pauses: 1 }),
+      proposal("p3", "waiting", { question: { name: "proposal", title: "File it?", asking: "a" } }),
+    ]);
+    expect(later.state.queue.map((queued) => [queued.event.kind, queued.event.runId])).toEqual([
+      ["ended", "p1"],
+      ["failed", "p2"],
+      // Idle counts the runs going: proposals are none of them.
+      ["idle", null],
+    ]);
+    expect(later.state.queue.at(-1)?.event.detail).toBe("0 of 1");
+  });
 });

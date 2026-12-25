@@ -469,23 +469,33 @@ export const dispatcherWorkflow = (
             // Taken before the runs are read: a run that ends while they are is newer than it.
             const now = yield* Effect.sync(Date.now);
             const listedNow = yield* ticketRunsOf(name, entry.project);
-            // The newest of its proposals: the owner answers one within days, so a proposal that
-            // ends has had newer ones on top of it only if the dispatcher made more than these.
-            const proposals = yield* T3.runs({
+            const proposalsAt = keys.dispatcherProposals(entry.project);
+            const proposalsNow = yield* T3.runs({
               workflow: PROPOSALS,
-              keyPrefix: keys.dispatcherProposals(entry.project),
+              keyPrefix: proposalsAt,
               limit: newest,
             });
-            // A run going at the last look and listed nowhere now has ended out of the newest:
-            // read it by its key, so its end is told.
-            const seen = new Set(listedNow.map((one) => one.key));
-            const ended = yield* Effect.forEach(
+            // A run or proposal going at the last look and listed nowhere now has ended out of the
+            // newest: read it by its key, so its end is told.
+            const seen = new Set([...listedNow, ...proposalsNow].map((one) => one.key));
+            const ended = (yield* Effect.forEach(
               (before?.going ?? []).filter((key) => !seen.has(key)),
-              (key) => T3.runs({ workflow: ticketWorkflow, keyPrefix: key, limit: 1 }),
-            );
+              (key) =>
+                T3.runs({
+                  workflow: key.startsWith(proposalsAt) ? PROPOSALS : ticketWorkflow,
+                  keyPrefix: key,
+                  limit: 1,
+                }),
+            )).flat();
             const listed: ReadonlyArray<Listed> = [
               ...listedNow,
-              ...ended.flat().filter((one) => !ofAnotherProject(one, entry.project)),
+              ...ended.filter(
+                (one) => !one.key.startsWith(proposalsAt) && !ofAnotherProject(one, entry.project),
+              ),
+            ];
+            const proposals = [
+              ...proposalsNow,
+              ...ended.filter((one) => one.key.startsWith(proposalsAt)),
             ];
             const short = listed.filter(going).length < entry.runs;
             const due = before === undefined || now - before.checked >= TRACKER_EVERY;

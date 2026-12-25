@@ -303,6 +303,11 @@ export class WorkflowForge extends Context.Service<
         issue: IssueAddress,
         state: string,
       ) => Effect.Effect<void, WorkflowForgeError>;
+      /**
+       * Whether the issue is in one of its project's own tracker bindings: a standalone tracker's
+       * link resolves for any team or workspace its account reaches, bound to the project or not.
+       */
+      readonly bound: (issue: IssueAddress) => Effect.Effect<boolean, WorkflowForgeError>;
       /** Rewrites the fields given; `labels` is the whole set, as every tracker writes it. */
       readonly update: (
         issue: IssueAddress,
@@ -356,6 +361,7 @@ export const unavailable = WorkflowForge.of({
     read: missing("Issues"),
     comment: missing("Issues"),
     setState: missing("Issues"),
+    bound: missing("Issues"),
     update: missing("Issues"),
     create: missing("Issues"),
   },
@@ -546,6 +552,19 @@ export const layer = Layer.effect(
               ),
             );
           yield* issueTouched(ref, issue);
+        }),
+        bound: Effect.fn("WorkflowForge.issues.bound")(function* (issue) {
+          const ref = yield* issueRef(issue);
+          // A project bound to no tracker of this kind, or to another scope of it, has none.
+          const own = yield* issues
+            .projectScope(ref.projectId, { scope: ref.scope })
+            .pipe(Effect.orElseSucceed(() => null));
+          return (
+            own !== null &&
+            own.tracker === ref.tracker &&
+            own.host.toLowerCase() === ref.host.toLowerCase() &&
+            own.scope.toLowerCase() === ref.scope.toLowerCase()
+          );
         }),
         update: Effect.fn("WorkflowForge.issues.update")(function* (issue, change) {
           const ref = yield* issueRef(issue);

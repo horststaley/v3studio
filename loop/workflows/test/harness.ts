@@ -321,6 +321,8 @@ export interface World {
   /** Each step an agent was started for, every time, a replay's too. */
   readonly agentStarts: Array<string>;
   readonly ticketComments: Array<string>;
+  /** The ticket's body as the tracker holds it now; a test may edit it mid-run. */
+  ticketBody: string;
   /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
   /** Moves the tracker refused. */
@@ -643,7 +645,7 @@ const ticketDetail = (world: World) => {
   return {
     ...issue,
     state: TICKET_STATES.find((state) => state.name === name) ?? { category: "open", name },
-    body: "Please add the thing.",
+    body: world.ticketBody,
     writable: true,
     states: TICKET_STATES,
     comments: world.ticketComments.map((body, index) => ({
@@ -794,6 +796,7 @@ export const runTicket = async (scenario: Scenario) => {
     sweeps: [],
     agentStarts: [],
     ticketComments: [],
+    ticketBody: "Please add the thing.",
     ticketStates: [],
     refusedMoves: [],
     answered: [],
