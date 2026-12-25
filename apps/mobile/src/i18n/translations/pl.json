@@ -14851,6 +14851,19 @@
   "6d755253c0ceca98": "Zmiana dotyczy przebiegów uruchomionych po zapisaniu. Przebiegi zachowują to, z czym wystartowały.",
   "d77efea1b84e0574": "Wyłączone: nie startują dla niego nowe przebiegi. Jego ustawienia zostają zachowane.",
   "e017d356bebc3fe0": "Nic jeszcze nie zapisano. Pokazane ustawienia to ustawienia samego przepływu pracy.",
+  "256c301edfd84456": "Przechowywane na tym serwerze · brak połączonych projektów. Połącz projekt z prefiksem, aby wyświetlić jego zgłoszenia.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przechowywane na tym serwerze · ", ["count"], " połączony projekt"],
+        "few": ["Przechowywane na tym serwerze · ", ["count"], " połączone projekty"],
+        "many": ["Przechowywane na tym serwerze · ", ["count"], " połączonych projektów"],
+        "other": ["Przechowywane na tym serwerze · ", ["count"], " połączonego projektu"]
+      }
+    ]
+  ],
   "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
   "008e855a5df2d382": "Zdjęcia przebiegu",
   "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",

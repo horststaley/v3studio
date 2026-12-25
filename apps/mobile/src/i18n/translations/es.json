@@ -13757,6 +13757,17 @@
   "6d755253c0ceca98": "Un cambio se aplica a las ejecuciones que empiecen después de guardar. Las ejecuciones conservan aquello con lo que empezaron.",
   "d77efea1b84e0574": "Desactivado: no empiezan nuevas ejecuciones para él. Sus ajustes se conservan.",
   "e017d356bebc3fe0": "Aún no se ha guardado nada. Los ajustes que se muestran son los del propio flujo de trabajo.",
+  "256c301edfd84456": "Guardado en este servidor · aún no hay proyectos vinculados. Vincula un proyecto a un prefijo para listar sus incidencias.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardado en este servidor · ", ["count"], " proyecto vinculado"],
+        "other": ["Guardado en este servidor · ", ["count"], " proyectos vinculados"]
+      }
+    ]
+  ],
   "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
   "008e855a5df2d382": "Imágenes de la ejecución",
   "f896c412b1f4ca11": "Tomada en un commit desconocido",

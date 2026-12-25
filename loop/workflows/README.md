@@ -37,21 +37,22 @@ head the warden gated.
    of one project can share a key. A PR from any other branch, fork or base stops the run. A
    build run again takes over the branch its last try left, starting from what that try pushed;
    what it held that the new start lacks stays on `<branch>-kept`.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder. Then every
-   reviewer reviews that exact head, each in its own agent step `review/<round>/<name>` on a
-   different model. A verdict on any other head counts as asking for changes. Changes go back
-   to the builder, which answers each finding, fixed or not a real problem, with why, and pushes
-   nothing if it fixed nothing. Every later round's reviewers get the earlier rounds' findings
-   and those answers, quoted, up to a size limit that keeps the newest rounds whole and says what
-   it left out. An answer approves nothing: a reviewer who still disagrees asks for changes
-   again, in a round that counts. A push during review starts a new round. When the rounds run out, the
-   owner is asked whether to give it more rounds or stop. From round 5 on, a round whose reviews
-   leave the last three reviewed rounds' points not each fewer than the round's before asks the
-   owner sooner (`unsettled/<round>`), at most once in five rounds. Both questions offer to go on,
-   to go on with an instruction, or to stop. An instruction counts only from an app the owner
-   signed in to, and the builder and every reviewer get it in every later round, quoted as the
-   owner's own words. An approval may name small points: it stays an approval, and they go to the
-   round's page, the merge question's title and the PR description's Known limits.
+5. Each round waits for CI on the PR's head. A failure goes back to the builder, and so does a
+   conflict with the base, which GitHub runs no CI for. Then every reviewer reviews that exact
+   head, each in its own agent step `review/<round>/<name>` on a different model. A verdict on any
+   other head counts as asking for changes. Changes go back to the builder, which answers each
+   finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
+   later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
+   limit that keeps the newest rounds whole and says what it left out. An answer approves nothing:
+   a reviewer who still disagrees asks for changes again, in a round that counts. A push during
+   review starts a new round. When the rounds run out, the owner is asked whether to give it more
+   rounds or stop. From round 5 on, a round whose reviews leave the last three reviewed rounds'
+   points not each fewer than the round's before asks the owner sooner (`unsettled/<round>`), at
+   most once in five rounds. Both questions offer to go on, to go on with an instruction, or to
+   stop. An instruction counts only from an app the owner signed in to, and the builder, its proof
+   steps and every reviewer get it in every later round, quoted as the owner's own words. An
+   approval may name small points: it stays an approval, and they go to the round's page, the
+   merge question's Merge choice and the PR description's Known limits.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first ("Proving with Aristotle", below). Then the run asks the warden to
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts

@@ -239,11 +239,21 @@ profiles and signing the upload with Apple's cloud-managed distribution certific
 or profile is stored in the repository or in GitHub; what Xcode makes on the runner goes with it.
 The Developer role can upload builds but not sign them this way.
 
+The archive is made without the key and signed ad hoc, which needs no certificate, with each
+target's entitlements from the project `expo prebuild` made: the App Group, push and keychain
+group for the app, the App Group for the widgets and the share extension. Only the export signs
+for the App Store, and takes those entitlements from the archive. It exports to a file first, and
+[ios-testflight.py](../../.github/scripts/ios-testflight.py) checks the app and each extension
+there: bundle ID, team, build number, that it can't be debugged, and every entitlement its target
+asks for, push as `production`. If any is wrong, nothing is uploaded. Otherwise it exports again,
+to App Store Connect: that second export is signed again from the same archive with the same key,
+and isn't checked itself, since Xcode uploads it straight away.
+
 Once:
 
 1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list), make the
    app's identifiers by hand. Xcode doesn't register the widgets extension or the App Group through
-   the key, and its archive fails without them:
+   the key, and its export fails without them:
    1. Register an App ID with the bundle ID `io.github.horststaley.v3studio`.
    2. Register an App Group with the ID `group.io.github.horststaley.v3studio`.
    3. Register an App ID with the bundle ID `io.github.horststaley.v3studio.widgets`, and one with
@@ -277,13 +287,16 @@ gh workflow run ios-testflight.yml --repo horststaley/v3studio --ref main -f ver
 ```
 
 Its build number is the time of the run, so each upload's is higher than the last. Without any of
-the four, the workflow stops naming the missing ones. Each run may add an Apple Development
-certificate made through the API, which Xcode signs the archive with before it signs the upload
-for the App Store. Its private key stays on the runner and goes with it, but the certificate stays
-in your account, and Apple limits how many a team may have. If a run fails because the limit is
-reached, revoke old ones in
-[Certificates](https://developer.apple.com/account/resources/certificates/list); that doesn't
-affect builds already uploaded.
+the four, the workflow stops naming the missing ones.
+
+Signing the archive for real would take an Apple Development certificate, and each run starts on a
+Mac without one, so Xcode would make another every time, its private key lost with the runner,
+until Apple allowed no more. Earlier runs did make such certificates, named **Created via API**.
+The workflow warns if a run made one after all. If a run fails because the account has the most
+certificates of a type Apple allows, revoke unused ones of the type the log names, Apple Development
+or Apple Distribution, in
+[Certificates](https://developer.apple.com/account/resources/certificates/list) and run it again;
+that doesn't affect builds already uploaded. Nothing revokes any by itself.
 
 ## Invariants kept from upstream
 

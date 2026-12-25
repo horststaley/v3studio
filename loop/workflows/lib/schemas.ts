@@ -90,10 +90,10 @@ export const Reviewed = Schema.Struct({
   sooner: Schema.optional(Schema.Literal(true)),
 });
 
-/** Where CI stands on a PR's head. */
+/** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */
 export const Ci = Schema.Struct({
   head: CommitId,
-  state: Schema.Literals(["pending", "passing", "failing", "closed"]),
+  state: Schema.Literals(["pending", "passing", "failing", "closed", "conflict"]),
   failing: Schema.Array(Schema.String),
 });
 export type Ci = typeof Ci.Type;
