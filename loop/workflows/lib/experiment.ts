@@ -33,6 +33,8 @@ const MAX_ROUNDS = 10;
 const UNREAD = "unread";
 /** Reads of a job's state that find it unreadable in a row before the owner is asked. */
 const UNREAD_TRIES = 3;
+/** Tries of a submit that gets no answer (a lost reply, a crash), a second apart. */
+const SUBMIT_TRIES = 3;
 const ENDED_STATES: ReadonlySet<archimedes.JobState> = new Set(["done", "failed", "cancelled"]);
 /** Paired seeds per task: the evaluator's own default, above the protocol's minimum of three. */
 const SEED_COUNT = 5;
@@ -126,6 +128,7 @@ const Submitted = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("taken"), job: Schema.String, at: Count }),
   Schema.Struct({ kind: Schema.Literal("refused"), why: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("late") }),
+  Schema.Struct({ kind: Schema.Literal("unknown"), why: Schema.String }),
 ]);
 const Status = Schema.Union([
   Schema.Struct({
@@ -608,11 +611,13 @@ export const experimentWorkflow = (loop: Loop) =>
             .pipe(Effect.map(seconds)),
         );
         const deadline = recordedAt + job.steps + 1 + 2 * payload.poll_seconds;
+        // From here until the job is shown ended, no trainer call fails the step: whatever the
+        // trainer doesn't answer is data, so the run always reaches its limits, and a job it can't
+        // show ended stops it into its cleanup, the one place that ends jobs.
         const submitted = yield* step(
           `submit/${round}`,
           {
             returns: Submitted,
-            retry: { times: 3, schedule: Schedule.exponential("1 second") },
             label: {
               title: "Submitting the training job",
               outcome: (s) =>
@@ -620,21 +625,29 @@ export const experimentWorkflow = (loop: Loop) =>
                   ? `Submitted ${s.job}`
                   : s.kind === "refused"
                     ? `The trainer refused it: ${s.why}`
-                    : "Not submitted: the time limit or the job's deadline had passed",
+                    : s.kind === "unknown"
+                      ? `The trainer gave no answer: ${s.why}`
+                      : "Not submitted: the time limit or the job's deadline had passed",
             },
           },
           Effect.tryPromise({
-            try: async () => {
+            try: async (): Promise<typeof Submitted.Type> => {
               const at = seconds();
               // A plan made in time but submitted after the time limit or the job's deadline
               // (after a restart) isn't.
               if (at - prepared.startedAt >= limits.time_seconds || at >= deadline)
-                return { kind: "late" as const };
+                return { kind: "late" };
               const answer = await archimedes.submit(tools.trainer, jobsDir, at, job);
               return answer.kind === "taken" ? { ...answer, at } : answer;
             },
             catch: failure,
-          }),
+          }).pipe(
+            // The same request again takes nothing more, so a lost reply is asked again.
+            Effect.retry({ times: SUBMIT_TRIES - 1, schedule: Schedule.spaced("1 second") }),
+            Effect.catch((error) =>
+              Effect.succeed({ kind: "unknown" as const, why: error.message }),
+            ),
+          ),
         );
 
         let ended = "refused by the trainer";
@@ -642,10 +655,12 @@ export const experimentWorkflow = (loop: Loop) =>
         let charged = 0;
         let checked: typeof Checked.Type = { kind: "invalid", why: "the trainer refused the job" };
         let stopReason: string | undefined;
-        // A late submit may follow one whose reply was lost: its job's end is unknown, and the
-        // cleanup cancels it if it is there.
+        // A late or unanswered submit may follow one whose reply was lost: its job's end is
+        // unknown, and the cleanup cancels it if it is there.
         if (submitted.kind === "late")
           stopReason = `the time limit or the job's deadline, before round ${round}'s job was submitted`;
+        if (submitted.kind === "unknown")
+          stopReason = `the trainer gave no answer to round ${round}'s submit: ${submitted.why}`;
         if (submitted.kind === "taken") {
           let unread = 0;
           for (let poll = 1; ; poll++) {
@@ -653,22 +668,15 @@ export const experimentWorkflow = (loop: Loop) =>
               `status/${round}/${poll}`,
               {
                 returns: Status,
-                retry: { times: 3, schedule: Schedule.exponential("1 second") },
                 label: {
                   title: "Checking the training job",
                   bookkeeping: (s) =>
                     s.kind === "read" && (s.state === "queued" || s.state === "running"),
                 },
               },
-              Effect.tryPromise({
-                try: async () => {
-                  const now = seconds();
-                  return {
-                    ...(await archimedes.status(tools.trainer, jobsDir, job.job, now)),
-                    now,
-                  };
-                },
-                catch: failure,
+              Effect.promise(async () => {
+                const now = seconds();
+                return { ...(await archimedes.status(tools.trainer, jobsDir, job.job, now)), now };
               }),
             );
             if (status.kind === "read") {
@@ -685,20 +693,13 @@ export const experimentWorkflow = (loop: Loop) =>
             if (overTime || status.now >= deadline) {
               const cancelled = yield* step(
                 `cancel/${round}`,
-                {
-                  returns: Status,
-                  retry: { times: 3, schedule: Schedule.exponential("1 second") },
-                  label: { title: "Cancelling the training job" },
-                },
-                Effect.tryPromise({
-                  try: async () => {
-                    const now = seconds();
-                    return {
-                      ...(await archimedes.cancel(tools.trainer, jobsDir, job.job, now)),
-                      now,
-                    };
-                  },
-                  catch: failure,
+                { returns: Status, label: { title: "Cancelling the training job" } },
+                Effect.promise(async () => {
+                  const now = seconds();
+                  return {
+                    ...(await archimedes.cancel(tools.trainer, jobsDir, job.job, now)),
+                    now,
+                  };
                 }),
               );
               // Only a job the trainer shows ended leaves its charge known: else the run stops,

@@ -89,12 +89,20 @@ const trainer = () => {
       : (script.damagedStatus ?? 0);
     if (left > 0) {
       NodeFS.writeFileSync(damaged, `${left - 1}`);
-      fail(1, `job file ${job.job} is damaged`);
+      fail(script.statusExit ?? 1, `job file ${job.job} is damaged`);
     }
     return show(job, now);
   }
   if (command === "cancel") {
     if (script.damagedCancel === true) fail(1, `job file ${job.job} is damaged`);
+    const failing = NodePath.join(build, "cancel-fails-left");
+    const left = NodeFS.existsSync(failing)
+      ? Number(NodeFS.readFileSync(failing, "utf8"))
+      : (script.cancelFails ?? 0);
+    if (left > 0) {
+      NodeFS.writeFileSync(failing, `${left - 1}`);
+      fail(7, "the cancel broke");
+    }
     const at = course(job, now);
     if (job.cancelledAt === undefined && (at.state === "queued" || at.state === "running")) {
       job.cancelledAt = now;

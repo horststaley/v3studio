@@ -276,6 +276,51 @@ describe("the Archimedes experiment", () => {
     expect(callsOf(ended, "evaluator")).toEqual([]);
   });
 
+  it("cancels at the time limit a job whose status exits as the trainer never does", async () => {
+    const ended = await runExperiment({
+      script: { faults: { "1": "overrun" }, damagedStatus: 1000, statusExit: 7 },
+      payload: { poll_seconds: 2 },
+      limits: { time_seconds: 8 },
+      agent: () => ({ experiments: [experiment("Three steps", "baseline", 3)] }),
+      answer: () => "Try again",
+    });
+    expect(ended.report).toContain("Job ended cancelled at the time limit");
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+    expect(ended.run.status).toBe("completed");
+  });
+
+  it("stops at a cancel that fails, and its cleanup ends the job", async () => {
+    const ended = await runExperiment({
+      script: { faults: { "1": "overrun" }, cancelFails: 1 },
+      limits: { rounds: 1 },
+      agent: () => ({ experiments: [experiment("One step", "baseline", 1)] }),
+    });
+    expect(ended.report).toMatch(/- Stopped: the trainer couldn't cancel job job-[0-9a-f]{16}/);
+    expect(callsOf(ended, "trainer", "cancel")).toHaveLength(2);
+    expect(ended.jobs.map((job) => typeof job["cancelledAt"])).toEqual(["number"]);
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+    expect(ended.run.status).toBe("completed");
+    expect(ended.stored).toEqual([]);
+  });
+
+  it("lets no job run past the time limit while the trainer question waits", async () => {
+    const ended = await runExperiment({
+      script: { faults: { "1": "overrun" }, damagedStatus: 1000 },
+      // Room for three unreadable reads before the limit; the deadline, 19 + 1 + 2 polls after
+      // the record, is never before it.
+      payload: { poll_seconds: 2 },
+      limits: { time_seconds: 24 },
+      agent: () => ({ experiments: [experiment("Nineteen steps", "baseline", 19)] }),
+      answer: () => null,
+    });
+    expect(stopped(ended)).toMatch(/^the trainer couldn't read job job-[0-9a-f]{16}/);
+    // The question closed at the time limit, and the cleanup cancelled the job then.
+    const job = ended.jobs[0]!;
+    expect(Number(job["cancelledAt"]) - Number(job["at"])).toBeLessThanOrEqual(24 + 5);
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+    expect(ended.stored).toEqual([]);
+  });
+
   it("stops when the owner says so after three unreadable reads", async () => {
     const ended = await runExperiment({
       script: { instant: true, damagedStatus: 3 },
@@ -284,7 +329,9 @@ describe("the Archimedes experiment", () => {
       agent: () => ({ experiments: [experiment("Thirty steps", "baseline", 30)] }),
       answer: () => "Stop",
     });
-    expect(stopped(ended)).toMatch(/^the trainer couldn't read job job-[0-9a-f]{16}: exited 1/);
+    expect(stopped(ended)).toMatch(
+      /^the trainer couldn't read job job-[0-9a-f]{16}: the trainer's status exited 1/,
+    );
     expect(callsOf(ended, "trainer", "delete")).toHaveLength(1);
   });
 
@@ -295,7 +342,7 @@ describe("the Archimedes experiment", () => {
       agent: () => ({ experiments: [experiment("One step", "baseline", 1)] }),
     });
     expect(ended.report).toMatch(
-      /- Stopped: the trainer couldn't cancel job job-[0-9a-f]{16}: exited 1/,
+      /- Stopped: the trainer couldn't cancel job job-[0-9a-f]{16}: the trainer's cancel exited 1/,
     );
     expect(ended.report).toContain("Job's end unknown");
     expect(ended.report).toContain("Spent on the stand-in trainer: at least");

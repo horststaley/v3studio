@@ -1,8 +1,17 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { checkpointProblem, inputFile, readDecision, readReport } from "../lib/archimedes.ts";
+import {
+  checkpointProblem,
+  inputFile,
+  readDecision,
+  readReport,
+  status,
+} from "../lib/archimedes.ts";
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const signed = (body: string, tag: string) => `${body}${tag} ${sha256(body)}\n`;
@@ -97,6 +106,23 @@ describe("the evaluator's report", () => {
     });
   });
 
+  it("refuses a report without its header, or with a status, split or verdict twice", () => {
+    expect(readReport(signed(body(accepted.slice(1)), "checksum"))).toMatchObject({
+      kind: "invalid",
+      why: "the report has no archimedes-eval-report 1 header",
+    });
+    for (const twice of [
+      [...accepted, "verdict regression second"],
+      [...accepted, "status rejected"],
+      [...accepted, "split dev 1 frozen"],
+    ]) {
+      expect(readReport(signed(body(twice), "checksum"))).toMatchObject({
+        kind: "invalid",
+        why: "the report gives a status, split or verdict twice",
+      });
+    }
+  });
+
   it("refuses a damaged report, another split's, or one with no verdict", () => {
     expect(readReport(signed(body(accepted), "checksum").replace("few", "many"))).toMatchObject({
       kind: "invalid",
@@ -145,5 +171,21 @@ describe("a checkpoint", () => {
       'it should say "seed 9"',
     );
     expect(checkpointProblem(lines.join("\n"), job)).toBe("its last line isn't its checksum");
+  });
+});
+
+describe("the trainer's status", () => {
+  it("is unreadable, not a failure, when the trainer hangs", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "archimedes-trainer-"));
+    const trainer = NodePath.join(dir, "trainer");
+    NodeFS.writeFileSync(trainer, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    try {
+      expect(await status(trainer, dir, "job-0000000000000000", 0, 300)).toMatchObject({
+        kind: "damaged",
+        why: "the trainer's status was stopped",
+      });
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

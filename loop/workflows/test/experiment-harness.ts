@@ -49,14 +49,19 @@ export interface Scenario {
     readonly verdicts?: Record<string, string>;
     /** How many status reads in a row fail as damaged before one works. */
     readonly damagedStatus?: number;
+    /** The exit code of those failed reads: 1, a damaged folder, by default. */
+    readonly statusExit?: number;
     /** Every cancel fails as damaged. */
     readonly damagedCancel?: boolean;
+    /** How many cancels first exit 7, a code the trainer gives no meaning. */
+    readonly cancelFails?: number;
     /** The rounds whose jobs' deletes fail as damaged. */
     readonly failDelete?: ReadonlyArray<string>;
   };
   /** The hypothesis agent's answer to each turn; by default two different experiments. */
   readonly agent?: (turn: Turn) => unknown;
-  readonly answer?: (name: string) => string | undefined;
+  /** The owner's answer to each question; `null` leaves it open. */
+  readonly answer?: (name: string) => string | null | undefined;
   /** The server stops once this holds of the programs' calls, and starts again on the same file. */
   readonly restartWhen?: (calls: ReadonlyArray<Call>) => boolean;
   /** The owner cancels the run once this holds of the programs' calls. */
@@ -269,6 +274,7 @@ export const runExperiment = async (scenario: Scenario) => {
       const read = yield* workflows.get(runId);
       const question = read.questions.find((open) => open.name === name);
       const choice = scenario.answer?.(name);
+      if (choice === null) continue;
       if (question === undefined || choice === undefined) {
         return yield* Effect.die(new Error(`The run asked ${name}, which the test didn't expect.`));
       }

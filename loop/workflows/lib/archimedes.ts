@@ -100,7 +100,7 @@ const TRAINER_MS = 60_000;
 
 /**
  * Submits `job`, or finds the one its request id already took. A lost reply (exit 5) fails, so
- * the step's retry asks again with the same request, which takes nothing more.
+ * the caller asks again with the same request, which takes nothing more.
  */
 export const submit = async (trainer: string, dir: string, now: number, job: JobRequest) => {
   const exit = await exec(
@@ -148,8 +148,8 @@ export type Status =
 
 const statusOf = (exit: Exit, job: string, command: string): Status => {
   if (exit.code === 4) return { kind: "missing" };
-  if (exit.code === 1) return { kind: "damaged", why: errorLine(exit) };
-  if (exit.code !== 0) throw new Error(`The trainer's ${command} ${errorLine(exit)}`);
+  if (exit.code !== 0)
+    return { kind: "damaged", why: `the trainer's ${command} ${errorLine(exit)}` };
   const lines = keyed(exit.stdout);
   const state = JOB_STATES.find((one) => one === lines?.get("state"));
   const steps = whole(lines?.get("steps_done"));
@@ -163,19 +163,37 @@ const statusOf = (exit: Exit, job: string, command: string): Status => {
   return { kind: "read", state, steps, charged };
 };
 
-export const status = async (trainer: string, dir: string, job: string, now: number) =>
-  statusOf(
-    await exec(trainer, [dir, "status", job, "--now", `${now}`], dir, TRAINER_MS),
-    job,
-    "status",
-  );
+/**
+ * The trainer's answer to `status` or `cancel`, which never fails: one it doesn't give (a hang
+ * past `ms`, a crash, an exit it has no meaning for) is a damaged one.
+ */
+const asked = async (
+  command: "status" | "cancel",
+  trainer: string,
+  dir: string,
+  job: string,
+  now: number,
+  ms: number,
+): Promise<Status> => {
+  try {
+    return statusOf(
+      await exec(trainer, [dir, command, job, "--now", `${now}`], dir, ms),
+      job,
+      command,
+    );
+  } catch (error) {
+    return {
+      kind: "damaged",
+      why: `the trainer's ${command} ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+};
 
-export const cancel = async (trainer: string, dir: string, job: string, now: number) =>
-  statusOf(
-    await exec(trainer, [dir, "cancel", job, "--now", `${now}`], dir, TRAINER_MS),
-    job,
-    "cancel",
-  );
+export const status = (trainer: string, dir: string, job: string, now: number, ms = TRAINER_MS) =>
+  asked("status", trainer, dir, job, now, ms);
+
+export const cancel = (trainer: string, dir: string, job: string, now: number, ms = TRAINER_MS) =>
+  asked("cancel", trainer, dir, job, now, ms);
 
 /** Removes the job's checkpoint; a job the folder doesn't have is nothing to remove. */
 export const remove = async (trainer: string, dir: string, job: string) => {
@@ -382,14 +400,25 @@ export const readReport = (text: string): Evidence => {
   if (sha256Bytes(body) !== sum[1])
     return { kind: "invalid", why: "the report's checksum doesn't match" };
   const lines = body.split("\n");
-  const status = lines.find((line) => line.startsWith("status "));
-  const split = lines.find((line) => line.startsWith("split "));
+  if (lines[0] !== "archimedes-eval-report 1") {
+    return { kind: "invalid", why: "the report has no archimedes-eval-report 1 header" };
+  }
+  // Exactly one status and split line, and at most one verdict: a report that says two things
+  // isn't read for either.
+  const field = (name: string) =>
+    lines.filter((line) => line === name || line.startsWith(`${name} `));
+  const [status, ...moreStatus] = field("status");
+  const [split, ...moreSplit] = field("split");
+  const [verdict, ...moreVerdict] = field("verdict");
+  if (moreStatus.length + moreSplit.length + moreVerdict.length > 0) {
+    return { kind: "invalid", why: "the report gives a status, split or verdict twice" };
+  }
   if (split === undefined || (split !== "split dev" && !split.startsWith("split dev "))) {
     return { kind: "invalid", why: "the report isn't of the dev split" };
   }
   if (status === "status rejected") return { kind: "rejected" };
   if (status !== "status accepted") return { kind: "invalid", why: "the report has no status" };
-  const said = lines.find((line) => line.startsWith("verdict "))?.slice("verdict ".length);
+  const said = verdict?.slice("verdict ".length);
   const found = REPORT_VERDICTS.find(([name]) => said === name || said?.startsWith(`${name} `));
   if (said === undefined || found === undefined) {
     return { kind: "invalid", why: "the report has no verdict" };

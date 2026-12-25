@@ -202,9 +202,12 @@ written by the workflow, not an agent, both as the run's result and as `report.m
 folder. Each limit in the payload is required, and a run has at most 10 rounds, the dev split's
 looks. The controller decides on them; the run also stops at the rounds limit itself, cancels a
 job at the time limit or its own deadline whether or not the trainer can read the job then, and
-gives each job the money left as its cost limit. When the trainer can't read a job's state three
-times in a row, the owner is asked "Try again" or "Stop", until the time limit or the job's
-deadline; when it can't cancel a job, the run stops there. When the run ends, however it ends, its
+gives each job the money left as its cost limit. From a job's submit until it is shown ended, no
+trainer answer fails a step: one the trainer doesn't give (a hang, a crash, an exit it has no
+meaning for) is an unreadable one, so the run always reaches its limits. When the trainer can't
+read a job's state three times in a row, the owner is asked "Try again" or "Stop", until the time
+limit or the job's deadline; when it gives no answer to a submit after three tries, or can't
+cancel a job, the run stops there, and its cleanup, the one place that ends jobs, ends it. When the run ends, however it ends, its
 jobs are cancelled, their checkpoints deleted, and its boxes and agent worktrees removed. A job the
 trainer won't show ended keeps its record, and the cleanup fails: a stopped run pauses for the
 owner, and a cancelled one stays cancelled while the server retries its cleanup a few times. As
@@ -217,7 +220,8 @@ What a maintainer could get wrong:
 - Archimedes' programs run in steps on this machine, outside every box, with an environment built
   from nothing. The evaluator holds the task keys, so nothing it prints is kept, not even its first
   line of errors. Only the fields the workflow reads from its report reach the run: its status,
-  split and verdict's name, never the verdict's reason, which is the evaluator's own words.
+  split and verdict's name, never the verdict's reason, which is the evaluator's own words. A
+  report without its header line, or with a status, split or verdict twice, is refused.
 - `projects.json` names the checkout, the commit a run requires, and the folder for the runs'
   files. A run refuses a checkout at any other commit, or with changes, and builds it with `make`.
   No box may mount either folder.
