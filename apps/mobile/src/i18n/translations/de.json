@@ -2729,10 +2729,10 @@
   "c692c133fd042255": "Trennen",
   "08cbda46f4044edb": "Nicht zugeordnet",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Wähle für jedes Projekt ein oder mehrere ",
-    ["scope"],
-    "s in ",
+    ["scopes"],
+    " in ",
     ["tracker"],
     ". Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird."
   ],
@@ -13802,6 +13802,30 @@
       }
     ]
   ],
+  "64b5c14d5a8933cd": "Das Issue konnte nicht angelegt werden.",
+  "4c2cd9cc5b2f23ed": "Neues Issue",
+  "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
+  "a4c844c64cf011ca": "Wird angelegt…",
+  "cf52c8d1ae0fb151": "Issue anlegen",
+  "35746e918201e730": "Labels, durch Kommas getrennt",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Issue bearbeitet"], "other": [["count"], " Issues bearbeitet"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Issue zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Issues zu bearbeiten"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Ein Issue bearbeiten",
   "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
   "008e855a5df2d382": "Bilder des Laufs",
   "f896c412b1f4ca11": "Bei einem unbekannten Commit aufgenommen",

@@ -2864,10 +2864,10 @@
   "c692c133fd042255": "Rozłącz",
   "08cbda46f4044edb": "Niepowiązane",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " dla ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Wybierz jeden lub więcej ",
-    ["scope"],
-    "s ",
+    ["scopes"],
+    " ",
     ["tracker"],
     " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że poprosisz o inny."
   ],
@@ -14864,6 +14864,37 @@
       }
     ]
   ],
+  "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
+  "4c2cd9cc5b2f23ed": "Nowe zgłoszenie",
+  "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
+  "a4c844c64cf011ca": "Tworzenie…",
+  "cf52c8d1ae0fb151": "Utwórz zgłoszenie",
+  "35746e918201e730": "Etykiety, oddzielone przecinkami",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " zgłoszenia"],
+        "many": ["Edytowano ", ["count"], " zgłoszeń"],
+        "one": ["Edytowano ", ["count"], " zgłoszenie"],
+        "other": ["Edytowano ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " zgłoszenia"],
+        "many": ["Próbowano edytować ", ["count"], " zgłoszeń"],
+        "one": ["Próbowano edytować ", ["count"], " zgłoszenie"],
+        "other": ["Próbowano edytować ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edytuj zgłoszenie",
   "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
   "008e855a5df2d382": "Zdjęcia przebiegu",
   "f896c412b1f4ca11": "Zrobione przy nieznanym commicie",

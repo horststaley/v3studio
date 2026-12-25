@@ -14,6 +14,7 @@ import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -369,6 +370,51 @@ describe("issue toolkit handlers", () => {
           .call("read_issue", { projectId: PROJECT_ID, url: detail.url }, ["pull-requests"])
           .pipe(Effect.flip),
       ).toMatchObject(refused);
+    }),
+  );
+
+  it.effect("edits an issue's title and labels as the agent on the token's thread", () =>
+    Effect.gen(function* () {
+      const updates = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: PROJECT_ID,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "t3tools/t3code",
+              key: url.split("/").at(-1)!,
+              writable: true,
+            }),
+          update: (input) =>
+            Effect.flatMap(IssueWriterRef, (by) =>
+              Ref.update(updates, (recorded) => [...recorded, { input, by: by.kind }]),
+            ),
+        }),
+      );
+      const result = yield* harness.call("update_issue", {
+        url: "https://github.com/T3Tools/T3Code/issues/7",
+        title: "Seven, sharper",
+        labels: ["loop"],
+      });
+      expect(result).toMatchObject({ key: "7", url: "https://github.com/T3Tools/T3Code/issues/7" });
+      expect(yield* Ref.get(updates)).toEqual([
+        {
+          input: {
+            projectId: PROJECT_ID,
+            tracker: "github",
+            host: "github.com",
+            scope: "t3tools/t3code",
+            key: "7",
+            title: "Seven, sharper",
+            body: undefined,
+            labels: ["loop"],
+          },
+          by: "agent",
+        },
+      ]);
     }),
   );
 

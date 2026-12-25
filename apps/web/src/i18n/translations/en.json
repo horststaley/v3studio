@@ -17045,12 +17045,12 @@
   "81166a3a6d78cf1e": ["Enter the ", ["field"], " first."],
   "0d38cd39d91bbb34": ["Toggle ", ["tracker"], " details"],
   "97b38194c60f3fc7": ["Disconnect ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Pick one or more ",
     ["tracker"],
     " ",
-    ["scope"],
-    "s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
+    ["scopes"],
+    " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
   ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "08cbda46f4044edb": "Not bound",
@@ -23242,6 +23242,24 @@
   "88a7ffa18e532970": "Separated by commas",
   "3ac8ed47fe50bd34": "Title",
   "bcaa70bc48e8bf93": "File issue",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": ["Edited ", ["count"], " issue"], "other": ["Edited ", ["count"], " issues"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " issue"],
+        "other": ["Tried to edit ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edit an issue",
   "54c1dec35c84331a": "Taken at an unknown commit",
   "338400b91db413a5": ["Taken at an older commit, ", ["commit"]],
   "a9a3344f015d0be8": "No step of this run took a picture.",

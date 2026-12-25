@@ -43,6 +43,7 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   displayName: "V3 Studio",
   host: HOST,
   scopeNoun: "prefix",
+  scopeNounPlural: "prefixes",
   builtIn: true,
   credential: { label: "None", helpUrl: null },
 };
@@ -258,7 +259,10 @@ const keyNumber = (scope: string, key: string) => {
 
 const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 
-export const make = Effect.gen(function* () {
+const now = Effect.map(DateTime.now, DateTime.formatIso);
+
+/** The tracker's tables, and the first prefix, made if missing. */
+export const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // The fork's own tables, kept outside upstream's numbered migrations so a sync never clashes.
@@ -345,8 +349,6 @@ export const make = Effect.gen(function* () {
     ON builtin_issue_history (prefix, number, id)
   `.pipe(Effect.orDie);
 
-  const now = Effect.map(DateTime.now, DateTime.formatIso);
-
   /** A prefix with its counter at `firstNumber` and the starting states, unless it exists. */
   const addScope = Effect.fn("BuiltInIssueTracker.addScope")(function* (
     prefix: string,
@@ -372,6 +374,11 @@ export const make = Effect.gen(function* () {
     );
   });
   yield* addScope(FIRST_SCOPE.prefix, FIRST_SCOPE.firstNumber).pipe(Effect.orDie);
+});
+
+export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* setup;
 
   const numberOf = (operation: string, scope: string, key: string) => {
     const number = keyNumber(scope, key);

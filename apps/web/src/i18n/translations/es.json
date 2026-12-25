@@ -17240,10 +17240,10 @@
   "81166a3a6d78cf1e": ["Introduce primero ", ["field"], "."],
   "0d38cd39d91bbb34": ["Mostrar u ocultar detalles de ", ["tracker"]],
   "97b38194c60f3fc7": ["Desconectar ", ["tracker"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Elige uno o más ",
-    ["scope"],
-    "s de ",
+    ["scopes"],
+    " de ",
     ["tracker"],
     " para cada proyecto. Sus issues aparecen junto a las del repositorio, y los agentes crean issues nuevas en el primero, salvo que se les pida otro."
   ],
@@ -23545,6 +23545,24 @@
   "88a7ffa18e532970": "Separadas por comas",
   "3ac8ed47fe50bd34": "Título",
   "bcaa70bc48e8bf93": "Crear incidencia",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": ["Editó ", ["count"], " issue"], "other": ["Editó ", ["count"], " issues"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó editar ", ["count"], " issue"],
+        "other": ["Intentó editar ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Editar una issue",
   "54c1dec35c84331a": "Tomada en un commit desconocido",
   "338400b91db413a5": ["Tomada en un commit anterior, ", ["commit"]],
   "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",

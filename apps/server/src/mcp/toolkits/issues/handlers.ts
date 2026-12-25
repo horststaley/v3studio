@@ -283,6 +283,20 @@ const make = Effect.gen(function* () {
         return identityOf(target);
       }),
     ),
+    update_issue: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* asAgent(
+          issues.update({
+            ...refOf(target),
+            title: input.title,
+            body: input.body,
+            labels: input.labels,
+          }),
+        );
+        return identityOf(target);
+      }),
+    ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);

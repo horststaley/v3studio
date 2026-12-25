@@ -8,6 +8,7 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  newIssueTargets,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -116,7 +117,7 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { NewIssueDialog, newIssueTargets } from "./NewIssueDialog";
+import { NewIssueDialog } from "./NewIssueDialog";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
@@ -376,6 +377,7 @@ export function IssuesPage() {
       projects.find(
         (project) => project.environmentId === environmentId && project.id === projectId,
       )?.title,
+    (environmentId) => environmentLabels.get(environmentId),
   );
   const [composing, setComposing] = useState(false);
 

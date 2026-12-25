@@ -2737,9 +2737,9 @@
   "c692c133fd042255": "Koppla från",
   "08cbda46f4044edb": "Inte kopplad",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Välj en eller flera ",
-    ["scope"],
+    ["scopes"],
     " i ",
     ["tracker"],
     " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."
@@ -13629,6 +13629,33 @@
       }
     ]
   ],
+  "64b5c14d5a8933cd": "Ärendet kunde inte skapas.",
+  "4c2cd9cc5b2f23ed": "Nytt ärende",
+  "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
+  "a4c844c64cf011ca": "Skapar…",
+  "cf52c8d1ae0fb151": "Skapa ärende",
+  "35746e918201e730": "Etiketter, separerade med kommatecken",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Redigerade ", ["count"], " ärende"],
+        "other": ["Redigerade ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte redigera ", ["count"], " ärende"],
+        "other": ["Försökte redigera ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Redigera ett ärende",
   "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
   "008e855a5df2d382": "Körningens bilder",
   "f896c412b1f4ca11": "Tagen vid en okänd commit",

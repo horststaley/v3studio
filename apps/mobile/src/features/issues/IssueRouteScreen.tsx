@@ -52,6 +52,7 @@ import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { PullRequestDescription } from "../pull-requests/PullRequestDescription";
+import { isWebUrl } from "../pull-requests/pullRequestDescriptionContent";
 import {
   PullRequestMarkdown,
   PullRequestMarkdownRepository,
@@ -605,7 +606,8 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
-  const url = issue?.url;
+  // A built-in ticket's address names it in the app; a browser can't open it, so it isn't offered.
+  const url = issue?.url !== undefined && isWebUrl(issue.url) ? issue.url : undefined;
   return (
     <PullRequestMarkdownRepository
       params={{

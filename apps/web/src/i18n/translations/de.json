@@ -17332,10 +17332,10 @@
   "81166a3a6d78cf1e": ["Gib zuerst ", ["field"], " ein."],
   "0d38cd39d91bbb34": ["Details zu ", ["tracker"], " ein-/ausblenden"],
   "97b38194c60f3fc7": [["tracker"], " trennen"],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Wähle für jedes Projekt ein oder mehrere ",
-    ["scope"],
-    "s in ",
+    ["scopes"],
+    " in ",
     ["tracker"],
     ". Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird."
   ],
@@ -23624,6 +23624,24 @@
   "88a7ffa18e532970": "Durch Kommas getrennt",
   "3ac8ed47fe50bd34": "Titel",
   "bcaa70bc48e8bf93": "Issue anlegen",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Issue bearbeitet"], "other": [["count"], " Issues bearbeitet"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Issue zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Issues zu bearbeiten"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Ein Issue bearbeiten",
   "54c1dec35c84331a": "Bei einem unbekannten Commit aufgenommen",
   "338400b91db413a5": ["Bei einem älteren Commit aufgenommen, ", ["commit"]],
   "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",

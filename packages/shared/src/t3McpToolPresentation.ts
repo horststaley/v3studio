@@ -74,6 +74,7 @@ export type T3McpToolSummaryAction =
   | "read-issue"
   | "create-issue"
   | "comment-issue"
+  | "update-issue"
   | "set-issue-state"
   | "link-issue"
   | "unlink-issue"
@@ -184,6 +185,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Comment on", "Commenting on", "Commented on", "an issue"],
     "comment-issue",
   ),
+  update_issue: tool(["Edit", "Editing", "Edited", "an issue"], "update-issue"),
   set_issue_state: tool(["Change", "Changing", "Changed", "an issue's state"], "set-issue-state"),
   link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
   unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),

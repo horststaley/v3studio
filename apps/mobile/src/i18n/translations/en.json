@@ -2721,12 +2721,12 @@
   "c692c133fd042255": "Disconnect",
   "08cbda46f4044edb": "Not bound",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Pick one or more ",
     ["tracker"],
     " ",
-    ["scope"],
-    "s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
+    ["scopes"],
+    " for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another."
   ],
   "e6c774f715d65012": "Link date unavailable",
   "94faa9bf76c95da8": ["Linked ", ["date"]],
@@ -13556,6 +13556,30 @@
       }
     ]
   ],
+  "64b5c14d5a8933cd": "The issue could not be filed.",
+  "4c2cd9cc5b2f23ed": "New issue",
+  "0985c6476cce7d11": ["Filed in ", ["target"], "."],
+  "a4c844c64cf011ca": "Filing…",
+  "cf52c8d1ae0fb151": "Create issue",
+  "35746e918201e730": "Labels, separated by commas",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": ["Edited ", ["count"], " issue"], "other": ["Edited ", ["count"], " issues"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " issue"],
+        "other": ["Tried to edit ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edit an issue",
   "a9a3344f015d0be8": "No step of this run took a picture.",
   "008e855a5df2d382": "The run's pictures",
   "f896c412b1f4ca11": "Taken at an unknown commit",

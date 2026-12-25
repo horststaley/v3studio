@@ -1,9 +1,4 @@
-import type {
-  EnvironmentId,
-  IssueListResult,
-  IssueTrackerKind,
-  ProjectId,
-} from "@t3tools/contracts";
+import { newIssueInput, type NewIssueTarget } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
@@ -26,63 +21,10 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 
-/** Somewhere a new issue can be filed: one project's scope on a tracker that files issues. */
-interface NewIssueTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly projectTitle: string;
-  readonly tracker: IssueTrackerKind;
-  readonly host: string | undefined;
-  readonly scope: string;
-  readonly labels: boolean;
-}
-
 type CreatedIssue = Pick<
   NewIssueTarget,
   "environmentId" | "projectId" | "tracker" | "host" | "scope"
 > & { readonly key: string; readonly url: string };
-
-/** Each scope a listing covers whose tracker can file issues, once per project and scope. */
-export function newIssueTargets(
-  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
-  projectTitle: (environmentId: EnvironmentId, projectId: ProjectId) => string | undefined,
-): NewIssueTarget[] {
-  const seen = new Set<string>();
-  return answers.flatMap(([environmentId, answer]) =>
-    (answer.scopes ?? []).flatMap((scope) => {
-      const tracker = answer.trackers.find(
-        (candidate) =>
-          candidate.tracker === scope.tracker &&
-          (scope.host === undefined || candidate.host === scope.host),
-      );
-      const title = projectTitle(environmentId, scope.projectId);
-      const key = JSON.stringify([environmentId, scope.projectId, scope.tracker, scope.scope]);
-      if (tracker?.capabilities?.create !== true || title === undefined || seen.has(key)) return [];
-      seen.add(key);
-      return [
-        {
-          environmentId,
-          projectId: scope.projectId,
-          projectTitle: title,
-          tracker: scope.tracker,
-          host: scope.host ?? tracker.host,
-          scope: scope.scope,
-          labels: tracker.capabilities.labels,
-        },
-      ];
-    }),
-  );
-}
-
-const labelNames = (text: string) =>
-  [
-    ...new Set(
-      text
-        .split(",")
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ].slice(0, 50);
 
 /** Files an issue in one of `targets`: a title, a description, and labels where the tracker has them. */
 export function NewIssueDialog({
@@ -104,7 +46,6 @@ export function NewIssueDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const target = targets[targetIndex] ?? targets[0];
-  const targetLabel = (option: NewIssueTarget) => `${option.projectTitle} · ${option.scope}`;
 
   const submit = async () => {
     if (target === undefined || busy || title.trim() === "") return;
@@ -112,16 +53,7 @@ export function NewIssueDialog({
     setError(null);
     const result = await create({
       environmentId: target.environmentId,
-      input: {
-        projectId: target.projectId,
-        tracker: target.tracker,
-        ...(target.host === undefined ? {} : { host: target.host }),
-        scope: target.scope,
-        title: title.trim(),
-        body,
-        labels: target.labels ? labelNames(labels) : [],
-        assignees: [],
-      },
+      input: newIssueInput(target, { title, body, labels }),
     });
     setBusy(false);
     if (result._tag !== "Success") {
@@ -154,7 +86,7 @@ export function NewIssueDialog({
             <T>New issue</T>
           </DialogTitle>
           {target === undefined ? null : (
-            <DialogDescription>{gt`Filed in ${{ target: targetLabel(target) }}.`}</DialogDescription>
+            <DialogDescription>{gt`Filed in ${{ target: target.label }}.`}</DialogDescription>
           )}
         </DialogHeader>
         <DialogPanel>
@@ -177,7 +109,7 @@ export function NewIssueDialog({
                   onValueChange={(next) => setTargetIndex(Number(next))}
                 >
                   <SelectTrigger id={`${formId}-target`} size="sm">
-                    <SelectValue>{target === undefined ? null : targetLabel(target)}</SelectValue>
+                    <SelectValue>{target === undefined ? null : target.label}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     {targets.map((option, index) => (
@@ -185,7 +117,7 @@ export function NewIssueDialog({
                         key={`${option.environmentId}:${option.projectId}:${option.tracker}:${option.scope}`}
                         value={String(index)}
                       >
-                        {targetLabel(option)}
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SelectPopup>

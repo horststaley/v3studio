@@ -2760,10 +2760,10 @@
   "c692c133fd042255": "Desconectar",
   "08cbda46f4044edb": "Não vinculado",
   "15c195c21d74e854": [["scope"], " do ", ["tracker"], " para ", ["project"]],
-  "0aa4351f9b03a0f4": [
+  "50ae0e89d9005c59": [
     "Escolha um ou mais ",
-    ["scope"],
-    "s do ",
+    ["scopes"],
+    " do ",
     ["tracker"],
     " para cada projeto. As issues deles aparecem ao lado das do repositório, e os agentes criam novas issues no primeiro, a menos que outro seja pedido."
   ],
@@ -13756,6 +13756,30 @@
       }
     ]
   ],
+  "64b5c14d5a8933cd": "Não foi possível criar a issue.",
+  "4c2cd9cc5b2f23ed": "Nova issue",
+  "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
+  "a4c844c64cf011ca": "Criando…",
+  "cf52c8d1ae0fb151": "Criar issue",
+  "35746e918201e730": "Rótulos, separados por vírgulas",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": ["Editou ", ["count"], " issue"], "other": ["Editou ", ["count"], " issues"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " issue"],
+        "other": ["Tentou editar ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Editar uma issue",
   "a9a3344f015d0be8": "Nenhuma etapa desta execução tirou uma imagem.",
   "008e855a5df2d382": "Imagens da execução",
   "f896c412b1f4ca11": "Tirada em um commit desconhecido",

@@ -6,13 +6,14 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerScopeNounPlural,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { useState } from "react";
 import type {
   EnvironmentId,
   IssueTrackerConnection,
@@ -24,7 +25,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
@@ -34,17 +34,10 @@ import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-
-type TrackerIcon = ElementType<{ className?: string }>;
-
-/** Web art per tracker kind; the server supplies everything else about a tracker. */
-const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
-  jira: JiraIcon,
-  linear: LinearIcon,
-};
 
 /**
  * Standalone issue trackers for one environment: connect each with a credential, and bind the
@@ -129,7 +122,7 @@ function TrackerRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const Icon = TRACKER_ICONS[tracker.tracker];
+  const { Icon } = issueTrackerPresentation(tracker.tracker);
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const connect = useAtomCommand(issueTrackerEnvironment.connect, {
     label: `connect ${tracker.displayName}`,
@@ -190,7 +183,7 @@ function TrackerRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="relative inline-flex size-5 shrink-0 items-center justify-center">
-              {Icon ? <Icon className="size-4.5 text-foreground/80" /> : null}
+              <Icon className="size-4.5 text-foreground/80" />
               <span
                 aria-hidden
                 className={cn(
@@ -367,7 +360,7 @@ function ProjectBindings({
     <>
       <SettingsRow
         title={gt`Projects`}
-        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scopes: issueTrackerScopeNounPlural(tracker) }} for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
