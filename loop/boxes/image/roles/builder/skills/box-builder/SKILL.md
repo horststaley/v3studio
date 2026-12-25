@@ -19,3 +19,6 @@ description: How to build, test and push from inside a loop box, where every con
   GitHub token outside the box and renews it while the box lasts. Run git at the worktree's root.
 - **Time:** the box and its access end with its time limit, or sooner if the step ends or a
   renewal is refused; commit and push your work as you go.
+- **Screens:** when your brief names the project's screens and your change touches one, take
+  pictures of each screen it touches and send them, as the box-browser skill says. The run asks
+  the owner before it merges a screen change no one who can read images has seen.

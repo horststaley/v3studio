@@ -18,6 +18,8 @@ import {
   workflowPauseDetail,
   workflowPauseLine,
   workflowRunState,
+  type WorkflowPicturedStep,
+  workflowPicturedSteps,
   workflowStepTitle,
   type WorkflowBeat,
   type WorkflowQuestionChoice,
@@ -49,6 +51,7 @@ import { Card, Facts, plain, reportFailure, workflowRunFeedOf } from "./Workflow
 import { useWorkflowThreadOpener } from "./useWorkflowThreadOpener";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
 import { WorkflowTimeline } from "./WorkflowTimeline";
 
 export type WorkflowRunParams = {
@@ -71,6 +74,8 @@ function QuestionCard(props: {
   readonly stepTitle?: string | null;
   /** Under its step's own row, which already says the step in its words. */
   readonly stepNamed?: boolean;
+  /** The run's pictured steps, shown when it asks for them; null until the steps are read. */
+  readonly pictured: ReadonlyArray<WorkflowPicturedStep> | null;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
@@ -124,6 +129,13 @@ function QuestionCard(props: {
       )}
       {view.body === null ? null : (
         <Text className="text-sm text-foreground-secondary">{plain(view.body)}</Text>
+      )}
+      {view.pictures === null ? null : (
+        <WorkflowQuestionPictures
+          pictured={props.pictured}
+          environmentId={props.environmentId}
+          at={view.pictures.at}
+        />
       )}
       {view.links.map((link) => (
         <Button
@@ -303,6 +315,7 @@ function RunBody(props: {
         environmentId={environmentId}
         question={asked}
         stepTitle={stepTitleOf(asked.name)}
+        pictured={workflowPicturedSteps(detail.data?.steps)}
         canAnswer={canOperate}
         onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
         reason={reasons[reasonKey] ?? null}
