@@ -99,6 +99,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     OPENAI_BASE_URL=http://openai.loop.internal/v1 \
     OPENAI_API_KEY=added-by-the-loop-proxy \
     DISABLE_AUTOUPDATER=1 \
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    GH_TELEMETRY=false
 
 ENTRYPOINT ["/usr/local/libexec/loop-box/relay"]

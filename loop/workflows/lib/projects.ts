@@ -113,6 +113,17 @@ type FileEntry = typeof FileEntry.Type;
 const Absolute = Schema.String.check(Schema.isPattern(/^\//));
 const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 
+/**
+ * Archimedes for the experiment workflow: the owner's clone, which no box mounts, the commit a run
+ * requires it at, and the folder the runs' trainer jobs and evaluator reports go in.
+ */
+const Archimedes = Schema.Struct({
+  checkout: Absolute,
+  commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
+  data: Absolute,
+});
+export type Archimedes = typeof Archimedes.Type;
+
 const Machine = Schema.Struct({
   warden: Schema.Struct({ path: Schema.optional(Schema.String), port: Schema.optional(Positive) }),
   github: Schema.Struct({
@@ -130,6 +141,7 @@ const Machine = Schema.Struct({
   sweep: Moved,
   /** Stays here, out of the app, as the warden and GitHub do. */
   aristotle: Schema.optional(Aristotle),
+  archimedes: Schema.optional(Archimedes),
   projects: Schema.Record(Schema.String, FileEntry),
 });
 export type Machine = typeof Machine.Type;
@@ -528,7 +540,7 @@ export const LOOP = {
   },
 } satisfies Parameters<typeof T3.settings>[1];
 
-type Loop = ReturnType<typeof T3.settings>;
+export type Loop = ReturnType<typeof T3.settings>;
 
 /**
  * The projects turned on, each with its V3 Studio project and labels, for the triggers. With no

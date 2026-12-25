@@ -26,6 +26,7 @@ import {
   picturesHold,
   prName,
 } from "./lib/decide.ts";
+import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import * as proving from "./lib/proving.ts";
@@ -1122,3 +1123,6 @@ workflow(
     );
   }),
 );
+
+// The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
+experimentWorkflow(loop);

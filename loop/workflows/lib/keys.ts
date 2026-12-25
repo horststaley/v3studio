@@ -21,3 +21,6 @@ export const commentMarker = (runId: string, step: string) => `<!-- loop ${runId
 
 /** The proof starts a run has sent, or is sending, by step, so one run again never sends twice. */
 export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
+
+/** The trainer jobs an experiment run recorded before submitting them, which its cleanup ends. */
+export const experimentJobs = (runId: string) => `archimedes/jobs/${runId}/`;
