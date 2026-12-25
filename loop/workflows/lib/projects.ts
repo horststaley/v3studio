@@ -580,7 +580,7 @@ export const LOOP = {
     dispatcher_runs: {
       kind: "number",
       title: "Runs at a time",
-      help: "How many tickets it keeps going. It gets a message when fewer are running and no ready ticket is left.",
+      help: "How many tickets it keeps going. It gets a message when fewer are running, saying how many ready tickets wait.",
       min: 1,
       max: 20,
       default: DISPATCHER_RUNS,

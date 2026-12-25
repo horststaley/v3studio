@@ -36,12 +36,13 @@ T3.workflow(
 );
 
 // The dispatcher's tests read fewer of the newest runs, to show one going outside them is told,
-// and may tell fewer events a message, to show a batch split.
+// may tell fewer events a message, to show a batch split, and may read the tracker every look.
 dispatcherWorkflow(
   loop,
   "stand-in-ticket",
   Number(process.env["LOOP_TEST_NEWEST"] ?? "500"),
   Number(process.env["LOOP_TEST_BATCH"] ?? "50"),
+  Number(process.env["LOOP_TEST_TRACKER"] ?? String(5 * 60_000)),
 );
 
 // A stand-in for the ticket workflow as a dispatcher's start runs it: it waits, going, until the

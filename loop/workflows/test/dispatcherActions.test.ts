@@ -365,4 +365,39 @@ describe("a project's dispatcher proposing and starting", () => {
       "Not started: GEN-1901's run has already run and ended",
     ]);
   });
+
+  it("tells it once when a ticket is ready while fewer runs go, and again for another", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { trackerEvery: 0 });
+    const quiet: Array<string> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* dispatcherOf(w);
+            w.file({ key: "GEN-1995", title: "Add a footer", body: "" });
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            // Nothing new: no message.
+            quiet.push((yield* w.watch).status);
+            w.file({ key: "GEN-1996", title: "Add a header", body: "" });
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+      }),
+    );
+    const ready = wakes(w.turns).filter((turn) =>
+      turn.prompt.includes("tickets with the project's labels wait without a run"),
+    );
+    expect(
+      ready.map(
+        (turn) =>
+          /\((.*?)\)/.exec(
+            turn.prompt.split("\n").find((line) => line.includes("wait without a run")) ?? "",
+          )?.[1],
+      ),
+    ).toEqual(["0 of 2 going, 1 waiting", "0 of 2 going, 2 waiting"]);
+    expect(quiet).toEqual(["skipped"]);
+  });
 });

@@ -23,7 +23,7 @@ export interface Listed {
 
 export const WakeEvent = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["ended", "failed", "asks", "unsettled", "idle"]),
+  kind: Schema.Literals(["ended", "failed", "asks", "unsettled", "idle", "ready"]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
   title: Schema.String,
@@ -58,6 +58,11 @@ export const Watched = Schema.Struct({
   sent: Schema.Array(Schema.Number),
   /** Whether the project was idle at the last look, so idleness is told once each time. */
   idle: Schema.Boolean,
+  /**
+   * The ready tickets (`<scope>/<key>`) the dispatcher was told wait while fewer runs went than
+   * the owner's number; emptied once none waits or the runs reach the number. Absent before.
+   */
+  ready: Schema.optional(Schema.Array(Schema.String)),
   /** When the watcher last read the tracker for ready tickets, in epoch milliseconds. */
   checked: Schema.Number,
   /** When the watcher's last look began, in epoch milliseconds. */
@@ -130,16 +135,29 @@ const idleEvent = (number: number, runs: number, count: number): WakeEvent => ({
   pauses: 0,
 });
 
+/** Fewer runs going than the owner's number while ready tickets wait for the dispatcher. */
+const readyEvent = (number: number, runs: number, ready: number, count: number): WakeEvent => ({
+  id: `ready/${count}`,
+  kind: "ready",
+  runId: null,
+  title: "",
+  detail: `${runs} of ${number} going, ${ready} waiting`,
+  status: null,
+  pauses: 0,
+});
+
 /**
  * The watcher's pass, begun at `now`: what `state` becomes after seeing `runs`, and how many
  * events it queued. On its first pass it only notes the runs as they are, so turning the
  * dispatcher on tells it of nothing that happened before. `idle` is undefined when the tracker
- * wasn't read this pass.
+ * wasn't read this pass; its `ready` are the open tickets of the project's labels with no run.
  */
 export const watch = (
   state: Watched | undefined,
   runs: ReadonlyArray<Listed>,
-  idle: { readonly now: boolean; readonly number: number } | undefined,
+  idle:
+    | { readonly now: boolean; readonly number: number; readonly ready: ReadonlyArray<string> }
+    | undefined,
   now: number,
   /**
    * The dispatcher's own proposals, which hold no place: only how one ended, or that it paused,
@@ -171,6 +189,21 @@ export const watch = (
   if (idle !== undefined && nowIdle && !before.idle) {
     added.push(idleEvent(idle.number, goingNow, before.next));
   }
+  // Ready tickets waiting while fewer runs go than the number: told once when that becomes true,
+  // and again only when a run ends or a ticket it wasn't told of becomes ready.
+  let ready = before.ready ?? [];
+  if (idle !== undefined) {
+    if (goingNow < idle.number && idle.ready.length > 0) {
+      const toldReady = new Set(ready);
+      const endedRun = runs.some((run) => !going(run) && wasGoing.has(run.key));
+      if (endedRun || idle.ready.some((key) => !toldReady.has(key))) {
+        added.push(readyEvent(idle.number, goingNow, idle.ready.length, before.next));
+      }
+      ready = idle.ready;
+    } else {
+      ready = [];
+    }
+  }
   // Ids of runs no longer listed are dropped; their runs won't come back.
   const listed = new Set([...runs, ...proposals].map((run) => run.id));
   const kept = before.told.filter((id) => listed.has(id.slice(0, id.indexOf("/"))));
@@ -185,6 +218,7 @@ export const watch = (
       // Proposals too, so one that ends out of the newest is looked up by its key.
       going: [...runs, ...proposals].filter(going).map((run) => run.key),
       idle: nowIdle,
+      ready,
       checked: idle === undefined ? before.checked : now,
       looked: now,
       next: before.next + added.length,
@@ -300,6 +334,8 @@ const line = (event: WakeEvent) => {
       return `${run} asks the owner a question.${said("It reads:")} The owner answers it; you can't.${link}`;
     case "unsettled":
       return `${run}'s review isn't settling, so it asks the owner whether to go on.${said("It reads:")}${link}`;
+    case "ready":
+      return `Fewer runs are going than the owner's number, and tickets with the project's labels wait without a run (${event.detail ?? ""}). Start the ones the owner approved, or propose them.`;
     case "idle":
       return `Fewer runs are going (${event.detail ?? ""}) than the owner's number, and no ready ticket is left.`;
   }

@@ -80,6 +80,8 @@ export const world = (
     readonly newest?: number;
     /** The most events one message tells. */
     readonly batch?: number;
+    /** How often, at most, the tracker is read for ready tickets, in milliseconds. */
+    readonly trackerEvery?: number;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
@@ -126,6 +128,7 @@ export const world = (
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
   process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
   process.env["LOOP_TEST_BATCH"] = String(options.batch ?? 50);
+  process.env["LOOP_TEST_TRACKER"] = String(options.trackerEvery ?? 5 * 60_000);
 
   const turns: Array<Turn> = [];
   const threads = new Map<string, string>();
@@ -197,7 +200,17 @@ export const world = (
     ...unavailable,
     issues: {
       ...unavailable.issues,
-      list: () => Effect.succeed([]),
+      // The open tickets with every label asked for, as the watcher reads ready ones.
+      list: (query) =>
+        Effect.succeed(
+          [...tracker.values()]
+            .filter(
+              (ticket) =>
+                !ticket.closed &&
+                (query.labels ?? []).every((label) => ticket.labels.includes(label)),
+            )
+            .map(detailOf),
+        ),
       read: (address) => Effect.map(found(address), detailOf),
       bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
       create: (input) =>

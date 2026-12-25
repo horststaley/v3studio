@@ -298,8 +298,11 @@ timer otherwise, so a server that uses none runs nothing new. It reads a project
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
-are going and no open ticket of the project's labels is left without a run (the tracker is read
-for that at most every five minutes). Its first look at a project only notes the runs as they are.
+are going and no open ticket of the project's labels is left without a run. While fewer are going
+and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
+only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
+same store key). The tracker is read for that at most every five minutes, and at once after a run
+ends. Its first look at a project only notes the runs as they are.
 What a maintainer could get wrong:
 
 - Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
