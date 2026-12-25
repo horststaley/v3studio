@@ -345,11 +345,12 @@ const removeBoxes = Effect.fn("experiment.removeBoxes")(function* (
   const project = machine.projects[projectName];
   const worktrees = worktreesOf(runId);
   const paths = Option.getOrElse(yield* worktrees.get, () => []);
-  if (project === undefined) return;
   if (machine.boxes !== undefined) {
     const boxes = machine.boxes;
     yield* Effect.tryPromise({ try: () => exec(boxes, ["clean", runId]), catch: failure });
   }
+  // A project gone from projects.json leaves its worktrees, and their record, to the owner.
+  if (project === undefined) return;
   const { checkout, worktrees: folder } = project;
   if (checkout !== undefined && folder !== undefined && paths.length > 0) {
     yield* Effect.tryPromise({
