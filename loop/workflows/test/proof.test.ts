@@ -1094,6 +1094,41 @@ const withoutProofs = () => {
   return folder;
 };
 
+describe("the owner's instructions", () => {
+  it("reach the builder's proof offer too", async () => {
+    const heads = Array.from({ length: 8 }, (_, index) => sha(`proof push ${index + 1}`));
+    let pushed = 0;
+    const ended = await runTicket(
+      proving({
+        agent: (turn, world) => {
+          if (turn.step === "build" || turn.step.startsWith("fix/"))
+            return builds(world, turn, heads[pushed++]!);
+          if (/^review\/[1-5]\/second$/.test(turn.step)) return reviews(world, turn, "changes");
+          if (turn.step === "proof/6/offer") {
+            return {
+              worth: false,
+              why: "Nothing to prove.",
+              files: [],
+              context: [],
+              properties: [],
+            };
+          }
+          return undefined;
+        },
+        project: { prove: { wait: "1 hour" }, rounds: 12 },
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: "Go on with an instruction", reason: "Only the parser." }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const offer = ended.world.turns.find((turn) => turn.step === "proof/6/offer")!;
+    expect(offer.prompt).toContain("## The owner's instructions");
+    expect(offer.prompt).toContain("After round 5:\n\n```text\nOnly the parser.\n```");
+  });
+});
+
 describe("runs in flight when the proof steps land", () => {
   it("a run past its reviews goes on to the merge without proving", async () => {
     const before = withoutProofs();

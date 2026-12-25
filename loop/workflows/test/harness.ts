@@ -77,6 +77,8 @@ export interface PullState {
   base: string;
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
+  /** Its description. */
+  body?: string;
   draft?: boolean;
 }
 
@@ -159,12 +161,17 @@ export interface Scenario {
   readonly worktree?: (turn: Turn) => string | undefined;
   /**
    * The owner's answer to each question, by name, with a reason where the choice needs one;
-   * undefined is a question the test didn't expect.
+   * undefined is a question the test didn't expect, and null one left to time out. `unsigned` is
+   * sent as the CLI sends it, from no signed-in app.
    */
   readonly answer: (
     name: string,
     world: World,
-  ) => string | { readonly choice: string; readonly reason: string } | undefined;
+  ) =>
+    | string
+    | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
+    | null
+    | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -441,10 +448,17 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
         mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
+        body: pull.body ?? null,
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
         head: { sha: pull.head, ref: pull.headRef, repo: { full_name: pull.headRepo } },
         base: { ref: pull.base },
       });
+    }
+    if (match !== null && request.method === "PATCH") {
+      const pull = state.pulls.get(Number(match[1]));
+      if (pull === undefined) return send(404, { message: "Not Found" });
+      pull.body = (JSON.parse(body) as { body: string }).body;
+      return send(200, {});
     }
     match = /^\/pulls\/(\d+)\/merge$/.exec(path);
     if (match !== null && request.method === "PUT") {
@@ -663,7 +677,7 @@ const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|refused\/\d+\/\d+|proof\/\d+\/(ask|lost|late\/\d+|owner\/\d+))$/;
 
 let lifetimes = 0;
 
@@ -945,13 +959,14 @@ export const runTicket = async (scenario: Scenario) => {
             new Error(`The run asked ${name}, which the test didn't expect.`),
           );
         }
-        const answer = typeof given === "string" ? { choice: given } : given;
+        if (given === null) continue;
+        const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
         world.answered.push({ name, choice: answer.choice, request: question.request });
         yield* workflows.answer(
           runId,
           name,
           { ...answer, asking: question.asking ?? "" },
-          { label: "test", sessionId: OWNER_SESSION },
+          unsigned === true ? undefined : { label: "test", sessionId: OWNER_SESSION },
         );
       }
     });

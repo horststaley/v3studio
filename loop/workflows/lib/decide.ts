@@ -246,3 +246,23 @@ export const picturesHold = (input: {
   ];
   return { hold: lines.length === 0 ? null : lines.join(" "), points };
 };
+
+/** The round from which a run whose points don't fall asks the owner, and how many to wait after. */
+export const ASK_FROM = 5;
+export const ASK_AGAIN = 5;
+
+/**
+ * Whether round `round`, whose reviews just asked for changes, asks the owner whether to go on:
+ * from `ASK_FROM` on, when the last three rounds that asked for changes didn't each raise fewer
+ * points than the one before, and `ASK_AGAIN` rounds after the run last asked, in `asked`, if it did.
+ */
+export const asksSooner = (
+  round: number,
+  tally: ReadonlyArray<{ readonly points: number }>,
+  asked: number | undefined,
+) => {
+  if (round < ASK_FROM || (asked !== undefined && round < asked + ASK_AGAIN)) return false;
+  if (tally.length < 3) return false;
+  const [first, second, third] = tally.slice(-3).map((one) => one.points);
+  return !(first! > second! && second! > third!);
+};

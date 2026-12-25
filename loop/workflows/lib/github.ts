@@ -164,6 +164,7 @@ interface PullJson {
   readonly merged_at?: string | null;
   readonly merge_commit_sha?: string | null;
   readonly mergeable_state?: string;
+  readonly body?: string | null;
   readonly html_url: string;
   readonly head: {
     readonly sha: string;
@@ -350,6 +351,65 @@ export const comment = (
     const path = `/issues/${number}/comments`;
     const answer = await call("POST", path, { body: `${body}\n\n${marker}` });
     if (answer.status !== 201) throw failed("POST", path, answer);
+  });
+
+/**
+ * `description` with `lines` under the run's own Known limits heading, between the marks `start`
+ * and `end`: in place of what they held, else at its end. The author's own section stays theirs.
+ */
+export const withKnownLimits = (
+  description: string,
+  lines: string,
+  start: string,
+  end: string,
+): string => {
+  const block = `${start}\n## Known limits from review\n\n${lines}\n${end}`;
+  const from = description.indexOf(start);
+  const to = from === -1 ? -1 : description.indexOf(end, from);
+  if (to !== -1) return description.slice(0, from) + block + description.slice(to + end.length);
+  // A start whose end someone removed is dropped, so no later update spans from it.
+  if (from !== -1) {
+    return withKnownLimits(
+      description.slice(0, from) + description.slice(from + start.length).replace(/^\r?\n/, ""),
+      lines,
+      start,
+      end,
+    );
+  }
+  // A fence or comment the description leaves open would swallow the section: it's closed first.
+  // A fence closes on a line of its own character, at least as long; backticks with a backtick
+  // after them are inline code. GitHub's editor saves a description with CRLF line ends.
+  let fence: string | undefined;
+  for (const line of description.split("\n")) {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*?)\r?$/.exec(line);
+    if (mark === null) continue;
+    const [run, rest] = [mark[1]!, mark[2]!];
+    if (fence === undefined) fence = run[0] === "~" || !rest.includes("`") ? run : undefined;
+    else if (run[0] === fence[0] && run.length >= fence.length && rest.trim() === "") {
+      fence = undefined;
+    }
+  }
+  const comment = description.lastIndexOf("<!--") > description.lastIndexOf("-->");
+  const before =
+    description.trimEnd() + (fence !== undefined ? `\n${fence}` : comment ? "\n-->" : "");
+  return `${before === "" ? "" : `${before}\n\n`}${block}\n`;
+};
+
+/** Puts `lines` in the PR's own Known limits section, between `marks`: the same lines change nothing. */
+export const setKnownLimits = (
+  config: GitHubConfig,
+  repo: string,
+  number: number,
+  lines: string,
+  marks: { readonly start: string; readonly end: string },
+) =>
+  withRepo(config, repo, async (call) => {
+    const before = (await readPullWith(call, number)).body ?? "";
+    const after = withKnownLimits(before, lines, marks.start, marks.end);
+    if (after === before) return;
+    const path = `/pulls/${number}`;
+    const answer = await call("PATCH", path, { body: after });
+    if (answer.status !== 200) throw failed("PATCH", path, answer);
   });
 
 /** Why the PR, as GitHub has it now, may not be merged at the gated head; undefined if it may. */

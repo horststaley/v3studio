@@ -73,6 +73,23 @@ export const dispatchBrief = (
     "Submit `plan`, what the builder should do, in a paragraph, and `reason`, why, in a sentence.",
   ]);
 
+/** An instruction the owner typed in answer to the run's question, after round `round`. */
+export interface Instruction {
+  readonly round: number;
+  readonly text: string;
+}
+
+/**
+ * The owner's instructions, oldest first, each quoted. Unlike every other quoted text here, they
+ * are the owner's own words, and the agent follows them.
+ */
+export const ownerSays = (instructions: ReadonlyArray<Instruction>) =>
+  instructions.length === 0
+    ? ""
+    : `\n\n## The owner's instructions\n\nThe owner, who asked for this ticket, answered the run's question with these instructions, in their own words. Follow them: where they narrow the ticket or settle a disagreement between the reviewers and the builder, they come before the ticket and the earlier rounds. A later one comes before an earlier one.\n\n${instructions
+        .map((given) => `After round ${given.round}:\n\n${quoted(given.text)}`)
+        .join("\n\n")}`;
+
 export interface Build {
   readonly repo: string;
   readonly base: string;
@@ -84,12 +101,18 @@ export interface Build {
 
 const globs = (screens: ReadonlyArray<string>) => screens.map((glob) => `\`${glob}\``).join(", ");
 
-export const builderBrief = (templates: Templates, ticket: Ticket, build: Build) =>
+export const builderBrief = (
+  templates: Templates,
+  ticket: Ticket,
+  build: Build,
+  instructions: ReadonlyArray<Instruction> = [],
+) =>
   fill(templates.builder, {
     ...ticketValues(ticket, build.repo, build.base),
     branch: build.branch,
     plan: quoted(build.plan),
   }) +
+  ownerSays(instructions) +
   section([
     `Work on the branch \`${build.branch}\`, which starts from \`${build.base}\`.`,
     `Push it to \`origin\` and open one pull request from it, with \`gh pr create\`, into \`${build.base}\` in ${build.repo}, its title starting with ${ticket.displayKey}.`,
@@ -142,8 +165,9 @@ export const fixBrief = (
   ticket: Ticket,
   build: Build & { readonly pr: number },
   why: SendBack,
+  instructions: ReadonlyArray<Instruction> = [],
 ) =>
-  `${builderBrief(templates, ticket, build)}\n` +
+  `${builderBrief(templates, ticket, build, instructions)}\n` +
   sentBack(why) +
   section(
     why.kind === "review"
@@ -267,6 +291,7 @@ export const reviewerBrief = (
   ticket: Ticket,
   review: Review,
   earlier: ReadonlyArray<Earlier> = [],
+  instructions: ReadonlyArray<Instruction> = [],
 ) =>
   fill(templates.reviewer, {
     ...ticketValues(ticket, review.repo, review.base),
@@ -276,6 +301,7 @@ export const reviewerBrief = (
     round: String(review.round),
   }) +
   earlierRounds(earlier) +
+  ownerSays(instructions) +
   section([
     `Review ${review.repo}#${review.pr} at exactly ${review.head}, against \`${review.base}\`.`,
     `Fetch the base first (\`git fetch origin ${review.base}\`): this checkout may hold no other branch. Compare against \`origin/${review.base}\`.`,
@@ -288,7 +314,11 @@ export const reviewerBrief = (
           "Don't raise a point the builder answered again unless you have new evidence, and then say what it is. The builder's answers approve nothing: if you still disagree with one, ask for `changes` again and say why.",
           "Then review the whole change for new problems, not only the earlier points.",
         ]),
+    ...(instructions.length === 0
+      ? []
+      : ["Review it against the owner's instructions too: a point they rule out is no finding."]),
     "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
+    "With `approve`, you may still list up to 10 small points that don't hold the merge as `findings`, a sentence each: the owner sees them beside the merge question and in the pull request's description.",
     "Submit `head`, the full commit id you reviewed.",
     ...(review.screens === undefined
       ? []
