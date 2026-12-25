@@ -139,7 +139,8 @@ export function WorkflowPushCoordinator() {
     .join(" ");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- iOS keeps the badge and delivered notifications outside the app; only the app can bring them in line with the list
   useEffect(() => {
-    if (!enabled || !active || pending) return;
+    // Before any server answers, the list is empty, not done: leave the badge and notifications.
+    if (!enabled || !active || pending || connectedKey === "") return;
     const open = new Set(openAskings.split(" "));
     void (async () => {
       await Notifications.setBadgeCountAsync(count);
@@ -152,7 +153,7 @@ export function WorkflowPushCoordinator() {
         }
       }
     })().catch((error: unknown) => console.warn("[notifications] could not clear", error));
-  }, [enabled, active, pending, count, unlisted, openAskings]);
+  }, [enabled, active, pending, connectedKey, count, unlisted, openAskings]);
 
   return null;
 }

@@ -41,7 +41,8 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
   );
 
   // A pushed question the list leaves out, past a server's newest waiting runs: each connected
-  // server is asked for it by its asking ID. Asked again when the unlisted count changes.
+  // server is asked for it by its asking ID, while others may still be loading. Asked again
+  // when the unlisted count changes.
   const unlisted = useAtomValue(needsYou.unlistedAtom);
   const { environments } = useEnvironments();
   const connectedKey = environments
@@ -51,7 +52,7 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
     .join(" ");
   const asking = /^[0-9a-f]{1,64}$/i.test(route.params.item) ? route.params.item : null;
   const lookupFor =
-    listed === undefined && !pending && asking !== null && unlisted > 0 && connectedKey !== ""
+    listed === undefined && asking !== null && unlisted > 0 && connectedKey !== ""
       ? `${asking} ${unlisted} ${connectedKey}`
       : null;
   const [lookup, setLookup] = useState<{

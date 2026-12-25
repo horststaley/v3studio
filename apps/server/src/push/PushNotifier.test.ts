@@ -55,7 +55,8 @@ interface Received {
 }
 const received: Array<Received> = [];
 // What the fake answers, one per request; then 200.
-let replies: Array<{ readonly status: number; readonly reason?: string }> = [];
+let replies: Array<{ readonly status: number; readonly reason?: string; readonly goaway?: true }> =
+  [];
 
 const fakeApple = NodeHttp2.createSecureServer(
   { key: TLS_KEY, cert: TLS_CERT },
@@ -68,6 +69,11 @@ const fakeApple = NodeHttp2.createSecureServer(
     request.on("end", () => {
       received.push({ path: request.url, headers: request.headers, body: JSON.parse(body) });
       const reply = replies.shift() ?? { status: 200 };
+      // Apple ending a connection: it says GOAWAY and answers nothing more on it.
+      if (reply.goaway) {
+        request.stream.session?.goaway();
+        return;
+      }
       response.statusCode = reply.status;
       response.end(reply.reason === undefined ? "" : JSON.stringify({ reason: reply.reason }));
     });
@@ -343,14 +349,15 @@ describe("PushNotifier", () => {
   it.effect("tells a new token of what its session's gone one missed", () =>
     Effect.gen(function* () {
       yield* signIn();
-      const { service, deliver } = yield* notifier();
+      const { service, deliver, retry } = yield* notifier();
       yield* deliver([]);
       yield* service.register(SESSION, phone);
       replies = [{ status: 410, reason: "Unregistered" }];
       yield* deliver([question("a1")]);
       const rotated = { ...phone, token: "cd".repeat(32) };
       yield* service.register(SESSION, rotated);
-      yield* deliver([question("a1")]);
+      // No question changes: the minute tick tells the new token.
+      yield* retry;
       expect(received.map((each) => each.path)).toEqual([
         `/3/device/${TOKEN}`,
         `/3/device/${rotated.token}`,
@@ -377,6 +384,20 @@ describe("PushNotifier", () => {
       key = Option.some(KEY);
       yield* retry;
       expect(received.map((each) => each.body.body?.asking)).toEqual(["a1"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("sends on a new connection after Apple's GOAWAY", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, deliver } = yield* notifier();
+      yield* deliver([]);
+      yield* service.register(SESSION, phone);
+      yield* deliver([question("a1")]);
+      replies = [{ status: 200, goaway: true }];
+      yield* deliver([question("a1"), question("a2")]);
+      yield* deliver([question("a1"), question("a2"), question("a3")]);
+      expect(received.map((each) => each.body.body?.asking)).toEqual(["a1", "a2", "a2", "a3"]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

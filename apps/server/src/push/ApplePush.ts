@@ -120,6 +120,11 @@ export function makeApplePush(options?: {
     };
     session.on("error", forget);
     session.on("close", forget);
+    // Apple tells a connection it's done with GOAWAY, and may leave it open, answering nothing.
+    session.on("goaway", () => {
+      forget();
+      session.close();
+    });
     sessions.set(id, session);
     return session;
   };
@@ -168,7 +173,13 @@ export function makeApplePush(options?: {
       });
       stream.end(encodeBody(message.payload));
       return Effect.sync(() => stream.close(NodeHttp2.constants.NGHTTP2_CANCEL));
-    });
+    }).pipe(
+      // Whatever the connection does, a push never waits past this: the next pass tries again.
+      Effect.timeoutOrElse({
+        duration: SEND_TIMEOUT_MS + 5_000,
+        orElse: () => Effect.fail(new ApplePushRequestError({ detail: "Apple did not answer." })),
+      }),
+    );
 
   /**
    * One push. A dropped connection is tried once more with the same collapse id, so a phone that

@@ -318,6 +318,8 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
             input,
             Option.isSome(now) ? [...now.value] : askingsOf(open),
           );
+          // A token taking over one Apple dropped hears what that one missed at the next tick.
+          retryNeeded = true;
         }),
       );
       return { ready: Option.isSome(yield* currentKey) };
