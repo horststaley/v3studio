@@ -105,6 +105,8 @@ const FileEntry = Schema.Struct({
   timeouts: Moved,
   ci: Moved,
   prove: Moved,
+  /** Read once into the app's settings: `{ runs, wakes }` turns the project's dispatcher on. */
+  dispatcher: Moved,
 });
 type FileEntry = typeof FileEntry.Type;
 
@@ -198,6 +200,7 @@ const LIMITS = "Time limits and CI";
 const MERGING = "Merging";
 const BRIEFS = "Briefs";
 const PROVING = "Proving";
+const DISPATCHER = "Project dispatcher";
 
 /** What the app's settings hold for a project, as values of the fields `LOOP` declares. */
 interface Fields {
@@ -224,6 +227,12 @@ interface Fields {
   readonly prove: boolean;
   readonly prove_wait: string;
   readonly prove_watch?: string;
+  readonly dispatcher?: boolean;
+  readonly dispatcher_model?: typeof Model.Type;
+  readonly dispatcher_runs?: number;
+  readonly dispatcher_wakes?: number;
+  readonly dispatcher_thread?: string;
+  readonly brief_dispatcher?: string;
 }
 
 const brief = (folder: string | undefined, role: string) => {
@@ -269,6 +278,9 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     prove: entry.prove === undefined ? undefined : true,
     prove_wait: inside(entry.prove, "wait"),
     prove_watch: inside(entry.prove, "watch"),
+    dispatcher: entry.dispatcher === undefined ? undefined : true,
+    dispatcher_runs: inside(entry.dispatcher, "runs"),
+    dispatcher_wakes: inside(entry.dispatcher, "wakes"),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 };
@@ -311,6 +323,12 @@ const problems = (values: WorkflowSettingsValues) => {
         found.push({
           field: "reviewers",
           message: `name each reviewer with letters, digits, dashes and underscores, not ${badNames.map((reviewer) => JSON.stringify(reviewer.name)).join(", ")}`,
+        });
+      }
+      if (fields.dispatcher && machine?.projects[entry]?.environment !== undefined) {
+        found.push({
+          field: "dispatcher",
+          message: "a project dispatcher runs on this server, so its project's agents must too",
         });
       }
       if (fields.started === fields.done) {
@@ -525,6 +543,52 @@ export const LOOP = {
       optional: true,
       group: PROVING,
     },
+    dispatcher: {
+      kind: "switch",
+      title: "Project dispatcher",
+      help: "A thread of its own, in a loop box, that its runs wake when one ends, fails, pauses or asks you, and when runs are short of tickets",
+      default: false,
+      group: DISPATCHER,
+    },
+    dispatcher_model: {
+      kind: "model",
+      title: "Its model",
+      help: "None is Opus 5.5 on the builder's provider",
+      optional: true,
+      group: DISPATCHER,
+    },
+    dispatcher_runs: {
+      kind: "number",
+      title: "Runs at a time",
+      help: "It is woken when fewer ticket runs than this are going and no ready ticket is left",
+      min: 1,
+      max: 20,
+      default: 2,
+      group: DISPATCHER,
+    },
+    dispatcher_wakes: {
+      kind: "number",
+      title: "Wakes an hour",
+      help: "The most messages its runs send it in an hour; more wait for the next",
+      min: 1,
+      max: 60,
+      default: 6,
+      group: DISPATCHER,
+    },
+    dispatcher_thread: {
+      kind: "text",
+      title: "Its thread",
+      help: "The id of an earlier dispatcher thread of this project to go on in; none goes on in the last one, or starts one",
+      optional: true,
+      group: DISPATCHER,
+    },
+    brief_dispatcher: {
+      kind: "long-text",
+      title: "Its brief",
+      help: "What it is for and how to work, in your words; none gives the default",
+      optional: true,
+      group: DISPATCHER,
+    },
   },
   check: problems,
   outside: (values) => {
@@ -645,6 +709,75 @@ export const readProject = (loop: Loop, name: string) =>
           builder: fields.brief_builder,
           reviewer: fields.brief_reviewer,
         },
+      };
+    },
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  });
+
+/** A project's dispatcher, as its run reads it once, in its first step. */
+export const Dispatching = Schema.Struct({
+  name: Schema.String,
+  project: Schema.String,
+  repo: Schema.String,
+  base: Schema.String,
+  runs: Positive,
+  wakes: Positive,
+  model: Model,
+  thread: Schema.optional(Schema.String),
+  brief: Schema.optional(Schema.String),
+});
+export type Dispatching = typeof Dispatching.Type;
+
+/** Opus 5.5 on the builder's provider, for a dispatcher whose settings name no model. */
+const DISPATCHER_MODEL = "claude-opus-5-5";
+
+/**
+ * Each project's dispatcher as the watcher sees it: on only while the project and its dispatcher
+ * both are. With no machine file every one is off, as `projectsOn` has no projects then.
+ */
+export const dispatchersOf = (loop: Loop) =>
+  Object.fromEntries(
+    Object.entries(loop.now().entries).map(([name, entry]) => {
+      const fields = entry.values as unknown as Fields;
+      return [
+        name,
+        {
+          on: loadMachine() !== undefined && entry.on && fields.dispatcher === true,
+          project: fields.project,
+          labels: fields.labels,
+          runs: fields.dispatcher_runs ?? 2,
+        },
+      ];
+    }),
+  );
+
+/** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */
+export const readDispatching = (loop: Loop, name: string) =>
+  Effect.try({
+    try: (): Dispatching => {
+      const { entries } = loop.now();
+      const found = Object.hasOwn(entries, name) ? entries[name] : undefined;
+      if (found === undefined) throw new Error(`The loop's settings have no project ${name}`);
+      const fields = found.values as unknown as Fields;
+      if (!found.on || fields.dispatcher !== true) {
+        throw new Error(`${name}'s dispatcher is turned off in the loop's settings`);
+      }
+      const thread = fields.dispatcher_thread?.trim();
+      return {
+        name,
+        project: fields.project,
+        repo: fields.repo,
+        base: fields.base,
+        runs: fields.dispatcher_runs ?? 2,
+        wakes: fields.dispatcher_wakes ?? 6,
+        model: fields.dispatcher_model ?? {
+          instanceId: fields.builder.instanceId,
+          model: DISPATCHER_MODEL,
+        },
+        ...(thread === undefined || thread === "" ? {} : { thread }),
+        ...(fields.brief_dispatcher === undefined || fields.brief_dispatcher.trim() === ""
+          ? {}
+          : { brief: fields.brief_dispatcher }),
       };
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
