@@ -1832,7 +1832,6 @@ function WorkflowStepPictures(props: {
   );
 }
 
-/** The run's pictures on a question, newest step first, each marked when taken at another commit. */
 /** What a question says of a picture not taken at the commit it asks about. */
 function WorkflowPictureMarkLine({ mark }: { readonly mark: WorkflowPictureMark | null }) {
   const gt = useGT();

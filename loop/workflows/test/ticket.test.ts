@@ -960,6 +960,30 @@ describe("a project that names its screens", () => {
     ]);
   });
 
+  it("stops without asking when the PR closed or changed base after its files were read", async () => {
+    for (const [change, detail] of [
+      [(pull: { state: string }) => (pull.state = "closed"), "was closed outside the loop"],
+      [(pull: { base: string }) => (pull.base = "release"), "now merges into release, not main"],
+    ] as const) {
+      const ended = await runTicket(
+        scenario({
+          project: { pictures: screens },
+          agent: changing(["apps/web/src/page.tsx"]),
+          // Read in the same step, after the files: the PR changes in between.
+          pictures: (world) => {
+            change(world.github.pulls.get(7)! as never);
+            return { pictures: [], viewed: [] };
+          },
+          answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("stopped");
+      expect(ended.run.detail).toContain(detail);
+      expect(ended.world.answered).toEqual([]);
+      expect(merges(ended.world)).toEqual([]);
+    }
+  });
+
   it("merges without asking when the change touches no screen", async () => {
     const ended = await runTicket(
       scenario({ project: { pictures: screens }, agent: changing(["lib/server.ts"]) }),

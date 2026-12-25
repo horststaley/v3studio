@@ -594,9 +594,36 @@ export const ticket = workflow(
      * head), `conflict` or the checks that failed on it after all (the builder fixes either), or
      * stops.
      */
+    /**
+     * The PR read again before the owner is asked or the gate again: a closed or retargeted PR
+     * stops the run, and `moved` when its head is no longer `head`.
+     */
+    const recheck = Effect.fn(function* (name: string, round: number, head: string) {
+      const now = yield* step(
+        name,
+        {
+          returns: Pull,
+          label: {
+            title: "Reading the pull request again",
+            group: words.round(round),
+            outcome: words.headOutcome(head),
+            bookkeeping: (read) => read.head === head,
+          },
+        },
+        github.readPull(p.github, p.repo, number),
+      );
+      if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
+      if (now.head !== head) return "moved" as const;
+      if (now.base !== p.base) {
+        return yield* stopWith(`${pr} now merges into ${now.base}, not ${p.base}`, name);
+      }
+      return null;
+    });
     const gateAndLand = Effect.fn(function* (round: number, head: string, held: string | null) {
       // Screens no one who can see looked at: the owner decides before the gate is asked.
       if (held !== null && !askedHeads.has(head)) {
+        if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved")
+          return "moved" as const;
         yield* askMerge(round, head, proving.mergeWhy(proofs, head, held));
       }
       for (let attempt = 1; ; attempt++) {
@@ -664,26 +691,8 @@ export const ticket = workflow(
         }
         // A no from the gate or the merge: a PR changed since the round approved it is the
         // round's to take up, and no answer or gate again can pass it.
-        const now = yield* step(
-          `recheck/${round}/${attempt}`,
-          {
-            returns: Pull,
-            label: {
-              title: "Reading the pull request again",
-              group: words.round(round),
-              outcome: words.headOutcome(head),
-              bookkeeping: (read) => read.head === head,
-            },
-          },
-          github.readPull(p.github, p.repo, number),
-        );
-        if (now.state !== "open") return yield* stop(`${pr} was ${now.state} outside the loop`);
-        if (now.head !== head) return "moved" as const;
-        if (now.base !== p.base) {
-          return yield* stopWith(
-            `${pr} now merges into ${now.base}, not ${p.base}`,
-            `recheck/${round}/${attempt}`,
-          );
+        if ((yield* recheck(`recheck/${round}/${attempt}`, round, head)) === "moved") {
+          return "moved" as const;
         }
         if (!gated.allow && !askedHeads.has(head)) {
           // The owner's answer to the merge question for this head stands in for a permit.
