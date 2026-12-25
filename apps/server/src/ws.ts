@@ -325,6 +325,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
@@ -2605,6 +2606,23 @@ export const layerWsRpc = (
         },
       );
 
+      /** An issue write from an app is the owner's, named by the device it came from. */
+      const asOwner = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+        serverAuth.listClientSessions(currentSessionId).pipe(
+          Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((client) =>
+            Effect.provideService(write, IssueWriterRef, {
+              kind: "owner",
+              name:
+                client?.deviceType === "bot"
+                  ? `${EnvironmentAuth.clientSessionLabel(client)} (a command-line token)`
+                  : EnvironmentAuth.clientSessionLabel(client),
+              ref: currentSessionId,
+            }),
+          ),
+        );
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
@@ -2613,10 +2631,10 @@ export const layerWsRpc = (
         [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
         [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
         [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
-        [WS_METHODS.issuesCreate]: (input) => issues.create(input),
-        [WS_METHODS.issuesComment]: (input) => issues.comment(input),
-        [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
-        [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
+        [WS_METHODS.issuesCreate]: (input) => asOwner(issues.create(input)),
+        [WS_METHODS.issuesComment]: (input) => asOwner(issues.comment(input)),
+        [WS_METHODS.issuesUpdate]: (input) => asOwner(issues.update(input)),
+        [WS_METHODS.issuesSetState]: (input) => asOwner(issues.setState(input)),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),

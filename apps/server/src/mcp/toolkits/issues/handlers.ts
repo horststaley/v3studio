@@ -10,6 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -146,6 +147,26 @@ const make = Effect.gen(function* () {
     key: target.key,
   });
 
+  /** An issue write from a tool is the agent's, named by its thread or its client. */
+  const writerOfCaller = Effect.fn("IssuesToolkit.writerOfCaller")(function* () {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread !== undefined) {
+      const shell = yield* callerThread();
+      return {
+        kind: "agent" as const,
+        name: shell === undefined ? "An agent" : `An agent in "${shell.title}"`,
+        ref: scope.thread.threadId,
+      };
+    }
+    return {
+      kind: "agent" as const,
+      name: scope.client?.label ?? "An agent",
+      ref: scope.client?.sessionId ?? null,
+    };
+  });
+  const asAgent = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    Effect.provideServiceEffect(write, IssueWriterRef, writerOfCaller());
+
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
 
@@ -236,13 +257,15 @@ const make = Effect.gen(function* () {
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
-        const created = yield* issues.create({
-          ...scope,
-          title: input.title,
-          body: input.body ?? "",
-          labels: input.labels ?? [],
-          assignees: input.assignees ?? [],
-        });
+        const created = yield* asAgent(
+          issues.create({
+            ...scope,
+            title: input.title,
+            body: input.body ?? "",
+            labels: input.labels ?? [],
+            assignees: input.assignees ?? [],
+          }),
+        );
         return {
           ...scope,
           key: created.key,
@@ -254,17 +277,16 @@ const make = Effect.gen(function* () {
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+        yield* asAgent(
+          issues.comment({ ...refOf(target), body: input.body, audience: input.audience }),
+        );
         return identityOf(target);
       }),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.setState({
-          ...refOf(target),
-          state: input.state,
-        });
+        yield* asAgent(issues.setState({ ...refOf(target), state: input.state }));
         return identityOf(target);
       }),
     ),

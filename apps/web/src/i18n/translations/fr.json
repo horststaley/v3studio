@@ -23633,6 +23633,23 @@
   "0d20e4ad54010fe6": "Choisir un modèle",
   "dba53c16b76c885d": [["view"], " · prise par ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · prise par ", ["role"], " à ", ["commit"], ", ", ["when"]],
+  "256c301edfd84456": "Conservé sur ce serveur · aucun projet lié pour l’instant. Liez un projet à un préfixe pour lister ses tickets.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conservé sur ce serveur · ", ["count"], " projet lié"],
+        "other": ["Conservé sur ce serveur · ", ["count"], " projets liés"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "Nouveau ticket",
+  "64b5c14d5a8933cd": "Le ticket n’a pas pu être créé.",
+  "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
+  "88a7ffa18e532970": "Séparés par des virgules",
+  "3ac8ed47fe50bd34": "Titre",
+  "bcaa70bc48e8bf93": "Créer le ticket",
   "54c1dec35c84331a": "Prise à un commit inconnu",
   "338400b91db413a5": ["Prise à un commit antérieur, ", ["commit"]],
   "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",

@@ -13790,6 +13790,17 @@
   "6d755253c0ceca98": "Eine Änderung gilt für Läufe, die nach dem Speichern starten. Läufe behalten, womit sie gestartet sind.",
   "d77efea1b84e0574": "Ausgeschaltet: Dafür starten keine neuen Läufe. Die Einstellungen bleiben erhalten.",
   "e017d356bebc3fe0": "Noch nichts gespeichert. Die angezeigten Einstellungen sind die des Workflows selbst.",
+  "256c301edfd84456": "Auf diesem Server gespeichert · noch keine Projekte verknüpft. Verknüpfe ein Projekt mit einem Präfix, um seine Issues aufzulisten.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Auf diesem Server gespeichert · ", ["count"], " Projekt verknüpft"],
+        "other": ["Auf diesem Server gespeichert · ", ["count"], " Projekte verknüpft"]
+      }
+    ]
+  ],
   "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
   "008e855a5df2d382": "Bilder des Laufs",
   "f896c412b1f4ca11": "Bei einem unbekannten Commit aufgenommen",
