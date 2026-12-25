@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { comment, land } from "../lib/github.ts";
+import { ciOn, comment, land } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -44,6 +44,48 @@ const landed = (
   github: { readonly config: Parameters<typeof land>[0] },
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
 ) => land(github.config, { ...at, method: "squash" }, holds);
+
+describe("ciOn", () => {
+  it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        head: HEAD,
+        state: "conflict",
+        failing: [],
+      });
+    }),
+  );
+
+  it.live("reads it as pending while GitHub hasn't worked the conflict out yet", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      github.state.unknown.set(7, 1);
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("pending");
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("conflict");
+    }),
+  );
+
+  it.live("never puts a conflict over checks that finished", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.pulls.get(7)!.conflicted = true;
+      github.state.status(HEAD, {
+        context: "ci/build",
+        state: "failure",
+        description: null,
+        creator: { login: "ci[bot]" },
+      });
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        head: HEAD,
+        state: "failing",
+        failing: ["ci/build: failure"],
+      });
+    }),
+  );
+});
 
 describe("land", () => {
   it.live("merges the gated head, naming that head to GitHub", () =>
