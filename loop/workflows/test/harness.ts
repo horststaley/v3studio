@@ -185,7 +185,12 @@ export interface Scenario {
    */
   readonly sweep?: boolean | "retried";
   /** The owner's Yes to the ticket's text, as a dispatcher's proposal keeps it. */
-  readonly approved?: { readonly title: string; readonly body: string };
+  readonly approved?: {
+    readonly title: string;
+    readonly body: string;
+    /** The ticket it was given for; the run's own by default. */
+    readonly url?: string;
+  };
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -994,6 +999,7 @@ export const runTicket = async (scenario: Scenario) => {
       const workflows = yield* Workflows.Workflows;
       if (scenario.approved !== undefined) {
         yield* workflows.storeSet(keys.dispatcherApproval("example", issue), {
+          url: issue.url,
           ...scenario.approved,
           sessionId: OWNER_SESSION,
           at: "2026-12-16T00:00:00.000Z",

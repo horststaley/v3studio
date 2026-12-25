@@ -316,7 +316,7 @@ const problems = (values: WorkflowSettingsValues) => {
         ? (shared ?? []).map(([entry]) => ({
             entry,
             field: "dispatcher",
-            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project: turn on the dispatcher for one of them`,
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, which has one dispatcher: turn it off for all but one`,
           }))
         : [],
     ),
@@ -757,26 +757,34 @@ const DISPATCHER_MODEL = "claude-opus-5-5";
  */
 export const dispatchersOf = (loop: Loop) => {
   const machine = loadMachine();
+  /** The V3 Studio projects that already have a dispatcher on, by an entry earlier by name. */
+  const taken = new Set<string>();
   return Object.fromEntries(
-    Object.entries(loop.now().entries).map(([name, entry]) => {
-      const fields = entry.values as unknown as Fields;
-      return [
-        name,
-        {
-          // Off for a project whose agents run in a linked environment: this server's dispatcher
-          // can't reach them, whenever the machine file came to say so.
-          on:
-            machine !== undefined &&
-            machine.projects[name]?.environment === undefined &&
-            entry.on &&
-            fields.dispatcher === true,
-          project: fields.project,
-          labels: fields.labels,
-          runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
-          wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
-        },
-      ];
-    }),
+    Object.entries(loop.now().entries)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, entry]) => {
+        const fields = entry.values as unknown as Fields;
+        // Off for a project whose agents run in a linked environment: this server's dispatcher
+        // can't reach them, whenever the machine file came to say so. One a project: settings
+        // saved before that rule keep only the first entry's on.
+        const on =
+          machine !== undefined &&
+          machine.projects[name]?.environment === undefined &&
+          entry.on &&
+          fields.dispatcher === true &&
+          !taken.has(fields.project);
+        if (on) taken.add(fields.project);
+        return [
+          name,
+          {
+            on,
+            project: fields.project,
+            labels: fields.labels,
+            runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+            wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
+          },
+        ];
+      }),
   );
 };
 

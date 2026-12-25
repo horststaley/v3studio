@@ -270,24 +270,28 @@ With the dispatcher on, only it starts the project's ticket runs: `loop-intake` 
 leave the project's tickets to it. Through `t3_dispatch` it:
 
 - proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
-  run that asks the owner on a card. Only a Yes from an app the owner signed in to files or changes it, with the project's
-  labels, and keeps that Yes under `loop/dispatcher/<project>/approved/` with the exact title and
-  body. The watcher tells the dispatcher when a proposal ends or pauses (they run under
+  run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
+  changes it, with the project's labels; a change is made only if the ticket is still the
+  project's and open when the owner answers. The Yes is kept under
+  `loop/dispatcher/<project>/approved/` with the ticket's address and its exact title and body.
+  The watcher tells the dispatcher when a proposal ends or pauses (they run under
   `loop/dispatcher-proposals/<project id>/`, and one still waiting is looked up by its key).
-- starts a ticket's run, as a `loop-dispatcher-start` run, one at a time. It checks that the ticket
-  is the project's (resolved to it, writable, and in one of its own tracker bindings, as
-  `issues.bound` says, not just a team its account reaches), open and with its labels, that the owner said yes to it as it reads now or a
-  warden permit lets the loop pick up the repo's tickets, and that fewer of the project's runs are
-  going than "Runs at a time" (paused ones count). A run started so skips the pickup question only
-  while the ticket still reads as approved when the run reaches it, read afresh then; an edit
-  after the Yes asks again.
-- runs a paused run's failed step again, at most twice a step (counted under
+- starts a ticket's run, as a `loop-dispatcher-start` run, one at a time, checking in the same
+  step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
+  its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
+  and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
+  loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
+  time" (paused ones count). A ticket's run starts once: one that ended isn't started again. A
+  run started so skips the pickup question only while the ticket still reads as approved when
+  the run reaches it, read afresh then; an edit after the Yes asks again.
+- runs a paused run's failed step again, at most twice a step, one retry at a time (counted under
   `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
   for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
   the warden's own words in `warden.rs`, which a test pins.
 
 Nothing it reads widens what it may do: a ticket's text can't approve itself. One V3 Studio project
-has at most one dispatcher: the settings refuse a second entry in it with its dispatcher on.
+has at most one dispatcher: the settings refuse a second entry in it with its dispatcher on, and
+of settings saved with two before that rule, only the first entry by name has it on.
 
 `loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket

@@ -232,6 +232,39 @@ it.effect("retries a failed step at most twice, then leaves it to the owner", ()
   }),
 );
 
+it.effect("lets only one of two retries at once take a step's last retry", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, unknown>([[retriesKey(OWN, "1"), { build: 1 }]]);
+    const resumed: Array<string> = [];
+    const kept = storeOf(store);
+    const workflows = {
+      // Each read gives the other call its turn, as a busy database would.
+      stored: (prefix: string) => Effect.andThen(Effect.yieldNow, kept.stored(prefix)),
+      storeSet: (key: string, value: unknown) =>
+        Effect.andThen(Effect.yieldNow, kept.storeSet(key, value)),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, OWN),
+          steps: [step("build", "failed")],
+          references: [],
+          questions: [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const both = yield* Effect.all(
+      [call({ action: "retry", runId: "1" }), call({ action: "retry", runId: "1" })],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.provide(layer));
+    expect(both.filter((one) => (one as { done?: unknown }).done !== undefined)).toHaveLength(1);
+    expect(
+      both.filter((one) => (one as { code?: string }).code === "invalid_request"),
+    ).toHaveLength(1);
+    expect(resumed).toEqual(["1"]);
+    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 2 });
+  }),
+);
+
 it.effect("retries nothing that waits on the owner or isn't paused", () =>
   Effect.gen(function* () {
     const resumed: Array<string> = [];
@@ -360,7 +393,7 @@ it.effect(
         done: { status: "cancelled", text: "Not started: the tracker is down" },
       });
       expect(cancelled).toEqual(["action-3"]);
-      const mine = { projectId: OWN, dispatcherRun: "run-dispatcher" };
+      const mine = { projectId: OWN };
       expect(started).toMatchObject([
         {
           workflow: "loop-dispatcher-propose",

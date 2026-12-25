@@ -157,6 +157,25 @@ describe("the loop's settings", () => {
       }),
     );
   });
+  it("keeps one dispatcher on in a V3 Studio project whose settings were saved with two", () => {
+    settingsWith({});
+    const loop = declared();
+    const now = loop.now();
+    const values = { ...now.entries["example"]?.values, dispatcher: true };
+    const saved = {
+      ...loop,
+      now: () => ({
+        ...now,
+        version: 2,
+        entries: {
+          web: { on: true, values: { ...values, repo: "owner/web" } },
+          example: { on: true, values },
+        },
+      }),
+    } as typeof loop;
+    const on = Object.entries(dispatchersOf(saved)).map(([name, entry]) => [name, entry.on]);
+    expect(Object.fromEntries(on)).toEqual({ example: true, web: false });
+  });
   it("refuses two dispatchers in one V3 Studio project", () => {
     settingsWith({});
     const saved = declared().now();

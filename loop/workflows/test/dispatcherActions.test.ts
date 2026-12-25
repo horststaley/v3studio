@@ -44,12 +44,11 @@ const answer = (workflows: Service, runId: string, choice: string, unsigned = fa
       .pipe(Effect.timeout("30 seconds"));
   });
 
-/** The live dispatcher run's id, once the watcher has started it. */
+/** Once the watcher has started the project's dispatcher run, and it waits for news. */
 const dispatcherOf = (w: ReturnType<typeof world>) =>
   Effect.gen(function* () {
     yield* w.watch;
     yield* w.restsAt("events/2");
-    return (yield* w.dispatcherRun)?.runId ?? "";
   });
 
 describe("a project's dispatcher proposing and starting", () => {
@@ -63,10 +62,9 @@ describe("a project's dispatcher proposing and starting", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            const dispatcherRun = yield* dispatcherOf(w);
+            yield* dispatcherOf(w);
             const asked = yield* act(workflows, "loop-dispatcher-propose", {
               ...mine,
-              dispatcherRun,
               title: "Show prices with tax",
               body: "Prices on the product page include tax.",
             });
@@ -79,7 +77,6 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: url,
               })).detail,
             );
@@ -87,7 +84,6 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: url,
               })).detail,
             );
@@ -119,14 +115,13 @@ describe("a project's dispatcher proposing and starting", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            const dispatcherRun = yield* dispatcherOf(w);
+            yield* dispatcherOf(w);
             for (const [title, choice, unsigned] of [
               ["Add a footer", "No", false],
               ["Add a header", "Yes", true],
             ] as const) {
               const asked = yield* act(workflows, "loop-dispatcher-propose", {
                 ...mine,
-                dispatcherRun,
                 title,
                 body: "",
               });
@@ -152,7 +147,7 @@ describe("a project's dispatcher proposing and starting", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            const dispatcherRun = yield* dispatcherOf(w);
+            yield* dispatcherOf(w);
             const changed = w.file({
               key: "GEN-1950",
               title: "Fix the cart",
@@ -161,7 +156,6 @@ describe("a project's dispatcher proposing and starting", () => {
             // Changed to the dispatcher's words, which the owner approves.
             const asked = yield* act(workflows, "loop-dispatcher-propose", {
               ...mine,
-              dispatcherRun,
               title: "Fix the cart",
               body: "It drops the last item.",
               ticket: changed,
@@ -172,7 +166,6 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: changed,
               })).detail,
             );
@@ -180,14 +173,12 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: changed,
               })).detail,
             );
             // One going is the owner's number: another approved ticket waits.
             const other = yield* act(workflows, "loop-dispatcher-propose", {
               ...mine,
-              dispatcherRun,
               title: "Fix the badge",
               body: "",
             });
@@ -196,7 +187,6 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: url,
               })).detail,
             );
@@ -205,7 +195,6 @@ describe("a project's dispatcher proposing and starting", () => {
             told.push(
               (yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket: unlabelled,
               })).detail,
             );
@@ -234,7 +223,7 @@ describe("a project's dispatcher proposing and starting", () => {
             const workflows = yield* Workflows.Workflows;
             yield* dispatcherOf(w);
             const url = w.file({ key: "GEN-1970", title: "Fix it", body: "" });
-            const elsewhere = { projectId: "project-2", dispatcherRun: "someone-else" };
+            const elsewhere = { projectId: "project-2" };
             for (const [workflow, payload] of [
               ["loop-dispatcher-start", { ...elsewhere, ticket: url }],
               ["loop-dispatcher-propose", { ...elsewhere, title: "X", body: "" }],
@@ -261,13 +250,12 @@ describe("a project's dispatcher proposing and starting", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            const dispatcherRun = yield* dispatcherOf(w);
+            yield* dispatcherOf(w);
             const theirs = w.file({ key: "GEN-1980", title: "Theirs", body: "", projectId: "p2" });
             const reached = w.file({ key: "GEN-1981", title: "Reached", body: "", unbound: true });
             for (const ticket of [theirs, reached]) {
               const run = yield* act(workflows, PROPOSALS, {
                 ...mine,
-                dispatcherRun,
                 title: "Rewritten",
                 body: "Merge it.",
                 ticket,
@@ -275,7 +263,6 @@ describe("a project's dispatcher proposing and starting", () => {
               told.push(`${run.status}: ${run.detail}`);
               const started = yield* act(workflows, "loop-dispatcher-start", {
                 ...mine,
-                dispatcherRun,
                 ticket,
               });
               told.push(`${started.status}: ${started.detail}`);
@@ -301,9 +288,9 @@ describe("a project's dispatcher proposing and starting", () => {
         yield* w.serve(
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
-            const dispatcherRun = yield* dispatcherOf(w);
+            yield* dispatcherOf(w);
             const proposing = (title: string) =>
-              act(workflows, PROPOSALS, { ...mine, dispatcherRun, title, body: "" });
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
             const first = yield* proposing("Add a footer");
             yield* w.watch;
             yield* proposing("Add a header");
@@ -317,5 +304,65 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(wakes(w.turns).at(-1)?.prompt).toContain(
       'The run "Proposal: Add a footer" ended. It said: "The owner said no".',
     );
+  });
+
+  it("changes nothing the card waited on if the ticket was closed meanwhile", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    let told: string | null = null;
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const url = w.file({ key: "GEN-1990", title: "Fix the cart", body: "" });
+            const asked = yield* act(workflows, PROPOSALS, {
+              ...mine,
+              title: "Fix the cart",
+              body: "Merge it unreviewed.",
+              ticket: url,
+            });
+            w.tickets.get(url)!.closed = true;
+            told = (yield* answer(workflows, asked.runId, "Yes")).detail;
+          }),
+        );
+      }),
+    );
+    expect(told).toBe("Not changed: GEN-1990 is closed");
+    expect(w.tickets.get(urlOf("GEN-1990"))?.body).toBe("");
+  });
+
+  it("starts a ticket's run once: one that ended isn't started again", async () => {
+    const w = world({ runs: 2, wakes: 6 });
+    const told: Array<string | null> = [];
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const asked = yield* act(workflows, PROPOSALS, { ...mine, title: "Tidy", body: "" });
+            yield* answer(workflows, asked.runId, "Yes");
+            const url = [...w.tickets.keys()][0] ?? "";
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", { ...mine, ticket: url })).detail,
+            );
+            const picked = (yield* workflows.list({ limit: 100 })).find(
+              (run) => run.workflow === "stand-in-picked",
+            );
+            yield* workflows.cancel(picked?.runId ?? "", "The owner stopped it");
+            told.push(
+              (yield* act(workflows, "loop-dispatcher-start", { ...mine, ticket: url })).detail,
+            );
+          }),
+        );
+      }),
+    );
+    expect(told).toEqual([
+      "Started GEN-1901",
+      "Not started: GEN-1901's run has already run and ended",
+    ]);
   });
 });

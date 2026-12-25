@@ -7,6 +7,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 
 import * as Workflows from "../../../workflows/Workflows.ts";
@@ -85,11 +86,11 @@ const ENDED: ReadonlySet<string> = new Set(["completed", "stopped", "skipped", "
 /** How long a start is waited for, before the dispatcher is told to look again. */
 const START_WAITS = "1 minute";
 
-/** The `loop-dispatcher` run the calling thread was started for, which the loop tells apart by. */
-const dispatcherRun = Effect.gen(function* () {
-  const origin = (yield* McpInvocationContext.McpInvocationContext).thread?.workflowRun;
-  return origin?.workflow === "loop-dispatcher" ? origin.runId : "";
-});
+/**
+ * Retries go one at a time, so two at once never both pass a step's count: it is read, then
+ * written, in the store.
+ */
+const retrying = Semaphore.makeUnsafe(1);
 
 const newKey = (prefix: string) =>
   Effect.map(Effect.sync(SecureRandom.uuidV4Unsafe), (id) => `${prefix}${id}/`);
@@ -113,7 +114,6 @@ const propose = Effect.fn("dispatch.propose")(function* (
       "loop-dispatcher-propose",
       {
         projectId,
-        dispatcherRun: yield* dispatcherRun,
         title: input.title,
         body: input.body ?? "",
         ...(input.ticket === undefined ? {} : { ticket: input.ticket }),
@@ -145,7 +145,7 @@ const start = Effect.fn("dispatch.start")(function* (
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-start",
-      { projectId, dispatcherRun: yield* dispatcherRun, ticket: input.ticket },
+      { projectId, ticket: input.ticket },
       { idempotencyKey: yield* newKey(`loop/dispatcher-starts/${projectId}/`) },
     )
     .pipe(Effect.mapError(refused));
@@ -273,7 +273,9 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
         if (input.action === "propose")
           return { done: yield* propose(workflows, projectId, input) };
         if (input.action === "start") return { done: yield* start(workflows, projectId, input) };
-        if (input.action === "retry") return { done: yield* retry(workflows, projectId, input) };
+        if (input.action === "retry") {
+          return { done: yield* retrying.withPermits(1)(retry(workflows, projectId, input)) };
+        }
         if (input.text === undefined) return yield* invalid("notes_set needs `text`.");
         const before = yield* storedValue(workflows, notesKey(projectId));
         const earlier = yield* storedValue(workflows, notesHistoryKey(projectId));

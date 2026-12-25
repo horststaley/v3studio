@@ -865,6 +865,22 @@ describe("the ticket run", () => {
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
   });
 
+  it("asks when the Yes was for another ticket with its key", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        approved: {
+          title: "Add a thing",
+          body: "Please add the thing.",
+          url: "https://linear.app/other-team/issue/GEN-89",
+        },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
   it("asks again when the ticket was edited while it was being planned", async () => {
     const base = agents();
     const ended = await runTicket(

@@ -26,13 +26,15 @@ export const PROPOSAL_ASKS = { proposal: "Approve a ticket" } as const;
 
 /** The owner's Yes to a ticket's exact text, from an app they signed in to. */
 export const Approval = Schema.Struct({
+  /** The ticket's web address: a Yes is for this ticket, not another with its key. */
+  url: Schema.String,
   title: Schema.String,
   body: Schema.String,
   sessionId: Schema.String,
   at: Schema.String,
 });
 
-/** The project entry whose live dispatcher run is `dispatcherRun`, with what its actions need. */
+/** The project entry whose dispatcher acts, with what its actions need. */
 const Acting = Schema.NullOr(
   Schema.Struct({
     name: Schema.String,
@@ -42,20 +44,32 @@ const Acting = Schema.NullOr(
   }),
 );
 
+/** The ticket as the tracker holds it now, as an approval is compared with it. */
+interface Reads {
+  readonly url: string;
+  readonly title: string;
+  readonly body: string;
+}
+
 /**
- * Whether the ticket still reads as the owner approved it: its title and body exactly. A Yes
- * covers the text the owner saw, never what the ticket became after.
+ * Whether `now` is the ticket the owner approved, reading exactly as it did. A Yes covers the
+ * ticket and text the owner saw, never what the ticket became after.
  */
+const matches = (approval: typeof Approval.Type, now: Reads) =>
+  approval.url === now.url && approval.title === now.title && approval.body === now.body;
+
+const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
+  store.entry(keys.dispatcherApproval(name, issue), Approval);
+
+/** Whether the ticket, read just now, still reads as the owner approved it. */
 const approvedAsItReads = (
   name: string,
   issue: { readonly scope: string; readonly key: string },
-  now: { readonly title: string; readonly body: string },
+  now: Reads,
 ) =>
-  Effect.map(store.entry(keys.dispatcherApproval(name, issue), Approval).get, (approval) =>
-    Option.match(approval, {
-      onNone: () => false,
-      onSome: (yes) => yes.title === now.title && yes.body === now.body,
-    }),
+  Effect.map(
+    approvalOf(name, issue).get,
+    (approval) => Option.isSome(approval) && matches(approval.value, now),
   );
 
 /**
@@ -63,13 +77,10 @@ const approvedAsItReads = (
  * approval: a run that read the ticket before planning may hold text edited since.
  */
 export const approvedNow = (name: string, issue: Issue) =>
-  Effect.flatMap(store.entry(keys.dispatcherApproval(name, issue), Approval).get, (approval) =>
+  Effect.flatMap(approvalOf(name, issue).get, (approval) =>
     Option.isNone(approval)
       ? Effect.succeed(false)
-      : Effect.map(
-          issues.read(issue),
-          (now) => approval.value.title === now.title && approval.value.body === now.body,
-        ),
+      : Effect.map(issues.read(issue), (now) => matches(approval.value, now)),
   );
 
 const cut = (text: string, max: number) =>
@@ -96,15 +107,13 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
   const ticketWorkflow = ticket.name;
   /**
    * Finds the entry whose dispatcher is on for V3 Studio project `projectId` and has a run going;
-   * null if none. Two entries on one project are told apart by `dispatcherRun`, the run the
-   * calling thread was started for: a thread a later run took over may still name an earlier one.
+   * null if none. A project has one at most (`dispatchersOf`).
    */
-  const acting = (asked: { readonly projectId: string; readonly dispatcherRun: string }) =>
+  const acting = (asked: { readonly projectId: string }) =>
     step(
       "who",
       { returns: Acting, label: { title: "Finding the dispatcher's project", ...kept } },
       Effect.gen(function* () {
-        const live: Array<{ readonly found: typeof Acting.Type; readonly named: boolean }> = [];
         for (const [name, entry] of Object.entries(dispatchersOf(loop))) {
           if (!entry.on || entry.project !== asked.projectId) continue;
           const runs = yield* T3.runs({
@@ -112,15 +121,31 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             keyPrefix: keys.dispatcherRuns(name),
             limit: 5,
           });
-          if (!runs.some(going)) continue;
-          live.push({
-            found: { name, project: entry.project, labels: entry.labels, runs: entry.runs },
-            named: runs.some((one) => one.id === asked.dispatcherRun),
-          });
+          if (!runs.some(going)) return null;
+          return { name, project: entry.project, labels: entry.labels, runs: entry.runs };
         }
-        if (live.length === 1) return live[0]!.found;
-        return live.find((one) => one.named)?.found ?? null;
+        return null;
       }),
+    );
+
+  /**
+   * Why `detail` can't be changed or started for `who`, if it can't: not the project's own, or
+   * closed. Read in the step that acts, so a card that waited days acts on the ticket as it is.
+   */
+  const unfit = (
+    who: { readonly project: string },
+    url: string,
+    detail: Parameters<typeof ownTicket>[2] & {
+      readonly displayKey: string;
+      readonly state: { readonly category: string };
+    },
+  ) =>
+    Effect.map(ownTicket(who, { project: who.project, url }, detail), (own) =>
+      !own
+        ? `${detail.displayKey} isn't one of your project's tickets`
+        : detail.state.category === "closed"
+          ? `${detail.displayKey} is closed`
+          : undefined,
     );
 
   workflow(
@@ -132,9 +157,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         "Asks the owner to approve a ticket a project's dispatcher wrote, then files it.",
       outcome: (done: { readonly text: string }) => done.text,
       payload: Schema.Struct({
-        /** The V3 Studio project of the dispatcher's thread, and the run it was started for. */
+        /** The V3 Studio project of the dispatcher's thread. */
         projectId: Schema.String,
-        dispatcherRun: Schema.String,
         title: Schema.String,
         body: Schema.String,
         /** The ticket to change, by its web address; none files a new one. */
@@ -157,25 +181,19 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
               {
                 returns: Schema.Struct({
                   displayKey: Schema.String,
-                  closed: Schema.Boolean,
-                  own: Schema.Boolean,
+                  unfit: Schema.NullOr(Schema.String),
                 }),
                 label: { title: "Reading the ticket it would change", ...kept },
               },
               Effect.gen(function* () {
-                const ticket = { project: who.project, url: changing };
-                const detail = yield* issues.read(ticket);
+                const detail = yield* issues.read({ project: who.project, url: changing });
                 return {
                   displayKey: detail.displayKey,
-                  closed: detail.state.category === "closed",
-                  own: yield* ownTicket(who, ticket, detail),
+                  unfit: (yield* unfit(who, changing, detail)) ?? null,
                 };
               }),
             );
-      if (before?.own === false) {
-        return yield* stop(`${before.displayKey} isn't one of your project's tickets`);
-      }
-      if (before?.closed === true) return yield* stop(`${before.displayKey} is closed`);
+      if (before?.unfit != null) return yield* stop(before.unfit);
       const text = { title: proposal.title, body: proposal.body };
       const answer = yield* ask("proposal", {
         kind: "proposal",
@@ -208,41 +226,61 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (typeof session !== "string" || session === "") {
         return { text: "Not filed: the Yes came from no app the owner signed in to" };
       }
-      const written = yield* step(
-        "write",
-        {
-          returns: Schema.Struct({
-            displayKey: Schema.String,
-            scope: Schema.String,
-            key: Schema.String,
-            title: Schema.String,
-            body: Schema.String,
-          }),
-          label: { title: before === null ? "Filing the ticket" : "Changing the ticket" },
-        },
-        Effect.gen(function* () {
-          const url =
-            proposal.ticket ??
-            (yield* issues.create({
+      // A new ticket is filed in a step of its own, so a later step's failure never files twice.
+      const url =
+        changing ??
+        (yield* step(
+          "file",
+          { returns: Schema.String, label: { title: "Filing the ticket" } },
+          Effect.map(
+            issues.create({
               project: who.project,
               title: text.title,
               body: text.body,
               labels: who.labels,
-            })).url;
-          if (proposal.ticket !== undefined) {
-            yield* issues.update({ project: who.project, url }, text);
+            }),
+            (filed) => filed.url,
+          ),
+        ));
+      const written = yield* step(
+        "write",
+        {
+          returns: Schema.Union([
+            Schema.Struct({ refused: Schema.String }),
+            Schema.Struct({
+              displayKey: Schema.String,
+              scope: Schema.String,
+              key: Schema.String,
+              url: Schema.String,
+              title: Schema.String,
+              body: Schema.String,
+            }),
+          ]),
+          label: {
+            title: changing === undefined ? "Reading what was filed" : "Changing the ticket",
+          },
+        },
+        Effect.gen(function* () {
+          const ticket = { project: who.project, url };
+          if (changing !== undefined) {
+            // The card may have waited days: changed only if it is still the project's and open.
+            const refused = yield* unfit(who, url, yield* issues.read(ticket));
+            if (refused !== undefined) return { refused };
+            yield* issues.update(ticket, text);
           }
           // As the tracker keeps it, which is what a start compares with.
-          const detail = yield* issues.read({ project: who.project, url });
+          const detail = yield* issues.read(ticket);
           return {
             displayKey: detail.displayKey,
             scope: detail.scope,
             key: detail.key,
+            url: detail.url,
             title: detail.title,
             body: detail.body,
           };
         }),
       );
+      if ("refused" in written) return { text: `Not changed: ${written.refused}` };
       // The tracker may trim the text it keeps; anything more and the Yes isn't for what it holds.
       const asApproved =
         written.title.trim() === text.title.trim() && written.body.trim() === text.body.trim();
@@ -251,7 +289,8 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         { returns: Schema.Void, label: kept },
         asApproved
           ? Effect.flatMap(Effect.sync(Date.now), (now) =>
-              store.entry(keys.dispatcherApproval(who.name, written), Approval).set({
+              approvalOf(who.name, written).set({
+                url: written.url,
                 title: written.title,
                 body: written.body,
                 sessionId: session,
@@ -278,7 +317,6 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       outcome: (done: { readonly text: string }) => done.text,
       payload: Schema.Struct({
         projectId: Schema.String,
-        dispatcherRun: Schema.String,
         /** The ticket, by its web address. */
         ticket: Schema.String,
       }),
@@ -290,30 +328,27 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, starts its runs");
       }
-      const checked = yield* step(
-        "check",
+      // Checked and started in one step: run again after a restart, it checks again.
+      const done = yield* step(
+        "start",
         {
           returns: Schema.Union([
-            Schema.Struct({ issue: T3.Issue }),
+            Schema.Struct({ started: Schema.String }),
             Schema.Struct({ refused: Schema.String }),
           ]),
-          label: { title: "Checking the owner allows it", ...kept },
+          label: { title: "Checking the owner allows it, and starting the ticket's run" },
         },
         Effect.gen(function* () {
           const detail = yield* issues.read({ project: who.project, url: asked.ticket });
           const issue: Issue = yield* asIssue(detail);
-          if (!(yield* ownTicket(who, { project: who.project, url: asked.ticket }, detail))) {
-            return { refused: `${detail.displayKey} isn't one of your project's tickets` };
-          }
+          const refused = yield* unfit(who, asked.ticket, detail);
+          if (refused !== undefined) return { refused };
           // With the loop's labels the owner set.
           const labels = new Set(detail.labels.map((label) => label.name));
           if (!who.labels.every((label) => labels.has(label))) {
             return {
               refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
             };
-          }
-          if (detail.state.category === "closed") {
-            return { refused: `${detail.displayKey} is closed` };
           }
           const p = yield* readProject(loop, who.name);
           const approved = yield* approvedAsItReads(who.name, issue, detail);
@@ -355,24 +390,21 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
               refused: `${goingNow} runs are going, the owner's number is ${who.runs}: wait for one to end`,
             };
           }
-          return { issue };
-        }),
-      );
-      if ("refused" in checked) return { text: `Not started: ${checked.refused}` };
-      const { issue } = checked;
-      yield* step(
-        "start",
-        { returns: Schema.String, label: { title: "Starting the ticket's run" } },
-        Effect.map(
-          start(
+          const started = yield* start(
             ticket,
             { project: who.name, issue },
-            { key: keys.ticketRun(who.name, issue), subject: issue },
-          ),
-          (started) => started.runId,
-        ),
+            { key, subject: issue },
+          );
+          // Its key's run ended before: a ticket's run starts once.
+          if (!started.created) {
+            return { refused: `${detail.displayKey}'s run has already run and ended` };
+          }
+          return { started: issue.displayKey };
+        }),
       );
-      return { text: `Started ${issue.displayKey}` };
+      return "refused" in done
+        ? { text: `Not started: ${done.refused}` }
+        : { text: `Started ${done.started}` };
     }),
   );
 };
