@@ -39,6 +39,7 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
       ) : (
         <ScreenScrollView
           contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
         >
           <NeedsYouCard item={item} />

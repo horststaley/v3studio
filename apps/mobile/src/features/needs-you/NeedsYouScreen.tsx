@@ -61,7 +61,15 @@ function ItemRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={[project, title, where].filter(Boolean).join(", ")}
+      accessibilityLabel={[
+        project,
+        item.kind === "question" ? item.subject?.label : null,
+        title,
+        where,
+        props.serverLabel,
+      ]
+        .filter(Boolean)
+        .join(", ")}
       className={cn(
         "gap-1 border-b border-l-2 border-b-border-subtle border-l-transparent px-5 py-3 active:bg-subtle",
         props.selected && "border-l-primary bg-subtle",
@@ -130,6 +138,7 @@ export function NeedsYouScreen() {
   const list = (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
       {items.length === 0 && more === null ? (
@@ -161,6 +170,7 @@ export function NeedsYouScreen() {
         key={open.key}
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
       >
         <NeedsYouCard item={open} />

@@ -58,6 +58,7 @@ function emptyTab(): WorkspaceTabState {
 export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
   if (routeName === "Issue") return "issues";
   if (routeName === "WorkflowRun") return "workflows";
+  if (routeName === "NeedsYouItem") return "needsYou";
   return routeName === "PullRequest" ? "pullRequests" : "threads";
 }
 

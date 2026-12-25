@@ -25,10 +25,11 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { cn } from "../../lib/cn";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -57,7 +58,7 @@ function Context(props: { readonly item: NeedsYouItem; readonly lines: ReadonlyA
       {project === null ? null : (
         <Text className="font-t3-medium text-xs text-foreground">{project}</Text>
       )}
-      {props.lines.map((line) => (
+      {[...new Set(props.lines)].map((line) => (
         <Text key={line} className="text-xs text-foreground-muted" numberOfLines={2}>
           {line}
         </Text>
@@ -163,23 +164,38 @@ function UserInputForm(props: {
             <Text className="font-t3-medium text-xs text-foreground-muted">{question.header}</Text>
             <Text className="text-sm text-foreground">{question.question}</Text>
             {question.options.map((option) => {
-              const value = option.value ?? option.label;
+              const value = option.value ?? option.label.trim();
               const selected = isPendingUserInputOptionSelected(question, draft, value);
+              const disabled = sending || !canRespond;
               return (
-                <Button
+                <Pressable
                   key={value}
-                  label={option.label}
+                  accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                  accessibilityLabel={option.label}
                   accessibilityHint={option.description}
-                  tone={selected ? "primary" : "secondary"}
-                  fullWidth
-                  disabled={sending || !canRespond}
+                  accessibilityState={{ checked: selected, disabled }}
+                  disabled={disabled}
                   onPress={() =>
                     update(
                       question.id,
                       togglePendingUserInputOptionSelection(question, draft, value),
                     )
                   }
-                />
+                  className={cn(
+                    "min-h-[44px] w-full flex-row items-center justify-center rounded-full px-6 active:opacity-70",
+                    selected ? "bg-primary" : "bg-secondary",
+                    disabled && "opacity-50",
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "font-t3-medium text-sm",
+                      selected ? "text-primary-foreground" : "text-secondary-foreground",
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
               );
             })}
             {question.allowCustomAnswer === false ? null : (
