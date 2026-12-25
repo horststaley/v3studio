@@ -1,0 +1,75 @@
+name: GEN-174 archive try (throwaway)
+
+# Throwaway: archives the iPhone app as ios-testflight.yml now does, with no Apple key, environment
+# or secret, and checks the archive. Removed before the PR's last review round.
+on:
+  push:
+    branches:
+      - horststaley/gen-174-testflight-signing
+    paths:
+      - .github/workflows/gen-174-archive-try.yml
+      - .github/scripts/ios-testflight.py
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Archive ad hoc (${{ matrix.mode }})
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [xcode, codesign]
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      EXPO_NO_TELEMETRY: "1"
+      T3CODE_APPLE_TEAM_ID: ABCDE12345
+      T3CODE_IOS_BUILD_NUMBER: ${{ github.run_number }}
+      NODE_OPTIONS: --max-old-space-size=4096
+      GEN174_MODE: ${{ matrix.mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Show the Xcode and the signing identities
+        run: |
+          xcodebuild -version
+          security find-identity -p codesigning || true
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: ./node_modules/.bin/expo prebuild --clean --platform ios
+
+      - name: Archive and check
+        run: python3 .github/scripts/ios-testflight.py archive apps/mobile/ios "$RUNNER_TEMP/V3Studio.xcarchive" "$T3CODE_APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
+
+      - name: Show what the archive holds
+        if: always()
+        run: |
+          app="$(ls -d "$RUNNER_TEMP"/V3Studio.xcarchive/Products/Applications/*.app || true)"
+          [[ -n "$app" ]] || exit 0
+          find "$app" -maxdepth 2 \( -name '*.appex' -o -name '*.framework' -o -name '*.dylib' \) | sed "s|$RUNNER_TEMP/||"
+          for b in "$app" "$app"/PlugIns/*.appex "$app"/Extensions/*.appex; do
+            [[ -d "$b" ]] || continue
+            echo "== ${b##*/}"
+            codesign -dvv "$b" 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier|Authority)=' || true
+            codesign -d --entitlements - --xml "$b" | plutil -p - || true
+          done
+          plutil -p "$RUNNER_TEMP/V3Studio.xcarchive/Info.plist"
+          security find-identity -p codesigning || true
