@@ -96,6 +96,38 @@ function ownRequest(thread: EnvironmentThreadShell): NeedsYouThread["request"] |
 }
 
 /**
+ * One open question as the list shows it. A question the list left out, looked up on its own,
+ * has no run and no threads to look in.
+ */
+export function needsYouQuestionItem(
+  environmentId: EnvironmentId,
+  question: WorkflowQuestion,
+  run: WorkflowRun | null = null,
+  threadOf: (
+    environmentId: EnvironmentId,
+    threadId: string,
+  ) => EnvironmentThreadShell | undefined = () => undefined,
+): NeedsYouQuestion {
+  const { subject, projectId } = runSubject(run);
+  const threadEnvironmentId = (question.thread?.environmentId ?? environmentId) as EnvironmentId;
+  const thread =
+    question.thread === null ? undefined : threadOf(threadEnvironmentId, question.thread.threadId);
+  return {
+    kind: "question",
+    key: needsYouQuestionKey(environmentId, question),
+    environmentId,
+    since: question.askedAt,
+    question,
+    title: readWorkflowQuestion(question).title,
+    run,
+    subject,
+    projectId: projectId ?? thread?.projectId ?? null,
+    projectEnvironmentId:
+      projectId === null && thread !== undefined ? threadEnvironmentId : environmentId,
+  };
+}
+
+/**
  * Everything that waits on the owner, on every server it comes from: each open workflow question,
  * and each thread waiting for an approval or an answer. The one that has waited longest is first.
  */
@@ -109,29 +141,15 @@ export function needsYouItems(input: {
   const questions = input.workflows.flatMap(({ environmentId, snapshot }) => {
     if (snapshot === undefined) return [];
     const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
-    return snapshot.questions.map((question): NeedsYouQuestion => {
-      const run = runs.get(question.runId) ?? null;
-      const { subject, projectId } = runSubject(run);
-      const threadEnvironmentId = (question.thread?.environmentId ??
-        environmentId) as EnvironmentId;
-      const thread =
-        question.thread === null
-          ? undefined
-          : threadsByKey.get(needsYouThreadKey(threadEnvironmentId, question.thread.threadId));
-      return {
-        kind: "question",
-        key: needsYouQuestionKey(environmentId, question),
+    return snapshot.questions.map((question) =>
+      needsYouQuestionItem(
         environmentId,
-        since: question.askedAt,
         question,
-        title: readWorkflowQuestion(question).title,
-        run,
-        subject,
-        projectId: projectId ?? thread?.projectId ?? null,
-        projectEnvironmentId:
-          projectId === null && thread !== undefined ? threadEnvironmentId : environmentId,
-      };
-    });
+        runs.get(question.runId) ?? null,
+        (threadEnvironmentId, threadId) =>
+          threadsByKey.get(needsYouThreadKey(threadEnvironmentId, threadId)),
+      ),
+    );
   });
   const threads = input.threads.flatMap((thread): NeedsYouThread[] => {
     const request = ownRequest(thread);

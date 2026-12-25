@@ -69,7 +69,10 @@ const makeStore = Effect.fn("PushNotifier.makeStore")(function* () {
         session_id TEXT NOT NULL,
         topic TEXT NOT NULL,
         environment TEXT NOT NULL,
-        registered_at TEXT NOT NULL
+        registered_at TEXT NOT NULL,
+        -- Apple said it no longer reaches the app. Kept, with what it was told, until its session
+        -- ends or registers its next token, which takes that over.
+        gone INTEGER NOT NULL DEFAULT 0
       )
     `;
   // Each asking a phone was told of, until it closes: so a restart doesn't tell it again.
@@ -93,14 +96,16 @@ const makeStore = Effect.fn("PushNotifier.makeStore")(function* () {
           )
         `;
       yield* forgetUnknownTokens;
-      return yield* sql<DeviceRow>`SELECT token, topic, environment FROM push_devices`;
+      return yield* sql<DeviceRow>`
+          SELECT token, topic, environment FROM push_devices WHERE gone = 0
+        `;
     }, Effect.orDie),
     /** Whether a token's session still holds, checked again before each push. */
     holds: Effect.fn("PushNotifier.holds")(function* (token: string) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`
           SELECT 1 FROM push_devices JOIN auth_sessions USING (session_id)
-          WHERE token = ${token} AND revoked_at IS NULL AND expires_at > ${now}
+          WHERE token = ${token} AND gone = 0 AND revoked_at IS NULL AND expires_at > ${now}
         `;
       return rows.length > 0;
     }, Effect.orDie),
@@ -114,50 +119,57 @@ const makeStore = Effect.fn("PushNotifier.makeStore")(function* () {
       ),
     forgetAsking: (asking: string) =>
       sql`DELETE FROM push_told WHERE asking = ${asking}`.pipe(Effect.asVoid, Effect.orDie),
-    drop: Effect.fn("PushNotifier.drop")(function* (token: string) {
-      yield* sql`DELETE FROM push_devices WHERE token = ${token}`;
-      yield* forgetUnknownTokens;
-    }, Effect.orDie),
-    register: Effect.fn("PushNotifier.storeRegister")(function* (
-      sessionId: AuthSessionId,
-      input: PushRegisterInput,
-      openAskings: ReadonlyArray<string>,
-    ) {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const known = yield* sql<{ readonly token: string }>`
+    drop: (token: string) =>
+      sql`UPDATE push_devices SET gone = 1 WHERE token = ${token}`.pipe(
+        Effect.asVoid,
+        Effect.orDie,
+      ),
+    register: Effect.fn("PushNotifier.storeRegister")(
+      function* (
+        sessionId: AuthSessionId,
+        input: PushRegisterInput,
+        openAskings: ReadonlyArray<string>,
+      ) {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const known = yield* sql<{ readonly token: string }>`
           SELECT token FROM push_devices WHERE token = ${input.token}
         `;
-      // A session is one phone: its earlier token is one iOS has replaced, so the new one takes
-      // over what that one was told, and the old one gets nothing more.
-      const replaced = yield* sql<{ readonly token: string }>`
+        // A session is one phone: its earlier token is one iOS has replaced, so the new one takes
+        // over what that one was told, and the old one gets nothing more.
+        const replaced = yield* sql<{ readonly token: string }>`
           SELECT token FROM push_devices WHERE session_id = ${sessionId} AND token != ${input.token}
         `;
-      yield* sql`
+        yield* sql`
           INSERT INTO push_devices (token, session_id, topic, environment, registered_at)
           VALUES (${input.token}, ${sessionId}, ${input.topic}, ${input.environment}, ${now})
           ON CONFLICT (token) DO UPDATE SET
             session_id = excluded.session_id,
             topic = excluded.topic,
             environment = excluded.environment,
-            registered_at = excluded.registered_at
+            registered_at = excluded.registered_at,
+            gone = 0
         `;
-      for (const { token } of replaced) {
-        yield* sql`
+        for (const { token } of replaced) {
+          yield* sql`
             INSERT OR IGNORE INTO push_told (asking, token)
             SELECT asking, ${input.token} FROM push_told WHERE token = ${token}
           `;
-        yield* sql`DELETE FROM push_devices WHERE token = ${token}`;
-      }
-      yield* forgetUnknownTokens;
-      // A phone turning the switch on has the questions already open in its list: it hears only
-      // of new ones. A phone registering again, as it does each time the app opens, keeps its own.
-      if (known.length > 0 || replaced.length > 0) return;
-      for (const asking of openAskings) {
-        yield* sql`
+          yield* sql`DELETE FROM push_devices WHERE token = ${token}`;
+        }
+        yield* forgetUnknownTokens;
+        // A phone turning the switch on has the questions already open in its list: it hears only
+        // of new ones. A phone registering again, as it does each time the app opens, keeps its own.
+        if (known.length > 0 || replaced.length > 0) return;
+        for (const asking of openAskings) {
+          yield* sql`
             INSERT OR IGNORE INTO push_told (asking, token) VALUES (${asking}, ${input.token})
           `;
-      }
-    }, Effect.orDie),
+        }
+        // All or nothing: half a token swap could leave both tokens told of different things.
+      },
+      sql.withTransaction,
+      Effect.orDie,
+    ),
     unregister: Effect.fn("PushNotifier.storeUnregister")(function* (
       sessionId: AuthSessionId,
       token: string,
@@ -179,25 +191,35 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
   readonly apple: ApplePush;
   readonly currentKey: Effect.Effect<Option.Option<ApplePushKey>>;
   readonly bodyOf: (question: WorkflowQuestion) => Effect.Effect<string>;
-  /** The askings open now, read again before each push: one answered meanwhile isn't sent. */
+  /**
+   * The askings open now, read again before each push, so one answered meanwhile isn't sent, and
+   * when a phone registers. None when they can't be read, which leaves the push to a retry.
+   */
   readonly openNow: Effect.Effect<Option.Option<ReadonlySet<string>>>;
 }) {
   const { apple, currentKey, bodyOf, openNow } = input;
+  // The key again before each push, so a cleared one stops a pass already under way.
+  const keyNow = currentKey.pipe(
+    Effect.tap((key) => (Option.isNone(key) ? apple.close : Effect.void)),
+  );
   const store = yield* makeStore();
   // One pass at a time, and no registration during one: else a phone could be told twice.
   const lock = yield* Semaphore.make(1);
   let open: ReadonlyArray<WorkflowQuestion> = [];
-  // A push Apple didn't take this pass, to try again on the next `retry`.
-  let failedLastPass = false;
+  // A push this pass couldn't make (Apple failed, or no key yet while questions are open), to
+  // try again on the next `retry`.
+  let retryNeeded = false;
 
   const pass = Effect.fn("PushNotifier.pass")(function* (next: ReadonlyArray<WorkflowQuestion>) {
     open = next;
-    failedLastPass = false;
+    retryNeeded = false;
     const key = yield* currentKey;
     // Without a key the server sends nothing, as before there was push.
     if (Option.isNone(key)) {
       // A key cleared: nothing more goes to Apple, so nothing stays connected to it.
       yield* apple.close;
+      // A key set later still tells of the questions open now, without waiting for a new one.
+      retryNeeded = askingsOf(next).length > 0;
       return;
     }
     const targets = yield* store.devices();
@@ -218,7 +240,7 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
       } else if (result === "sent" && asking !== undefined) {
         yield* store.markTold(asking, token);
       } else if (result === "failed" && asking !== undefined) {
-        failedLastPass = true;
+        retryNeeded = true;
       }
     });
 
@@ -233,8 +255,14 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
       for (const device of untold) {
         if (!(yield* store.holds(device.token))) continue;
         const stillOpen = yield* openNow;
-        if (Option.isSome(stillOpen) && !stillOpen.value.has(asking)) continue;
-        const result = yield* apple.send(key.value, device, {
+        if (Option.isNone(stillOpen)) {
+          retryNeeded = true;
+          continue;
+        }
+        if (!stillOpen.value.has(asking)) continue;
+        const sendKey = yield* keyNow;
+        if (Option.isNone(sendKey)) return;
+        const result = yield* apple.send(sendKey.value, device, {
           payload: {
             aps: { alert: { title: NOTIFICATION_TITLE, body }, sound: "default", badge },
             // The app reads its own data from `body`, as Expo's notifications module does.
@@ -252,7 +280,9 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
     for (const token of new Set(closed.map((row) => row.token))) {
       const device = targets.find((candidate) => candidate.token === token);
       if (device === undefined || gone.has(token) || !(yield* store.holds(token))) continue;
-      const result = yield* apple.send(key.value, device, {
+      const sendKey = yield* keyNow;
+      if (Option.isNone(sendKey)) return;
+      const result = yield* apple.send(sendKey.value, device, {
         payload: { aps: { badge } },
         priority: 5,
       });
@@ -266,25 +296,35 @@ export const makeNotifier = Effect.fn("PushNotifier.makeNotifier")(function* (in
   /** Tells each phone of the askings open in `next` it hasn't heard of. */
   const deliver = (next: ReadonlyArray<WorkflowQuestion>) => lock.withPermits(1)(pass(next));
   /**
-   * After a pass Apple failed, tells the phones what it couldn't then. With nothing to retry, it
-   * lets go of Apple once the key is cleared, even if no question changes.
+   * After a pass that couldn't tell every phone (Apple failed, or no key yet), tries again. Else it
+   * lets go of a cleared or replaced key's connections, even if no question changes.
    */
   const retry = lock.withPermits(1)(
     Effect.suspend(() => {
-      if (failedLastPass) return pass(open);
+      if (retryNeeded) return pass(open);
       if (!apple.connected()) return Effect.void;
-      return currentKey.pipe(
-        Effect.flatMap((key) => (Option.isNone(key) ? apple.close : Effect.void)),
-      );
+      return Effect.flatMap(currentKey, apple.closeExcept);
     }),
   );
 
   const service = PushNotifier.of({
     register: Effect.fn("PushNotifier.register")(function* (sessionId, input) {
-      yield* lock.withPermits(1)(store.register(sessionId, input, askingsOf(open)));
+      yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          // Read now: the first list may not have come yet when a phone registers.
+          const now = yield* openNow;
+          yield* store.register(
+            sessionId,
+            input,
+            Option.isSome(now) ? [...now.value] : askingsOf(open),
+          );
+        }),
+      );
       return { ready: Option.isSome(yield* currentKey) };
     }),
-    unregister: store.unregister,
+    unregister: Effect.fn("PushNotifier.unregister")(function* (sessionId, token) {
+      yield* lock.withPermits(1)(store.unregister(sessionId, token));
+    }),
   });
   return { service, deliver, retry };
 });

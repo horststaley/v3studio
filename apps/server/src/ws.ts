@@ -3102,6 +3102,13 @@ export const layerWsRpc = (
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.pushRegister]: (input) => push.register(currentSessionId, input),
         [WS_METHODS.pushUnregister]: (input) => push.unregister(currentSessionId, input.token),
+        [WS_METHODS.pushQuestion]: (input) =>
+          workflows.questions.pipe(
+            Effect.map(
+              (questions) => questions.find((question) => question.asking === input.asking) ?? null,
+            ),
+            Effect.mapError(toWorkflowRequestError),
+          ),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

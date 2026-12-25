@@ -147,6 +147,7 @@ export const RPC_REQUIRED_SCOPES = {
   // A phone asks to hear of the questions it can already read.
   [WS_METHODS.pushRegister]: AuthOrchestrationReadScope,
   [WS_METHODS.pushUnregister]: AuthOrchestrationReadScope,
+  [WS_METHODS.pushQuestion]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,

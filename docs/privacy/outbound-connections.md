@@ -950,7 +950,8 @@ its destination; entries don't repeat that.
 
   **GEN-182** uses `expo-notifications` on iOS again, for workflow questions sent by the user's own
   server, not a relay ([C21](#c21-workflow-question-notifications-through-apple)): the app asks for
-  permission and fetches a device token only when the user turns that switch on.
+  permission and fetches a device token only when the user turns that switch on, and again
+  after turning it off, to have each server forget it.
 
 #### C4. Model providers
 
@@ -1722,11 +1723,11 @@ its destination; entries don't repeat that.
 #### C21. Workflow question notifications through Apple
 
 - **Component:** server, iOS app.
-- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:160` (`send`), called from
-  `apps/server/src/push/PushNotifier.ts:156` (`deliver`, payload `:194`), which reads the key with
+- **Code:** `apps/server/src/push/ApplePush.ts:35` (hosts) and `:177` (`send`), called from
+  `apps/server/src/push/PushNotifier.ts:207` (`pass`, payload `:259`), which reads the key with
   `apps/server/src/push/ApplePushKeyStore.ts:75` (set with `v3studio push set-key`,
   `apps/server/src/cli/push.ts:46`); phone registration
-  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:30` (the device token) and `:82`
+  `apps/mobile/src/features/needs-you/WorkflowPushCoordinator.tsx:31` (the device token) and `:92`
   (`push.register`, `apps/server/src/ws.ts:3103`).
 - **Destination:** Apple Push Notification service, `api.push.apple.com` (TestFlight and App Store
   builds) or `api.sandbox.push.apple.com` (development builds), straight from the user's own server

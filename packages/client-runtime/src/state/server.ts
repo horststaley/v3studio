@@ -2618,6 +2618,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:push:unregister",
       tag: WS_METHODS.pushUnregister,
     }),
+    // A push's question, looked up when the list leaves it out.
+    pushQuestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:push:question",
+      tag: WS_METHODS.pushQuestion,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,

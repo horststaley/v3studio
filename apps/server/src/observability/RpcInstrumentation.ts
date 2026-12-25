@@ -119,6 +119,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverReportClientActivity]: "server",
   [WS_METHODS.pushRegister]: "workflows",
   [WS_METHODS.pushUnregister]: "workflows",
+  [WS_METHODS.pushQuestion]: "workflows",
   [WS_METHODS.workflowsSubscribe]: "workflows",
   [WS_METHODS.workflowsCounts]: "workflows",
   [WS_METHODS.workflowsGet]: "workflows",

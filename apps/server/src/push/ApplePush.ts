@@ -95,21 +95,31 @@ export function makeApplePush(options?: {
     return fresh.token;
   };
 
+  const keyOf = (key: ApplePushKey) => `${key.teamId}:${key.keyId}`;
+
+  /** Closes every connection but the given key's: all of them when there is no key. */
+  const closeExcept = (key: Option.Option<ApplePushKey>) => {
+    for (const [id, session] of sessions) {
+      if (Option.isSome(key) && id.endsWith(` ${keyOf(key.value)}`)) continue;
+      session.close();
+      sessions.delete(id);
+    }
+  };
+
   // A topic-specific key's connection refuses every other key, so each key has its own.
   const sessionFor = (origin: string, key: ApplePushKey) => {
-    const id = `${origin} ${key.teamId}:${key.keyId}`;
     // A key set in place of another: the old one's connections have nothing more to send.
-    for (const [heldId, held] of sessions) {
-      if (!heldId.endsWith(` ${key.teamId}:${key.keyId}`)) {
-        held.close();
-        sessions.delete(heldId);
-      }
-    }
+    closeExcept(Option.some(key));
+    const id = `${origin} ${keyOf(key)}`;
     const held = sessions.get(id);
     if (held !== undefined && !held.closed && !held.destroyed) return held;
     const session = NodeHttp2.connect(origin, options?.ca === undefined ? {} : { ca: options.ca });
-    session.on("error", () => sessions.delete(id));
-    session.on("close", () => sessions.delete(id));
+    // Only its own entry: a dropped connection's close comes after its replacement is made.
+    const forget = () => {
+      if (sessions.get(id) === session) sessions.delete(id);
+    };
+    session.on("error", forget);
+    session.on("close", forget);
     sessions.set(id, session);
     return session;
   };
@@ -194,12 +204,13 @@ export function makeApplePush(options?: {
     ),
   );
 
-  const close = Effect.sync(() => {
-    for (const session of sessions.values()) session.close();
-    sessions.clear();
-  });
-
-  return { send, close, connected: () => sessions.size > 0 };
+  return {
+    send,
+    /** Lets go of every connection but the current key's, as a cleared or replaced key asks. */
+    closeExcept: (key: Option.Option<ApplePushKey>) => Effect.sync(() => closeExcept(key)),
+    close: Effect.sync(() => closeExcept(Option.none())),
+    connected: () => sessions.size > 0,
+  };
 }
 
 export type ApplePush = ReturnType<typeof makeApplePush>;

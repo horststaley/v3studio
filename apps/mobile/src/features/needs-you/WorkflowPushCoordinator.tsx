@@ -4,7 +4,7 @@ import type { EnvironmentId, PushRegisterInput } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 
 import { useAppActive } from "../../lib/appState";
@@ -61,8 +61,19 @@ export function WorkflowPushCoordinator() {
   const connectedKey = connected.join(" ");
   const items = useAtomValue(needsYou.itemsAtom);
   const count = useAtomValue(needsYou.countAtom);
+  const unlisted = useAtomValue(needsYou.unlistedAtom);
   const pending = useAtomValue(needsYou.pendingAtom);
   const active = useAppActive();
+  // iOS can hand the app a new token while it stays open: each server gets it at once.
+  const [newToken, setNewToken] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only Expo's listener says when iOS replaced the token
+  useEffect(() => {
+    if (!enabled) return;
+    const subscription = Notifications.addPushTokenListener((token) => {
+      if (typeof token.data === "string" && token.data.length > 0) setNewToken(token.data);
+    });
+    return () => subscription.remove();
+  }, [enabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a server can only keep the token once it is connected, and one that restarted asks again
   useEffect(() => {
@@ -72,8 +83,9 @@ export function WorkflowPushCoordinator() {
     void (async () => {
       const permission = await Notifications.getPermissionsAsync();
       if (!permission.granted) return;
-      const target = await workflowPushTarget();
-      if (target === null || cancelled) return;
+      const fetched = await workflowPushTarget();
+      if (fetched === null || cancelled) return;
+      const target = newToken === null ? fetched : { ...fetched, token: newToken };
       for (const environmentId of connectedKey.split(" ") as EnvironmentId[]) {
         const result = await runAtomCommand(
           appAtomRegistry,
@@ -90,7 +102,7 @@ export function WorkflowPushCoordinator() {
     return () => {
       cancelled = true;
     };
-  }, [enabled, connectedKey, active]);
+  }, [enabled, connectedKey, active, newToken]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a server offline when the switch went off can only forget the token once it is connected again
   useEffect(() => {
@@ -131,6 +143,8 @@ export function WorkflowPushCoordinator() {
     const open = new Set(openAskings.split(" "));
     void (async () => {
       await Notifications.setBadgeCountAsync(count);
+      // A question the list leaves out can't be told from an answered one: keep them all.
+      if (unlisted > 0) return;
       for (const notification of await Notifications.getPresentedNotificationsAsync()) {
         const asking = notification.request.content.data?.asking;
         if (typeof asking === "string" && !open.has(asking)) {
@@ -138,7 +152,7 @@ export function WorkflowPushCoordinator() {
         }
       }
     })().catch((error: unknown) => console.warn("[notifications] could not clear", error));
-  }, [enabled, active, pending, count, openAskings]);
+  }, [enabled, active, pending, count, unlisted, openAskings]);
 
   return null;
 }

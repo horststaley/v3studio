@@ -88,6 +88,7 @@ beforeEach(() => {
   received.length = 0;
   replies = [];
   openNow = undefined;
+  delivered = new Set();
 });
 
 const question = (asking: string): WorkflowQuestion => ({
@@ -108,13 +109,26 @@ const signIn = (expiresAt = "2126-01-01T00:00:00.000Z", revokedAt: string | null
     `,
   );
 
+// The askings of the last list delivered, which is what the workflows say is open unless a
+// test sets `openNow`.
+let delivered: ReadonlySet<string> = new Set();
 const notifier = (key: Option.Option<ApplePushKey> = Option.some(KEY)) =>
-  makeNotifier({
-    apple: makeApplePush({ origins: { production: origin }, ca: TLS_CERT }),
-    currentKey: Effect.succeed(key),
-    bodyOf: () => Effect.succeed("Made-up project"),
-    openNow: Effect.sync(() => Option.fromNullishOr(openNow)),
-  });
+  Effect.map(
+    makeNotifier({
+      apple: makeApplePush({ origins: { production: origin }, ca: TLS_CERT }),
+      currentKey: Effect.succeed(key),
+      bodyOf: () => Effect.succeed("Made-up project"),
+      openNow: Effect.sync(() => Option.some(openNow ?? delivered)),
+    }),
+    (made) => ({
+      ...made,
+      deliver: (next: ReadonlyArray<WorkflowQuestion>) =>
+        Effect.suspend(() => {
+          delivered = new Set(next.flatMap((each) => (each.asking ? [each.asking] : [])));
+          return made.deliver(next);
+        }),
+    }),
+  );
 
 const phone = { token: TOKEN, topic: "io.example.app", environment: "production" } as const;
 
@@ -308,7 +322,7 @@ describe("PushNotifier", () => {
           apple,
           currentKey: Effect.sync(() => key),
           bodyOf: () => Effect.succeed("Made-up project"),
-          openNow: Effect.succeedNone,
+          openNow: Effect.succeedSome(new Set(["a1", "a2"])),
         });
         yield* deliver([]);
         yield* service.register(SESSION, phone);
@@ -322,7 +336,47 @@ describe("PushNotifier", () => {
         replies = [{ status: 400, reason: "BadDeviceToken" }];
         yield* deliver([question("a1"), question("a2")]);
         const sql = yield* SqlClient.SqlClient;
-        expect(yield* sql`SELECT token FROM push_devices`).toEqual([]);
+        expect(yield* sql`SELECT token FROM push_devices WHERE gone = 0`).toEqual([]);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tells a new token of what its session's gone one missed", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      const { service, deliver } = yield* notifier();
+      yield* deliver([]);
+      yield* service.register(SESSION, phone);
+      replies = [{ status: 410, reason: "Unregistered" }];
+      yield* deliver([question("a1")]);
+      const rotated = { ...phone, token: "cd".repeat(32) };
+      yield* service.register(SESSION, rotated);
+      yield* deliver([question("a1")]);
+      expect(received.map((each) => each.path)).toEqual([
+        `/3/device/${TOKEN}`,
+        `/3/device/${rotated.token}`,
+      ]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tells of questions already open once a key is set, and not those open at opt-in", () =>
+    Effect.gen(function* () {
+      yield* signIn();
+      let key: Option.Option<ApplePushKey> = Option.none();
+      const { service, deliver, retry } = yield* makeNotifier({
+        apple: makeApplePush({ origins: { production: origin }, ca: TLS_CERT }),
+        currentKey: Effect.sync(() => key),
+        bodyOf: () => Effect.succeed("Made-up project"),
+        openNow: Effect.sync(() => Option.some(openNow ?? new Set<string>())),
+      });
+      // The phone registers before the first list comes: a0 is open, so it isn't sent.
+      openNow = new Set(["a0"]);
+      yield* service.register(SESSION, phone);
+      openNow = new Set(["a0", "a1"]);
+      yield* deliver([question("a0"), question("a1")]);
+      expect(received).toHaveLength(0);
+      key = Option.some(KEY);
+      yield* retry;
+      expect(received.map((each) => each.body.body?.asking)).toEqual(["a1"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
