@@ -245,8 +245,9 @@ group for the app, the App Group for the widgets and the share extension. Only t
 for the App Store, and takes those entitlements from the archive. It exports to a file first, and
 [ios-testflight.py](../../.github/scripts/ios-testflight.py) checks the app and each extension
 there: bundle ID, team, build number, that it can't be debugged, and every entitlement its target
-asks for, push as `production`. If any is wrong, nothing is uploaded; otherwise it exports again,
-to App Store Connect.
+asks for, push as `production`. If any is wrong, nothing is uploaded. Otherwise it exports again,
+to App Store Connect: that second export is signed again from the same archive with the same key,
+and isn't checked itself, since Xcode uploads it straight away.
 
 Once:
 

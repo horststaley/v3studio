@@ -125,8 +125,8 @@ jobs:
         run: python3 .github/scripts/ios-testflight.py archive apps/mobile/ios "$RUNNER_TEMP/V3Studio.xcarchive" "$T3CODE_APPLE_TEAM_ID" "$T3CODE_IOS_BUILD_NUMBER"
 
       # The key is on disk only for this step. Xcode signs the export for the App Store with
-      # Apple's cloud-managed distribution certificate, first to a file that is checked, then to
-      # App Store Connect.
+      # Apple's cloud-managed distribution certificate, first to a file that is checked, then again,
+      # from the same archive, straight to App Store Connect.
       - name: Sign, check and upload
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
