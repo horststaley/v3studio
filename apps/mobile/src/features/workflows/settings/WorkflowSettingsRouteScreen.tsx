@@ -6,7 +6,6 @@ import {
 import {
   changedCount,
   fieldGroups,
-  formKey,
   pickedEntry,
   problemsAt,
   sameValue,
@@ -44,7 +43,13 @@ import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
 import { FieldControl, type FieldTarget } from "./WorkflowSettingsFields";
-import { forgetSettingsDrafts, useSettingsDraft, useSettingsLeaving } from "./settingsDraft";
+import {
+  basisOf,
+  busyOf,
+  forgetSettingsDrafts,
+  useSettingsDraft,
+  useSettingsLeaving,
+} from "./settingsDraft";
 
 export type WorkflowSettingsParams = { readonly environmentId: string };
 
@@ -115,7 +120,7 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
           {groups.map((group) => (
             // New values on the server, a version or what the files give, start the form again.
             <GroupForm
-              key={`${group.declaration.name}@${group.version}:${formKey(group)}`}
+              key={`${group.declaration.name}@${basisOf(group)}`}
               environmentId={environmentId}
               group={group}
             />
@@ -140,7 +145,7 @@ function GroupForm({
   const [discards, setDiscards] = useState(0);
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
-  const busy = draft.saving || (draft.made !== null && group.version < draft.made);
+  const busy = busyOf(draft, group);
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowSettings.permissionAtom(environmentId),
   );
@@ -206,7 +211,6 @@ function GroupForm({
   const fields = shownShared ? declaration.shared : declaration.fields;
   const values = shownShared ? draft.values.shared : (shownEntry?.values ?? {});
   const savedValues = shownShared ? group.values.shared : (savedEntry?.values ?? {});
-  const where = shownShared ? null : picked;
   const projectOf = (field: WorkflowSettingsField) => {
     const project = field.project === undefined ? undefined : values[field.project];
     return typeof project === "string" ? (project as ProjectId) : null;
@@ -222,7 +226,7 @@ function GroupForm({
           })),
     }));
   const problemLines = [
-    ...problemsAt(draft.problems, where, null),
+    ...problemsAt(draft.problems, picked, null),
     ...(shownShared ? [] : problemsAt(draft.problems, null, null)),
   ];
 
@@ -306,18 +310,18 @@ function GroupForm({
             const target: FieldTarget = {
               environmentId,
               name: declaration.name,
-              entry: where,
+              entry: picked,
               field: field.key,
             };
             return (
               <FieldBlock
                 // Per entry, so a control's own state never carries over to another entry.
-                key={`${discards}/${where ?? ""}/${field.key}`}
+                key={`${discards}/${picked ?? ""}/${field.key}`}
                 first={index === 0}
                 field={field}
                 value={values[field.key]}
                 saved={savedValues[field.key]}
-                problems={problemsAt(draft.problems, where, field.key).map(
+                problems={problemsAt(draft.problems, picked, field.key).map(
                   (problem) => problem.message,
                 )}
               >

@@ -12,9 +12,10 @@ import type {
   WorkflowSettingsSource,
   WorkflowSettingsValues,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import type * as Schema from "effect/Schema";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 
 /** A field as a workflow file writes it. */
 export interface FieldInput {
@@ -102,20 +103,9 @@ export interface Declared {
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SPAN = /^(\d+) (millis|seconds?|minutes?|hours?|days?|weeks?)$/;
-const SPAN_MILLIS: Readonly<Record<string, number>> = {
-  millis: 1,
-  second: 1_000,
-  minute: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000,
-  week: 604_800_000,
-};
-const spanLength = (span: string) => {
-  const match = SPAN.exec(span);
-  if (match === null) return Number.POSITIVE_INFINITY;
-  const unit = match[2] === "millis" ? "millis" : (match[2] ?? "").replace(/s$/, "");
-  return Number(match[1]) * (SPAN_MILLIS[unit] ?? Number.POSITIVE_INFINITY);
-};
+// Read as the run reads a span; the declaration's spans are checked before this runs.
+const spanLength = (span: string) =>
+  Duration.toMillis(durationOf("A span field", span as Duration.Input));
 /** A span field's choices with its default among them, by length, so a selector offers it. */
 const withDefaultSpan = (spans: ReadonlyArray<string>, fallback: string) => {
   if (spans.includes(fallback)) return spans;

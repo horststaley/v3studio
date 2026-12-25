@@ -363,32 +363,32 @@ function ProjectChoice(props: ControlProps) {
 }
 
 function useSourceChoices(
-  props: ControlProps,
-  from: "repos" | "tracker-states" | "tracker-labels",
+  environmentId: EnvironmentId,
+  project: ProjectId | null,
+  /** Null asks for nothing. */
+  from: "repos" | "tracker-states" | "tracker-labels" | null,
 ) {
   const gt = useGT();
-  const { project } = props;
   const choices = useEnvironmentQuery(
-    project === null
+    project === null || from === null
       ? null
-      : serverEnvironment.workflowSettingsChoices({
-          environmentId: props.target.environmentId,
-          input: { from, project },
-        }),
+      : serverEnvironment.workflowSettingsChoices({ environmentId, input: { from, project } }),
   );
   return {
     data: choices.data,
     problem:
-      project === null
-        ? gt`Pick the project first.`
-        : (choices.error ?? choices.data?.problem ?? null),
+      from === null
+        ? null
+        : project === null
+          ? gt`Pick the project first.`
+          : (choices.error ?? choices.data?.problem ?? null),
   };
 }
 
 /** A repository the project's git remotes name; typed only when its checkout has none on GitHub. */
 function RepoChoice(props: ControlProps) {
   const { field, value, disabled, onChange } = props;
-  const choices = useSourceChoices(props, "repos");
+  const choices = useSourceChoices(props.target.environmentId, props.project, "repos");
   if (choices.data?.typed === true) {
     return (
       <>
@@ -407,7 +407,7 @@ function RepoChoice(props: ControlProps) {
 }
 
 function TrackerChoice(props: ControlProps) {
-  const choices = useSourceChoices(props, "tracker-states");
+  const choices = useSourceChoices(props.target.environmentId, props.project, "tracker-states");
   return <OptionRow {...props} options={choices.data?.choices ?? null} problem={choices.problem} />;
 }
 
@@ -445,23 +445,11 @@ export function useChoiceList(
   field: WorkflowSettingsField,
   project: ProjectId | null,
 ) {
-  const gt = useGT();
   const fromTracker = field.from === "tracker-labels";
-  const choices = useEnvironmentQuery(
-    fromTracker && project !== null
-      ? serverEnvironment.workflowSettingsChoices({
-          environmentId,
-          input: { from: "tracker-labels", project },
-        })
-      : null,
-  );
+  const choices = useSourceChoices(environmentId, project, fromTracker ? "tracker-labels" : null);
   return {
     known: fromTracker ? (choices.data?.choices ?? null) : (field.options ?? []),
-    problem: !fromTracker
-      ? null
-      : project === null
-        ? gt`Pick the project first.`
-        : (choices.error ?? choices.data?.problem ?? null),
+    problem: choices.problem,
   };
 }
 
@@ -545,7 +533,7 @@ function BranchChoice({ target, field, value, project, disabled, onChange }: Con
   );
 }
 
-const selectionOf = (value: Json | undefined): ModelSelection | null =>
+export const selectionOf = (value: Json | undefined): ModelSelection | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as unknown as ModelSelection)
     : null;

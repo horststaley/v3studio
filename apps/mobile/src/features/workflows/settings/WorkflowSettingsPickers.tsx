@@ -8,7 +8,6 @@ import {
 import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
-  type ModelSelection,
   type ProjectId,
   type WorkflowSettingsGroup,
 } from "@t3tools/contracts";
@@ -35,10 +34,11 @@ import { ThreadSettingsPickerScreen } from "../../threads/ThreadSettingsSheet";
 import {
   ChoicesGone,
   missingChoices,
+  selectionOf,
   useChoiceList,
   type FieldTarget,
 } from "./WorkflowSettingsFields";
-import { useSettingsDraft } from "./settingsDraft";
+import { busyOf, useSettingsDraft } from "./settingsDraft";
 
 /** The field a picker screen changes, read from the form's draft and written back to it. */
 type FieldHandle = {
@@ -69,12 +69,11 @@ function useFieldHandle(target: FieldTarget, group: WorkflowSettingsGroup) {
         ? (slot as { readonly model?: Json }).model
         : undefined;
   const projectValue = field?.project === undefined ? undefined : values?.[field.project];
-  const busy = draft.saving || (draft.made !== null && group.version < draft.made);
-  const locked = busy || !canSave || field?.confirm === true;
+  const locked = busyOf(draft, group) || !canSave || field?.confirm === true;
   const write = (inner: Readonly<Record<string, Json>>, next: Json | undefined) => {
     if (target.slot === undefined) return withValue(inner, target.field, next);
     const slots = inner[target.field];
-    if (!Array.isArray(slots) || next === undefined) return { ...inner };
+    if (!Array.isArray(slots) || next === undefined) return inner;
     return withValue(
       inner,
       target.field,
@@ -150,11 +149,6 @@ function Gone() {
     </SettingsScreen>
   );
 }
-
-const selectionOf = (value: Json | undefined): ModelSelection | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as unknown as ModelSelection)
-    : null;
 
 export function WorkflowSettingsModelRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
   return <WithField params={route.params}>{(handle) => <ModelPicker handle={handle} />}</WithField>;

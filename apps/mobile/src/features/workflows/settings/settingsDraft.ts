@@ -28,7 +28,12 @@ type Drafts = Readonly<Record<string, Readonly<Record<string, SettingsDraft>>>>;
 
 const draftsAtom = Atom.make<Drafts>({}).pipe(Atom.keepAlive);
 
-const basisOf = (group: WorkflowSettingsGroup) => `${group.version}:${formKey(group)}`;
+/** What the server's values are: when it changes, the form starts again. */
+export const basisOf = (group: WorkflowSettingsGroup) => `${group.version}:${formKey(group)}`;
+
+/** A save under way, or one the server's list hasn't caught up with yet. */
+export const busyOf = (draft: SettingsDraft, group: WorkflowSettingsGroup) =>
+  draft.saving || (draft.made !== null && group.version < draft.made);
 
 // New values on the server, a version or what the files give, start the form again, as the
 // web page's form remounts. The entry shown stays.
@@ -74,7 +79,7 @@ export function useSettingsLeaving(
     const stored = mine[group.declaration.name];
     if (stored === undefined) continue;
     const draft = settled(stored, group);
-    if (draft.saving || (draft.made !== null && group.version < draft.made)) return "saving";
+    if (busyOf(draft, group)) return "saving";
     if (changedCount(group.declaration, group.values, draft.values) > 0) leaving = "changed";
   }
   return leaving;

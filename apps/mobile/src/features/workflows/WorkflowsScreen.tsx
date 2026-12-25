@@ -382,6 +382,7 @@ export function WorkflowsScreen() {
       />
     );
   }
+  const withSettings = sections.filter(({ off, snapshot }) => !off && snapshot !== null);
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
@@ -502,36 +503,32 @@ export function WorkflowsScreen() {
       )}
       {/* Here whether or not there are runs: the first run must not remount it mid-start. */}
       {starts}
-      {sections.some(({ off, snapshot }) => !off && snapshot !== null) ? (
+      {withSettings.length > 0 ? (
         <View className="pt-5">
-          {sections.flatMap(({ environment, off, snapshot }) =>
-            off || snapshot === null
-              ? []
-              : [
-                  <Pressable
-                    key={`settings:${environment.environmentId}`}
-                    accessibilityRole="button"
-                    className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:bg-subtle"
-                    onPress={() =>
-                      navigation.navigate("WorkflowSettings", {
-                        environmentId: environment.environmentId,
-                      })
-                    }
-                  >
-                    <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
-                      {environments.length > 1
-                        ? gt`Settings on ${{ environment: environment.label }}`
-                        : gt({ context: "row opening the workflows' settings" })`Settings`}
-                    </Text>
-                    <SymbolView
-                      name="chevron.right"
-                      size={14}
-                      tintColorClassName="accent-chevron"
-                      type="monochrome"
-                    />
-                  </Pressable>,
-                ],
-          )}
+          {withSettings.map(({ environment }) => (
+            <Pressable
+              key={`settings:${environment.environmentId}`}
+              accessibilityRole="button"
+              className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:bg-subtle"
+              onPress={() =>
+                navigation.navigate("WorkflowSettings", {
+                  environmentId: environment.environmentId,
+                })
+              }
+            >
+              <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
+                {environments.length > 1
+                  ? gt`Settings on ${{ environment: environment.label }}`
+                  : gt({ context: "row opening the workflows' settings" })`Settings`}
+              </Text>
+              <SymbolView
+                name="chevron.right"
+                size={14}
+                tintColorClassName="accent-chevron"
+                type="monochrome"
+              />
+            </Pressable>
+          ))}
         </View>
       ) : null}
     </ScreenScrollView>
