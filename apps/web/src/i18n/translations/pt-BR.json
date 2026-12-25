@@ -23550,5 +23550,23 @@
   "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
   "88a7ffa18e532970": "Separados por vírgulas",
   "3ac8ed47fe50bd34": "Título",
-  "bcaa70bc48e8bf93": "Criar issue"
+  "bcaa70bc48e8bf93": "Criar issue",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": ["Editou ", ["count"], " issue"], "other": ["Editou ", ["count"], " issues"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " issue"],
+        "other": ["Tentou editar ", ["count"], " issues"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Editar uma issue"
 }

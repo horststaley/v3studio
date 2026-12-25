@@ -28,6 +28,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Read an issue", msg("Read an issue")],
   ["File an issue", msg("File an issue")],
   ["Comment on an issue", msg("Comment on an issue")],
+  ["Edit an issue", msg("Edit an issue")],
   ["Change an issue's state", msg("Change an issue's state")],
   ["Link an issue", msg("Link an issue")],
   ["Unlink an issue", msg("Unlink an issue")],

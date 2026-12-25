@@ -21983,5 +21983,8 @@
   "0985c6476cce7d11": ["将创建于 ", ["target"], "。"],
   "88a7ffa18e532970": "用逗号分隔",
   "3ac8ed47fe50bd34": "标题",
-  "bcaa70bc48e8bf93": "创建问题"
+  "bcaa70bc48e8bf93": "创建问题",
+  "d94d200a5ffd6ed9": [["count", "plural", { "other": ["已编辑 ", ["count"], " 个 issue"] }]],
+  "63affd95b5217603": [["count", "plural", { "other": ["尝试编辑 ", ["count"], " 个 issue"] }]],
+  "0f05272be6e2e20e": "编辑 issue"
 }

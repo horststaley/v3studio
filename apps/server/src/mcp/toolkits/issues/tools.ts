@@ -330,6 +330,25 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const UpdateIssueTool = Tool.make("update_issue", {
+  description:
+    "Change an issue's title, body or labels. labels replaces the whole set; read_issue lists the current ones. Omit what stays.",
+  parameters: Schema.Struct({
+    ...IssueTargetInput.fields,
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+  }),
+  success: IssueWriteResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Update issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const SetIssueStateTool = Tool.make("set_issue_state", {
   description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
@@ -393,6 +412,7 @@ export const IssuesToolkit = Toolkit.make(
   ReadIssueTool,
   CreateIssueTool,
   CommentOnIssueTool,
+  UpdateIssueTool,
   SetIssueStateTool,
   LinkIssueTool,
   UnlinkIssueTool,

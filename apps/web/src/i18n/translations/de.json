@@ -23623,5 +23623,23 @@
   "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
   "88a7ffa18e532970": "Durch Kommas getrennt",
   "3ac8ed47fe50bd34": "Titel",
-  "bcaa70bc48e8bf93": "Issue anlegen"
+  "bcaa70bc48e8bf93": "Issue anlegen",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Issue bearbeitet"], "other": [["count"], " Issues bearbeitet"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Issue zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Issues zu bearbeiten"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Ein Issue bearbeiten"
 }

@@ -992,6 +992,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "update-issue": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Edited ${{ count }} issue`,
+                other: part`Edited ${{ count }} issues`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to edit ${{ count }} issue`,
+                other: part`Tried to edit ${{ count }} issues`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "set-issue-state": {
       const count = selected.length;
       label = done

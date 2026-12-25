@@ -14869,5 +14869,30 @@
   "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
   "a4c844c64cf011ca": "Tworzenie…",
   "cf52c8d1ae0fb151": "Utwórz zgłoszenie",
-  "35746e918201e730": "Etykiety, oddzielone przecinkami"
+  "35746e918201e730": "Etykiety, oddzielone przecinkami",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " zgłoszenia"],
+        "many": ["Edytowano ", ["count"], " zgłoszeń"],
+        "one": ["Edytowano ", ["count"], " zgłoszenie"],
+        "other": ["Edytowano ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " zgłoszenia"],
+        "many": ["Próbowano edytować ", ["count"], " zgłoszeń"],
+        "one": ["Próbowano edytować ", ["count"], " zgłoszenie"],
+        "other": ["Próbowano edytować ", ["count"], " zgłoszeń"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Edytuj zgłoszenie"
 }

@@ -23649,5 +23649,23 @@
   "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
   "88a7ffa18e532970": "Séparés par des virgules",
   "3ac8ed47fe50bd34": "Titre",
-  "bcaa70bc48e8bf93": "Créer le ticket"
+  "bcaa70bc48e8bf93": "Créer le ticket",
+  "d94d200a5ffd6ed9": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " ticket modifié"], "other": [["count"], " tickets modifiés"] }
+    ]
+  ],
+  "63affd95b5217603": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de modifier ", ["count"], " ticket"],
+        "other": ["Tentative de modifier ", ["count"], " tickets"]
+      }
+    ]
+  ],
+  "0f05272be6e2e20e": "Modifier un ticket"
 }
