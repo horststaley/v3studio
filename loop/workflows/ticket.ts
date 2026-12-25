@@ -683,7 +683,13 @@ export const ticket = workflow(
             if (ci.state === "closed") return yield* stop(`${pr} was closed`);
             if (ci.head !== head) return "moved" as const;
             if (ci.state === "failing") return { failing: ci.failing };
-            if (ci.state === "conflict") return "conflict" as const;
+            if (ci.state === "conflict") {
+              // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+              return (
+                (yield* recheck(`recheck/${round}/${attempt}`, round, head)) ??
+                ("conflict" as const)
+              );
+            }
             if (ci.state === "passing") continue;
             // Still running after the wait: the owner hears GitHub's reason.
             why = `${landed.why} CI on the head was still running after the wait.`;
@@ -750,6 +756,11 @@ export const ticket = workflow(
         continue;
       }
       if (ci.state === "conflict") {
+        // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+        if ((yield* recheck(`recheck/${round}/ci`, round, ci.head)) === "moved") {
+          pending = "moved";
+          continue;
+        }
         last = `${pr} conflicts with ${p.base}`;
         yield* sendBack(
           `fix/${round}`,

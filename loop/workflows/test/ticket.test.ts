@@ -623,6 +623,57 @@ describe("the ticket run", () => {
     expect(ended.world.answered).toEqual([]);
   });
 
+  it("reviews a head pushed while it read a conflict, and sends nothing back", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.conflicted = true;
+            // The owner pushes a fix between the poll's read of the PR and of its checks.
+            world.github.afterChecksRead = (commit) => {
+              if (commit === H1) world.github.push(7, H2);
+            };
+          }
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      (ended.steps.find((step) => step.name === "ci/1/1")!.result as { state: string }).state,
+    ).toBe("conflict");
+    expect(steps(ended)).toContain("recheck/1/ci");
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+  });
+
+  it("stops, sending nothing back, when the PR is retargeted while it read a conflict", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        agent: (turn, world) => {
+          const output = base(turn, world);
+          if (turn.step === "build") {
+            world.github.pulls.get(7)!.conflicted = true;
+            world.github.afterChecksRead = () => void (world.github.pulls.get(7)!.base = "release");
+          }
+          return output;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
+    expect(merges(ended.world)).toEqual([]);
+    expect(
+      ended.world.github.comments
+        .get(7)
+        ?.map((comment) => comment.body)
+        .join("\n"),
+    ).toContain(`${REPO}#7 now merges into release, not main`);
+  });
+
   it("waits for slow CI on a PR that doesn't conflict", async () => {
     const base = agents();
     const ended = await runTicket(
