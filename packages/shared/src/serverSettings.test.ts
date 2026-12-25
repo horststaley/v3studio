@@ -13,7 +13,7 @@ import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
-import { createModelSelection } from "./model.ts";
+import { createModelSelection, isModelHidden } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -617,6 +617,49 @@ describe("synchronized model preferences", () => {
         setProviderModelOrder: { provider, modelOrder: [] },
       }).providerModelPreferences?.[provider],
     ).toEqual({ hiddenModels: ["luna", "sol"], modelOrder: [] });
+  });
+
+  it("remembers a superseded model shown by hand until it is hidden again", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const older = { slug: "claude-opus-5-5", isCustom: false, isSuperseded: true };
+    const change = (settings: typeof DEFAULT_SERVER_SETTINGS, model: string, hidden: boolean) =>
+      applyServerSettingsPatch(settings, {
+        setModelsHidden: [
+          {
+            provider: claude,
+            model,
+            hidden,
+            ...(model === older.slug ? { superseded: true } : {}),
+          },
+        ],
+      });
+    const preferences = (settings: typeof DEFAULT_SERVER_SETTINGS) =>
+      settings.providerModelPreferences?.[claude];
+
+    expect(isModelHidden(older, undefined)).toBe(true);
+    expect(isModelHidden(older, undefined, older.slug)).toBe(false);
+
+    const hidden = change(DEFAULT_SERVER_SETTINGS, older.slug, true);
+    expect(isModelHidden(older, preferences(hidden), older.slug)).toBe(true);
+    const shown = change(hidden, older.slug, false);
+    expect(preferences(shown)).toEqual({
+      hiddenModels: [],
+      shownModels: [older.slug],
+      modelOrder: [],
+    });
+    expect(isModelHidden(older, preferences(shown))).toBe(false);
+    expect(preferences(change(shown, older.slug, true))).toEqual({
+      hiddenModels: [older.slug],
+      modelOrder: [],
+    });
+
+    // Turning the newest off and on again must not keep it listed once a newer one supersedes it.
+    const toggled = change(
+      change(DEFAULT_SERVER_SETTINGS, "claude-opus-5-6", true),
+      "claude-opus-5-6",
+      false,
+    );
+    expect(preferences(toggled)).toEqual({ hiddenModels: [], modelOrder: [] });
   });
 
   it("migrates saved lists independently without claiming empty legacy lists", () => {

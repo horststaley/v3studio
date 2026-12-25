@@ -2089,6 +2089,26 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
     );
 
+    it.effect("leaves a superseded model out of the short list, and search still finds it", () =>
+      Effect.gen(function* () {
+        const [codex, opencode] = catalog;
+        const providers = [
+          { ...codex!, models: [...codex!.models, model("older-6", { isSuperseded: true })] },
+          opencode!,
+        ];
+        assert.deepEqual(listing(yield* capabilitiesWith(undefined, providers))[0], {
+          id: codexInstanceId,
+          models: ["gpt-6", "gpt-4", "gpt-3", "my-alpha"],
+          omitted: 2,
+        });
+        assert.deepEqual(listing(yield* capabilitiesWith("older", providers))[0], {
+          id: codexInstanceId,
+          models: ["older-6"],
+          omitted: 0,
+        });
+      }),
+    );
+
     it.effect("search matches every word and caps each provider's matches", () =>
       Effect.gen(function* () {
         assert.deepEqual(listing(yield* capabilitiesWith("GPT 5")), [

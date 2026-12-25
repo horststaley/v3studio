@@ -633,6 +633,102 @@ describe("default model settings and new-thread composer parity", () => {
   );
 });
 
+describe("superseded models", () => {
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const snapshot = provider({ provider: driver, instanceId });
+  const providers = [
+    {
+      ...snapshot,
+      models: [
+        { slug: "claude-opus-5-6", name: "Claude Opus 5.6", isDefault: true },
+        {
+          slug: "claude-opus-5-5",
+          name: "Claude Opus 5.5",
+          aliases: ["opus-5.5"],
+          isSuperseded: true,
+        },
+        { slug: "claude-opus-4-8", name: "Claude Opus 4.8", isLegacy: true, isSuperseded: true },
+        { slug: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
+      ].map((model) => ({ ...model, isCustom: false, capabilities: null })),
+    },
+  ];
+  const settingsWith = (
+    preferences?: {
+      readonly hiddenModels?: ReadonlyArray<string>;
+      readonly shownModels?: ReadonlyArray<string>;
+    },
+    customModels: ReadonlyArray<string> = [],
+  ): UnifiedSettings => ({
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: { [instanceId]: { driver, config: { customModels } } },
+    ...(preferences
+      ? {
+          providerModelPreferences: {
+            [instanceId]: { hiddenModels: [], modelOrder: [], ...preferences },
+          },
+        }
+      : {}),
+  });
+  const listed = (settings: UnifiedSettings, selectedModel: string | null = null) =>
+    getAppModelOptionsForInstance(
+      settings,
+      deriveProviderInstanceEntries(providers)[0]!,
+      selectedModel,
+    ).map((option) => option.slug);
+
+  it("leaves them out of the list, folded section included, until one is shown by hand", () => {
+    expect(listed(settingsWith())).toEqual(["claude-opus-5-6", "claude-haiku-5-5"]);
+    expect(listed(settingsWith({ shownModels: ["claude-opus-5-5"] }))).toEqual([
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-haiku-5-5",
+    ]);
+  });
+
+  it("lists a model once for a server that added it by hand and hid the older one", () => {
+    expect(
+      listed(settingsWith({ hiddenModels: ["claude-opus-5-5"] }, ["claude-opus-5-6"])),
+    ).toEqual(["claude-opus-5-6", "claude-haiku-5-5"]);
+  });
+
+  it.each(["claude-opus-5-5", "opus-5.5"])("keeps and names a saved %s", (model) => {
+    const settings = settingsWith();
+    const stored = createModelSelection(instanceId, model);
+    expect(listed(settings, model)).toEqual([
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-haiku-5-5",
+    ]);
+    expect(resolveAppModelSelectionForInstance(instanceId, settings, providers, model)).toBe(
+      "claude-opus-5-5",
+    );
+    expect(resolveEffectiveDefaultModelSelection(settings, providers, stored).model).toBe(
+      "claude-opus-5-5",
+    );
+    for (const threadStarted of [true, false]) {
+      expect(
+        deriveEffectiveComposerModelState({
+          threadStarted,
+          draft: null,
+          providers,
+          selectedProvider: driver,
+          selectedInstanceId: instanceId,
+          threadModelSelection: stored,
+          projectModelSelection: null,
+          settings,
+        }).selectedModel,
+      ).toBe("claude-opus-5-5");
+    }
+  });
+
+  it("starts a chat with no saved choice on the newest", () => {
+    expect(resolveAppModelSelectionForInstance(instanceId, settingsWith(), providers, null)).toBe(
+      "claude-opus-5-6",
+    );
+  });
+});
+
 describe("composer fallback to another instance of the same driver", () => {
   const claude = ProviderDriverKind.make("claudeAgent");
   const disabled = ProviderInstanceId.make("claudeAgent");

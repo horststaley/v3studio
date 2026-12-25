@@ -37,6 +37,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { isModelHidden } from "@t3tools/shared/model";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -1341,7 +1342,11 @@ function ProviderInstanceRow({
   readonly projectOverrideValue: boolean | undefined;
   readonly projectOverrideEffectiveEnabled: boolean;
   readonly modelPreferences:
-    | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+    | {
+        readonly hiddenModels: ReadonlyArray<string>;
+        readonly shownModels?: ReadonlyArray<string>;
+        readonly modelOrder: ReadonlyArray<string>;
+      }
     | undefined;
   readonly favorites: UnifiedSettings["favorites"];
   readonly actions: ProviderInstanceRowActions;
@@ -1363,7 +1368,17 @@ function ProviderInstanceRow({
       : undefined;
   const isInstanceUpdateRunning =
     isUpdateDispatching || (liveProvider !== undefined && isProviderUpdateActive(liveProvider));
-  const hiddenModels = modelPreferences?.hiddenModels ?? NO_MODELS;
+  const supersededModels = Arr.filterMap(liveProvider?.models ?? [], (model) =>
+    model.isSuperseded ? Result.succeed(model) : Result.failVoid,
+  );
+  const hiddenModels = [
+    ...new Set([
+      ...(modelPreferences?.hiddenModels ?? NO_MODELS),
+      ...supersededModels
+        .filter((model) => isModelHidden(model, modelPreferences))
+        .map((model) => model.slug),
+    ]),
+  ];
   const modelOrder = modelPreferences?.modelOrder ?? NO_MODELS;
   const favoriteModels = Arr.filterMap(favorites, (favorite) =>
     favorite.provider === instanceId ? Result.succeed(favorite.model) : Result.failVoid,
@@ -1509,6 +1524,7 @@ function ProviderInstanceRow({
             provider: instanceId,
             model,
             hidden: hidden.has(model),
+            ...(supersededModels.some(({ slug }) => slug === model) ? { superseded: true } : {}),
           })),
         });
       }}

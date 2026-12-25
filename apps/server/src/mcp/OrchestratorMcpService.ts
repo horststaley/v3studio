@@ -72,7 +72,11 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  isModelHidden,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -358,7 +362,11 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent
 const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
-  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | {
+      readonly hiddenModels: ReadonlyArray<string>;
+      readonly shownModels?: ReadonlyArray<string>;
+      readonly modelOrder: ReadonlyArray<string>;
+    }
   | undefined;
 
 /** The models the user has not hidden, in their chosen order. */
@@ -407,7 +415,9 @@ function listCapabilityModels(input: {
     const listed = matches.slice(0, LISTED_MODEL_LIMIT);
     return { listed, omitted: matches.length - listed.length };
   }
-  const current = visible.filter((model) => !model.isLegacy);
+  const current = visible.filter(
+    (model) => !model.isLegacy && !isModelHidden(model, input.preferences),
+  );
   const shown = new Set(
     FULL_CATALOG_DRIVERS.has(input.provider.driver)
       ? current

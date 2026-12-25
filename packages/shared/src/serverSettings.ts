@@ -501,7 +501,14 @@ export function applyServerSettingsPatch(
       };
       const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
       if (change.hidden) hiddenModels.push(change.model);
-      updated[change.provider] = { ...preferences, hiddenModels };
+      const { shownModels: previouslyShown = [], ...rest } = preferences;
+      const shownModels = previouslyShown.filter((model) => model !== change.model);
+      if (!change.hidden && change.superseded) shownModels.push(change.model);
+      updated[change.provider] = {
+        ...rest,
+        hiddenModels,
+        ...(shownModels.length > 0 ? { shownModels } : {}),
+      };
     }
     nextModelPreferences = updated;
   }

@@ -3209,6 +3209,42 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("lists a built-in model once when the settings also add it as a custom model", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          {
+            ...defaultClaudeSettings,
+            customModels: [
+              "claude-opus-5-6",
+              { slug: "claude-sonnet-5-6", name: "Sonnet (mine)" },
+              "claude-opus-4-1",
+            ],
+          },
+          claudeCapabilities(),
+        );
+        const listed = status.models.filter(
+          (model) => /opus|sonnet/.test(model.slug) && !model.isSuperseded,
+        );
+        assert.deepStrictEqual(
+          listed.map(({ slug, name, isCustom }) => ({ slug, name, isCustom })),
+          [
+            { slug: "claude-opus-5-6", name: "Claude Opus 5.6", isCustom: false },
+            { slug: "claude-sonnet-5-6", name: "Sonnet (mine)", isCustom: false },
+            { slug: "claude-opus-4-1", name: "claude-opus-4-1", isCustom: true },
+          ],
+        );
+        assert.isTrue(status.models.some((model) => model.slug === "claude-opus-5-5"));
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.357\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(

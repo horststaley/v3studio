@@ -350,6 +350,30 @@ export function resolveClaudeModelsForVersion(
     .map((entry) => entry.model);
 }
 
+/** An Opus or Sonnet id, dated or not, as its family and a comparable version. */
+function parseClaudeModelLine(slug: string): { family: string; version: number } | undefined {
+  const match = /^claude-(opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(slug);
+  if (!match) return undefined;
+  return { family: match[1]!, version: Number(match[2]) * 100 + Number(match[3] ?? 0) };
+}
+
+/** Marks each Opus and Sonnet older than the newest listed, except the default new chats start on. */
+export function markSupersededClaudeModels(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  const newest = new Map<string, number>();
+  for (const model of models) {
+    const line = model.isCustom ? undefined : parseClaudeModelLine(model.slug);
+    if (line) newest.set(line.family, Math.max(line.version, newest.get(line.family) ?? 0));
+  }
+  return models.map((model) => {
+    const line = model.isCustom || model.isDefault ? undefined : parseClaudeModelLine(model.slug);
+    return line && line.version < newest.get(line.family)!
+      ? { ...model, isSuperseded: true }
+      : model;
+  });
+}
+
 export function resolveClaudeUpdateRequiredModels(
   catalog: ClaudeModelCatalog,
   version: string | null | undefined,

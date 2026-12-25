@@ -25,14 +25,25 @@
       "done": "Done",
       "started": "In Progress",
       "briefs": "/home/OWNER/.config/loop/briefs/example",
-      "dispatch": { "instanceId": "claude", "model": "claude-sonnet-5-5" },
+      "dispatch": {
+        "instanceId": "claude",
+        "model": "claude-sonnet-5-6",
+        "options": [{ "id": "effort", "value": "high" }]
+      },
       "builder": {
         "instanceId": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "options": [{ "id": "effort", "value": "high" }]
       },
       "reviewers": [
-        { "name": "first", "model": { "instanceId": "claude", "model": "claude-sonnet-5-5" } },
+        {
+          "name": "first",
+          "model": {
+            "instanceId": "claude",
+            "model": "claude-sonnet-5-6",
+            "options": [{ "id": "effort", "value": "high" }]
+          }
+        },
         { "name": "second", "model": { "instanceId": "codex", "model": "gpt-5" } }
       ],
       "pictures": { "paths": ["apps/web/**"], "phone": ["apps/mobile/**"], "seeing": ["first"] },
