@@ -33,9 +33,10 @@ const BACKGROUND_CLAIM_MS = 1_000;
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
-// An older server sends no asking, so its key is the same each time a step asks; askedAt isn't.
-const askingId = (item: NeedsYouQuestion) =>
-  item.question.asking === undefined ? `${item.key}@${item.question.askedAt}` : item.key;
+// When the step began waiting tells its askings apart, on an older server without asking ids too,
+// and stays the same when an upgraded server gives an open question its asking.
+const askingId = ({ environmentId, question }: NeedsYouQuestion) =>
+  JSON.stringify([environmentId, question.runId, question.name, question.askedAt]);
 
 const isLooking = () => document.visibilityState === "visible" && document.hasFocus();
 
@@ -108,8 +109,7 @@ export function startNeedsYouNotifications(
       );
     }
     if (isLooking()) {
-      // The list on screen already shows it.
-      if (!inAppNotificationsEnabled || router.state.location.pathname === "/needs-you") return;
+      if (!inAppNotificationsEnabled) return;
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => {
           if (shown.get(id)?.toastId === toastId) shown.delete(id);
