@@ -257,6 +257,60 @@ What a maintainer could get wrong:
 }
 ```
 
+## A project's dispatcher
+
+A project that turns on "Project dispatcher" in the app gets one thread its runs wake: a run of
+`loop-dispatcher` makes it in its first agent step, in a loop box under the `dispatcher` role, and
+each wake is a later step that continues it, naming that role again. It is listed in the sidebar.
+Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_dispatch`, which reads
+the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
+store. Each new thread starts from that file.
+
+`loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
+timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
+runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
+pauses on a failed step (each pause again is another event), asks the owner a question, or its
+review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
+are going and no open ticket of the project's labels is left without a run (the tracker is read
+for that at most every five minutes). Its first look at a project only notes the runs as they are.
+What a maintainer could get wrong:
+
+- Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
+  in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
+  batch took which events, so a batch run again after a restart sends the same ones, and journals
+  the message. Never move that bookkeeping into memory.
+- One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
+  oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
+  kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
+  or background work is tried again each minute, for a day; a thread that took no wake by then ends
+  the run after an hour's rest, and the next run tells the same events in that thread or a new one.
+  A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
+  turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
+- Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
+- A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
+  next run, which continues the same thread. A run cancelled, stopped or paused stays so until the
+  loop's settings are next saved or the server starts again (turning the dispatcher off and on
+  saves them); then the next run takes over the thread and what waited. Turning it off cancels the
+  run; with no project's dispatcher on, the run ends itself at its next hourly look instead.
+- Before each message a run checks that its dispatcher is still on and its entry still in the same
+  V3 Studio project, and ends if not. Moved, the watcher starts afresh in the new project, telling
+  nothing of the old one's runs, and the next run starts a thread there. Threads are kept per
+  project, and the settings can name an earlier thread only if a dispatcher run made it in that
+  project.
+
+Before a project turns it on, the server's machine needs:
+
+1. The warden and `loop-box` built from this version, which know the `dispatcher` role. The
+   warden gives its sessions a reviewer's token: the code, the PRs and their checks, read-only.
+2. An image for the `dispatcher` role in the project's `images` in the box config (the `dispatch`
+   image will do), so its steps start a box.
+3. A warden policy that permits `Loop::Agent` the action `credentials` on the project's repo for
+   the dispatcher's steps: `thread`, each `thread/<try>`, `thread/new` and each `wake/<n>/<try>`.
+4. Its model on a provider instance whose binary is the box launcher, as the other steps'. Without
+   one named, it is Opus 5.5 on the builder's instance.
+
+A project whose agents run in a linked `environment` can't turn it on.
+
 ## Setting it up
 
 V3 Studio loads every top-level `.ts` file in the folder it watches. Point the server's

@@ -9,7 +9,7 @@ import { afterEach } from "vite-plus/test";
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
-import { LOOP, projectsOn, readProject } from "../lib/projects.ts";
+import { dispatchersOf, LOOP, projectsOn, readDispatching, readProject } from "../lib/projects.ts";
 
 const example = JSON.parse(
   NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), "utf8"),
@@ -196,6 +196,20 @@ describe("readProject", () => {
       const read = yield* Effect.flip(readProject(off, "example"));
       expect(read.message).toBe("example is turned off in the loop's settings");
     }),
+  );
+  it.effect(
+    "keeps a saved dispatcher off for a project whose agents run in a linked environment",
+    () =>
+      Effect.gen(function* () {
+        // The machine file names the environment after the dispatcher was saved on.
+        settingsWith({ environment: "env-1" });
+        const saved = savedAs((values) => ({ ...values, dispatcher: true }));
+        expect(dispatchersOf(saved)["example"]?.on).toBe(false);
+        const read = yield* Effect.flip(readDispatching(saved, "example"));
+        expect(read.message).toContain("linked environment");
+        settingsWith({});
+        expect(dispatchersOf(saved)["example"]?.on).toBe(true);
+      }),
   );
   it("starts nothing once the machine file is gone, whatever is saved", () => {
     settingsWith({});

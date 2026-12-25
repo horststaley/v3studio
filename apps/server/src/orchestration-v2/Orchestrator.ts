@@ -4505,7 +4505,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+        // A project's dispatcher is the owner's to find and talk to, so it is listed.
+        ...(command.workflowRun === undefined || command.workflowRun.role === "dispatcher"
+          ? {}
+          : { workflowStep: true }),
       },
       forkedFrom: null,
       createdAt: now,

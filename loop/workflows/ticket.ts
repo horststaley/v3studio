@@ -26,6 +26,7 @@ import {
   picturesHold,
   prName,
 } from "./lib/decide.ts";
+import { dispatcherWorkflow } from "./lib/dispatcher.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -1171,3 +1172,6 @@ workflow(
 
 // The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
 experimentWorkflow(loop);
+
+// A project's dispatcher reads its ticket runs, so it is registered where they are.
+dispatcherWorkflow(loop, WORKFLOW);

@@ -32,6 +32,7 @@ import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type PullRequestListCursors,
+  type WorkflowQuestion,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
@@ -127,6 +128,22 @@ const HOOK_RUNS_PER_MINUTE = 60;
 const CANCEL_WAITS = Duration.seconds(30);
 const decodeTurnWatch = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnWatch));
 const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
+
+/** An open question as another run's step sees it: its name, kind, title and asking. */
+const questionSummary = (question: WorkflowQuestion | undefined) => {
+  if (question === undefined) return null;
+  const request = question.request;
+  const title =
+    request !== null && typeof request === "object" && !Array.isArray(request)
+      ? (request as { readonly title?: unknown }).title
+      : undefined;
+  return {
+    name: question.name,
+    kind: question.kind ?? null,
+    title: typeof title === "string" ? title : null,
+    asking: question.asking ?? null,
+  };
+};
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
@@ -1555,7 +1572,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
       }
-      return (yield* store.runsWhere({ ...filter, omitResult: true })).map((row) => ({
+      const rows = yield* store.runsWhere({ ...filter, omitResult: true });
+      const open = yield* questionsOf(
+        yield* store.requestsOf(
+          rows.filter((row) => row.status === "waiting").map((row) => row.run_id),
+        ),
+      );
+      const asked = new Map(open.map((question) => [question.runId, question]));
+      return rows.map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
         key: row.idempotency_key,
@@ -1566,6 +1590,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         subject: row.subject_json === null ? null : WorkflowStore.subjectOf(row.subject_json),
         startedAt: row.started_at,
         endedAt: row.ended_at,
+        updatedAt: row.updated_at,
+        pauses: Number(row.pauses),
+        question: questionSummary(asked.get(row.run_id)),
       }));
     }),
   };
