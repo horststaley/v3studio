@@ -151,6 +151,11 @@ const make = Effect.gen(function* () {
     );
 
   const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
+    api.standalone.builtIn === true
+      ? status(api, null, { token: "", fields: {} })
+      : stored(api, accountId);
+
+  const stored = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
     secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
       Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
       Effect.flatMap((stored) =>
@@ -244,6 +249,13 @@ const make = Effect.gen(function* () {
     "IssueTrackerConnections.connect",
   )(function* (input) {
     const api = yield* requireTracker(input.tracker);
+    if (api.standalone.builtIn === true) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: input.tracker,
+        reason: "failed",
+        detail: `${api.standalone.displayName} is part of this server and needs no credential.`,
+      });
+    }
     const addAccount = input.addAccount === true;
     const token = input.token;
     if (token === null) {

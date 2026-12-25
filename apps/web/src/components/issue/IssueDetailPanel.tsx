@@ -49,6 +49,7 @@ import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { isWebUrl } from "~/browser/webUrl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
@@ -86,7 +87,11 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  issueTrackerPresentation,
+  issueStatePresentation,
+  linkedPullRequestTarget,
+} from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -465,9 +470,10 @@ export function IssueDetailPanel({
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
-  const cwd =
-    projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
-      ?.workspaceRoot ?? "";
+  const project = projects.find(
+    (p) => p.environmentId === environmentId && p.id === reference.projectId,
+  );
+  const cwd = project?.workspaceRoot ?? "";
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
@@ -692,18 +698,25 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {isWebUrl(detail.url) ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : (
+              // A tracker kept by this server has no page of its own to open.
+              <span className={cn("shrink-0 font-medium", currentState.toneClassName)}>
+                {detail.displayKey}
+              </span>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -941,24 +954,32 @@ export function IssueDetailPanel({
             title={gt`Linked pull requests`}
           >
             <div className="flex flex-col gap-1">
-              {detail.linkedPullRequests.map((link) => (
-                <LinkedPullRequestRow
-                  key={`${link.repository}#${link.number}`}
-                  link={link}
-                  scope={detail.scope}
-                  onSelect={
-                    onSelectPullRequest
-                      ? () =>
-                          onSelectPullRequest({
-                            projectId: reference.projectId,
-                            ...(reference.host === undefined ? {} : { host: reference.host }),
-                            repository: link.repository,
-                            number: link.number,
-                          })
-                      : null
-                  }
-                />
-              ))}
+              {detail.linkedPullRequests.map((link) => {
+                const target = linkedPullRequestTarget(
+                  detail.tracker,
+                  reference.host,
+                  link.url,
+                  project?.repositoryIdentity?.canonicalKey,
+                );
+                return (
+                  <LinkedPullRequestRow
+                    key={link.url}
+                    link={link}
+                    scope={detail.scope}
+                    onSelect={
+                      onSelectPullRequest && target !== null
+                        ? () =>
+                            onSelectPullRequest({
+                              projectId: reference.projectId,
+                              ...target,
+                              repository: link.repository,
+                              number: link.number,
+                            })
+                        : null
+                    }
+                  />
+                );
+              })}
             </div>
           </PullRequestSection>
         ) : null}

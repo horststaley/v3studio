@@ -23225,6 +23225,23 @@
   "0d20e4ad54010fe6": "Pick a model",
   "dba53c16b76c885d": [["view"], " · taken by the ", ["role"], ", ", ["when"]],
   "a97d109a3db2a776": [["view"], " · taken by the ", ["role"], " at ", ["commit"], ", ", ["when"]],
+  "256c301edfd84456": "Kept on this server · no projects linked yet. Link a project to a prefix to list its issues.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kept on this server · ", ["count"], " project linked"],
+        "other": ["Kept on this server · ", ["count"], " projects linked"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "New issue",
+  "64b5c14d5a8933cd": "The issue could not be filed.",
+  "0985c6476cce7d11": ["Filed in ", ["target"], "."],
+  "88a7ffa18e532970": "Separated by commas",
+  "3ac8ed47fe50bd34": "Title",
+  "bcaa70bc48e8bf93": "File issue",
   "54c1dec35c84331a": "Taken at an unknown commit",
   "338400b91db413a5": ["Taken at an older commit, ", ["commit"]],
   "a9a3344f015d0be8": "No step of this run took a picture.",

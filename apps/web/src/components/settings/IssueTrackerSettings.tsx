@@ -93,7 +93,8 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
       {trackers.flatMap((tracker) => {
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
-        const canAddAccount = canAddAccounts && (tracker.connected || added.length > 0);
+        const canAddAccount =
+          canAddAccounts && tracker.builtIn !== true && (tracker.connected || added.length > 0);
         return [tracker, ...added].map((account) => (
           <TrackerRow
             // Drafts belong to one environment; switching must not carry them over.
@@ -230,65 +231,69 @@ function TrackerRow({
           {/* Locked while saving, so an edit made mid-request is not overwritten by the saved value. */}
           <fieldset disabled={!canEdit || busy} className="contents">
             <div className="px-3 pb-4 pt-1 sm:px-4">
-              <CredentialFieldRows
-                tracker={tracker}
-                inputId={inputId}
-                values={drafts}
-                onChange={setDrafts}
-              />
-              <SettingsRow
-                title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
-                description={
-                  <>
-                    <T>Stored on the server.</T>
-                    {tracker.credential.helpUrl ? (
+              {tracker.builtIn === true ? null : (
+                <>
+                  <CredentialFieldRows
+                    tracker={tracker}
+                    inputId={inputId}
+                    values={drafts}
+                    onChange={setDrafts}
+                  />
+                  <SettingsRow
+                    title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+                    description={
                       <>
-                        {" "}
-                        <InlineButton
-                          render={
-                            <a
-                              href={tracker.credential.helpUrl}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                            />
-                          }
-                        >
-                          <T>Create one</T>
-                          <ExternalLinkIcon aria-hidden className="size-3" />
-                        </InlineButton>
+                        <T>Stored on the server.</T>
+                        {tracker.credential.helpUrl ? (
+                          <>
+                            {" "}
+                            <InlineButton
+                              render={
+                                <a
+                                  href={tracker.credential.helpUrl}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                />
+                              }
+                            >
+                              <T>Create one</T>
+                              <ExternalLinkIcon aria-hidden className="size-3" />
+                            </InlineButton>
+                          </>
+                        ) : null}
+                        {failure && !failure.adding ? (
+                          <span className="block text-destructive">{failure.text}</span>
+                        ) : null}
                       </>
-                    ) : null}
-                    {failure && !failure.adding ? (
-                      <span className="block text-destructive">{failure.text}</span>
-                    ) : null}
-                  </>
-                }
-                control={
-                  <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                    <SecretInput
-                      id={inputId}
-                      size="sm"
-                      className="min-w-0 flex-1"
-                      configured={tracker.connected}
-                      value=""
-                      onCommit={(next) => {
-                        if (next.trim()) void submit(next.trim());
-                      }}
-                    />
-                    {tracker.connected ? (
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost-destructive"
-                        onClick={() => void submit(null)}
-                        aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    ) : null}
-                  </div>
-                }
-              />
+                    }
+                    control={
+                      <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+                        <SecretInput
+                          id={inputId}
+                          size="sm"
+                          className="min-w-0 flex-1"
+                          configured={tracker.connected}
+                          value=""
+                          onCommit={(next) => {
+                            if (next.trim()) void submit(next.trim());
+                          }}
+                        />
+                        {tracker.connected ? (
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost-destructive"
+                            onClick={() => void submit(null)}
+                            aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
+                          >
+                            <XIcon className="size-3.5" />
+                          </Button>
+                        ) : null}
+                      </div>
+                    }
+                  />
+                </>
+              )}
               {usable ? (
                 <ProjectBindings
                   environmentId={environmentId}

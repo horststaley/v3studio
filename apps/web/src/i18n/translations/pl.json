@@ -25170,6 +25170,25 @@
     ", ",
     ["when"]
   ],
+  "256c301edfd84456": "Przechowywane na tym serwerze · brak połączonych projektów. Połącz projekt z prefiksem, aby wyświetlić jego zgłoszenia.",
+  "f5b7dbdf554f9414": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przechowywane na tym serwerze · ", ["count"], " połączony projekt"],
+        "few": ["Przechowywane na tym serwerze · ", ["count"], " połączone projekty"],
+        "many": ["Przechowywane na tym serwerze · ", ["count"], " połączonych projektów"],
+        "other": ["Przechowywane na tym serwerze · ", ["count"], " połączonego projektu"]
+      }
+    ]
+  ],
+  "75ff4f50ae6b9bf4": "Nowe zgłoszenie",
+  "64b5c14d5a8933cd": "Nie udało się utworzyć zgłoszenia.",
+  "0985c6476cce7d11": ["Zostanie utworzone w ", ["target"], "."],
+  "88a7ffa18e532970": "Oddzielone przecinkami",
+  "3ac8ed47fe50bd34": "Tytuł",
+  "bcaa70bc48e8bf93": "Utwórz zgłoszenie",
   "54c1dec35c84331a": "Zrobione przy nieznanym commicie",
   "338400b91db413a5": ["Zrobione przy starszym commicie, ", ["commit"]],
   "a9a3344f015d0be8": "Żaden krok tego przebiegu nie zrobił zdjęcia.",
