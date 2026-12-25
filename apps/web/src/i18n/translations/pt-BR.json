@@ -23550,5 +23550,11 @@
   "0985c6476cce7d11": ["Será criada em ", ["target"], "."],
   "88a7ffa18e532970": "Separados por vírgulas",
   "3ac8ed47fe50bd34": "Título",
-  "bcaa70bc48e8bf93": "Criar issue"
+  "bcaa70bc48e8bf93": "Criar issue",
+  "54c1dec35c84331a": "Tirada em um commit desconhecido",
+  "338400b91db413a5": ["Tirada em um commit anterior, ", ["commit"]],
+  "a9a3344f015d0be8": "Nenhuma etapa desta execução tirou uma imagem.",
+  "008e855a5df2d382": "Imagens da execução",
+  "a03f4118d6378001": "Tirada enquanto era construído",
+  "d1e29b1e2b3d7e01": ["Tirada enquanto os pontos da rodada ", ["round"], " eram corrigidos"]
 }

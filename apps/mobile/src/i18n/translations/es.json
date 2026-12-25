@@ -13767,5 +13767,11 @@
         "other": ["Guardado en este servidor · ", ["count"], " proyectos vinculados"]
       }
     ]
-  ]
+  ],
+  "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
+  "008e855a5df2d382": "Imágenes de la ejecución",
+  "f896c412b1f4ca11": "Tomada en un commit desconocido",
+  "45c74031b8664ea2": ["Tomada en un commit anterior, ", { "i": 1, "v": "v" }],
+  "acffdc2d09231f55": "Tomada mientras se construía",
+  "a5a5dca20b8eb559": ["Tomada mientras se corregían los puntos de la ronda ", { "i": 1, "v": "v" }]
 }

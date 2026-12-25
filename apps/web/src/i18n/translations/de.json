@@ -23623,5 +23623,11 @@
   "0985c6476cce7d11": ["Wird angelegt in ", ["target"], "."],
   "88a7ffa18e532970": "Durch Kommas getrennt",
   "3ac8ed47fe50bd34": "Titel",
-  "bcaa70bc48e8bf93": "Issue anlegen"
+  "bcaa70bc48e8bf93": "Issue anlegen",
+  "54c1dec35c84331a": "Bei einem unbekannten Commit aufgenommen",
+  "338400b91db413a5": ["Bei einem älteren Commit aufgenommen, ", ["commit"]],
+  "a9a3344f015d0be8": "Kein Schritt dieses Laufs hat ein Bild aufgenommen.",
+  "008e855a5df2d382": "Bilder des Laufs",
+  "a03f4118d6378001": "Aufgenommen, während es gebaut wurde",
+  "d1e29b1e2b3d7e01": ["Aufgenommen, während die Punkte aus Runde ", ["round"], " behoben wurden"]
 }

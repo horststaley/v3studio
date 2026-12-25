@@ -23649,5 +23649,11 @@
   "0985c6476cce7d11": ["Créé dans ", ["target"], "."],
   "88a7ffa18e532970": "Séparés par des virgules",
   "3ac8ed47fe50bd34": "Titre",
-  "bcaa70bc48e8bf93": "Créer le ticket"
+  "bcaa70bc48e8bf93": "Créer le ticket",
+  "54c1dec35c84331a": "Prise à un commit inconnu",
+  "338400b91db413a5": ["Prise à un commit antérieur, ", ["commit"]],
+  "a9a3344f015d0be8": "Aucune étape de cette exécution n'a pris d'image.",
+  "008e855a5df2d382": "Images de l'exécution",
+  "a03f4118d6378001": "Prise pendant la construction",
+  "d1e29b1e2b3d7e01": ["Prise pendant la correction des points du tour ", ["round"]]
 }

@@ -23544,5 +23544,11 @@
   "0985c6476cce7d11": ["Se creará en ", ["target"], "."],
   "88a7ffa18e532970": "Separadas por comas",
   "3ac8ed47fe50bd34": "Título",
-  "bcaa70bc48e8bf93": "Crear incidencia"
+  "bcaa70bc48e8bf93": "Crear incidencia",
+  "54c1dec35c84331a": "Tomada en un commit desconocido",
+  "338400b91db413a5": ["Tomada en un commit anterior, ", ["commit"]],
+  "a9a3344f015d0be8": "Ningún paso de esta ejecución tomó una imagen.",
+  "008e855a5df2d382": "Imágenes de la ejecución",
+  "a03f4118d6378001": "Tomada mientras se construía",
+  "d1e29b1e2b3d7e01": ["Tomada mientras se corregían los puntos de la ronda ", ["round"]]
 }

@@ -23385,5 +23385,11 @@
   "0985c6476cce7d11": ["Skapas i ", ["target"], "."],
   "88a7ffa18e532970": "Separerade med kommatecken",
   "3ac8ed47fe50bd34": "Titel",
-  "bcaa70bc48e8bf93": "Skapa ärende"
+  "bcaa70bc48e8bf93": "Skapa ärende",
+  "54c1dec35c84331a": "Tagen vid en okänd commit",
+  "338400b91db413a5": ["Tagen vid en äldre commit, ", ["commit"]],
+  "a9a3344f015d0be8": "Inget steg i den här körningen tog en bild.",
+  "008e855a5df2d382": "Körningens bilder",
+  "a03f4118d6378001": "Tagen medan den byggdes",
+  "d1e29b1e2b3d7e01": ["Tagen medan punkterna från omgång ", ["round"], " åtgärdades"]
 }
