@@ -45,6 +45,8 @@ export const WorkflowSettingsField = Schema.Struct({
   default: Schema.optional(Schema.Json),
   /** The field may be left empty. */
   optional: Schema.Boolean,
+  /** What leaving an optional field empty means, said in place of "Use the server's default". */
+  empty: Schema.optionalKey(Schema.String),
   /**
    * A change loosens a check, so it waits for the owner's confirmation at the warden. Until the
    * app can ask for that, such a field is shown and never changed here.

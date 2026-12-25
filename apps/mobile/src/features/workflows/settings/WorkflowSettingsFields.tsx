@@ -591,7 +591,7 @@ function ModelRow({
         value={
           selection === null
             ? field.optional
-              ? gt`Server's default`
+              ? (field.empty ?? gt`Server's default`)
               : gt`Pick a model`
             : [option?.label ?? selection.model, ...traits].join(" · ")
         }
@@ -620,7 +620,7 @@ function ModelRow({
           onPress={() => onChange(undefined)}
         >
           <Text className="text-sm text-primary">
-            <T>Use the server's default</T>
+            {field.empty ?? <T>Use the server's default</T>}
           </Text>
         </Pressable>
       ) : null}

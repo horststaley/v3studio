@@ -189,6 +189,14 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
     shared({ kind: "model-slots", fixedNames: "yes" }),
     `field "a"'s fixedNames is true or false`,
   );
+  // What an empty optional field means is said in its place; only an optional field has it.
+  assert.strictEqual(
+    declare("loop", shared({ kind: "model", optional: true, empty: "Opus on the builder's" }))
+      .declaration.shared[0]?.empty,
+    "Opus on the builder's",
+  );
+  wrong(shared({ kind: "model", empty: "Opus" }), "only an optional field says what empty means");
+  wrong(shared({ kind: "model", optional: true, empty: 5 }), `field "a"'s empty is text`);
   wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
 });

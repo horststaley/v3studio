@@ -1513,7 +1513,15 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
             }
           }}
         >
-          {field.optional ? <T>Use the server's default · Pick a model</T> : <T>Pick a model</T>}
+          {!field.optional ? (
+            <T>Pick a model</T>
+          ) : field.empty === undefined ? (
+            <T>Use the server's default · Pick a model</T>
+          ) : (
+            <>
+              {field.empty} · <T>Pick a model</T>
+            </>
+          )}
         </Button>
       ) : (
         <>
@@ -1561,7 +1569,7 @@ function ModelControl({ environmentId, field, value, project, disabled, onChange
           )}
           {field.optional && !disabled ? (
             <Button size="sm" variant="ghost" onClick={() => onChange(undefined)}>
-              {gt`Use the server's default`}
+              {field.empty ?? gt`Use the server's default`}
             </Button>
           ) : null}
         </>

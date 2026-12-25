@@ -279,7 +279,7 @@ What a maintainer could get wrong:
   in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
   batch took which events, so a batch run again after a restart sends the same ones, and journals
   the message. Never move that bookkeeping into memory.
-- One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
+- One message a batch, at most "Messages an hour" in any hour: past it the run sleeps until the
   oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
   or background work is tried again each minute, for a day; a thread that took no wake by then ends

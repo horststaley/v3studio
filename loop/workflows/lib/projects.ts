@@ -201,7 +201,7 @@ const MERGING = "Merging";
 const BRIEFS = "Briefs";
 const PROVING = "Proving";
 const DISPATCHER = "Project dispatcher";
-/** A dispatcher's "Runs at a time" and "Wakes an hour" when the settings name none. */
+/** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
 
@@ -549,21 +549,22 @@ export const LOOP = {
     dispatcher: {
       kind: "switch",
       title: "Project dispatcher",
-      help: "A thread of its own, in a loop box, that its runs wake when one ends, fails, pauses or asks you, and when runs are short of tickets",
+      help: "One thread that looks after this project's tickets. It gets a message when a run ends, fails or needs you, and when it's time to pick more tickets.",
       default: false,
       group: DISPATCHER,
     },
     dispatcher_model: {
       kind: "model",
       title: "Its model",
-      help: "None is Opus 5.5 on the builder's provider",
+      help: "Opus 5.5 with the builder's provider, unless you pick another.",
       optional: true,
+      empty: "Opus 5.5 with the builder's provider",
       group: DISPATCHER,
     },
     dispatcher_runs: {
       kind: "number",
       title: "Runs at a time",
-      help: "It is woken when fewer ticket runs than this are going and no ready ticket is left",
+      help: "How many tickets it keeps going. It gets a message when fewer are running and no ready ticket is left.",
       min: 1,
       max: 20,
       default: DISPATCHER_RUNS,
@@ -571,8 +572,8 @@ export const LOOP = {
     },
     dispatcher_wakes: {
       kind: "number",
-      title: "Wakes an hour",
-      help: "The most messages its runs send it in an hour; more wait for the next",
+      title: "Messages an hour",
+      help: "The most messages it gets in an hour. The rest wait.",
       min: 1,
       max: 60,
       default: DISPATCHER_WAKES,
@@ -581,14 +582,14 @@ export const LOOP = {
     dispatcher_thread: {
       kind: "text",
       title: "Its thread",
-      help: "The id of an earlier dispatcher thread of this project to go on in; none goes on in the last one, or starts one",
+      help: "Leave empty to keep its current thread. To go back to an earlier one, paste that thread's id.",
       optional: true,
       group: DISPATCHER,
     },
     brief_dispatcher: {
       kind: "long-text",
       title: "Its brief",
-      help: "What it is for and how to work, in your words; none gives the default",
+      help: "What you want from it, in your own words. Leave empty for the standard brief.",
       optional: true,
       group: DISPATCHER,
     },
