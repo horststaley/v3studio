@@ -302,6 +302,10 @@
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
     },
+    "./state/needs-you": {
+      "types": "./src/state/needsYou.ts",
+      "default": "./src/state/needsYou.ts"
+    },
     "./state/connections": {
       "types": "./src/state/connections.ts",
       "default": "./src/state/connections.ts"
