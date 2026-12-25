@@ -76,13 +76,8 @@ import {
   WorkflowReferencePanel,
 } from "./WorkflowReferences";
 import WorkflowThreadPane from "./WorkflowThreadPane";
-import {
-  RelativeLabel,
-  WorkflowChip,
-  WorkflowQuestionPictures,
-  WorkflowRunFeed,
-  type WorkflowThreadTarget,
-} from "./WorkflowRunFeed";
+import { RelativeLabel, WorkflowQuestionPictures } from "./WorkflowQuestionCard";
+import { WorkflowChip, WorkflowRunFeed, type WorkflowThreadTarget } from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
@@ -2117,7 +2112,7 @@ function LinkedViewer({
 }
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
-function Evidence({
+export function Evidence({
   steps: all,
   run,
 }: {
