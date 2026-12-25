@@ -140,6 +140,8 @@ export const merge = (
     readonly head: string;
     readonly ticket: string;
     readonly why: string;
+    /** More on what was approved, which the title, cut short, could lose. */
+    readonly note?: string;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -154,8 +156,7 @@ export const merge = (
       choices: [
         {
           value: "Merge",
-          description:
-            "CI passed and both reviewers approved this head. Merge it once the gate passes.",
+          description: `CI passed and both reviewers approved this head. Merge it once the gate passes.${asked.note === undefined || asked.note === "" ? "" : ` ${asked.note}`}`,
         },
         { value: "Hold", description: "Don't merge it; the run stops." },
       ],
@@ -174,7 +175,8 @@ export const merge = (
 
 /** What the owner said to a run whose reviews don't settle. */
 export type GoOn =
-  | { readonly kind: "stop" }
+  /** `unanswered` when the question timed out or was withdrawn, not answered `Stop`. */
+  | { readonly kind: "stop"; readonly unanswered?: true }
   /** `instruction` is the owner's own words; `dropped` an instruction no signed-in app sent. */
   | { readonly kind: "go"; readonly instruction?: string; readonly dropped?: true };
 
@@ -189,7 +191,8 @@ const goOn = (
   }>,
 ): GoOn => {
   const choice = chosen(answer);
-  if (choice === undefined || choice === "Stop" || Option.isNone(answer)) return { kind: "stop" };
+  if (choice === undefined || Option.isNone(answer)) return { kind: "stop", unanswered: true };
+  if (choice === "Stop") return { kind: "stop" };
   if (choice !== INSTRUCT) return { kind: "go" };
   const { reason, answeredBySession: session } = answer.value;
   // Only an app the owner signed in to records a session: the CLI, an MCP client or a thread

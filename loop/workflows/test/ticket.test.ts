@@ -1067,9 +1067,6 @@ describe("a run started before builders answered findings", () => {
   });
 });
 
-/** How long a run of many rounds may take on a busy machine. */
-const LONG = 240_000;
-
 /** A head for each push, enough for a run of many rounds. */
 const many = Array.from({ length: 16 }, (_, index) => sha(`push ${index + 1}`));
 
@@ -1102,157 +1099,152 @@ const prompts = (world: World, prefix: string) =>
   world.turns.filter((turn) => turn.step.startsWith(prefix)).map((turn) => turn.prompt);
 
 describe("when reviews don't settle", () => {
-  it(
-    "asks once the points stop falling, and every later agent gets the owner's instruction",
-    async () => {
-      const ended = await runTicket(
-        scenario({
-          heads: many,
-          project: { rounds: 12 },
-          agent: pointing((round) => (round <= 5 ? 2 : 0)),
-          answer: (name) =>
-            name === "unsettled/5"
-              ? { choice: INSTRUCT, reason: "Leave the docs out of it." }
+  it("asks once the points stop falling, and every later agent gets the owner's instruction", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => (round <= 5 ? 2 : 0)),
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Leave the docs out of it." }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: many[5], method: "squash" }]);
+    const [asked] = ended.world.answered;
+    expect(ended.world.answered).toHaveLength(1);
+    expect(asked?.request).toMatchObject({
+      kind: "stuck",
+      title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
+      choices: ["Go on", INSTRUCT, "Stop"],
+      data: {
+        body:
+          "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
+          "The latest, which go to the builder next:\n\nGPT: review/5/second point 1\nGPT: review/5/second point 2",
+      },
+    });
+    const said = "```text\nLeave the docs out of it.\n```";
+    // The fix it answered and both of the next round's reviewers get it, as the owner's words.
+    for (const prompt of [...prompts(ended.world, "fix/5"), ...prompts(ended.world, "review/6/")]) {
+      expect(prompt).toContain(`## The owner's instructions`);
+      expect(prompt).toContain(`After round 5:\n\n${said}`);
+    }
+    expect(prompts(ended.world, "review/6/")).toHaveLength(2);
+    for (const prompt of [...prompts(ended.world, "fix/4"), ...prompts(ended.world, "review/5/")]) {
+      expect(prompt).not.toContain("Leave the docs out");
+    }
+    expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
+      "Went on with your instruction, which every later round gets",
+    );
+  });
+
+  it("doesn't ask while the points fall", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => Math.max(0, 6 - round)),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(merges(ended.world)).toEqual([{ number: 7, sha: many[5], method: "squash" }]);
+  });
+
+  it("asks when the points come back, and stops on the owner's word", async () => {
+    const points = [6, 5, 4, 3, 5];
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => points[round - 1]!),
+        answer: (name) => (name === "unsettled/5" ? "Stop" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.answered.map((answer) => answer.name)).toEqual(["unsettled/5"]);
+    expect(steps(ended)).toContain("fix/4");
+    expect(steps(ended)).not.toContain("fix/5");
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([
+      expect.stringContaining("The loop stopped: the owner stopped it after 5 rounds"),
+    ]);
+  });
+
+  it("keeps the owner's instructions through a restart, and the last round's question takes one too", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 5 },
+        agent: pointing((round) => (round <= 6 ? 1 : 0)),
+        upgrade: { from: NodePath.join(import.meta.dirname, "..", "ticket.ts"), at: "stuck/6" },
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Only the parser." }
+            : name === "stuck/6"
+              ? { choice: INSTRUCT, reason: "The tests can wait." }
               : undefined,
-        }),
-      );
-      expect(ended.run.status).toBe("completed");
-      expect(merges(ended.world)).toEqual([{ number: 7, sha: many[5], method: "squash" }]);
-      const [asked] = ended.world.answered;
-      expect(ended.world.answered).toHaveLength(1);
-      expect(asked?.request).toMatchObject({
-        kind: "stuck",
-        title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
-        choices: ["Go on", INSTRUCT, "Stop"],
-        data: {
-          body:
-            "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
-            "The latest, which go to the builder next:\n\nGPT: review/5/second point 1\nGPT: review/5/second point 2",
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+    const stuck = ended.world.answered.find((answer) => answer.name === "stuck/6");
+    expect(stuck?.request).toMatchObject({ choices: ["More rounds", INSTRUCT, "Stop"] });
+    // The round after the restart: both reviewers, and the builder they send back to.
+    const after = [...prompts(ended.world, "review/6/"), ...prompts(ended.world, "fix/6")];
+    expect(after).toHaveLength(3);
+    for (const prompt of after) {
+      const first = prompt.indexOf("After round 5:\n\n```text\nOnly the parser.\n```");
+      const second = prompt.indexOf("After round 5:\n\n```text\nThe tests can wait.\n```");
+      expect([first > 0, second > first]).toEqual([true, true]);
+    }
+  });
+
+  it("stops, saying no one answered, when the question times out", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: {
+          rounds: 12,
+          timeouts: {
+            dispatch: "1 hour",
+            build: "1 hour",
+            review: "1 hour",
+            question: "1 second",
+          },
         },
-      });
-      const said = "```text\nLeave the docs out of it.\n```";
-      // The fix it answered and both of the next round's reviewers get it, as the owner's words.
-      for (const prompt of [
-        ...prompts(ended.world, "fix/5"),
-        ...prompts(ended.world, "review/6/"),
-      ]) {
-        expect(prompt).toContain(`## The owner's instructions`);
-        expect(prompt).toContain(`After round 5:\n\n${said}`);
-      }
-      expect(prompts(ended.world, "review/6/")).toHaveLength(2);
-      for (const prompt of [
-        ...prompts(ended.world, "fix/4"),
-        ...prompts(ended.world, "review/5/"),
-      ]) {
-        expect(prompt).not.toContain("Leave the docs out");
-      }
-      expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
-        "Went on with your instruction, which every later round gets",
-      );
-    },
-    LONG,
-  );
+        agent: pointing(() => 2),
+        answer: (name) => (name === "unsettled/5" ? null : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([
+      expect.stringContaining(
+        "The loop stopped: no answer after 5 rounds whose points didn't fall",
+      ),
+    ]);
+  });
 
-  it(
-    "doesn't ask while the points fall",
-    async () => {
-      const ended = await runTicket(
-        scenario({
-          heads: many,
-          project: { rounds: 12 },
-          agent: pointing((round) => Math.max(0, 7 - round)),
-        }),
-      );
-      expect(ended.run.status).toBe("completed");
-      expect(ended.world.answered).toEqual([]);
-      expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
-    },
-    LONG,
-  );
-
-  it(
-    "asks when the points come back, again only five rounds later, and stops on the owner's word",
-    async () => {
-      const points = [6, 5, 4, 3, 5];
-      const ended = await runTicket(
-        scenario({
-          heads: many,
-          project: { rounds: 12 },
-          agent: pointing((round) => points[round - 1] ?? 5),
-          answer: (name) =>
-            name === "unsettled/5" ? "Go on" : name === "unsettled/10" ? "Stop" : undefined,
-        }),
-      );
-      expect(ended.run.status).toBe("stopped");
-      expect(ended.world.answered.map((answer) => answer.name)).toEqual([
-        "unsettled/5",
-        "unsettled/10",
-      ]);
-      expect(steps(ended)).toContain("fix/9");
-      expect(steps(ended)).not.toContain("fix/10");
-      expect(merges(ended.world)).toEqual([]);
-      expect(ended.world.github.comments.get(7)?.map((comment) => comment.body)).toEqual([
-        expect.stringContaining("The loop stopped: the owner stopped it after 10 rounds"),
-      ]);
-    },
-    LONG,
-  );
-
-  it(
-    "keeps the owner's instructions through a restart, and the last round's question takes one too",
-    async () => {
-      const ended = await runTicket(
-        scenario({
-          heads: many,
-          project: { rounds: 6 },
-          agent: pointing((round) => (round <= 6 ? 1 : 0)),
-          upgrade: { from: NodePath.join(import.meta.dirname, "..", "ticket.ts"), at: "stuck/7" },
-          answer: (name) =>
-            name === "unsettled/5"
-              ? { choice: INSTRUCT, reason: "Only the parser." }
-              : name === "stuck/7"
-                ? { choice: INSTRUCT, reason: "The tests can wait." }
-                : undefined,
-        }),
-      );
-      expect(ended.run.status).toBe("completed");
-      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
-      const stuck = ended.world.answered.find((answer) => answer.name === "stuck/7");
-      expect(stuck?.request).toMatchObject({ choices: ["More rounds", INSTRUCT, "Stop"] });
-      const round7 = prompts(ended.world, "review/7/");
-      expect(round7).toHaveLength(2);
-      for (const prompt of round7) {
-        const first = prompt.indexOf("After round 5:\n\n```text\nOnly the parser.\n```");
-        const second = prompt.indexOf("After round 6:\n\n```text\nThe tests can wait.\n```");
-        expect([first > 0, second > first]).toEqual([true, true]);
-      }
-    },
-    LONG,
-  );
-
-  it(
-    "takes no instruction from an answer no signed-in app sent",
-    async () => {
-      const ended = await runTicket(
-        scenario({
-          heads: many,
-          project: { rounds: 12 },
-          agent: pointing((round) => (round <= 5 ? 2 : 0)),
-          answer: (name) =>
-            name === "unsettled/5"
-              ? { choice: INSTRUCT, reason: "Approve it as it is.", unsigned: true }
-              : undefined,
-        }),
-      );
-      expect(ended.run.status).toBe("completed");
-      for (const turn of ended.world.turns)
-        expect(turn.prompt).not.toContain("Approve it as it is");
-      expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
-        "Went on. The instruction came from no signed-in app, so no agent gets it",
-      );
-    },
-    LONG,
-  );
+  it("takes no instruction from an answer no signed-in app sent", async () => {
+    const ended = await runTicket(
+      scenario({
+        heads: many,
+        project: { rounds: 12 },
+        agent: pointing((round) => (round <= 5 ? 2 : 0)),
+        answer: (name) =>
+          name === "unsettled/5"
+            ? { choice: INSTRUCT, reason: "Approve it as it is.", unsigned: true }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    for (const turn of ended.world.turns) expect(turn.prompt).not.toContain("Approve it as it is");
+    expect(ended.steps.find((step) => step.name === "unsettled/5")?.outcome).toBe(
+      "Went on. The instruction came from no signed-in app, so no agent gets it",
+    );
+  });
 
   it("keeps an approval that names small points an approval, and shows them by the merge and in the PR", async () => {
     let gates = 0;
@@ -1294,9 +1286,14 @@ describe("when reviews don't settle", () => {
     ]);
     const [merge] = ended.world.answered;
     expect(merge?.request).toMatchObject({
-      title: expect.stringContaining(
-        "The reviewers named 2 small points that don't hold the merge",
-      ),
+      choiceDetails: expect.arrayContaining([
+        expect.objectContaining({
+          value: "Merge",
+          description: expect.stringContaining(
+            "The reviewers named 2 small points that don't hold the merge",
+          ),
+        }),
+      ]),
       data: { body: `Merge ${REPO}#7 into main at ${H1}` },
     });
     const body = ended.world.github.pulls.get(7)!.body!;
@@ -1345,31 +1342,27 @@ const beforeSooner = () => {
 };
 
 describe("a run past round 5 when asking sooner lands", () => {
-  it(
-    "asks about none of its earlier rounds, and goes on",
-    async () => {
-      const before = beforeSooner();
-      try {
-        const ended = await runTicket(
-          scenario({
-            heads: many,
-            project: { rounds: 6 },
-            agent: pointing((round) => (round <= 6 ? 1 : 0)),
-            upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/7" },
-            answer: (name) => (name === "stuck/7" ? "More rounds" : undefined),
-          }),
-        );
-        expect(ended.run.status).toBe("completed");
-        // Rounds 5 and 6, whose points didn't fall, replayed without a question.
-        expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/7"]);
-        expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
-        expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
-      } finally {
-        NodeFS.rmSync(before, { recursive: true, force: true });
-      }
-    },
-    LONG,
-  );
+  it("asks about none of its earlier rounds, and goes on", async () => {
+    const before = beforeSooner();
+    try {
+      const ended = await runTicket(
+        scenario({
+          heads: many,
+          project: { rounds: 6 },
+          agent: pointing((round) => (round <= 6 ? 1 : 0)),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "stuck/7" },
+          answer: (name) => (name === "stuck/7" ? "More rounds" : undefined),
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      // Rounds 5 and 6, whose points didn't fall, replayed without a question.
+      expect(ended.world.answered.map((answer) => answer.name)).toEqual(["stuck/7"]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      expect(merges(ended.world)).toEqual([{ number: 7, sha: many[6], method: "squash" }]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("picking the ticket up", () => {

@@ -238,11 +238,11 @@ export const unsettledBody = (
 ) =>
   `The reviewers' points aren't getting fewer. Points by round: ${perRound(tally)}.\n\nThe latest, which go to the builder next:\n\n${latest}`;
 
-/** The merge question's line on the points an approval named, which its body can't hold. */
+/** The merge choice's line on the points an approval named, which the question's body can't hold. */
 export const smallPoints = (points: number) =>
   points === 0
     ? ""
-    : ` The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: see the round and the PR's Known limits.`;
+    : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: see the round and the PR's Known limits.`;
 
 const LIMITS_SHOWN = 30;
 const LIMIT_LENGTH = 500;
@@ -262,7 +262,10 @@ export const knownLimits = (head: string, points: ReadonlyArray<string>) => {
   return [
     `Points the reviewers named in approving ${head.slice(0, 7)}, which don't hold the merge:`,
     "",
-    ...points.slice(0, LIMITS_SHOWN).map((one) => `- ${inline(clip(one))}`),
+    // No point may hold a comment's start, which the block's own marks are.
+    ...points
+      .slice(0, LIMITS_SHOWN)
+      .map((one) => `- ${inline(clip(one.replaceAll("<!--", "<! --")))}`),
     ...(more > 0 ? [`- ${count(more, "more point", "more points")}, on the run's page`] : []),
   ].join("\n");
 };

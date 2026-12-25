@@ -157,8 +157,8 @@ export interface Scenario {
   readonly worktree?: (turn: Turn) => string | undefined;
   /**
    * The owner's answer to each question, by name, with a reason where the choice needs one;
-   * undefined is a question the test didn't expect. `unsigned` is sent as the CLI sends it, from
-   * no signed-in app.
+   * undefined is a question the test didn't expect, and null one left to time out. `unsigned` is
+   * sent as the CLI sends it, from no signed-in app.
    */
   readonly answer: (
     name: string,
@@ -166,6 +166,7 @@ export interface Scenario {
   ) =>
     | string
     | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
+    | null
     | undefined;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
@@ -945,6 +946,7 @@ export const runTicket = async (scenario: Scenario) => {
             new Error(`The run asked ${name}, which the test didn't expect.`),
           );
         }
+        if (given === null) continue;
         const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
         world.answered.push({ name, choice: answer.choice, request: question.request });
         yield* workflows.answer(

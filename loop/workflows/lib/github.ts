@@ -354,10 +354,16 @@ export const withKnownLimits = (description: string, lines: string, start: strin
   const from = description.indexOf(start);
   const to = from === -1 ? -1 : description.indexOf(end, from);
   if (to !== -1) return description.slice(0, from) + block + description.slice(to + end.length);
-  const heading = /^#{1,6} Known limits[ \t]*$/im.exec(description);
-  if (heading !== null) {
-    const after = heading.index + heading[0].length;
-    return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
+  // The heading outside any fenced block, where an example could show one.
+  let fenced = false;
+  let at = 0;
+  for (const line of description.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    else if (!fenced && /^#{1,6} Known limits[ \t]*$/i.test(line)) {
+      const after = at + line.length;
+      return `${description.slice(0, after)}\n\n${block}${description.slice(after)}`;
+    }
+    at += line.length + 1;
   }
   return `${description.trimEnd()}\n\n## Known limits\n\n${block}\n`;
 };

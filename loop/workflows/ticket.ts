@@ -527,6 +527,7 @@ export const ticket = workflow(
       pr,
       ticket: ticketText,
       branch,
+      instructions,
       builder,
       remember: (thread) => remember(run.id, thread),
     });
@@ -534,7 +535,7 @@ export const ticket = workflow(
     // A question's name is used once in a run, and the warden reads `merge/<head>` alone.
     const askedHeads = new Set<string>();
     /** Asks the owner whether to merge `head`, once a head, and stops unless they say merge. */
-    const askMerge = Effect.fn(function* (round: number, head: string, why: string) {
+    const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
       askedHeads.add(head);
       const answer = yield* cards.merge(
         {
@@ -543,6 +544,7 @@ export const ticket = workflow(
           head,
           ticket: facts.displayKey,
           why,
+          note: words.smallPoints(small),
           timeout: span(p.timeouts.question),
         },
         { title: "Asks you whether to merge", group: words.round(round) },
@@ -638,11 +640,7 @@ export const ticket = workflow(
         if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
         }
-        yield* askMerge(
-          round,
-          head,
-          proving.mergeWhy(proofs, head, `${held}${words.smallPoints(small)}`),
-        );
+        yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
       }
       for (let attempt = 1; ; attempt++) {
         const gated = yield* step(
@@ -717,11 +715,8 @@ export const ticket = workflow(
           yield* askMerge(
             round,
             head,
-            proving.mergeWhy(
-              proofs,
-              head,
-              `The gate needs your answer.${words.smallPoints(small)}`,
-            ),
+            proving.mergeWhy(proofs, head, "The gate needs your answer."),
+            small,
           );
           continue;
         }
@@ -872,7 +867,9 @@ export const ticket = workflow(
           );
           if (said.kind === "stop") {
             return yield* stopWith(
-              `the owner stopped it after ${round} rounds`,
+              said.unanswered === true
+                ? `no answer after ${round} rounds whose points didn't fall`
+                : `the owner stopped it after ${round} rounds`,
               `unsettled/${round}`,
             );
           }
@@ -890,27 +887,6 @@ export const ticket = workflow(
         // A builder that pushed nothing leaves the head the round just reviewed.
         pending = fixed.head === head ? undefined : "fix";
         continue;
-      }
-      if (proofs !== undefined) {
-        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
-        if (proven.kind === "moved") {
-          pending = "moved";
-          continue;
-        }
-        if (proven.kind === "refuted") {
-          last = proven.findings
-            .map((finding) => `${finding.reviewer}: ${finding.summary}`)
-            .join("\n");
-          const fixed = yield* sendBack(
-            `fix/${round}`,
-            { kind: "review", findings: proven.findings },
-            words.round(round),
-            head,
-          );
-          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
-          pending = fixed.head === head ? undefined : "fix";
-          continue;
-        }
       }
       // Points an approval named don't hold the merge: they go to the PR's Known limits.
       const small = verdicts.flatMap(({ reviewer, verdict }) =>
@@ -938,6 +914,27 @@ export const ticket = workflow(
             end: keys.commentMarker(run.id, "limits/end"),
           }),
         );
+      }
+      if (proofs !== undefined) {
+        const proven = yield* proving.afterApproval(proofs, round, head, words.round(round));
+        if (proven.kind === "moved") {
+          pending = "moved";
+          continue;
+        }
+        if (proven.kind === "refuted") {
+          last = proven.findings
+            .map((finding) => `${finding.reviewer}: ${finding.summary}`)
+            .join("\n");
+          const fixed = yield* sendBack(
+            `fix/${round}`,
+            { kind: "review", findings: proven.findings },
+            words.round(round),
+            head,
+          );
+          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
+          pending = fixed.head === head ? undefined : "fix";
+          continue;
+        }
       }
       const held = yield* screensSeen(round, head);
       if (held === "moved") {

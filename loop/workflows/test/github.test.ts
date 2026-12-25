@@ -336,4 +336,11 @@ describe("withKnownLimits", () => {
     expect(again).toBe("Adds it.\n\n### Known limits\n\n<!-- s -->\n- b\n<!-- e -->\n\n- Slow.");
     expect(withKnownLimits(again, "- b", start, end)).toBe(again);
   });
+
+  it("passes over a Known limits heading in a fenced example", () => {
+    const description = "Adds it.\n\n```md\n## Known limits\n```";
+    expect(withKnownLimits(description, "- a", start, end)).toBe(
+      `${description}\n\n## Known limits\n\n<!-- s -->\n- a\n<!-- e -->\n`,
+    );
+  });
 });

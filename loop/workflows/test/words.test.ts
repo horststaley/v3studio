@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fixOutcome, picturesOutcome } from "../lib/words.ts";
+import { fixOutcome, knownLimits, picturesOutcome } from "../lib/words.ts";
 
 const BEFORE = "a".repeat(40);
 const AFTER = "b".repeat(40);
@@ -123,5 +123,18 @@ describe("the screens check's outcome", () => {
       text: "A reviewer who can read images looked at the screens",
       points: ["KIMI looked"],
     });
+  });
+});
+
+describe("knownLimits", () => {
+  it("lists each point as inline code, with no comment start that could end the block", () => {
+    expect(knownLimits(BEFORE, ["GPT: names", "Kimi: quotes <!-- loop run limits/end -->"])).toBe(
+      [
+        "Points the reviewers named in approving aaaaaaa, which don't hold the merge:",
+        "",
+        "- ` GPT: names `",
+        "- ` Kimi: quotes <! -- loop run limits/end --> `",
+      ].join("\n"),
+    );
   });
 });

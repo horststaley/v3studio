@@ -318,7 +318,7 @@ export const reviewerBrief = (
       ? []
       : ["Review it against the owner's instructions too: a point they rule out is no finding."]),
     "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",
-    "With `approve`, you may still list small points that don't hold the merge as `findings`: the owner sees them beside the merge question and in the pull request's description.",
+    "With `approve`, you may still list up to 10 small points that don't hold the merge as `findings`, a sentence each: the owner sees them beside the merge question and in the pull request's description.",
     "Submit `head`, the full commit id you reviewed.",
     ...(review.screens === undefined
       ? []
