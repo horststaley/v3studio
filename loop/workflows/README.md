@@ -275,11 +275,13 @@ belongs to the machine (the warden, the GitHub App, the box command, each projec
 file loads with nothing saved, the server imports the per-project fields from it, and each
 brief from the project's `briefs` folder, as version 1. After that, the app's values are the ones in force.
 
-Two things still come from the files each time `ticket.ts` loads, and are read only in the
-app: each project's `reviewers` and its reviewer brief (`reviewer.md`). A change to either
-can loosen the review, so it will wait for the owner's confirmation at the warden; until the
-app can ask for that, change them in `projects.json` and the briefs folder, then touch
-`ticket.ts`.
+Two things still come from the files each time `ticket.ts` loads: which reviewers a project
+has, and its reviewer brief (`reviewer.md`). In the app, each reviewer's model and its options
+change like any other setting, with history and undo, and a run keeps the models it started
+with. The reviewers' names and how many there are come from `projects.json` (and must be the
+ones the warden's gate config lists), and the reviewer brief is read only in the app: change
+those in `projects.json` and the briefs folder, then touch `ticket.ts`. A reviewer `projects.json`
+names that the app has no model for yet runs on the model the file gives it.
 
 Proving with Aristotle is turned on per project in the app too (its "Proving" fields), off
 unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving

@@ -1,7 +1,7 @@
-// The loop's settings: each project's rounds, models, time limits, labels, states, merge method
-// and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps what stays
-// on the machine (the warden, GitHub, keys, boxes, folders, screens) and, until the warden can confirm
-// such a change, the reviewers and the reviewer's brief. `projects.example.json` shows it all.
+// The loop's settings: each project's rounds, models (reviewers' too), time limits, labels, states,
+// merge method and briefs are V3 Studio settings (`LOOP`), changed in the app. `projects.json` keeps
+// the machine's part (warden, GitHub, keys, boxes, folders, screens), which reviewers there are, and
+// the reviewer's brief. `projects.example.json` shows it all.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -415,9 +415,9 @@ export const LOOP = {
     reviewers: {
       kind: "model-slots",
       title: "Reviewers",
-      help: "Two or more, each on a model of its own. Each name is one the warden's gate config lists",
+      help: "Each on a model of its own. Their names and how many there are change in projects.json and the warden's gate config on the server",
       min: 2,
-      confirm: true,
+      fixedNames: true,
       group: REVIEW,
     },
     builder: {

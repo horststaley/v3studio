@@ -198,8 +198,9 @@ export const newEntryProblem = (
         : null;
 
 /**
- * A new entry, off, with each field's default, or a copy of `from`'s values. It never takes
- * read-only fields, which the workflow's files give, and a copy leaves out which project it is.
+ * A new entry, off, with each field's default, or a copy of `from`'s values. It never takes what
+ * the workflow's files give (read-only fields, fixed-name slots), and a copy leaves out which
+ * project it is.
  */
 export const newEntry = (
   declaration: WorkflowSettingsDeclaration,
@@ -208,7 +209,7 @@ export const newEntry = (
   on: false,
   values: Object.fromEntries(
     declaration.fields.flatMap((field) => {
-      if (field.confirm) return [];
+      if (field.confirm || field.fixedNames === true) return [];
       const own =
         field.from === "projects" || field.from === "repos" || field.project !== undefined;
       const value = from === undefined || own ? field.default : from.values[field.key];
