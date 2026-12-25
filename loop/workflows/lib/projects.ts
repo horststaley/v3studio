@@ -746,6 +746,7 @@ export const dispatchersOf = (loop: Loop) =>
           project: fields.project,
           labels: fields.labels,
           runs: fields.dispatcher_runs ?? 2,
+          wakes: fields.dispatcher_wakes ?? 6,
         },
       ];
     }),

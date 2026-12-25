@@ -67,6 +67,8 @@ export interface RunSummary {
   readonly subject: WorkflowRunSubject | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
+  /** When it last changed status: while it is paused, when it paused. */
+  readonly updatedAt: string;
   /** How many times in a row a failing step has paused it. */
   readonly pauses: number;
   /** The question it asks a person now, with that asking of it; null when it asks none. */

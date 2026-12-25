@@ -1589,6 +1589,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         subject: row.subject_json === null ? null : WorkflowStore.subjectOf(row.subject_json),
         startedAt: row.started_at,
         endedAt: row.ended_at,
+        updatedAt: row.updated_at,
         pauses: Number(row.pauses),
         question: questionSummary(asked.get(row.run_id)),
       }));

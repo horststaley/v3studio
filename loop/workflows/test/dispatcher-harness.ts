@@ -23,6 +23,7 @@ const HERE = import.meta.dirname;
 const MODULE = NodePath.join(HERE, "dispatching.ts");
 
 interface Turn {
+  readonly runId: string;
   readonly step: string;
   readonly role: string | undefined;
   readonly thread: string | undefined;
@@ -34,8 +35,17 @@ let lifetimes = 3000;
 /** A test server's life: `body` runs with its workflows, on a database kept across restarts. */
 export const world = (
   dispatcher: { readonly runs: number; readonly wakes: number } | undefined,
-  busy: ReadonlySet<string> = new Set(),
+  options: {
+    /** Steps that find the thread busy with another step's turn. */
+    readonly busy?: ReadonlySet<string>;
+    /** How many of the newest ticket runs a look reads. */
+    readonly newest?: number;
+    /** Steps whose turn someone stops once it has started. */
+    readonly stopped?: ReadonlySet<string>;
+  } = {},
 ) => {
+  const busy = options.busy ?? new Set<string>();
+  const stopped = options.stopped ?? new Set<string>();
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-dispatcher-"));
   NodeFS.cpSync(NodePath.join(HERE, "..", "briefs.example"), NodePath.join(folder, "briefs"), {
     recursive: true,
@@ -43,7 +53,7 @@ export const world = (
   const example = JSON.parse(
     NodeFS.readFileSync(NodePath.join(HERE, "..", "projects.example.json"), "utf8"),
   ) as { projects: { example: Record<string, unknown> } };
-  const write = (on: typeof dispatcher) =>
+  const write = (on: typeof dispatcher, project = "project-1") =>
     NodeFS.writeFileSync(
       NodePath.join(folder, "projects.json"),
       JSON.stringify({
@@ -56,7 +66,7 @@ export const world = (
         projects: {
           example: {
             ...example.projects.example,
-            project: "project-1",
+            project,
             repo: "example/shop",
             briefs: NodePath.join(folder, "briefs"),
             checkout: undefined,
@@ -68,8 +78,13 @@ export const world = (
     );
   write(dispatcher);
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
+  process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
 
   const turns: Array<Turn> = [];
+  const threads = new Map<string, string>();
+  /** Every turn started, by step, a turn started again included. */
+  const starts: Array<string> = [];
+  const stepOfTurn = new Map<string, string>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       // A step in `busy` finds the thread still at another step's turn, as the server refuses it.
@@ -79,19 +94,27 @@ export const world = (
           final: true,
         });
       }
-      if (!turns.some((turn) => turn.step === input.origin.step)) {
+      const { runId, step } = input.origin;
+      starts.push(step);
+      stepOfTurn.set(input.key, step);
+      if (!turns.some((turn) => turn.runId === runId && turn.step === step)) {
         turns.push({
-          step: input.origin.step,
+          runId,
+          step,
           role: input.origin.role,
           thread: input.thread,
           prompt: input.prompt,
         });
       }
-      return yield* Effect.succeed({ threadId: input.thread ?? "thread-1", turnId: input.key });
+      // Each new thread its own, the same again for a step started again.
+      const made = threads.get(`${runId}/${step}`) ?? `thread-${threads.size + 1}`;
+      if (input.thread === undefined) threads.set(`${runId}/${step}`, made);
+      return yield* Effect.succeed({ threadId: input.thread ?? made, turnId: input.key });
     }),
-    result: Effect.fn("test.agents.result")(function* () {
+    result: Effect.fn("test.agents.result")(function* (input) {
+      const ended = stopped.has(stepOfTurn.get(input.turnId) ?? "") ? "stopped" : "completed";
       return yield* Effect.succeed({
-        ending: "completed" as const,
+        ending: ended as "completed" | "stopped",
         detail: "",
         reply: "Noted.",
         output: undefined as never,
@@ -174,9 +197,11 @@ export const world = (
     );
   return {
     turns,
+    starts,
     serve,
     watch,
     restsAt,
+    dispatcherRun,
     ticket,
     run,
     write,

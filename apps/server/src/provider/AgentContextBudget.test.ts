@@ -26,6 +26,7 @@ import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
+import { callerIsDispatcher } from "../mcp/workflowRoles.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
@@ -177,12 +178,14 @@ it.effect("agent context matches the committed budget", () =>
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(
           mcp.tools
-            // No agent in a thread is offered these, so they cost no agent any context.
+            // No agent in a thread is offered these, so they cost no agent any context. A project
+            // dispatcher's own tool is offered to its thread alone, never to an ordinary one.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                enabledWhen !== callerIsDispatcher
               );
             })
             .map(({ tool }) => ({

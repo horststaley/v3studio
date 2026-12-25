@@ -34,4 +34,5 @@ T3.workflow(
   }),
 );
 
-dispatcherWorkflow(loop, "stand-in-ticket");
+// The dispatcher's tests read fewer of the newest runs, to show one going outside them is told.
+dispatcherWorkflow(loop, "stand-in-ticket", Number(process.env["LOOP_TEST_NEWEST"] ?? "500"));

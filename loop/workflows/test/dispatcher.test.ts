@@ -85,7 +85,7 @@ describe("a project's dispatcher", () => {
   });
 
   it("waits while its thread is busy, and never sends into the turn", async () => {
-    const w = world({ runs: 1, wakes: 6 }, new Set(["wake/2/0"]));
+    const w = world({ runs: 1, wakes: 6 }, { busy: new Set(["wake/2/0"]) });
     await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -130,5 +130,127 @@ describe("a project's dispatcher", () => {
     );
     expect(status).toBe("cancelled");
     expect(wakes(w.turns).map((turn) => turn.step)).toEqual(["wake/1/0"]);
+  });
+  it("tells the end of a run that went on outside the newest runs it reads", async () => {
+    const w = world({ runs: 3, wakes: 6 }, { newest: 2 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            const asking = yield* w.ticket("ask", "GEN-1600 Show the order history");
+            yield* w.ticket("end", "GEN-1601 Fix the logo");
+            yield* w.ticket("end", "GEN-1602 Fix the favicon");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+            // Answered, it ends while the two newer runs are all a look reads of the newest.
+            const { questions } = yield* workflows.get(asking.runId);
+            yield* workflows.answer(asking.runId, "merge/3f2a9c1", {
+              choice: "Go on",
+              asking: questions[0]?.asking ?? "",
+            });
+            yield* workflows.waitFor(asking.runId, (now) => now.status === "completed");
+            yield* w.watch;
+            yield* w.restsAt("events/4");
+          }),
+        );
+      }),
+    );
+    const told = wakes(w.turns).map((turn) => turn.prompt);
+    expect(told).toHaveLength(3);
+    expect(told[1]).toContain("GEN-1600 Show the order history");
+    expect(told[2]).toContain('The run "GEN-1600 Show the order history" ended.');
+  });
+
+  it("keeps the hourly cap when it is turned off and on, across its runs", async () => {
+    const w = world({ runs: 1, wakes: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+          }),
+        );
+        w.write(undefined);
+        yield* w.serve(w.watch);
+        w.write({ runs: 1, wakes: 1 });
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            // Going on in the thread is a message too: the new run waits out the hour first.
+            yield* w.restsAt("sleep thread/cap");
+            yield* w.ticket("end", "GEN-1650 Trim the footer");
+            yield* w.watch;
+            yield* w.restsAt("sleep thread/cap");
+          }),
+        );
+      }),
+    );
+    expect(w.turns.map((turn) => turn.step)).toEqual(["thread", "wake/1/0"]);
+  });
+
+  it("sends a wake whose turn was stopped only once, and goes on", async () => {
+    const w = world({ runs: 1, wakes: 6 }, { stopped: new Set(["wake/2/0"]) });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("end", "GEN-1660 Rename the cart");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(w.starts.filter((step) => step.startsWith("wake/2"))).toEqual(["wake/2/0"]);
+  });
+
+  it("starts a thread in the new project when its entry moves, and tells it what waited", async () => {
+    const w = world({ runs: 3, wakes: 6 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        const first = yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            return yield* w.dispatcherRun;
+          }),
+        );
+        w.write({ runs: 3, wakes: 6 }, "project-2");
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.ticket("end", "GEN-1700 Add a search box");
+            yield* w.watch;
+            // Woken, the run finds its entry moved and ends without sending.
+            yield* workflows.waitFor(first?.runId ?? "", (now) => now.status === "completed");
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+          }),
+        );
+      }),
+    );
+    const [before, after] = [...new Set(w.turns.map((turn) => turn.runId))].map((runId) =>
+      w.turns.filter((turn) => turn.runId === runId),
+    );
+    expect(before?.map((turn) => [turn.step, turn.thread])).toEqual([
+      ["thread", undefined],
+      ["wake/1/0", "thread-1"],
+    ]);
+    // A thread of its own in the new project, not the old project's thread.
+    expect(after?.map((turn) => [turn.step, turn.thread])).toEqual([
+      ["thread", undefined],
+      ["wake/1/0", "thread-2"],
+    ]);
+    expect(after?.[1]?.prompt).toContain('The run "GEN-1700 Add a search box" ended.');
   });
 });

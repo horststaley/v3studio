@@ -9,6 +9,8 @@ export interface Listed {
   readonly title: string;
   readonly status: string;
   readonly detail: string | null;
+  readonly updatedAt: string;
+  readonly endedAt: string | null;
   readonly pauses: number;
   readonly question: {
     readonly name: string;
@@ -36,10 +38,16 @@ export const Watched = Schema.Struct({
   generation: Schema.Number,
   /** Ids of the events already queued, of runs still listed. */
   told: Schema.Array(Schema.String),
+  /** The keys of the runs going at the last look, so one that ends unlisted is looked up. */
+  going: Schema.Array(Schema.String),
+  /** When the last wakes went, in epoch milliseconds, so the hourly cap outlives a run. */
+  sent: Schema.Array(Schema.Number),
   /** Whether the project was idle at the last look, so idleness is told once each time. */
   idle: Schema.Boolean,
   /** When the watcher last read the tracker for ready tickets, in epoch milliseconds. */
   checked: Schema.Number,
+  /** When the watcher's last look began, in epoch milliseconds. */
+  looked: Schema.Number,
   next: Schema.Number,
   queue: Schema.Array(Schema.Struct({ seq: Schema.Number, event: WakeEvent })),
   /** The last event sent, and the batch that sent it, so a batch run again sends the same. */
@@ -58,8 +66,11 @@ export type Watched = typeof Watched.Type;
 export const fresh = (generation = 0): Watched => ({
   generation,
   told: [],
+  going: [],
+  sent: [],
   idle: false,
   checked: 0,
+  looked: 0,
   next: 1,
   queue: [],
   delivered: 0,
@@ -76,8 +87,10 @@ export const eventOf = (run: Listed): WakeEvent | undefined => {
   if (ENDED.has(run.status)) {
     return { ...base, id: `${run.id}/ended`, kind: "ended", detail: run.detail };
   }
+  // By when it paused, which nothing changes while it stays paused: the count of pauses in a row
+  // starts again after a step that completes, so a later pause can have the same count.
   if (run.status === "paused") {
-    return { ...base, id: `${run.id}/paused/${run.pauses}`, kind: "failed", detail: run.detail };
+    return { ...base, id: `${run.id}/paused/${run.updatedAt}`, kind: "failed", detail: run.detail };
   }
   if (run.status === "waiting" && run.question !== null) {
     const { name, title, asking } = run.question;
@@ -103,20 +116,33 @@ const idleEvent = (number: number, runs: number, count: number): WakeEvent => ({
 });
 
 /**
- * The watcher's pass: what `state` becomes after seeing `runs`, and how many events it queued. On
- * its first pass it only notes the runs as they are, so turning the dispatcher on tells it of
- * nothing that happened before. `idle` is undefined when the tracker wasn't read this pass.
+ * The watcher's pass, begun at `now`: what `state` becomes after seeing `runs`, and how many
+ * events it queued. On its first pass it only notes the runs as they are, so turning the
+ * dispatcher on tells it of nothing that happened before. `idle` is undefined when the tracker
+ * wasn't read this pass.
  */
 export const watch = (
   state: Watched | undefined,
   runs: ReadonlyArray<Listed>,
   idle: { readonly now: boolean; readonly number: number } | undefined,
-  checked: number,
+  now: number,
 ): { readonly state: Watched; readonly queued: number } => {
   const before = state ?? fresh();
   const events = runs.flatMap((run) => eventOf(run) ?? []);
   const told = new Set(before.told);
-  const added = state === undefined ? [] : events.filter((event) => !told.has(event.id));
+  const wasGoing = new Set(before.going);
+  // A run that ended before the last look began and wasn't going then was seen ended then, or
+  // has come back among the newest as older runs were deleted: its end is told already.
+  const endedBefore = (run: Listed) =>
+    !going(run) &&
+    !wasGoing.has(run.key) &&
+    run.endedAt !== null &&
+    Date.parse(run.endedAt) < before.looked;
+  const fresher = new Set(runs.filter((run) => !endedBefore(run)).map((run) => run.id));
+  const added =
+    state === undefined
+      ? []
+      : events.filter((event) => !told.has(event.id) && fresher.has(event.runId ?? ""));
   const goingNow = runs.filter(going).length;
   const nowIdle = idle?.now ?? before.idle;
   if (idle !== undefined && nowIdle && !before.idle) {
@@ -133,8 +159,10 @@ export const watch = (
     state: {
       ...before,
       told: [...new Set([...kept, ...events.map((event) => event.id)])],
+      going: runs.filter(going).map((run) => run.key),
       idle: nowIdle,
-      checked: idle === undefined ? before.checked : checked,
+      checked: idle === undefined ? before.checked : now,
+      looked: now,
       next: before.next + added.length,
       queue,
     },
@@ -143,9 +171,10 @@ export const watch = (
 };
 
 /**
- * The batch `n` of run `run` takes: what was queued since the last batch, or, when this batch
- * already took its events before a restart, the same ones again. Events of batches before the
- * last are dropped from the queue.
+ * The batch `n` of run `run` takes: what was queued since the last batch sent, or, when this batch
+ * already took its events before a restart, the same ones again. They count as sent only once the
+ * wake has gone (`sentAt`), so a run that ends first leaves them to the next. Events already sent
+ * are dropped from the queue.
  */
 export const take = (state: Watched, run: string, n: number) => {
   const again = state.batch !== null && state.batch.run === run && state.batch.n === n;
@@ -154,13 +183,34 @@ export const take = (state: Watched, run: string, n: number) => {
   return {
     state: {
       ...state,
-      delivered: upTo,
       batch: { run, n, from, upTo },
       queue: state.queue.filter((entry) => entry.seq > from),
     },
     events: state.queue
       .filter((entry) => entry.seq > from && entry.seq <= upTo)
       .map((entry) => entry.event),
+  };
+};
+
+/** The most wakes an hour the settings allow, so the times kept of the last ones are enough. */
+const WAKES_KEPT = 60;
+/**
+ * `state` with a message sent into the thread at `at`, which the hourly cap counts: batch `n` of
+ * run `run`, whose events are then sent, or, with no batch, the brief a run goes on in it with.
+ */
+export const sentAt = (
+  state: Watched,
+  at: number,
+  batch?: { readonly run: string; readonly n: number },
+): Watched => {
+  const taken =
+    batch !== undefined && state.batch?.run === batch.run && state.batch.n === batch.n
+      ? state.batch
+      : null;
+  return {
+    ...state,
+    sent: [...state.sent, at].slice(-WAKES_KEPT),
+    delivered: taken === null ? state.delivered : Math.max(state.delivered, taken.upTo),
   };
 };
 

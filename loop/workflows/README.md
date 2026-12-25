@@ -266,7 +266,9 @@ Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_di
 the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
 store. Each new thread starts from that file.
 
-`loop-dispatch-watch` looks every minute. It tells the dispatcher once when a ticket's run ends,
+`loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
+timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
+runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
 are going and no open ticket of the project's labels is left without a run (the tracker is read
@@ -278,14 +280,19 @@ What a maintainer could get wrong:
   batch took which events, so a batch run again after a restart sends the same ones, and journals
   the message. Never move that bookkeeping into memory.
 - One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
-  oldest of the hour's wakes is an hour old, and events wait in the queue. A thread busy with a
-  turn, a question or background work is tried again each minute, for a day, then the run pauses
-  for the owner; a wake never interrupts a turn.
+  oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
+  kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
+  or background work is tried again each minute, for a day, then the run pauses for the owner; a
+  wake never interrupts a turn.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
 - A run hands its thread on after 200 wakes, so its journal stays short: the watcher starts the
   next run, which continues the same thread. A run stopped or cancelled by hand stays ended until
-  the owner turns the dispatcher off and on. Turning it off cancels the run.
-- The settings can name an earlier thread only if a dispatcher run of the project made it.
+  the owner turns the dispatcher off and on. Turning it off cancels the run; with no project's
+  dispatcher on, the run ends itself at its next hourly look instead.
+- Each run checks, whenever it wakes, that its dispatcher is still on and its entry still in the
+  same V3 Studio project. Moved, it ends; the next run starts a thread in the new project and sends
+  what waited. Threads are kept per project, and the settings can name an earlier thread only if a
+  dispatcher run made it in that project.
 
 Before a project turns it on, the server's machine needs:
 

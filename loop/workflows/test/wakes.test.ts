@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { capDelay, eventOf, type Listed, quote, take, watch } from "../lib/wakes.ts";
+import { capDelay, eventOf, type Listed, quote, sentAt, take, watch } from "../lib/wakes.ts";
 
 const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => ({
   id,
@@ -9,6 +9,8 @@ const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => 
   title: `GEN-${id} A made-up ticket`,
   status,
   detail: null,
+  updatedAt: "2026-12-25T10:00:00.000Z",
+  endedAt: null,
   pauses: 0,
   question: null,
   ...more,
@@ -19,18 +21,24 @@ describe("waking a project's dispatcher", () => {
   it("notes the runs as they are on its first look, and tells only what changes after", () => {
     const first = watch(undefined, [run("1", "completed"), run("2", "running")], busy, 0);
     expect(first.queued).toBe(0);
+    const paused = (at: string, pauses: number) =>
+      run("2", "paused", { pauses, updatedAt: `2026-12-25T${at}:00.000Z` });
     const second = watch(
       first.state,
-      [run("1", "completed"), run("2", "paused", { pauses: 1 }), run("3", "running")],
+      [run("1", "completed"), paused("10:05", 1), run("3", "running")],
       busy,
       1,
     );
     expect(second.queued).toBe(1);
-    expect(second.state.queue.map((entry) => entry.event.id)).toEqual(["2/paused/1"]);
-    // Seen again, nothing; paused again, a new event.
-    expect(watch(second.state, [run("2", "paused", { pauses: 1 })], busy, 2).queued).toBe(0);
-    const again = watch(second.state, [run("2", "paused", { pauses: 2 })], busy, 2);
-    expect(again.state.queue.map((entry) => entry.event.id)).toEqual(["2/paused/1", "2/paused/2"]);
+    expect(second.state.queue.map((entry) => entry.event.id)).toEqual([
+      "2/paused/2026-12-25T10:05:00.000Z",
+    ]);
+    // Seen again, nothing. Paused again later, a new event, even with the same count of pauses
+    // in a row, which a step that completed in between starts again.
+    expect(watch(second.state, [paused("10:05", 1)], busy, 2).queued).toBe(0);
+    const again = watch(second.state, [paused("10:40", 1)], busy, 2);
+    expect(again.queued).toBe(1);
+    expect(again.state.queue.at(-1)?.event.pauses).toBe(1);
   });
 
   it("tells idleness once each time it begins, and only from a look at the tracker", () => {
@@ -63,12 +71,28 @@ describe("waking a project's dispatcher", () => {
     expect(first.events.map((event) => event.id)).toEqual(["1/ended", "2/ended"]);
     // A restart between the store's write and the journal's runs the batch again.
     expect(take(first.state, "run-1", 1).events).toEqual(first.events);
-    const later = watch(first.state, [run("3", "completed")], busy, 2).state;
+    // Taken but never sent, as when its run is cancelled first: the next run takes them.
+    expect(take(first.state, "run-2", 1).events).toEqual(first.events);
+    const sent = sentAt(first.state, 100, { run: "run-1", n: 1 });
+    expect(sent.sent).toEqual([100]);
+    const later = watch(sent, [run("3", "completed")], busy, 2).state;
     const second = take(later, "run-1", 2);
     expect(second.events.map((event) => event.id)).toEqual(["3/ended"]);
-    // The batch before the last is dropped from the queue.
+    // The events sent are dropped from the queue.
     expect(second.state.queue.map((entry) => entry.seq)).toEqual([3]);
-    expect(take(second.state, "run-1", 3).events).toEqual([]);
+    const after = sentAt(second.state, 200, { run: "run-1", n: 2 });
+    expect(take(after, "run-1", 3).events).toEqual([]);
+    // The brief a run goes on in the thread with counts for the cap, and sends no events.
+    expect(sentAt(after, 300)).toMatchObject({ sent: [100, 200, 300], delivered: 3 });
+  });
+
+  it("doesn't tell again the end of a run that comes back among the newest it reads", () => {
+    const endedAt = new Date(500).toISOString();
+    const start = watch(undefined, [], busy, 1000).state;
+    expect(watch(start, [run("9", "completed", { endedAt })], busy, 2000).queued).toBe(0);
+    // One going at the last look is told however long ago it ended.
+    const seen = watch(undefined, [run("8", "running")], busy, 1000).state;
+    expect(watch(seen, [run("8", "completed", { endedAt })], busy, 2000).queued).toBe(1);
   });
 
   it("holds a wake until the oldest of the hour's last ones is an hour old", () => {
