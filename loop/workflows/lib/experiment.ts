@@ -125,6 +125,7 @@ type JobRecord = typeof JobRecord.Type;
 const Submitted = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("taken"), job: Schema.String, at: Count }),
   Schema.Struct({ kind: Schema.Literal("refused"), why: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("late") }),
 ]);
 const Status = Schema.Union([
   Schema.Struct({
@@ -321,7 +322,9 @@ const endJobs = Effect.fn("experiment.endJobs")(function* (
       for (const job of jobs) {
         let now = await archimedes.status(trainer, dir, job.job, seconds());
         if (now.kind === "missing") continue;
-        if (now.kind === "read" && !ENDED_STATES.has(now.state)) {
+        // Cancelled whenever it isn't shown ended: a status the trainer can't read may still
+        // leave a cancel it can do.
+        if (now.kind !== "read" || !ENDED_STATES.has(now.state)) {
           now = await archimedes.cancel(trainer, dir, job.job, seconds());
         }
         if (now.kind !== "read" || !ENDED_STATES.has(now.state)) {
@@ -567,16 +570,20 @@ export const experimentWorkflow = (loop: Loop) =>
           stepCost: payload.step_cost_micros,
           costLimit: Math.max(0, limits.money_micros - spent),
         };
-        yield* step(
+        // Its time is the job's earliest start, which a later submit of the same request (after a
+        // lost reply or a restart) doesn't move.
+        const recordedAt = yield* step(
           `record/${round}`,
           {
-            returns: Schema.Void,
+            returns: Count,
             label: { title: "Recording the plan before submitting it", ...kept },
           },
-          jobsOf(run.id).update((had) => [
-            ...Option.getOrElse(had, () => []).filter((one) => one.request !== request),
-            job,
-          ]),
+          jobsOf(run.id)
+            .update((had) => [
+              ...Option.getOrElse(had, () => []).filter((one) => one.request !== request),
+              job,
+            ])
+            .pipe(Effect.map(seconds)),
         );
         const submitted = yield* step(
           `submit/${round}`,
@@ -586,12 +593,18 @@ export const experimentWorkflow = (loop: Loop) =>
             label: {
               title: "Submitting the training job",
               outcome: (s) =>
-                s.kind === "taken" ? `Submitted ${s.job}` : `The trainer refused it: ${s.why}`,
+                s.kind === "taken"
+                  ? `Submitted ${s.job}`
+                  : s.kind === "refused"
+                    ? `The trainer refused it: ${s.why}`
+                    : "Not submitted: the time limit had passed",
             },
           },
           Effect.tryPromise({
             try: async () => {
               const at = seconds();
+              // A plan made in time but submitted after the time limit (after a restart) isn't.
+              if (at - prepared.startedAt >= limits.time_seconds) return { kind: "late" as const };
               const answer = await archimedes.submit(tools.trainer, jobsDir, at, job);
               return answer.kind === "taken" ? { ...answer, at } : answer;
             },
@@ -604,8 +617,12 @@ export const experimentWorkflow = (loop: Loop) =>
         let charged = 0;
         let checked: typeof Checked.Type = { kind: "invalid", why: "the trainer refused the job" };
         let stopReason: string | undefined;
+        // A late submit may follow one whose reply was lost: its job's end is unknown, and the
+        // cleanup cancels it if it is there.
+        if (submitted.kind === "late")
+          stopReason = `the time limit, before round ${round}'s job was submitted`;
         if (submitted.kind === "taken") {
-          const deadline = submitted.at + job.steps + 1 + 2 * payload.poll_seconds;
+          const deadline = recordedAt + job.steps + 1 + 2 * payload.poll_seconds;
           let unread = 0;
           for (let poll = 1; ; poll++) {
             const status = yield* step(

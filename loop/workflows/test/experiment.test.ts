@@ -163,6 +163,22 @@ describe("the Archimedes experiment", () => {
     expect(ended.stored).toEqual([]);
   });
 
+  it("cancels a job whose state the trainer can't read when the run is cancelled", async () => {
+    const ended = await runExperiment({
+      script: { faults: { "1": "overrun" }, damagedStatus: 1000 },
+      limits: { rounds: 1 },
+      agent: () => ({ experiments: [experiment("Many steps", "baseline", 100)] }),
+      cancelWhen: (calls) =>
+        calls.some((call) => call.tool === "trainer" && call.args[1] === "status"),
+    });
+    expect(ended.run.status).toBe("cancelled");
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+    expect(callsOf(ended, "trainer", "cancel")).toHaveLength(1);
+    expect(callsOf(ended, "trainer", "delete")).toHaveLength(1);
+    expect(ended.jobs.map((job) => typeof job["cancelledAt"])).toEqual(["number"]);
+    expect(ended.stored).toEqual([]);
+  });
+
   it.each(["no-result", "partial", "bad-checkpoint", "damaged-result"])(
     "evaluates no missing, failed or damaged result: %s",
     async (fault) => {
@@ -222,7 +238,11 @@ describe("the Archimedes experiment", () => {
       agent: () => ({ experiments: [experiment("Three steps", "baseline", 3)] }),
       answer: () => "Try again",
     });
-    expect(callsOf(ended, "trainer", "cancel")).toHaveLength(1);
+    // Once at the time limit, and again by the cleanup, which can't read the job either.
+    expect(callsOf(ended, "trainer", "cancel")).toHaveLength(2);
+    expect(step(ended, "onEnd")?.status).toBe("completed");
+    expect(ended.run.status).toBe("completed");
+    expect(ended.stored).toEqual([]);
     expect(ended.report).toContain("Job ended cancelled at the time limit");
     expect(callsOf(ended, "evaluator")).toEqual([]);
   });
