@@ -881,6 +881,37 @@ it.effect("a question takes an answer only to the asking it names, by signal or 
   ),
 );
 
+it.effect("a database whose labels are from before sections gets them, and keeps its words", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const label = {
+        title: "Building it",
+        group: null,
+        task: null,
+        taskPoints: [],
+        together: null,
+        section: "Checking the release",
+        bookkeeping: false,
+      };
+      yield* started(store, "r1");
+      yield* store.stepStarted("r1", "before", "step", label);
+      yield* sql`ALTER TABLE workflow_step_labels DROP COLUMN section`;
+      const again = yield* WorkflowStore.make;
+      yield* again.stepStarted("r1", "after", "step", label);
+      const steps = yield* again.steps("r1");
+      assert.deepStrictEqual(
+        steps.map(({ name, title, section }) => [name, title, section]),
+        [
+          ["before", "Building it", null],
+          ["after", "Building it", "Checking the release"],
+        ],
+      );
+    }),
+  ),
+);
+
 it.effect("keeps each workflow's latest skipped runs and deletes older ones with their steps", () =>
   withStore(
     Effect.gen(function* () {

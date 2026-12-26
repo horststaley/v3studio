@@ -430,6 +430,10 @@ const filesLine = (files: ReadonlyArray<string>) => {
   return listing(more === 0 ? named : [...named, count(more, "more file", "more files")]);
 };
 
+/** What the proof's steps are together, as its one row reads until its result. */
+export const provingTitle = (files: ReadonlyArray<string>) =>
+  clipped(`Aristotle is proving ${filesLine(files)}`, 120);
+
 /** What Aristotle is asked to prove: the files, and each property, which opens with a tap. */
 export const proveTask = (offered: Offered) => {
   const { files, context, properties } = offered;
@@ -540,7 +544,7 @@ export const waitingTitle = (progress: ProofProgress | undefined) => {
   if (progress === undefined) return "Waiting for Aristotle";
   const before = progress.earlierRefuted ?? 0;
   const said = counted({ ...progress, before, unchecked: progress.earlier - before });
-  return said === "" ? "Waiting for Aristotle" : `Aristotle is at work: ${said}`;
+  return said === "" ? "Waiting for Aristotle" : `Aristotle: ${said}`;
 };
 
 /**

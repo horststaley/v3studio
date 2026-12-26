@@ -152,6 +152,11 @@ export const WorkflowStep = Schema.Struct({
   group: Schema.optional(Schema.String),
   /** What it and the steps that run at the same time under the same words are called: "2 reviews". */
   together: Schema.optional(Schema.String),
+  /**
+   * The part of the run it belongs to: steps in a row under the same words are one row, folded
+   * until it is opened.
+   */
+  section: Schema.optional(Schema.String),
   /** Bookkeeping a person need not follow: shown only among all the steps, unless it fails. */
   bookkeeping: Schema.optional(Schema.Boolean),
   /** The pictures its agent took and the server kept, oldest first. */

@@ -114,6 +114,7 @@ export interface StepRow {
   readonly points_json: string | null;
   readonly group_name: string | null;
   readonly together: string | null;
+  readonly section: string | null;
   readonly bookkeeping: number | bigint | null;
 }
 export interface WaitRow {
@@ -747,9 +748,16 @@ export const make = Effect.gen(function* () {
       bookkeeping INTEGER NOT NULL DEFAULT 0,
       outcome TEXT,
       points_json TEXT,
+      section TEXT,
       PRIMARY KEY (run_id, name)
     )
   `.pipe(Effect.orDie);
+  const labelColumns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('workflow_step_labels')
+  `.pipe(Effect.orDie);
+  if (!labelColumns.some((column) => column.name === "section")) {
+    yield* sql`ALTER TABLE workflow_step_labels ADD COLUMN section TEXT`.pipe(Effect.orDie);
+  }
   const changes = yield* PubSub.unbounded<string>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
@@ -1305,18 +1313,21 @@ export const make = Effect.gen(function* () {
           ? sql`DELETE FROM workflow_step_labels WHERE run_id = ${runId} AND name = ${name}`
           : sql`
               INSERT INTO workflow_step_labels (
-                run_id, name, title, group_name, task, task_points_json, together, bookkeeping
+                run_id, name, title, group_name, task, task_points_json, together, section,
+                bookkeeping
               )
               VALUES (
                 ${runId}, ${name}, ${labelLine(label.title, LABEL_TITLE_KEPT)},
                 ${labelLine(label.group, LABEL_GROUP_KEPT)},
                 ${labelLine(label.task, LABEL_OUTCOME_KEPT)}, ${taskPoints},
-                ${labelLine(label.together, LABEL_GROUP_KEPT)}, ${label.bookkeeping ? 1 : 0}
+                ${labelLine(label.together, LABEL_GROUP_KEPT)},
+                ${labelLine(label.section, LABEL_TITLE_KEPT)}, ${label.bookkeeping ? 1 : 0}
               )
               ON CONFLICT (run_id, name) DO UPDATE
               SET title = excluded.title, group_name = excluded.group_name,
                   task = excluded.task, task_points_json = excluded.task_points_json,
-                  together = excluded.together, bookkeeping = excluded.bookkeeping,
+                  together = excluded.together, section = excluded.section,
+                  bookkeeping = excluded.bookkeeping,
                   outcome = NULL, points_json = NULL
             `;
       // A question's request goes with the question. A wait or ask keeps or replaces it as its wait
@@ -2252,7 +2263,7 @@ export const make = Effect.gen(function* () {
                  WHERE me.run_id = s.run_id AND me.name = s.name
                ) END AS ahead,
                l.title, l.task, l.task_points_json, l.outcome, l.points_json, l.group_name,
-               l.together, l.bookkeeping
+               l.together, l.section, l.bookkeeping
         FROM workflow_steps s
         LEFT JOIN workflow_step_labels l ON l.run_id = s.run_id AND l.name = s.name
         LEFT JOIN workflow_pool_places back

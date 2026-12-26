@@ -55,6 +55,7 @@ const verdict =
       group: "Round 1", // the heading it sits under
       task: "Review commit 0c1d2e3, round 1", // what it was asked to do, from its start
       together: "2 reviews", // what it and the steps beside it are called while they run at once
+      section: "Reviewing the fix", // the part of the run it folds into, as one row
       outcome: (v) =>
         v.approved ? "Kimi approved" : { text: "Kimi asked for 2 changes", points: v.findings },
     },
@@ -64,10 +65,11 @@ yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookk
 
 - `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
 - Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
+- Steps in a row with the same `section`, under the same heading, are one row, folded until someone opens it. While it goes on, the row says its `section`, what its latest step says and how long it has taken; a question in it says it needs you, and the question itself still shows outside the fold. Once it ends, it says what its last step came to and how long it took, and a failure shows on it too. A step shown between them, without that `section`, starts a new row. **Show all steps** lists every step on its own.
 - On `step.try` and `agent.try`, `outcome` and a `bookkeeping` function are given the attempt, `{ outcome: "done", value }` or `{ outcome: "failed", reason }`: a failure the workflow takes as an answer reads by what its label says it came to.
 - `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway. `bookkeeping: { onceDone: true }` (or a function there) shows the step while it runs and keeps it out once it's done, such as one long wait of many.
 - The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
-- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title 120, tasks and outcomes 200, each point 2,000 and at most 12 of them, headings and `together` names 60), never as links. An `outcome` function that throws is ignored; the step goes on.
+- They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title and its `section` 120, tasks and outcomes 200, each point 2,000 and at most 12 of them, headings and `together` names 60), never as links. An `outcome` function that throws is ignored; the step goes on.
 - A full 40-character commit id in a step's result shows as a short commit link when its field is named for a commit, such as `head`, `sha`, `base` or `mergeCommit`, and the pull requests the run touched are all in one repository on one host.
 - A server older than these options refuses a workflow file that uses them, so update the server first.
 

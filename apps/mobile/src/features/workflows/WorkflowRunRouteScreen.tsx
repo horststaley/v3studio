@@ -3,6 +3,7 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   workflowAnswer,
+  workflowFeedBeats,
   workflowPausedBeat,
   workflowNameLabel,
   workflowFailureCause,
@@ -89,6 +90,8 @@ function RunBody(props: {
   });
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
+  // The sections opened here, by name: they stay as left while the run goes on.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [reasons, setReasons] = useState<Readonly<Record<string, WorkflowQuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
@@ -152,9 +155,7 @@ function RunBody(props: {
   const state = workflowRunState(node, m);
   const read = detail.data === null ? null : workflowRunFeedOf(node, detail.data, all, nowMs);
   const feed = read?.rows ?? null;
-  const beats = (feed ?? []).flatMap((row) =>
-    row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
-  );
+  const beats = workflowFeedBeats(feed ?? []);
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
@@ -307,6 +308,14 @@ function RunBody(props: {
             pausedAt={pausedAt}
             pause={pause}
             onOpenStep={openStep}
+            opened={opened}
+            onFold={(section) =>
+              setOpened((current) => {
+                const next = new Set(current);
+                if (!next.delete(section)) next.add(section);
+                return next;
+              })
+            }
             openedAtMs={openedAtMs}
           />
           {/* Always there: all steps show the bookkeeping too. */}

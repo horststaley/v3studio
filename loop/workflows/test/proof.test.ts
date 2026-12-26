@@ -758,6 +758,12 @@ describe("proving a PR with Aristotle", () => {
     expect(asked(ended.world, "proof/2/lost").data.body).toBe(
       "Look on Aristotle at the project p-1 for this proof's prompt before you answer.",
     );
+    // The last step of the proof's row, so what the folded row says.
+    const last = ended.steps.filter((step) => step.section !== undefined).at(-1);
+    expect([last?.name, last?.outcome]).toEqual([
+      "proof/2/lost",
+      "Went on without the proof, which may have started and used credits",
+    ]);
     expect(ended.world.aristotle()!.projects).toHaveLength(1);
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
@@ -968,6 +974,9 @@ describe("proving a PR with Aristotle", () => {
       expect.stringMatching(/ proof\/1\/start$/),
       expect.stringMatching(/ proof\/2\/again$/),
     ]);
+    expect(ended.steps.find((step) => step.name === "proof/2/lost")?.outcome).toBe(
+      "Sending it once more",
+    );
     // A new project's result is all its own: nothing in it reads as a continued one's.
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
@@ -1259,7 +1268,10 @@ describe("runs in flight when the proof steps land", () => {
   });
 });
 
-/** The ticket workflow as it was before its proof steps kept a page, a time or how far a run is. */
+/**
+ * The ticket workflow as it was before its proof steps kept a page, a time or how far a run is, or
+ * folded: also what it does on a server from before those.
+ */
 const withoutProgress = () => {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
   const here = NodePath.join(import.meta.dirname, "..");
@@ -1268,6 +1280,7 @@ const withoutProgress = () => {
   const path = NodePath.join(folder, "lib", "proving.ts");
   const cuts: ReadonlyArray<readonly [string, string]> = [
     ['const SHOWS = typeof T3.link === "function";', "const SHOWS = false;"],
+    ['const label = { section: "A proof" };', 'const label = { sections: "A proof" };'],
     [
       "return { ...started, at: yield* nowIso };",
       "const { url: _, ...old } = started; return old;",
@@ -1304,6 +1317,16 @@ describe("what the Workflows tab shows of a proof", () => {
   /** Its page, and the steps that link to it. */
   const page = (ended: Awaited<ReturnType<typeof runTicket>>) =>
     ended.references.find((reference) => reference.url === PAGE);
+  /** The steps of a proof that fold into its one row, bookkeeping too, and that row's words. */
+  const folds = (ended: Awaited<ReturnType<typeof runTicket>>, round = 1) => {
+    const inside = ended.steps.filter((step) => step.section !== undefined);
+    const own = inside.filter((step) => step.name.startsWith(`proof/${round}/`));
+    return {
+      words: [...new Set(own.map((step) => step.section))],
+      steps: own.map((step) => step.name.replace(`proof/${round}/`, "")),
+      elsewhere: inside.filter((step) => !step.name.startsWith("proof/")),
+    };
+  };
   const open = (name: string) => ({ name, outcome: "in_progress" });
   const done = (name: string) => ({ name, outcome: "proved" });
   const TOKEN = `ghp_${"a1B2".repeat(10)}`;
@@ -1380,9 +1403,9 @@ describe("what the Workflows tab shows of a proof", () => {
     const waits = ended.steps.filter((step) => /^proof\/1\/watch\/\d+$/.test(step.name));
     expect(waits.map((step) => step.title)).toEqual([
       "Waiting for Aristotle",
-      "Aristotle is at work: 2 still open",
-      "Aristotle is at work: 1 proved, 2 still open",
-      "Aristotle is at work: 1 proved, 2 still open",
+      "Aristotle: 2 still open",
+      "Aristotle: 1 proved, 2 still open",
+      "Aristotle: 1 proved, 2 still open",
     ]);
     expect(waits.every((step) => step.bookkeeping === true)).toBe(true);
     expect(waits[0]!.taskPoints).toEqual(["No numbers from Aristotle yet."]);
@@ -1397,6 +1420,18 @@ describe("what the Workflows tab shows of a proof", () => {
       "Proved: pop_in_bounds",
       "Aristotle's summary, with the assumptions its proofs rest on: Assumes head starts below 8. [removed]",
     ]);
+    // From the owner's yes to its result it's one row; the offer, the question before it and what
+    // comes after are their own.
+    expect(folds(ended)).toEqual({
+      words: ["Aristotle is proving src/ring.c"],
+      steps: expect.arrayContaining(["start", "watch/1", "answer/1", "answer/1/kept", "result"]),
+      elsewhere: [],
+    });
+    const apart = ["files", "offer", "offer/kept", "check", "ask", "after"];
+    expect(apart.filter((name) => folds(ended).steps.includes(name))).toEqual([]);
+    const all = ended.steps.map((step) => step.name);
+    const [from, to] = [all.indexOf("proof/1/start"), all.indexOf("proof/1/result")];
+    expect(folds(ended).steps).toHaveLength(to - from + 1);
     // What the builder did about the refuted one is the next entry.
     const fix = named(ended, "fix/1");
     expect(fix.task).toBe("Fix what Aristotle refuted (1 property)");
@@ -1529,7 +1564,7 @@ describe("what the Workflows tab shows of a proof", () => {
     const [first, ...later] = ended.steps
       .filter((step) => /^proof\/1\/watch\/[234]$/.test(step.name))
       .map(({ title, taskPoints }) => ({ title, taskPoints }));
-    expect(first!.title).toBe("Aristotle is at work: 1 proved, 1 still open");
+    expect(first!.title).toBe("Aristotle: 1 proved, 1 still open");
     expect(later).toEqual([first, first]);
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
@@ -1559,7 +1594,7 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(ended.run.status).toBe("completed");
     const wait = named(ended, "proof/2/watch/2");
     // The proof of init_zeroes is the first run's, which this one hasn't checked again.
-    expect(wait.title).toBe("Aristotle is at work: 1 still open, 1 not checked again");
+    expect(wait.title).toBe("Aristotle: 1 still open, 1 not checked again");
     expect(wait.taskPoints).toContain(
       "Not counted: 1 other property of the project, as an earlier proof left it.",
     );
@@ -1656,6 +1691,9 @@ describe("what the Workflows tab shows of a proof", () => {
       expect(ended.world.aristotle()!.projects.map((project) => project.tasks.length)).toEqual([1]);
       expect(ended.world.turns.filter((turn) => turn.step.startsWith("proof/"))).toHaveLength(2);
       expect(page(ended)?.steps).toEqual(["proof/1/watch/2", "proof/1/watch/3", "proof/1/result"]);
+      // Those before it are rows of their own still, and the ones since fold.
+      expect(folds(ended).steps).not.toContain("start");
+      expect(folds(ended).steps).toEqual(expect.arrayContaining(["watch/2", "watch/3", "result"]));
       // It doesn't know when the run began, so it doesn't say how long it has taken.
       const points = named(ended, "proof/1/watch/3").taskPoints!;
       expect(points[0]).toMatch(/^At \d\d:\d\d UTC, of 1 property: 1 still open\.$/);
@@ -1692,7 +1730,7 @@ describe("what the Workflows tab shows of a proof", () => {
       expect(commands(ended.world).filter((command) => command === "submit")).toHaveLength(1);
       // The wait it stopped may end under the old code, so the numbers show from the one after.
       const waits = ended.steps.filter((step) => /^proof\/1\/watch\/\d+$/.test(step.name));
-      expect(waits.at(-1)!.title).toBe("Aristotle is at work: 1 still open");
+      expect(waits.at(-1)!.title).toBe("Aristotle: 1 still open");
       expect(page(ended)?.steps).toContain("proof/1/result");
       expect(named(ended, "proof/1/result").points).toContain("Proved: ring_push_in_bounds");
       expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);

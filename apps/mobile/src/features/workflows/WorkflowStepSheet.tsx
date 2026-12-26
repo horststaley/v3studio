@@ -3,6 +3,7 @@ import {
   groupWorkflowRuns,
   withWorkflowRun,
   workflowBeatText,
+  workflowFeedBeats,
   workflowRunNowMs,
   workflowShownResult,
   workflowStepDetails,
@@ -60,9 +61,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
       ? []
       : workflowRunFeedOf(node, detail.data, every, nowMs).rows;
   const beatIn = (rows: ReturnType<typeof feedOf>) =>
-    rows
-      .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
-      .find((candidate) => candidate.name === route.params.step);
+    workflowFeedBeats(rows).find((candidate) => candidate.name === route.params.step);
   const feed = feedOf(all);
   // A pill of quick steps is opened by its first one, and a step can join a pill once it ends.
   const quick = feed.find(
