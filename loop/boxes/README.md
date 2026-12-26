@@ -687,7 +687,7 @@ owner's.
 The proxy's log, `/var/lib/loop-proxy/log/hosts.log`, is on a filesystem of its own: a 4 GiB
 image, `/var/lib/loop-proxy-log.img`, whose room is taken when the setup makes it
 (`proxy/log-room.sh`). So the log can't fill the machine's disk, and a full disk can't stop the
-log. A line is about 200 bytes, so there is room for some 20 million. The proxy's unit mounts it
+log. A line is some 250 to 300 bytes, so there is room for about 15 million. The proxy's unit mounts it
 and doesn't start without it. A log from before is kept in `/var/lib/loop-proxy/log.before`; the
 setup asks you to stop a proxy that runs or is starting before it moves one.
 
@@ -696,8 +696,8 @@ line can't be written, is answered 503, "can't log the request", and reaches not
 box gets a socket. A request it refuses gets the same answer as ever. Every line written stays,
 but for the last, which may be cut short. What's lost is every line the proxy only adds: a
 refusal's, those on a session's renewals, its tokens and its end, the one that says why an answer or
-a connection was cut short, and the `usage` line of a model request already under way. That
-request's charge isn't lost, as the ledger is the warden's log, on the machine's own disk.
+a connection was cut short, and a model request's `usage` line. What the request cost isn't lost,
+as the ledger is the warden's log, on the machine's own disk.
 
 Known limit: `fstrim --all`, or the weekly `fstrim.timer` where `/etc/fstab` is empty, gives the
 image's unused room back to the disk. The log still can't pass 4 GiB, but once the disk is full too,
