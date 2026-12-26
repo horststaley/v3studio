@@ -106,7 +106,12 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
   /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
   Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
-  Schema.Struct({ outcome: Schema.Literal("refused"), why: Schema.String }),
+  /** `gate` when it was the gate, asked again, that refused. */
+  Schema.Struct({
+    outcome: Schema.Literal("refused"),
+    why: Schema.String,
+    gate: Schema.optional(Schema.Literal(true)),
+  }),
 ]);
 export type Landed = typeof Landed.Type;
 

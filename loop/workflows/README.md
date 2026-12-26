@@ -74,9 +74,11 @@ head the warden gated.
 7. After an allowed gate, the merge step checks that the PR is still open at that head on that
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
-   record. It reads the holds and the PR once more, then merges with GitHub's `sha` set to
-   that head. A conflict with the base goes back to the builder. Anything else gates again, or
-   asks the owner.
+   record. An allowed gate counts for the merge step's first try alone: tried again after a
+   failure, or resumed, the step asks the gate again and merges only on that answer, unless it
+   finds its own merge already done, which it reports. It reads the holds and the PR once more,
+   then merges with GitHub's `sha` set to that head. A conflict with the base goes back to the
+   builder. Anything else gates again, or asks the owner.
 
    A PR still a draft leaves draft only then, after every one of those checks, as the loop's
    App, with GraphQL's `markPullRequestReadyForReview` (GitHub's REST API can't do it). The
@@ -315,9 +317,10 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
   by when each started, so a run resumed or paused while they are read is still counted). A
   ticket's run starts once: one that ended isn't started again. A run started so skips the
-  pickup question only while the ticket still reads as approved when the run reaches it, read
-  afresh then, and while the project's dispatcher is on; an edit after the Yes asks again, and
-  with the dispatcher off the loop asks as it did before it had one.
+  pickup question only while the text the run read at its start, which its agents get, is the
+  approved text, the ticket still reads so when the run reaches the question, read afresh then,
+  and the project's dispatcher is on; an edit after the Yes asks again, and with the dispatcher
+  off the loop asks as it did before it had one.
 - runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
   again counts, reviewers side by side included), one retry at a time (counted under
   `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused

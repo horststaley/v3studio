@@ -39,11 +39,13 @@ const gated = Effect.fn("gated")(function* (
   return github;
 });
 
-const at = { repo: REPO, number: 7, head: HEAD, base: "main", run: RUN, seq: 3 } as const;
+const at = { repo: REPO, number: 7, head: HEAD, base: "main", run: RUN } as const;
+const allowed = { allow: true, seq: 3, reasons: [] };
 const landed = (
   github: { readonly config: Parameters<typeof land>[0] },
   holds: (pr: string) => Effect.Effect<number, Error> = noHolds,
-) => land(github.config, { ...at, method: "squash" }, holds);
+  gate: Parameters<typeof land>[2] = Effect.succeed(allowed),
+) => land(github.config, { ...at, method: "squash" }, gate, holds);
 
 describe("ciOn", () => {
   it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>
@@ -101,6 +103,29 @@ describe("land", () => {
       const github = yield* gated();
       yield* landed(github);
       expect(yield* landed(github)).toEqual({ outcome: "merged", sha: sha(`merged ${HEAD}`) });
+      expect(github.state.merges).toHaveLength(1);
+    }),
+  );
+
+  it.live("doesn't merge what the gate refuses, and gives its reason", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const refused = Effect.succeed({ allow: false, seq: 4, reasons: ["forbid quiet"] });
+      expect(yield* landed(github, noHolds, refused)).toEqual({
+        outcome: "refused",
+        why: "forbid quiet",
+        gate: true,
+      });
+      expect(github.state.merges).toEqual([]);
+    }),
+  );
+
+  it.live("reports its own merge without asking the gate again", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      yield* landed(github);
+      const again = yield* landed(github, noHolds, Effect.fail(new Error("asked again")));
+      expect(again.outcome).toBe("merged");
       expect(github.state.merges).toHaveLength(1);
     }),
   );

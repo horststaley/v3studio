@@ -478,6 +478,45 @@ describe("the ticket run", () => {
     );
   });
 
+  it.each(["the PR", "the holds"])(
+    "gates again when the merge step can't read %s",
+    async (what) => {
+      let forbidden = false;
+      const ended = await runTicket(
+        scenario({
+          warden: {
+            gate: () =>
+              forbidden
+                ? { allow: false, reasons: ["forbid quiet"] }
+                : { allow: true, reasons: ["round 1's 2 reviews approve it"] },
+            // The first try fails at that read, and by the next the policies forbid the merge.
+            afterGate: (_, world) => {
+              if (what === "the holds") {
+                return void Object.defineProperty(world.warden, "holds", {
+                  get: () => (forbidden ? [] : void (forbidden = true)),
+                });
+              }
+              const { pulls } = world.github;
+              const get = pulls.get.bind(pulls);
+              pulls.get = (number) => (forbidden ? get(number) : void (forbidden = true));
+            },
+          },
+          answer: (name) =>
+            name.startsWith("merge/") ? "Merge" : name === "refused/1/2" ? "Stop" : undefined,
+        }),
+      );
+      expect(merges(ended.world)).toEqual([]);
+      // As after any refused gate, the owner is asked about the merge first, once for the head.
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual([
+        expect.stringMatching(/^merge\//),
+        "refused/1/2",
+      ]);
+      expect(ended.steps.find((step) => step.name === "land/1/1")?.outcome).toBe(
+        "Not merged: forbid quiet",
+      );
+    },
+  );
+
   it("sends checks that fail once it left draft back to the builder in the same round", async () => {
     const drafted = drafts(agents());
     const ended = await runTicket(
@@ -915,6 +954,25 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("completed");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
+  it("asks when the text the run read isn't what the owner said yes to, though it is by then", async () => {
+    const base = agents();
+    const body = "Please add the thing, with a test.";
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body },
+        agent: (turn, world) => {
+          if (turn.step === "dispatch") world.ticketBody = body;
+          return base(turn, world);
+        },
+        answer: (name) => (name === "pickup" ? "Decline" : undefined),
+      }),
+    );
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+    expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch"]);
   });
 
   it("stops without building when the owner declines the pickup", async () => {
