@@ -12,6 +12,7 @@ import {
 } from "./projects.ts";
 import {
   capDelay,
+  GOING,
   going,
   type Listed,
   ofAnotherProject,
@@ -91,18 +92,15 @@ export const dispatcherWorkflow = (
   /** How often, at most, the tracker is read for ready tickets; more often in tests. */
   trackerEvery = TRACKER_EVERY,
 ) => {
-  /** Every run of the project's with `status`, a page at a time. */
-  const allWith = Effect.fn("allWith")(function* (
-    name: string,
-    status: "running" | "waiting" | "paused",
-  ) {
+  /** Every going run of entry `name`, in one read paged by start, so none moves off its page. */
+  const allGoing = Effect.fn("allGoing")(function* (name: string) {
     const found: Array<Listed> = [];
     let before: string | undefined;
     for (;;) {
       const page: ReadonlyArray<Listed> = yield* T3.runs({
         workflow: ticketWorkflow,
         keyPrefix: keys.ticketRuns(name),
-        status,
+        status: GOING,
         limit: newest,
         ...(before === undefined ? {} : { before }),
       });
@@ -144,9 +142,7 @@ export const dispatcherWorkflow = (
       Effect.all(
         [
           T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRuns(name), limit: newest }),
-          allWith(name, "running"),
-          allWith(name, "waiting"),
-          allWith(name, "paused"),
+          allGoing(name),
         ],
         { concurrency: "unbounded" },
       ),

@@ -195,4 +195,18 @@ describe("waking a project's dispatcher", () => {
     const short = watch(full.state, [run("2", "running")], look(["a/1", "a/2"]), 5);
     expect(short.state.queue.at(-1)?.event.kind).toBe("ready");
   });
+
+  it("tells ready tickets again after a run ended while the tracker couldn't be read", () => {
+    const look = (ready: ReadonlyArray<string>) => ({ now: ready.length === 0, number: 2, ready });
+    const first = watch(undefined, [run("1", "running")], look(["a/1"]), 0);
+    // The run ends, but the tracker's listing left a scope out: no look this pass.
+    const unread = watch(first.state, [run("1", "completed")], undefined, 1);
+    expect(unread.state.queue.at(-1)?.event.kind).toBe("ended");
+    // The next full read tells the same tickets again, as the run's end owes.
+    const read = watch(unread.state, [run("1", "completed")], look(["a/1"]), 2);
+    expect(read.state.queue.at(-1)?.event).toMatchObject({
+      kind: "ready",
+      detail: "0 of 2 going, 1 waiting",
+    });
+  });
 });

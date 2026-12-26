@@ -576,7 +576,8 @@ export class WorkflowStore extends Context.Service<
     /** Runs by what they are a run of and what they were started as, newest first. */
     readonly runsWhere: (filter: {
       readonly workflow?: string | undefined;
-      readonly status?: WorkflowRunStatus | undefined;
+      /** One status, or any of several. */
+      readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus> | undefined;
       readonly keyPrefix?: string | undefined;
       /** Runs with an open question of this kind. */
       readonly kind?: string | undefined;
@@ -2096,7 +2097,11 @@ export const make = Effect.gen(function* () {
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
-        ...(filter.status === undefined ? [] : [sql`status = ${filter.status}`]),
+        ...(filter.status === undefined
+          ? []
+          : typeof filter.status === "string"
+            ? [sql`status = ${filter.status}`]
+            : [sql.in("status", filter.status)]),
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
         ...(prefix === null ? [] : [sql`idempotency_key >= ${prefix}`]),
         ...(prefixEnd === null ? [] : [sql`idempotency_key < ${prefixEnd}`]),
@@ -2131,7 +2136,7 @@ export const make = Effect.gen(function* () {
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
       const index =
-        filter.status !== undefined &&
+        typeof filter.status === "string" &&
         filter.tag !== undefined &&
         filter.workflow === undefined &&
         filter.subject === undefined

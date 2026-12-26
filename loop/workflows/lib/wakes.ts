@@ -98,6 +98,8 @@ const FRESH: Watched = {
 };
 
 const ENDED = new Set(["completed", "stopped", "skipped", "cancelled"]);
+/** The statuses of a run going, to read in one go: a run that moves between them keeps its place. */
+export const GOING = ["running", "waiting", "paused"] as const;
 /** Going: a run that has not ended, paused ones too, which hold a place until someone acts. */
 export const going = (run: Pick<Listed, "status">) => !ENDED.has(run.status);
 
@@ -191,11 +193,13 @@ export const watch = (
   }
   // Ready tickets waiting while fewer runs go than the number: told once when that becomes true,
   // and again only when a run ends or a ticket it wasn't told of becomes ready.
-  let ready = before.ready ?? [];
+  const endedRun = runs.some((run) => !going(run) && wasGoing.has(run.key));
+  // A run ended while the tracker couldn't be read: the tickets told are forgotten, so the next
+  // full read tells them again, as the run's end owes.
+  let ready = idle === undefined && endedRun ? [] : (before.ready ?? []);
   if (idle !== undefined) {
     if (goingNow < idle.number && idle.ready.length > 0) {
       const toldReady = new Set(ready);
-      const endedRun = runs.some((run) => !going(run) && wasGoing.has(run.key));
       if (endedRun || idle.ready.some((key) => !toldReady.has(key))) {
         added.push(readyEvent(idle.number, goingNow, idle.ready.length, before.next));
       }

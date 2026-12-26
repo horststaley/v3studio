@@ -4,7 +4,7 @@
 // V3 Studio project, which is how each finds the project entry it acts for.
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
-import { going, ofAnotherProject } from "./wakes.ts";
+import { GOING, going, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
 const { workflow, step, ask, stop, start, store, issues } = T3;
@@ -136,35 +136,24 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
 
   /**
    * The project entry's ticket runs going now, read a page at a time, of its V3 project only.
-   * Every status is read twice: a run resumed, failed or asking between two reads is in no
-   * status as it was read, and no order reads every change before it happens, but a run that
-   * changes once while they are read is in the second round, or was in the first.
+   * Every going status in one read, paged by when each run started, which never changes: a run
+   * resumed, failed or asking while the pages are read is still on its page.
    */
   const goingRuns = Effect.fn("goingRuns")(function* (name: string, project: string) {
     const found = new Map<string, { readonly key: string }>();
-    for (const status of [
-      "running",
-      "waiting",
-      "paused",
-      "running",
-      "waiting",
-      "paused",
-    ] as const) {
-      let before: string | undefined;
-      for (;;) {
-        const page = yield* T3.runs({
-          workflow: ticketWorkflow,
-          keyPrefix: keys.ticketRuns(name),
-          status,
-          limit: RUNS_PAGE,
-          ...(before === undefined ? {} : { before }),
-        });
-        for (const one of page) if (!ofAnotherProject(one, project)) found.set(one.id, one);
-        before = page[page.length - 1]?.id;
-        if (page.length < RUNS_PAGE || before === undefined) break;
-      }
+    let before: string | undefined;
+    for (;;) {
+      const page = yield* T3.runs({
+        workflow: ticketWorkflow,
+        keyPrefix: keys.ticketRuns(name),
+        status: GOING,
+        limit: RUNS_PAGE,
+        ...(before === undefined ? {} : { before }),
+      });
+      for (const one of page) if (!ofAnotherProject(one, project)) found.set(one.id, one);
+      before = page[page.length - 1]?.id;
+      if (page.length < RUNS_PAGE || before === undefined) return [...found.values()];
     }
-    return [...found.values()];
   });
 
   /**
@@ -262,7 +251,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         timeout: PROPOSAL_WAITS,
       });
       if (Option.isNone(answer)) {
-        return { text: `The owner didn't answer within ${PROPOSAL_WAITS}, so nothing was filed` };
+        return {
+          text: `The owner didn't answer within ${PROPOSAL_WAITS}, so nothing was ${changing === undefined ? "filed" : "changed"}`,
+        };
       }
       // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
       // or a thread is no one's.
@@ -327,12 +318,11 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
             const current = yield* issues.read(ticket);
             const refused = yield* unfit(now, filed.url, current);
             if (refused !== undefined) return { refused };
-            // As the tracker kept it then, so even a change of spacing counts; the proposed text
-            // as sent, which the tracker may trim.
+            // Exactly, so even a change of spacing counts. Already as proposed: this step changed
+            // it and was retried. A tracker that trimmed the text then refuses, which a new
+            // proposal answers, rather than take an edit to the same words for its own.
             const unedited = before?.title === current.title && before.body === current.body;
-            const asSent =
-              current.title.trim() === text.title.trim() &&
-              current.body.trim() === text.body.trim();
+            const asSent = current.title === text.title && current.body === text.body;
             if (before?.title !== undefined && !unedited && !asSent) {
               return {
                 refused: `${current.displayKey} was edited while the card waited: propose it again`,
@@ -353,7 +343,11 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           };
         }),
       );
-      if ("refused" in written) return { text: `Not changed: ${written.refused}` };
+      if ("refused" in written) {
+        return {
+          text: `${changing === undefined ? "Filed, but not approved" : "Not changed"}: ${written.refused}`,
+        };
+      }
       // The tracker may trim the text it keeps; anything more and the Yes isn't for what it holds.
       const asApproved =
         written.title.trim() === text.title.trim() && written.body.trim() === text.body.trim();

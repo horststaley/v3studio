@@ -1099,6 +1099,11 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
+        listOfKeysStatuses: store.runsWhere({
+          workflow: "intake",
+          keyPrefix: "hook:",
+          status: ["running", "completed"],
+        }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
@@ -1156,6 +1161,15 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           (run) => run.run_id,
         ),
         ["r1", "r0"],
+      );
+      // Several statuses are read at once, newest first.
+      assert.deepStrictEqual(
+        (yield* store.runsWhere({
+          workflow: "intake",
+          keyPrefix: "hook:",
+          status: ["running", "completed"],
+        })).map((run) => run.run_id),
+        ["r3", "r2"],
       );
     }),
   ),

@@ -37,6 +37,7 @@ import {
   loadMachine,
   type Project,
   Project as ProjectSchema,
+  dispatchersOf,
   loopStarts,
   projectsOn,
   readProject,
@@ -303,8 +304,9 @@ export const ticket = workflow(
       return yield* stop(`declined: ${dispatch.value.reason}`);
     }
 
-    // Your Yes to the ticket as it reads, given to its dispatcher's proposal, or a permit for the
-    // workflow on the repo picks the ticket up; without either, you do.
+    // Your Yes to the ticket as it reads, given to its dispatcher's proposal while that dispatcher
+    // is on, or a permit for the workflow on the repo picks the ticket up; without either, you do.
+    // With the dispatcher off, the loop asks as it did before it had one.
     const permitted = yield* step(
       "pickup/check",
       {
@@ -316,15 +318,19 @@ export const ticket = workflow(
           ...kept,
         },
       },
-      Effect.flatMap(approvedNow(name, issue), (approved) =>
-        approved
-          ? Effect.succeed(true)
-          : warden.allows(p.warden, {
-              run: run.id,
-              principal: WORKFLOW,
-              action: "run_workflow",
-              repo: p.repo,
-            }),
+      Effect.flatMap(
+        Effect.suspend(() =>
+          dispatchersOf(loop)[name]?.on === true ? approvedNow(name, issue) : Effect.succeed(false),
+        ),
+        (approved) =>
+          approved
+            ? Effect.succeed(true)
+            : warden.allows(p.warden, {
+                run: run.id,
+                principal: WORKFLOW,
+                action: "run_workflow",
+                repo: p.repo,
+              }),
       ),
     );
     if (!permitted) {

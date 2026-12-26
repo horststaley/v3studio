@@ -283,10 +283,12 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
   and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
   loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
-  time" (paused ones count; each status is read twice, so a run resumed or paused while they are
-  read is still counted). A ticket's run starts once: one that ended isn't started again. A
-  run started so skips the pickup question only while the ticket still reads as approved when
-  the run reaches it, read afresh then; an edit after the Yes asks again.
+  time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
+  by when each started, so a run resumed or paused while they are read is still counted). A
+  ticket's run starts once: one that ended isn't started again. A run started so skips the
+  pickup question only while the ticket still reads as approved when the run reaches it, read
+  afresh then, and while the project's dispatcher is on; an edit after the Yes asks again, and
+  with the dispatcher off the loop asks as it did before it had one.
 - runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
   again counts, reviewers side by side included), one retry at a time (counted under
   `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
