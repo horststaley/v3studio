@@ -21,6 +21,7 @@ import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../../components/ui/AppText";
+import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { SelectionRow } from "../../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../../lib/modelOptions";
@@ -143,9 +144,11 @@ function Gone() {
   const gt = useGT();
   return (
     <SettingsScreen title={gt`Workflow settings`}>
-      <Text className="p-5 text-base text-foreground-muted">
-        <T>This setting is no longer in the form. Go back to the settings.</T>
-      </Text>
+      <ScreenNotice>
+        <Text className="p-5 text-base text-foreground-muted">
+          <T>This setting is no longer in the form. Go back to the settings.</T>
+        </Text>
+      </ScreenNotice>
     </SettingsScreen>
   );
 }

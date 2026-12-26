@@ -26,6 +26,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
 import { KeyboardSheetBody } from "../../../components/ui/KeyboardSheetBody";
+import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { cn } from "../../../lib/cn";
 import { useEnvironments } from "../../../state/environments";
@@ -88,9 +89,11 @@ export function WorkflowSettingsBriefRouteScreen({ route }: StaticScreenProps<Fi
   return (
     <SettingsScreen title={field?.title ?? ""} guardBack={saving || unsaved}>
       {group === undefined || field === undefined ? (
-        <Text className="p-5 text-base text-foreground-muted">
-          <T>This setting is no longer here. Go back to see the settings as they are now.</T>
-        </Text>
+        <ScreenNotice>
+          <Text className="p-5 text-base text-foreground-muted">
+            <T>This setting is no longer here. Go back to see the settings as they are now.</T>
+          </Text>
+        </ScreenNotice>
       ) : (
         <Brief
           environmentId={environmentId}

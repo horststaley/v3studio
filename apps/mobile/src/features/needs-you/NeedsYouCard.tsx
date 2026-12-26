@@ -67,7 +67,13 @@ function Context(props: { readonly item: NeedsYouItem; readonly lines: ReadonlyA
   );
 }
 
-function QuestionCard({ item }: { readonly item: NeedsYouQuestion }) {
+function QuestionCard({
+  item,
+  onAnswered,
+}: {
+  readonly item: NeedsYouQuestion;
+  readonly onAnswered?: () => void;
+}) {
   const gt = useGT();
   const navigation = useNavigation();
   const { environmentId, question } = item;
@@ -119,6 +125,7 @@ function QuestionCard({ item }: { readonly item: NeedsYouQuestion }) {
           pictured={workflowPicturedSteps(steps ?? undefined)}
           reason={reason}
           onReason={setReason}
+          onAnswered={onAnswered}
         />
       </View>
     </>
@@ -128,6 +135,7 @@ function QuestionCard({ item }: { readonly item: NeedsYouQuestion }) {
 function UserInputForm(props: {
   readonly item: NeedsYouThread;
   readonly input: ThreadPendingUserInput;
+  readonly onAnswered?: () => void;
 }) {
   const { item, input } = props;
   const gt = useGT();
@@ -159,6 +167,7 @@ function UserInputForm(props: {
     }
     sendingNow.current = false;
     setSending(false);
+    if (result._tag === "Success") props.onAnswered?.();
   };
   return (
     <View className="gap-4">
@@ -239,7 +248,13 @@ function UserInputForm(props: {
   );
 }
 
-function ThreadCard({ item }: { readonly item: NeedsYouThread }) {
+function ThreadCard({
+  item,
+  onAnswered,
+}: {
+  readonly item: NeedsYouThread;
+  readonly onAnswered?: () => void;
+}) {
   const gt = useGT();
   const navigation = useNavigation();
   const ref = scopeThreadRef(item.environmentId, item.thread.id);
@@ -260,10 +275,11 @@ function ThreadCard({ item }: { readonly item: NeedsYouThread }) {
         <ThreadApprovalCard
           key={approval.requestId}
           entry={{ thread: ref, title: item.thread.title, approval }}
+          onAnswered={onAnswered}
         />
       ) : answerable ? (
         <View className="px-5 py-3">
-          <UserInputForm key={input.requestId} item={item} input={input} />
+          <UserInputForm key={input.requestId} item={item} input={input} onAnswered={onAnswered} />
         </View>
       ) : (
         <Text className="px-5 py-3 text-sm text-foreground">
@@ -282,10 +298,17 @@ function ThreadCard({ item }: { readonly item: NeedsYouThread }) {
 }
 
 /** One waiting item, answered in place from the real request. */
-export function NeedsYouCard({ item }: { readonly item: NeedsYouItem }) {
+export function NeedsYouCard({
+  item,
+  onAnswered,
+}: {
+  readonly item: NeedsYouItem;
+  /** Called once an answer given on this card was taken. */
+  readonly onAnswered?: () => void;
+}) {
   return item.kind === "question" ? (
-    <QuestionCard key={item.key} item={item} />
+    <QuestionCard key={item.key} item={item} onAnswered={onAnswered} />
   ) : (
-    <ThreadCard key={item.key} item={item} />
+    <ThreadCard key={item.key} item={item} onAnswered={onAnswered} />
   );
 }
