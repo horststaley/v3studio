@@ -14,11 +14,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needs-you";
 import { serverEnvironment } from "../../state/server";
+import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { NeedsYouCard } from "./NeedsYouCard";
 
 export type NeedsYouItemParams = {
@@ -86,31 +89,48 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
   const looking = lookupFor !== null && lookup?.for !== lookupFor;
   const item =
     listed ?? (lookup !== null && lookup.for === lookupFor ? lookup.item : null) ?? undefined;
+  const waiting = useAtomValue(needsYou.countAtom);
+  // Hidden from navigation, the list has no tab to open.
+  const hasList = useEnabledNavigationTabs().includes("needsYou");
+  const selectTab = useSelectWorkspaceTab();
+  const goBack = () => {
+    if (navigation.canGoBack()) navigation.goBack();
+  };
+  const leaveAnswered = () => {
+    // The answer can land after the user has gone elsewhere, which must not pull them back.
+    if (!navigation.isFocused()) return;
+    if (hasList) selectTab("needsYou");
+    else goBack();
+  };
   return (
     <View className="flex-1 bg-screen">
       <AppBar
         title={gt({ context: "the page listing everything waiting on the user" })`Needs you`}
-        onBack={() => {
-          if (navigation.canGoBack()) navigation.goBack();
-        }}
+        onBack={goBack}
       />
       {item === undefined && (pending || looking) ? (
-        <Text className="px-5 py-8 text-center text-sm text-foreground-muted">
-          <T>Loading…</T>
-        </Text>
+        <ScreenNotice>
+          <Text className="px-5 py-8 text-center text-sm text-foreground-muted">
+            <T>Loading…</T>
+          </Text>
+        </ScreenNotice>
       ) : item === undefined ? (
-        <EmptyState
-          variant="plain"
-          title={gt`Nothing waits here any more`}
-          detail={gt`It was answered, here or somewhere else, or it no longer waits.`}
-        />
+        <ScreenNotice>
+          <EmptyState
+            variant="plain"
+            title={gt`Nothing waits here any more`}
+            detail={gt`It was answered, here or somewhere else, or it no longer waits.`}
+            actionLabel={waiting > 0 && hasList ? gt`See what still waits` : undefined}
+            onAction={() => selectTab("needsYou")}
+          />
+        </ScreenNotice>
       ) : (
         <ScreenScrollView
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
         >
-          <NeedsYouCard item={item} />
+          <NeedsYouCard item={item} onAnswered={leaveAnswered} />
         </ScreenScrollView>
       )}
     </View>

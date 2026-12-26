@@ -41,6 +41,7 @@ export function WorkflowQuestionCard(props: {
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: WorkflowQuestionReason | null;
   readonly onReason: (reason: WorkflowQuestionReason) => void;
+  readonly onAnswered?: () => void;
 }) {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
@@ -68,6 +69,7 @@ export function WorkflowQuestionCard(props: {
     answering.current = false;
     setBusy(null);
     reportFailure(gt`Could not send the answer`, result);
+    if (result._tag === "Success") props.onAnswered?.();
   };
   const thread = question.thread;
   return (

@@ -16,7 +16,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
 /** One thread's pending approval, answered in place: in its parent thread, or in Needs you. */
-export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
+export function ThreadApprovalCard({
+  entry,
+  onAnswered,
+}: {
+  entry: ChildThreadApproval;
+  onAnswered?: () => void;
+}) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -53,6 +59,7 @@ export function ThreadApprovalCard({ entry }: { entry: ChildThreadApproval }) {
           }
           respondingNow.current = false;
           setResponding(false);
+          if (result._tag === "Success") onAnswered?.();
           return result;
         }}
       />

@@ -45,6 +45,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
 import { EmptyState } from "../../../components/ui/EmptyState";
+import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
@@ -164,27 +165,27 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
       guardBack={leaving !== null}
       menus={canSwitch && !menusInPage ? [serverMenu] : undefined}
     >
-      {serverName !== null && !groups?.length ? (
-        <View className="px-5 pt-4">{serverName}</View>
-      ) : null}
-      {groups === null ? (
-        query.error === null ? (
-          <Text className="p-5 text-base text-foreground-muted">
-            <T>Loading workflow settings…</T>
-          </Text>
-        ) : (
-          <EmptyState
-            variant="plain"
-            title={gt`Workflow settings could not be read`}
-            detail={query.error}
-          />
-        )
-      ) : groups.length === 0 ? (
-        <EmptyState
-          variant="plain"
-          title={gt`No workflow has settings`}
-          detail={gt`A workflow file that declares settings with T3.settings gets its form here.`}
-        />
+      {!groups?.length ? (
+        <ScreenNotice>
+          {serverName === null ? null : <View className="px-5 pt-4">{serverName}</View>}
+          {groups !== null ? (
+            <EmptyState
+              variant="plain"
+              title={gt`No workflow has settings`}
+              detail={gt`A workflow file that declares settings with T3.settings gets its form here.`}
+            />
+          ) : query.error === null ? (
+            <Text className="p-5 text-base text-foreground-muted">
+              <T>Loading workflow settings…</T>
+            </Text>
+          ) : (
+            <EmptyState
+              variant="plain"
+              title={gt`Workflow settings could not be read`}
+              detail={query.error}
+            />
+          )}
+        </ScreenNotice>
       ) : (
         <ScreenScrollView
           keyboardShouldPersistTaps="handled"

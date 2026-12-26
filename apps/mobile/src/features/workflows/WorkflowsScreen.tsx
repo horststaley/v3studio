@@ -35,6 +35,7 @@ import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -393,11 +394,13 @@ function WorkflowRuns() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   if (isReady && environments.length === 0) {
     return (
-      <EmptyState
-        variant="plain"
-        title={gt`No environment connected`}
-        detail={gt`Connect an environment to see its workflow runs.`}
-      />
+      <ScreenNotice>
+        <EmptyState
+          variant="plain"
+          title={gt`No environment connected`}
+          detail={gt`Connect an environment to see its workflow runs.`}
+        />
+      </ScreenNotice>
     );
   }
   const sections = environments.map((environment) => {
@@ -414,11 +417,13 @@ function WorkflowRuns() {
   });
   if (sections.length > 0 && sections.every(({ off }) => off)) {
     return (
-      <EmptyState
-        variant="plain"
-        title={gt`Workflows are off`}
-        detail={gt`Turn them on in the server's Settings → Labs, on the desktop or web app.`}
-      />
+      <ScreenNotice>
+        <EmptyState
+          variant="plain"
+          title={gt`Workflows are off`}
+          detail={gt`Turn them on in the server's Settings → Labs, on the desktop or web app.`}
+        />
+      </ScreenNotice>
     );
   }
   const withRuns = sections.flatMap(({ environment, snapshot }) =>

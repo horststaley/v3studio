@@ -38,6 +38,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -393,17 +394,21 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
         }}
       />
       {snapshot === null ? (
-        <EmptyState
-          variant="plain"
-          title={live.error === null ? gt`Loading the run…` : gt`Could not load the run`}
-          detail={live.error ?? gt`One moment.`}
-        />
+        <ScreenNotice>
+          <EmptyState
+            variant="plain"
+            title={live.error === null ? gt`Loading the run…` : gt`Could not load the run`}
+            detail={live.error ?? gt`One moment.`}
+          />
+        </ScreenNotice>
       ) : node === undefined ? (
-        <EmptyState
-          variant="plain"
-          title={gt`This run is not in the list`}
-          detail={unlisted.error ?? gt`It may be older than the runs this server still lists.`}
-        />
+        <ScreenNotice>
+          <EmptyState
+            variant="plain"
+            title={gt`This run is not in the list`}
+            detail={unlisted.error ?? gt`It may be older than the runs this server still lists.`}
+          />
+        </ScreenNotice>
       ) : (
         <RunBody
           key={node.run.runId}
