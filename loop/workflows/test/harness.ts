@@ -158,6 +158,8 @@ export interface WardenScript {
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
+  /** Why a turn's agent dies, returning nothing, as its provider says; undefined where it doesn't. */
+  readonly dies?: (turn: Turn) => string | undefined;
   /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
   readonly worktree?: (turn: Turn) => string | undefined;
   /**
@@ -193,7 +195,8 @@ export interface Scenario {
   readonly losesReply?: ReadonlyArray<string>;
   /**
    * Started under the workflow file `from`; the server restarts onto `ticket.ts` once the run
-   * first waits at the question `at`, as an update that lands while a run is in flight.
+   * first waits at the question `at`, as an update that lands while a run is in flight. Where
+   * `at` is an agent step the run paused at, the run is resumed there after the restart.
    */
   readonly upgrade?: { readonly from: string; readonly at: string };
   /** The run's pictures and the steps shown them, as the server would have them; none if unset. */
@@ -331,6 +334,8 @@ export interface World {
   readonly sweeps: Array<Pick<WorkflowRun, "status" | "title" | "detail">>;
   /** The fake Aristotle as it stands; undefined without one. */
   readonly aristotle: () => FakeAristotle | undefined;
+  /** The run as it paused at `upgrade.at`, before the restart. */
+  paused?: Ended;
 }
 
 export const issue: Issue = {
@@ -852,6 +857,7 @@ export const runTicket = async (scenario: Scenario) => {
 
   const outputs = new Map<string, unknown>();
   const worktrees = new Map<string, string>();
+  const deaths = new Map<string, string>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
@@ -869,13 +875,17 @@ export const runTicket = async (scenario: Scenario) => {
           prompt: input.prompt,
         };
         world.turns.push(turn);
-        outputs.set(input.key, scenario.agent(turn, world));
+        const death = scenario.dies?.(turn);
+        if (death !== undefined) deaths.set(input.key, death);
+        outputs.set(input.key, death === undefined ? scenario.agent(turn, world) : undefined);
         const worktree = scenario.worktree?.(turn);
         if (worktree !== undefined) worktrees.set(input.key, worktree);
       }
       return yield* Effect.succeed({ threadId, turnId: input.key });
     }),
     result: Effect.fn("test.agents.result")(function* (turn) {
+      const death = deaths.get(turn.turnId);
+      if (death !== undefined) return { ending: "failed" as const, detail: death, reply: "" };
       const worktree = worktrees.get(turn.turnId);
       return yield* Effect.succeed({
         ending: "completed" as const,
@@ -1040,11 +1050,17 @@ export const runTicket = async (scenario: Scenario) => {
                   const started = yield* startRun;
                   const ended = yield* drive(yield* Workflows.Workflows, started, upgrade.at);
                   if (ended !== undefined) {
-                    return yield* Effect.die(
-                      new Error(
-                        `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
-                      ),
-                    );
+                    if (
+                      ended.run.status !== "paused" ||
+                      ended.run.detail?.startsWith(`${upgrade.at}: `) !== true
+                    ) {
+                      return yield* Effect.die(
+                        new Error(
+                          `The run ended ${ended.run.status} before it waited at ${upgrade.at}.`,
+                        ),
+                      );
+                    }
+                    world.paused = ended;
                   }
                   return started;
                 }),
@@ -1055,6 +1071,7 @@ export const runTicket = async (scenario: Scenario) => {
       Effect.provide(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
+          if (world.paused !== undefined) yield* workflows.resume(world.paused.run.runId);
           const ended = yield* drive(workflows, runId ?? (yield* startRun));
           return ended!;
         }),

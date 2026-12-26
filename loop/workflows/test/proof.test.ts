@@ -4,8 +4,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { WorkflowAgentRole } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { readOnlyStep } from "../../../apps/server/src/mcp/workflowRoles.ts";
 import {
   ARISTOTLE_KEY,
   builds,
@@ -318,7 +320,7 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.run.status).toBe("completed");
     const answer = ended.world.turns.find((turn) => turn.step === "proof/1/answer/1")!;
     expect(answer.prompt).toContain("May head start at 8?");
-    expect(answer.role).toBe("reviewer");
+    expect(answer.role).toBe("dispatch");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["proof/1/ask"]);
     expect(ended.world.aristotle()!.projects[0]!.tasks[0]!.answers).toEqual({
       "q-1": "No: head starts at 0.",
@@ -1126,6 +1128,103 @@ describe("the owner's instructions", () => {
     const offer = ended.world.turns.find((turn) => turn.step === "proof/6/offer")!;
     expect(offer.prompt).toContain("## The owner's instructions");
     expect(offer.prompt).toContain("After round 5:\n\n```text\nOnly the parser.\n```");
+  });
+});
+
+/** The model `projects.example.json` gives the builder, which no reviewer of its has. */
+const BUILDER = "claude-opus-5-6";
+/** A box's model route is its role's image's: the reviewers' provider lacks the builder's model. */
+const misrouted = (turn: Turn) =>
+  turn.role === "reviewer" && turn.model === BUILDER
+    ? `400: ${BUILDER} isn't served here`
+    : undefined;
+
+/** The ticket workflow as it was when its proof agents ran as reviewers. */
+const provingAsReviewer = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+  const path = NodePath.join(folder, "lib", "proving.ts");
+  const parts = NodeFS.readFileSync(path, "utf8").split('role: "dispatch",');
+  if (parts.length !== 3) throw new Error("proving.ts no longer has two agents that dispatch.");
+  NodeFS.writeFileSync(path, parts.join('role: "reviewer",'));
+  return folder;
+};
+
+describe("the role the builder's model runs in", () => {
+  it("is never a reviewer's, and the proof steps' can only read", async () => {
+    const question = { id: "q-1", content: "May head start at 8?" };
+    const ended = await runTicket(
+      proving({
+        script: [{ ...refuted, questions: [question] }, proved()],
+        dies: misrouted,
+        agent: (turn, world) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "answer", answer: "No: head starts at 0.", why: "The ticket says so." }
+            : fixing(turn, world),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const builders = ended.world.turns.filter((turn) => turn.model === BUILDER);
+    expect(builders.map((turn) => [turn.step, turn.role])).toEqual([
+      ["build", "builder"],
+      ["proof/1/offer", "dispatch"],
+      ["proof/1/answer/1", "dispatch"],
+      ["fix/1", "builder"],
+      ["proof/2/offer", "dispatch"],
+    ]);
+    for (const turn of ended.world.turns.filter((turn) => turn.step.startsWith("proof/"))) {
+      expect(readOnlyStep({ workflowRole: turn.role as WorkflowAgentRole })).toBe(true);
+    }
+  });
+
+  it("lets a run paused at its offer go on from there once resumed, its earlier steps kept", async () => {
+    const before = provingAsReviewer();
+    const heads = [H1, H2, H3];
+    let pushed = 0;
+    try {
+      const ended = await runTicket(
+        proving({
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/3/offer" },
+          dies: misrouted,
+          agent: (turn, world) => {
+            if (turn.step === "build" || turn.step.startsWith("fix/"))
+              return builds(world, turn, heads[pushed++]!);
+            return /^review\/[12]\/second$/.test(turn.step)
+              ? reviews(world, turn, "changes")
+              : undefined;
+          },
+        }),
+      );
+      const paused = ended.world.paused!;
+      expect(paused.run.detail).toContain(`400: ${BUILDER} isn't served here`);
+      expect(ended.run.status).toBe("completed");
+      // The offer died twice as a reviewer, which paused the run; no step before it ran again.
+      expect(ended.world.turns.map((turn) => [turn.step, turn.role])).toEqual([
+        ["dispatch", "dispatch"],
+        ["build", "builder"],
+        ["review/1/first", "reviewer"],
+        ["review/1/second", "reviewer"],
+        ["fix/1", "builder"],
+        ["review/2/first", "reviewer"],
+        ["review/2/second", "reviewer"],
+        ["fix/2", "builder"],
+        ["review/3/first", "reviewer"],
+        ["review/3/second", "reviewer"],
+        ["proof/3/offer", "reviewer"],
+        ["proof/3/offer", "reviewer"],
+        ["proof/3/offer", "dispatch"],
+      ]);
+      expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
+      const kept = paused.steps.filter((step) => step.name !== "proof/3/offer");
+      expect(kept.map((step) => step.name)).toContain("proof/3/files");
+      expect(ended.steps.slice(0, kept.length)).toEqual(kept);
+      expect(commands(ended.world)).toEqual(["submit", "show"]);
+      expect(ended.world.github.merges).toEqual([{ number: 7, sha: H3, method: "squash" }]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 });
 
