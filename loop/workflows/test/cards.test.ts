@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { spelled } from "../lib/briefs.ts";
+import { spelled, written } from "../lib/briefs.ts";
 import {
   mergeBody,
   mergeQuestion,
   mergeWords,
+  named,
   paths,
   permitBody,
   pickupPolicy,
-  written,
 } from "../lib/cards.ts";
 import { NOT_LOOKED_LINE, PHONE_LINE } from "../lib/decide.ts";
 
@@ -78,11 +78,17 @@ describe("an agent's words on a card", () => {
     expect(spelled("p\u200ddf a\u034fb \u3164 x\ufe01 é\ufe00\ufe01 a\u2028b")).toBe(
       "p<U+200D>df a<U+034F>b <U+3164> x<U+FE01> é\ufe00<U+FE01> a<U+2028>b",
     );
+    // What stands beside a joiner or a selector counts as writing only when it shows itself.
+    expect(spelled("\u2028\u200d中 中\u200c\u2800 \u2028\ufe0f \u0085\u200d中")).toBe(
+      "<U+2028><U+200D>中 中<U+200C><U+2800> <U+2028><U+FE0F> <U+0085><U+200D>中",
+    );
   });
   it("show a file name of a run under way that the rule for names would refuse now", () => {
     expect(paths(["src/a.c", "src/\u202ea.c", "src/`b`.c"])).toBe(
       "`src/a.c`, `src/<U+202E>a.c`, `src/<U+0060>b<U+0060>.c`",
     );
+    // The title gives a proof's only file the same way.
+    expect(named("src/`b\u202e.c")).toBe("src/<U+0060>b<U+202E>.c");
   });
   it("keep tabs, line ends, emoji and the joiners and selectors writing needs", () => {
     const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";

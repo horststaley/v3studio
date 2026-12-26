@@ -19,7 +19,7 @@ export interface Templates {
 // Characters no app draws, or that reorder the ones beside them. Not one that shapes the writing
 // it stands in: a joiner between two letters or emoji, or the variation selector right after one.
 const UNSEEN =
-  /(?![\t\n\r]|(?<=[^\p{ASCII}\p{DI}]\p{VS}?)[\u200c\u200d](?=[^\p{ASCII}\p{DI}])|(?<=[^\p{ASCII}\p{DI}]|[0-9#*])\p{VS})[\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]/gu;
+  /(?![\t\n\r]|(?<=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]\p{VS}?)[\u200c\u200d](?=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb])|(?<=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]|[0-9#*])\p{VS})[\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]/gu;
 
 /** `text` with each character that wouldn't show spelled out, as `<U+202E>`. */
 export const spelled = (text: string) =>
@@ -35,6 +35,12 @@ export const fenced = (text: string, language = "") => {
   const fence = "`".repeat(longest + 1);
   return `${fence}${language}\n${text}\n${fence}`;
 };
+
+/**
+ * An agent's words on a card, as it wrote them: the web shows a fenced block's text as it is, and
+ * the phone drops the fence.
+ */
+export const written = (text: string) => fenced(spelled(text));
 
 /** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
 export const quoted = (text: string) => fenced(text, "text");

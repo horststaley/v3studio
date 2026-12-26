@@ -3,7 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
-import { fenced, spelled } from "./briefs.ts";
+import { spelled, written } from "./briefs.ts";
 import { startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
@@ -69,17 +69,14 @@ const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /**
- * An agent's words on a card, as it wrote them: the web shows a fenced block's text as it is, and
- * the phone drops the fence.
+ * A file's name on a card. `pathProblems` lets through no name with a backtick or an unseen
+ * character, but a run under way may hold one it checked before that rule.
  */
-export const written = (text: string) => fenced(spelled(text));
+export const named = (path: string) => spelled(path).replaceAll("`", "<U+0060>");
 
-/**
- * Paths in a sentence of a card's body, as inline code. `pathProblems` lets through no name with a
- * backtick or an unseen character, but a run under way may hold one it checked before that rule.
- */
+/** Paths in a sentence of a card's body, as inline code. */
 export const paths = (names: ReadonlyArray<string>) =>
-  names.map((name) => `\`${spelled(name).replaceAll("`", "<U+0060>")}\``).join(", ");
+  names.map((name) => `\`${named(name)}\``).join(", ");
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
@@ -341,7 +338,7 @@ export const prove = (
       ...(label === undefined ? {} : { label }),
       // Credits first: the title is cut at 200 characters, and the body names every file.
       title: cut(
-        `Use Aristotle credits to prove ${asked.files.length === 1 ? spelled(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}?`,
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? named(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}?`,
         200,
       ),
       choices: [

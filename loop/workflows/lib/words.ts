@@ -1,6 +1,6 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
-import { answersTo, inline, point, type SendBack } from "./briefs.ts";
+import { answersTo, inline, point, written, type SendBack } from "./briefs.ts";
 import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
 
 type Model = { readonly model: string };
@@ -324,10 +324,16 @@ export const stuckTitle = (pending: "fix" | "moved" | undefined) =>
       : "Out of review rounds";
 
 /** What the question at the end of the rounds shows: the last points, under when they came. */
-export const stuckBody = (pending: "fix" | "moved" | undefined, last: string) =>
-  last === "" || pending === undefined
-    ? last
-    : `${pending === "fix" ? "Before the latest fix" : "Before the newest commit"}:\n\n${last}`;
+export const stuckBody = (pending: "fix" | "moved" | undefined, last: string) => {
+  if (last === "") return "";
+  const when =
+    pending === "fix"
+      ? "Before the latest fix:\n\n"
+      : pending === "moved"
+        ? "Before the newest commit:\n\n"
+        : "";
+  return `${when}${written(last)}`;
+};
 
 /** How many points each round that asked for changes raised, oldest first: "round 3: 7, round 4: 8". */
 const perRound = (tally: ReadonlyArray<{ readonly round: number; readonly points: number }>) =>
@@ -338,7 +344,7 @@ export const unsettledBody = (
   tally: ReadonlyArray<{ readonly round: number; readonly points: number }>,
   latest: string,
 ) =>
-  `The reviewers' points aren't getting fewer. Points by round: ${perRound(tally)}.\n\nThe latest, which go to the builder next:\n\n${latest}`;
+  `The reviewers' points aren't getting fewer. Points by round: ${perRound(tally)}.\n\nThe latest, which go to the builder next:\n\n${written(latest)}`;
 
 /** The merge choice's line on the points an approval named, which the question's body can't hold. */
 export const smallPoints = (points: number) =>
