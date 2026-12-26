@@ -21,10 +21,13 @@ import {
   workflowPausedStepLabel,
   workflowResultBeyondWords,
   workflowResultWords,
+  workflowSectionText,
   workflowShownResult,
   workflowRunOutcome,
   workflowStepText,
+  workflowFeedBeats,
   workflowFeedHeadings,
+  workflowFlowFocus,
   workflowLabel,
   workflowPauseAction,
   workflowPauseLine,
@@ -37,6 +40,7 @@ import {
   workflowTogetherName,
   type WorkflowBeat,
   type WorkflowFeedRow,
+  type WorkflowFeedSection,
 } from "./workflows.ts";
 
 const pad = (value: number, width = 2) => String(value).padStart(width, "0");
@@ -145,7 +149,9 @@ const rowText = (row: WorkflowFeedRow): ReadonlyArray<string> =>
     ? row.steps.map((one) => `quick: ${workflowStepLabel(one)}`)
     : row.kind === "together"
       ? row.beats.map((beat) => `  ${workflowBeatText(beat)}`)
-      : [workflowBeatText(row)];
+      : row.kind === "section"
+        ? [`+ ${workflowSectionText(row).name}`]
+        : [workflowBeatText(row)];
 
 /** A feed as the lines a person reads, with each group's heading above its rows. */
 const readFeed = (rows: ReadonlyArray<WorkflowFeedRow>) => {
@@ -897,5 +903,299 @@ describe("readableWorkflowStepName", () => {
     expect(readableWorkflowStepName("said/review-1")).toBe("Said · review 1");
     expect(readableWorkflowStepName("ciPoll/2", false)).toBe("ci Poll 2");
     expect(readableWorkflowStepName("//")).toBe("//");
+  });
+});
+
+describe("a section, folded into one row", () => {
+  const CHECKING = "Checking the release";
+  const inside = { group: "Round 1", section: CHECKING };
+  const offer = step("offer", "agent", at(1), at(2), { outcome: "Offered it", group: "Round 1" });
+  const yes = step("ask", "ask", at(2), at(3), { outcome: "You said yes", group: "Round 1" });
+  const sent = step("start", "step", at(3), at(4), { outcome: "It started", ...inside });
+  const watch = (n: number, from: number, to: number | null, title: string) =>
+    step(`watch/${n}`, "step", at(from), to === null ? null : at(to), {
+      title,
+      ...inside,
+      ...(to === null ? {} : { bookkeeping: true }),
+    });
+  const result = (from: number, outcome: string) =>
+    step("result", "step", at(from), at(from, 30), { title: "Posting it", outcome, ...inside });
+  const feedOf = (
+    steps: ReadonlyArray<WorkflowStep>,
+    fields: Partial<WorkflowRun> = {},
+    all = false,
+  ) =>
+    buildWorkflowFeed(
+      buildWorkflowTimeline({ run: run(fields), steps, children: [], nowMs: atMs(20), all }),
+    );
+  const sectionsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
+    rows.filter((row): row is WorkflowFeedSection => row.kind === "section");
+  const lines = (section: WorkflowFeedSection | undefined) => {
+    assert(section !== undefined);
+    const { name, under } = workflowSectionText(section);
+    return [section.state, name, under, (section.endMs - section.startMs) / 60_000];
+  };
+
+  it("while it works: what it is, its latest numbers, and the time since it started", () => {
+    const steps = [
+      offer,
+      yes,
+      sent,
+      watch(1, 4, 9, "Waiting"),
+      watch(2, 9, null, "12 ok, 36 open"),
+    ];
+    const feed = feedOf(steps);
+    expect(readFeed(feed)).toEqual(["## Round 1", "Offered it", "You said yes", `+ ${CHECKING}`]);
+    const [section] = sectionsOf(feed);
+    expect(lines(section)).toEqual(["working", CHECKING, "12 ok, 36 open", 17]);
+    // Opened, it holds the rows it had before; the finished wait is bookkeeping still.
+    expect(section!.rows.flatMap((row) => rowText(row))).toEqual(["It started", "12 ok, 36 open"]);
+    // Its name stays as it grows, so it stays open or folded as the reader left it.
+    expect(sectionsOf(feedOf(steps.slice(0, 3)))[0]!.name).toBe(section!.name);
+    // Its hidden steps count too: a wait between two looks still says where it stands.
+    const between = [
+      ...steps.slice(0, 4),
+      step("watch/1/wait", "sleep", at(19), null, {
+        title: "12 ok, 36 open",
+        bookkeeping: true,
+        detail: at(21),
+        ...inside,
+      }),
+    ];
+    expect(lines(sectionsOf(feedOf(between))[0])).toEqual([
+      "working",
+      CHECKING,
+      "12 ok, 36 open",
+      17,
+    ]);
+  });
+
+  it("doesn't repeat under its name who the latest step names first", () => {
+    const under = (title: string) => lines(sectionsOf(feedOf([watch(1, 4, null, title)]))[0])[2];
+    expect(under("Checking: 12 ok, 36 open")).toBe("12 ok, 36 open");
+    expect(under("Check: 12 ok")).toBe("Check: 12 ok");
+    expect(under("Asks you: ship it?")).toBe("Asks you: ship it?");
+  });
+
+  it("with an open question: it asks, and the question is still found by its step", () => {
+    const asks = step("owner/1", "ask", at(9), null, { title: "Asks you to answer", ...inside });
+    const feed = feedOf([offer, yes, sent, watch(1, 4, 9, "Waiting"), asks]);
+    expect(lines(sectionsOf(feed)[0])).toEqual(["asks", CHECKING, "Asks you to answer", 17]);
+    expect(workflowFeedBeats(feed).map((beat) => beat.name)).toEqual([
+      "offer",
+      "ask",
+      "start",
+      "owner/1",
+    ]);
+    const input = { rows: feed, status: "waiting", ended: false } as const;
+    expect(workflowFlowFocus({ ...input, questions: ["owner/1"] })).toBe("step:owner/1");
+  });
+
+  it("once it ends: what it came to and how long it took, with the run going on", () => {
+    const after = step("after", "step", at(12), null, { title: "Merging", group: "Round 1" });
+    const early = "It stopped early: 2 refuted, 46 proved";
+    const steps = [sent, watch(1, 4, 11, "Waiting"), result(11, early), after];
+    expect(readFeed(feedOf(steps))).toEqual(["## Round 1", `+ ${early}`, "Merging"]);
+    expect(lines(sectionsOf(feedOf(steps))[0])).toEqual(["done", early, null, 8.5]);
+    // Its last step gave no words: it reads as what it is, and not as stopped.
+    const quiet = { ...sent, outcome: undefined, sectionStopped: "The check stopped" };
+    expect(lines(sectionsOf(feedOf([quiet, after]))[0])).toEqual(["done", CHECKING, null, 1]);
+  });
+
+  it("a failure in it shows on its row, and the run is found paused there", () => {
+    const broke = step("watch/2", "step", at(9), at(10), {
+      title: "Waiting",
+      status: "failed",
+      detail: "the box is gone",
+      ...inside,
+    });
+    const paused = { status: "paused", detail: "watch/2: the box is gone" } as const;
+    const feed = feedOf([offer, sent, watch(1, 4, 9, "Waiting"), broke], paused);
+    expect(lines(sectionsOf(feed)[0])).toEqual(["failed", CHECKING, "the box is gone", 7]);
+    expect(workflowPausedBeat(feed, "paused", paused.detail)?.name).toBe("watch/2");
+    expect(workflowPausedBeat(feed, "paused")?.name).toBe("watch/2");
+    // With words for it, a row that stopped doesn't read as if it still went on.
+    const sectionStopped = "The check of the release stopped";
+    const worded = [sent, broke].map((one) => ({ ...one, sectionStopped }));
+    expect(lines(sectionsOf(feedOf(worded, paused))[0])).toEqual([
+      "failed",
+      sectionStopped,
+      "the box is gone",
+      7,
+    ]);
+    const going = [sent, watch(1, 4, null, "Waiting")].map((one) => ({ ...one, sectionStopped }));
+    expect(lines(sectionsOf(feedOf(going))[0])[1]).toBe(CHECKING);
+    // One the workflow went on after, also by a step that isn't shown, is not how it ended.
+    const wentOn = [sent, broke, watch(3, 10, 11, "Waiting")];
+    expect(lines(sectionsOf(feedOf(wentOn))[0])[0]).toBe("done");
+    // Ended under way, as a cancelled run's step is, it doesn't read as working.
+    const ended = { status: "cancelled", endedAt: at(15) } as const;
+    expect(lines(sectionsOf(feedOf([sent, watch(1, 4, null, "Waiting")], ended))[0])[0]).toBe(
+      "done",
+    );
+    // Nor as what its last step shown came to, when the one cut short, under way for less than the
+    // two minutes that would show it, isn't. Its time ends with the run.
+    const cut = [sent, { ...watch(1, 19, null, "Waiting"), bookkeeping: true }];
+    const words = cut.map((one) => ({ ...one, sectionStopped }));
+    for (const status of ["cancelled", "stopped"] as const) {
+      const [stopped] = sectionsOf(feedOf(words, { status, endedAt: at(19, 30) }));
+      expect(stopped!.rows).toHaveLength(1);
+      expect(lines(stopped)).toEqual(["done", sectionStopped, null, 16.5]);
+    }
+    // A run that completed was done with it, and with what it left under way.
+    const completed = { status: "completed", endedAt: at(19, 30) } as const;
+    expect(lines(sectionsOf(feedOf(words, completed))[0])[1]).toBe("It started");
+  });
+
+  it("a failure that paused the run shows, also with a step beside it still under way", () => {
+    const beside = step("a", "wait", at(4), null, { title: "Waiting for CI", ...inside });
+    const broke = step("b", "step", at(4), at(6), {
+      title: "Building",
+      status: "failed",
+      detail: "no box",
+      ...inside,
+    });
+    const paused = { status: "paused", detail: "b: no box" } as const;
+    const said = (steps: ReadonlyArray<WorkflowStep>, fields?: Partial<WorkflowRun>) =>
+      lines(sectionsOf(feedOf(steps, fields))[0]);
+    // Its time is until the failure: what still reads as under way beside it goes on no more.
+    expect(said([sent, beside, broke], paused)).toEqual(["failed", CHECKING, "no box", 3]);
+    // It is the step the run says it paused on, also when both started and ended in one moment.
+    const tied = [
+      { ...broke, endedAt: at(4) },
+      { ...beside, startedAt: at(4) },
+    ];
+    expect(said([sent, ...tied], paused)).toEqual(["failed", CHECKING, "no box", 1]);
+    // Nor does it read as what a step after it came to.
+    const later = { ...result(5, "All good"), name: "later" };
+    expect(said([sent, tied[0]!, later], paused)).toEqual(["failed", CHECKING, "no box", 1]);
+    // While the run goes on, so does the section; and an open question still comes first.
+    expect(said([sent, beside, broke])).toEqual(["working", CHECKING, "Waiting for CI", 17]);
+    const asks = step("owner", "ask", at(4), null, { title: "Asks you to answer", ...inside });
+    expect(said([sent, asks, broke], paused)).toEqual(["asks", CHECKING, "Asks you to answer", 17]);
+    // Paused on a step elsewhere, it reads as where it stands, whatever was caught in it.
+    const elsewhere = { ...paused, detail: "c: no disk" };
+    expect(said([sent, beside, broke], elsewhere)).toEqual([
+      "working",
+      CHECKING,
+      "Waiting for CI",
+      17,
+    ]);
+  });
+
+  it("a failure it went on after in the same moment is not how it ended", () => {
+    const broke = { ...sent, name: "try", status: "failed", detail: "no box" } as const;
+    const now = { startedAt: at(4), endedAt: at(4) };
+    const steps = [sent, { ...broke, ...now }, { ...result(4, "Recovered"), ...now }];
+    expect(lines(sectionsOf(feedOf(steps))[0]).slice(0, 2)).toEqual(["done", "Recovered"]);
+    expect(lines(sectionsOf(feedOf(steps.slice(0, 2)))[0])[0]).toBe("failed");
+    // Nor one that ended while a step beside it, which ended later, was still under way.
+    const beside = step("work", "step", at(5), at(9), {
+      title: "Work",
+      outcome: "Worked",
+      ...inside,
+    });
+    const caught = { ...broke, startedAt: at(4), endedAt: at(6) };
+    expect(lines(sectionsOf(feedOf([sent, caught, beside]))[0]).slice(0, 2)).toEqual([
+      "done",
+      "Worked",
+    ]);
+    // The other way round, it is.
+    const late = { ...caught, endedAt: at(10) };
+    expect(lines(sectionsOf(feedOf([sent, late, beside]))[0])).toEqual([
+      "failed",
+      CHECKING,
+      "no box",
+      7,
+    ]);
+  });
+
+  it("two in one run are two rows, also with the same words", () => {
+    const second = (one: WorkflowStep, group = "Round 1") => ({
+      ...one,
+      name: `2/${one.name}`,
+      group,
+      startedAt: one.startedAt.replace("T00", "T01"),
+      endedAt: one.endedAt?.replace("T00", "T01") ?? null,
+    });
+    const first = [offer, yes, sent, result(11, "1 refuted")];
+    const again = first.map((one) => second(one, "Round 2"));
+    const feed = feedOf([...first, ...again]);
+    expect(readFeed(feed)).toEqual([
+      "## Round 1",
+      "Offered it",
+      "You said yes",
+      "+ 1 refuted",
+      "## Round 2",
+      "Offered it",
+      "You said yes",
+      "+ 1 refuted",
+    ]);
+    expect(sectionsOf(feed).map((section) => section.name)).toEqual(["start", "2/start"]);
+    // Under one heading the shown steps between them tell them apart; a hidden one never splits.
+    const hidden = step("kept", "step", at(5), at(5), { bookkeeping: true });
+    const same = [offer, sent, hidden, result(11, "1 refuted"), ...first.map((one) => second(one))];
+    expect(sectionsOf(feedOf(same)).map((section) => section.rows.length)).toEqual([2, 2]);
+  });
+
+  it("a step left out never splits it, whatever its own label, and can be its first", () => {
+    const hidden = (fields: Partial<WorkflowStep>) =>
+      step("kept", "step", at(5), at(6), { bookkeeping: true, ...inside, ...fields });
+    for (const other of [
+      hidden({ section: "Saving" }),
+      hidden({ group: undefined }),
+      hidden({ section: undefined }),
+    ]) {
+      const feed = feedOf([sent, other, watch(2, 9, null, "Waiting")]);
+      expect(sectionsOf(feed).map((one) => [one.name, one.rows.length])).toEqual([["start", 2]]);
+    }
+    // It can be the first of a section with another's hidden step after it.
+    const next = { section: "Saving" };
+    const ahead = [
+      sent,
+      hidden({ name: "b/1", ...next }),
+      hidden({ name: "c/1", section: "Else" }),
+      { ...result(9, "Saved"), ...next },
+    ];
+    expect(sectionsOf(feedOf(ahead)).map((one) => one.name)).toEqual(["start", "b/1"]);
+    // Its first step shows while it runs and is left out once done: the row keeps its name, so it
+    // doesn't close under its reader, and its time.
+    const [running] = sectionsOf(feedOf([yes, watch(1, 4, null, "Waiting")]));
+    const [later] = sectionsOf(
+      feedOf([yes, watch(1, 4, 9, "Waiting"), watch(2, 9, null, "Waiting")]),
+    );
+    expect([running!.name, later!.name]).toEqual(["watch/1", "watch/1"]);
+    expect(lines(later)).toEqual(["working", CHECKING, "Waiting", 16]);
+  });
+
+  it("steps at once share a row inside it, and never with one outside", () => {
+    const one = step("a", "agent", at(4), null, { title: "A", ...inside });
+    const other = step("b", "agent", at(4), null, { title: "B", ...inside });
+    const beside = step("c", "agent", at(5), null, { title: "C", group: "Round 1" });
+    const feed = feedOf([sent, one, other, beside]);
+    expect(feed.map((row) => row.kind)).toEqual(["section", "agent"]);
+    expect(sectionsOf(feed)[0]!.rows.map((row) => row.kind)).toEqual(["step", "together"]);
+  });
+
+  it("among all steps, or from a server or a run without the label, every step is its own row", () => {
+    const steps = [offer, sent, watch(1, 4, 9, "Waiting"), result(11, "1 refuted")];
+    const flat = feedOf(steps, {}, true);
+    expect(
+      flat.map((row) => (row.kind === "quick" ? null : "name" in row ? row.name : null)),
+    ).toEqual(["offer", "start", "watch/1", "result"]);
+    expect(sectionsOf(flat)).toEqual([]);
+    const unlabelled = steps.map(({ section: _, ...rest }) => rest);
+    expect(readFeed(feedOf(unlabelled))).toEqual([
+      "## Round 1",
+      "Offered it",
+      "It started",
+      "1 refuted",
+    ]);
+  });
+
+  it("a run half before and half after the label folds the steps that have it", () => {
+    const { section: _, ...before } = sent;
+    const feed = feedOf([offer, before, watch(1, 4, 9, "Waiting"), result(11, "1 refuted")]);
+    expect(readFeed(feed)).toEqual(["## Round 1", "Offered it", "It started", "+ 1 refuted"]);
   });
 });

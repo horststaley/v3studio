@@ -135,6 +135,9 @@ maintainer could get wrong:
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
+- From the owner's yes on, a proof's steps carry one `section`, so the apps fold them into one row.
+  The step that ends a proof must be the last shown with it, with an `outcome`: that's what the
+  folded row says. Reading the pull request again afterwards is left outside for that reason.
 - A run proves only if its project proved when the run started, as the run keeps its project's
   entry from its first step: runs in flight when proving lands or is turned on go on without it.
 
