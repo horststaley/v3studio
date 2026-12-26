@@ -210,7 +210,7 @@ const REASON_ORDER: ReadonlyArray<PictureRefusal> = [
   "unfinished",
 ];
 
-/** The refusals that are about the address, not the picture. */
+/** The refusals of an address that no longer works. */
 const GONE: ReadonlySet<PictureRefusal> = new Set(["step-ended", "used", "expired"]);
 
 /** "2 pictures refused: one too big (6.1 MB, the limit is 4 MB), one past the 24 a step may keep". */
@@ -308,14 +308,18 @@ export const make = Effect.gen(function* () {
       Effect.map(([row]) => ({ step: Number(row?.step ?? 0), run: Number(row?.run ?? 0) })),
       Effect.orDie,
     );
-  const running = (runId: string, step: string) =>
-    sql`
+  /** Whether the slot's step ended after the slot was given. */
+  const outlived = (slot: SlotRow) => {
+    const given = DateTime.subtractDuration(DateTime.makeUnsafe(slot.expires_at), PICTURE_SLOT_TTL);
+    return sql`
       SELECT 1 FROM workflow_steps
-      WHERE run_id = ${runId} AND name = ${step} AND status = 'running'
+      WHERE run_id = ${slot.run_id} AND name = ${slot.step}
+        AND ended_at >= ${DateTime.formatIso(given)}
     `.pipe(
       Effect.map((rows) => rows.length > 0),
       Effect.orDie,
     );
+  };
   const pathOf = (attachmentId: string) =>
     resolveAttachmentRelativePath({ attachmentsDir, relativePath: `${attachmentId}.png` });
 
@@ -326,12 +330,6 @@ export const make = Effect.gen(function* () {
     );
     if (run.length === 0) {
       return { ok: false, why: RUN_ELSEWHERE } satisfies PictureSlots;
-    }
-    if (!(yield* running(input.runId, input.step))) {
-      return {
-        ok: false,
-        why: "This step has ended, so it keeps no more pictures.",
-      } satisfies PictureSlots;
     }
     const kept = yield* counts(input.runId, input.step);
     const asked = input.pictures.length;
@@ -409,10 +407,10 @@ export const make = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
     yield* fileSystem.writeFile(path, checked.png, { flag: "wx" });
     const takenAt = yield* now;
-    // Checked again with the row written: pictures sent at once never pass a limit together, and
-    // an address is good only while its step runs.
+    // Counted again with the row written, so pictures sent at once never pass a limit together.
+    // An address ends with its step; one given in a turn the owner started after that has its time.
     const over = yield* Effect.gen(function* () {
-      if (!(yield* running(slot.run_id, slot.step))) return "step-ended" as const;
+      if (yield* outlived(slot)) return "step-ended" as const;
       const kept = yield* counts(slot.run_id, slot.step);
       if (kept.step >= PICTURES_A_STEP) return "step-limit" as const;
       if (kept.run >= PICTURES_A_RUN) return "run-limit" as const;
