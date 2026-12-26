@@ -142,6 +142,8 @@ export const merge = (
     readonly why: string;
     /** More on what was approved, which the title, cut short, could lose. */
     readonly note?: string;
+    /** Pages to look at first, such as the proof's. */
+    readonly links?: ReadonlyArray<{ readonly label: string; readonly url: string }>;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -167,6 +169,7 @@ export const merge = (
         body,
         pictures: { at: asked.head },
       },
+      links: asked.links ?? [],
       timeout: asked.timeout,
     }),
     (answer) => (chosen(answer) === "Merge" ? ("merge" as const) : ("hold" as const)),
@@ -345,7 +348,13 @@ export const proofQuestion = (
     readonly why: string;
     readonly timeout: Duration.Input;
   },
-  label?: AskLabel,
+  label?: AskLabel & {
+    /** What it came to, from the text that answers it, or undefined when no one did. */
+    readonly outcome?: (answer: string | undefined) => {
+      readonly text: string;
+      readonly points: ReadonlyArray<string>;
+    };
+  },
 ) => {
   const offered = [
     ...(asked.recommendation.trim() === "" ? [] : [asked.recommendation]),
@@ -354,10 +363,26 @@ export const proofQuestion = (
   const values = offered.map((_, index) =>
     index === 0 && asked.recommendation.trim() !== "" ? "Recommended" : `Choice ${index + 1}`,
   );
+  const saying = (
+    answer: Option.Option<{
+      readonly choice: string;
+      readonly reason?: string;
+      readonly asking?: string;
+    }>,
+  ) => {
+    const choice = chosen(answer);
+    if (choice === undefined || Option.isNone(answer)) return undefined;
+    if (choice === "Answer") return answer.value.reason;
+    return offered[values.indexOf(choice)];
+  };
+  const outcome = label?.outcome;
   return Effect.map(
     T3.ask(name, {
       kind: "proofQuestion",
-      ...(label === undefined ? {} : { label }),
+      label: {
+        ...label,
+        outcome: outcome === undefined ? () => undefined : (answer) => outcome(saying(answer)),
+      },
       title: cut(
         `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
         200,
@@ -372,12 +397,7 @@ export const proofQuestion = (
       },
       timeout: asked.timeout,
     }),
-    (answer) => {
-      const choice = chosen(answer);
-      if (choice === undefined || Option.isNone(answer)) return undefined;
-      if (choice === "Answer") return answer.value.reason;
-      return offered[values.indexOf(choice)];
-    },
+    saying,
   );
 };
 
@@ -394,7 +414,13 @@ export const proofLate = (
   Effect.map(
     T3.ask(name, {
       kind: "proofLate",
-      ...(label === undefined ? {} : { label }),
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Wait on"
+            ? `Waiting up to ${asked.waited} more for the proof`
+            : "Went on without the proof, which keeps running and may use more credits",
+      },
       title: cut(
         `Aristotle hasn't finished ${asked.ticket}'s proof in ${asked.waited}. Wait on?`,
         200,

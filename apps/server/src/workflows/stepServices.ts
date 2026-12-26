@@ -13,7 +13,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { checkOptions } from "./options.ts";
-import { type StepReferences, stepReferences } from "./runReferences.ts";
+import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
@@ -320,6 +320,13 @@ export const forStep = (
     ),
   );
 };
+
+/**
+ * Keep a web page the running step is about, which the step and its run then link to as `title`.
+ * Only for a person to read: a link that can't be kept never fails the step.
+ */
+export const link = (url: string, title: string): Effect.Effect<void, never, InStep> =>
+  Effect.suspend(() => noteReference({ ...subjectReference("link", url), title }));
 
 export const layerKeyValues = Layer.effect(
   KeyValues,

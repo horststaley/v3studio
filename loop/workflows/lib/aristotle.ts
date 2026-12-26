@@ -36,6 +36,15 @@ export interface Property {
   readonly why: string;
 }
 
+/** One property as it stands while a run goes on. */
+export interface Standing {
+  readonly id: string;
+  readonly mark: string;
+  readonly outcome: Property["outcome"];
+  /** When it last changed, as an ISO time; null when the CLI doesn't say. */
+  readonly updated: string | null;
+}
+
 /** How a run ended: its status, its summary (with its assumptions), its page and properties. */
 export interface Result {
   readonly status: string;
@@ -61,6 +70,8 @@ export type Started =
       readonly project: string;
       readonly task: string | null;
       readonly files: Files;
+      /** The project's page on Aristotle; null when the CLI doesn't give it. */
+      readonly url: string | null;
     }
   | { readonly state: "unknown" }
   | { readonly state: "refused"; readonly why: string };
@@ -68,10 +79,11 @@ export type Started =
 export type Watched =
   | { readonly state: "asked"; readonly questions: ReadonlyArray<Question> }
   | { readonly state: "ended"; readonly result: Result }
-  | { readonly state: "running" };
+  /** `url`, the project's page, where the CLI printed it. */
+  | { readonly state: "running"; readonly url?: string };
 
 /** The statuses a task stops at: `PAUSED` waits for its owner, which the loop never is. */
-const ENDED = new Set([
+export const ENDED = new Set([
   "COMPLETE",
   "COMPLETE_WITH_ERRORS",
   "OUT_OF_BUDGET",
@@ -82,6 +94,8 @@ const ENDED = new Set([
 
 // Long enough for any upload's reply, which the CLI itself waits up to 10 minutes for.
 const CALL_MS = 15 * 60_000;
+// A look at how far a run is: the run goes on without one that takes longer.
+const LOOK_MS = 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
 const SUMMARY_MAX = 6000;
 const TASK_PAGES = 20;
@@ -195,7 +209,22 @@ const projectOf = (reply: Record<string, unknown>) =>
 const taskOf = (reply: Record<string, unknown>) =>
   text(field(field(reply, "task"), "agent_task_id")) || null;
 
+/** The project's page as a reply gives it, or null for anything but a web address. */
+const pageOf = (reply: Record<string, unknown>) => {
+  const url = cut(scrub(text(field(reply, "web_url"))), 500);
+  return /^https?:$/.test(URL.parse(url)?.protocol ?? "") ? url : null;
+};
+
 const OUTCOMES = new Set(["proved", "refuted", "in_progress", "unresolved"]);
+/** What `properties` gives as a number, as `aristotlelib.DeclarationStatus` numbers them. */
+const STATUSES: Readonly<Record<number, Property["outcome"]>> = {
+  1: "in_progress",
+  2: "refuted",
+  3: "proved",
+  6: "unresolved",
+};
+/** A property Aristotle withdrew, which `show` leaves out. */
+const REMOVED = 4;
 
 /** A property's id, and what a re-check of it would change, as `show` and `properties` give it. */
 const marked = (declaration: unknown) => ({
@@ -219,7 +248,7 @@ const resultOf = (reply: Record<string, unknown>, listed: ReadonlyArray<unknown>
     status: text(field(field(reply, "task"), "status")) || "UNKNOWN",
     updated: text(field(field(reply, "task"), "last_updated_at")) || null,
     summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
-    url: cut(scrub(text(field(reply, "web_url"))), 500) || null,
+    url: pageOf(reply),
     properties: listed.map((each): Property => {
       const outcome = text(field(each, "outcome"));
       return {
@@ -329,6 +358,7 @@ export const continueProject = (
           project,
           task,
           files: { kind: "older", why: "Aristotle took the prompt without the files" },
+          url: reply === undefined ? null : pageOf(reply),
         };
       }
       if (exit.code === 0 && task !== null) {
@@ -339,7 +369,13 @@ export const continueProject = (
             : applied === sent.count
               ? { kind: "sent" }
               : { kind: "older", why: `Aristotle applied ${applied} of the ${sent.count} files` };
-        return { state: "started", project, task, files };
+        return {
+          state: "started",
+          project,
+          task,
+          files,
+          url: reply === undefined ? null : pageOf(reply),
+        };
       }
       return notStarted(exit, reply, "continue");
     }),
@@ -349,7 +385,13 @@ const startedOf = (exit: Exit, what: string): Started => {
   const reply = json(exit);
   const project = reply === undefined ? "" : projectOf(reply);
   if (reply !== undefined && project !== "" && exit.code === 0) {
-    return { state: "started", project, task: taskOf(reply), files: { kind: "sent" } };
+    return {
+      state: "started",
+      project,
+      task: taskOf(reply),
+      files: { kind: "sent" },
+      url: pageOf(reply),
+    };
   }
   return notStarted(exit, reply, what);
 };
@@ -380,7 +422,13 @@ export const findByName = (config: AristotleConfig, name: string) =>
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") throw failure("show", exit);
     // Found, but nothing in the lookup says the files went up with it.
-    return { state: "started", project, task: taskOf(reply), files: { kind: "unsure" } };
+    return {
+      state: "started",
+      project,
+      task: taskOf(reply),
+      files: { kind: "unsure" },
+      url: pageOf(reply),
+    };
   });
 
 /**
@@ -411,17 +459,44 @@ export const taskIds = (config: AristotleConfig, project: string) =>
     return null;
   });
 
+/** What `aristotle properties` lists, every page of it, or null. It only reads. */
+const declarationsOf = async (
+  config: AristotleConfig,
+  project: string,
+  ms: number,
+  signal: AbortSignal,
+): Promise<ReadonlyArray<unknown> | null> => {
+  const exit = await exec(config, ["properties", project, "--json"], ms, signal);
+  const listed = field(json(exit), "declarations");
+  return exit.code !== 0 || !Array.isArray(listed) ? null : listed;
+};
+
 /**
  * The project's properties as they stand, each with what a re-check would change; null when the
- * CLI doesn't list them. `properties` reads every page itself.
+ * CLI doesn't list them.
  */
 export const propertiesOf = (config: AristotleConfig, project: string) =>
-  attempt(async (signal) => {
-    const exit = await exec(config, ["properties", project, "--json"], CALL_MS, signal);
-    const listed = field(json(exit), "declarations");
-    if (exit.code !== 0 || !Array.isArray(listed)) return null;
-    return listed.map(marked);
-  });
+  attempt(
+    async (signal) => (await declarationsOf(config, project, CALL_MS, signal))?.map(marked) ?? null,
+  );
+
+/** How the project's properties stand while a run goes on; null when Aristotle doesn't answer. */
+export const standing = (config: AristotleConfig, project: string) =>
+  attempt(async (signal): Promise<ReadonlyArray<Standing> | null> => {
+    const listed = await declarationsOf(config, project, LOOK_MS, signal);
+    return (
+      listed
+        ?.filter((each) => field(each, "status") !== REMOVED)
+        .map((each) => {
+          const updated = Date.parse(text(field(each, "last_updated")));
+          return {
+            ...marked(each),
+            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+            updated: Number.isFinite(updated) ? new Date(updated).toISOString() : null,
+          };
+        }) ?? null
+    );
+  }).pipe(Effect.orElseSucceed(() => null));
 
 /**
  * The properties `task` added or moved, by the events it recorded;
@@ -545,8 +620,10 @@ export const watch = (config: AristotleConfig, project: string, task: string | n
     // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
     // later.
     const unlisted = field(reply, "task") === null;
-    if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5)
-      return { state: "running" };
+    if ((status !== "" || unlisted) && exit.code !== 2 && exit.code !== 5) {
+      const url = pageOf(reply);
+      return { state: "running", ...(url === null ? {} : { url }) };
+    }
     throw failure("show", exit);
   });
 

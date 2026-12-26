@@ -65,7 +65,7 @@ yield * sleep("ci/wait-1", "1 minute", { label: { title: "Waiting for CI", bookk
 - `task` is a line, or `{ text, points }`, that the step's sheet shows from its start and after it ends: the findings a fix works on, the commit a review reads.
 - Steps that run at the same time share a row, called by their `together` when they all give the same one, else "2 steps at once".
 - On `step.try` and `agent.try`, `outcome` and a `bookkeeping` function are given the attempt, `{ outcome: "done", value }` or `{ outcome: "failed", reason }`: a failure the workflow takes as an answer reads by what its label says it came to.
-- `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway.
+- `bookkeeping: true` (or a function of the step's value) keeps a step out of the run's timeline; **Show all steps** lists it, and a bookkeeping step that fails or hangs shows anyway. `bookkeeping: { onceDone: true }` (or a function there) shows the step while it runs and keeps it out once it's done, such as one long wait of many.
 - The words are kept beside the step, not in its journal: adding or changing them never disturbs a replay. A step that already finished keeps the words it had.
 - They're shown as one plain line, cut short (a workflow's `title` 80 characters, a step's title 120, tasks and outcomes 200, each point 300 and at most 12 of them, headings and `together` names 60), never as links. An `outcome` function that throws is ignored; the step goes on.
 - A full 40-character commit id in a step's result shows as a short commit link when its field is named for a commit, such as `head`, `sha`, `base` or `mergeCommit`, and the pull requests the run touched are all in one repository on one host.
@@ -99,6 +99,7 @@ v3studio workflow store set <key> '<json>'
 
 - **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `v3studio workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
+- **A step's links**: Inside a step's code, call `link(url, title)` to link a web page the step is about, such as a job it started elsewhere. The step and its run show it from then on.
 - **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `v3studio workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
 
 ## Concurrency limits

@@ -1,7 +1,8 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result } from "./aristotle.ts";
+import type { Property, Result, Standing } from "./aristotle.ts";
 import { quoted } from "./briefs.ts";
+import type { ProofProgress, ProofReply } from "./schemas.ts";
 import { count } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
@@ -203,20 +204,21 @@ export const since = (
   };
 };
 
+/** "a, b and c". */
+const listing = (parts: ReadonlyArray<string>) =>
+  parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
 /** "3 proved, 1 refuted and 1 unresolved", leaving out what's none. */
 const tally = (properties: ReadonlyArray<Property>) => {
   const proved = properties.filter((property) => property.outcome === "proved").length;
   const refuted = properties.filter((property) => property.outcome === "refuted").length;
-  const parts = [
+  return listing([
     ...(proved > 0 ? [`${proved} proved`] : []),
     ...(refuted > 0 ? [`${refuted} refuted`] : []),
     ...(properties.length - proved - refuted > 0
       ? [`${properties.length - proved - refuted} unresolved`]
       : []),
-  ];
-  return parts.length <= 1
-    ? parts.join("")
-    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  ]);
 };
 
 /** How a run ended, in a line: what the merge question and the step's outcome say. */
@@ -374,20 +376,168 @@ export const offerOutcome =
         }
       : `${who} found nothing worth proving: ${offer.why}`;
 
-export const answerTitle = (who: string) => `${who} is answering Aristotle`;
-export const answerOutcome = (who: string) => (reply: { readonly decision: "answer" | "owner" }) =>
-  reply.decision === "answer" ? `${who} answered` : `${who} left it to you`;
+// The points the server keeps under a line, and the characters of each.
+const POINTS = 12;
+const POINT = 2_000;
+/** The most of a question or a file list a row's one line holds. */
+const LINE = 110;
 
-export const replyOutcome = (sent: string) =>
-  sent === "answered"
-    ? "Sent the answer"
-    : sent === "closed"
-      ? "Aristotle took no answer to it any more"
-      : sent === "unsure"
-        ? "The answer may not have reached Aristotle"
-        : sent === "unsent"
-          ? "Not sent: Aristotle couldn't take it"
-          : "Not sent: it held text shaped like a secret";
+const clipped = (text: string, max: number) => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`;
+};
+
+/** The first few of `files`, and how many more: "src/a.c, src/b.c and 3 more files". */
+const filesLine = (files: ReadonlyArray<string>) => {
+  let shown = files.length;
+  while (shown > 1 && files.slice(0, shown).join(", ").length > LINE) shown--;
+  const more = files.length - shown;
+  const named = files.slice(0, shown);
+  return listing(more === 0 ? named : [...named, count(more, "more file", "more files")]);
+};
+
+/** What Aristotle is asked to prove: the files, and each property, which opens with a tap. */
+export const proveTask = (offered: Offered) => {
+  const { files, context, properties } = offered;
+  const about = [
+    ...(files.length > 1 ? [`The files: ${files.join(", ")}`] : []),
+    ...(context.length > 0 ? [`Sent with them, unchanged: ${context.join(", ")}`] : []),
+  ];
+  const room = POINTS - about.length;
+  const more = properties.length - room;
+  return {
+    text: `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`,
+    points: [
+      ...(more > 0 ? properties.slice(0, room - 1) : properties),
+      ...(more > 0 ? [`${more + 1} more properties, all in the question that asked you`] : []),
+      ...about,
+    ],
+  };
+};
+
+/** Whether and how a proof started. A `refused` one surely sent nothing. */
+export const startedOutcome =
+  (files: ReadonlyArray<string>) =>
+  (
+    started:
+      | {
+          readonly state: "started";
+          readonly files: { readonly kind: string; readonly why?: string };
+        }
+      | { readonly state: "refused"; readonly why: string }
+      | { readonly state: "unknown" },
+  ) =>
+    started.state === "started"
+      ? started.files.kind === "older"
+        ? {
+            text: "Aristotle started it without this head's files, and it may have used credits",
+            points: [started.files.why ?? ""],
+          }
+        : `Aristotle started the proof of ${filesLine(files)}`
+      : started.state === "refused"
+        ? {
+            text: "Aristotle didn't start it",
+            points: [started.why, "Nothing was sent this time, so it used no credits."],
+          }
+        : {
+            text: "Aristotle doesn't show whether it started",
+            points: ["If it did start, it may have used credits."],
+          };
+
+/** How far a proof is, from how its project's properties stand, as `since` splits a result. */
+export const progressOf = (
+  listed: ReadonlyArray<Standing>,
+  before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  at: string,
+): ProofProgress => {
+  const marks = new Map(before.map((property) => [property.id, property.mark]));
+  const own = listed.filter(
+    (property) => property.id === "" || marks.get(property.id) !== property.mark,
+  );
+  const stand = (outcome: Property["outcome"]) =>
+    own.filter((property) => property.outcome === outcome).length;
+  const [proved, refuted, unresolved] = [stand("proved"), stand("refuted"), stand("unresolved")];
+  return {
+    proved,
+    refuted,
+    unresolved,
+    open: own.length - proved - refuted - unresolved,
+    earlier: listed.length - own.length,
+    changed: own.reduce<string | null>(
+      (last, { updated }) =>
+        updated !== null && (last === null || updated > last) ? updated : last,
+      null,
+    ),
+    at,
+  };
+};
+
+/** An ISO time as a person reads it, with its day when that isn't `beside`'s. */
+const clock = (iso: string, beside: string) => {
+  const time = `${iso.slice(11, 16)} UTC`;
+  return iso.slice(0, 10) === beside.slice(0, 10) ? time : `${iso.slice(0, 10)}, ${time}`;
+};
+
+/** "2 hours 5 minutes": the two largest parts of a time. */
+const lasting = (ms: number) => {
+  const minutes = Math.floor(ms / 60_000);
+  const parts = [
+    [Math.floor(minutes / 1440), "day", "days"],
+    [Math.floor(minutes / 60) % 24, "hour", "hours"],
+    [minutes % 60, "minute", "minutes"],
+  ] as const;
+  const first = parts.findIndex(([number]) => number > 0);
+  return first === -1
+    ? "less than a minute"
+    : parts
+        .slice(first, first + 2)
+        .flatMap(([number, one, many]) => (number === 0 ? [] : [count(number, one, many)]))
+        .join(" ");
+};
+
+/** The wait's row while it runs: how far the proof was when the run last looked. */
+export const waitingTitle = (progress: ProofProgress | undefined) => {
+  if (progress === undefined) return "Waiting for Aristotle";
+  const { proved, refuted, unresolved, open } = progress;
+  const said = listing([
+    ...(proved > 0 ? [`${proved} proved`] : []),
+    ...(refuted > 0 ? [`${refuted} refuted`] : []),
+    ...(unresolved > 0 ? [`${unresolved} unresolved`] : []),
+    ...(open > 0 ? [`${open} still open`] : []),
+  ]);
+  return said === "" ? "Waiting for Aristotle" : `Aristotle is at work: ${said}`;
+};
+
+/**
+ * What the wait's sheet says while it runs: the last numbers Aristotle gave, with their time,
+ * which stay as they are while it doesn't answer. `began` is when the proof started, if kept.
+ */
+export const waitingTask = (
+  files: ReadonlyArray<string>,
+  progress: ProofProgress | undefined,
+  began: string | undefined,
+) => {
+  const text = `Wait for Aristotle's proof of ${filesLine(files)}`;
+  if (progress === undefined) return { text, points: ["No numbers from Aristotle yet."] };
+  const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
+  const total = proved + refuted + unresolved + open;
+  const ran = began === undefined ? NaN : Date.parse(at) - Date.parse(began);
+  return {
+    text,
+    points: [
+      total === 0
+        ? `At ${clock(at, at)}, Aristotle listed no property of this proof yet.`
+        : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${proved} proved, ${refuted} refuted, ${unresolved} unresolved and ${open} still open.`,
+      ...(changed === null ? [] : [`That last changed at ${clock(changed, at)}.`]),
+      ...(ran >= 0 ? [`The run had taken ${lasting(ran)} by then.`] : []),
+      ...(earlier === 0
+        ? []
+        : [
+            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier proof left ${earlier === 1 ? "it" : "them"}.`,
+          ]),
+    ],
+  };
+};
 
 export const watchOutcome = (watched: { readonly state: string }) =>
   watched.state === "asked"
@@ -395,3 +545,165 @@ export const watchOutcome = (watched: { readonly state: string }) =>
     : watched.state === "ended"
       ? "Aristotle's run ended"
       : "Aristotle is still working";
+
+/** A question and its answer as one entry. Who answered comes first, as a row cuts a long line. */
+const asking = (question: string, who: string, points: ReadonlyArray<string>) => ({
+  text: `${who} answered Aristotle: “${clipped(question, LINE)}”`,
+  points: [`Aristotle asked: ${question}`, ...points.map(scrub)],
+});
+
+export const answerTitle = (who: string) => `${who} is answering Aristotle`;
+
+/** Whether the builder's reply answers it: an empty answer is none, and the owner is asked. */
+export const answers = (reply: ProofReply) =>
+  reply.decision === "answer" && sendable(reply.answer).trim() !== "";
+
+/** What the builder made of `question`: its answer, or that the owner is asked instead. */
+export const answerOutcome = (who: string, question: string) => (reply: ProofReply) =>
+  answers(reply)
+    ? asking(question, who, [
+        `${/builder/i.test(who) ? who : `${who}, the builder,`} answered: ${reply.answer}`,
+        ...(reply.why.trim() === "" ? [] : [`Why: ${reply.why}`]),
+      ])
+    : `${who} left it to you`;
+
+/** What the owner made of `question`: the text they chose or typed, or none. */
+export const ownerOutcome = (question: string, answer: string | undefined) =>
+  answer === undefined || sendable(answer).trim() === ""
+    ? asking(question, "No one", [
+        "No one answered, so Aristotle goes on without one and may leave what depends on it unresolved.",
+      ])
+    : asking(question, "You", [`You, the owner, answered: ${answer}`]);
+
+/** How sending an answer went; `answered` needs no line of its own. */
+export const replyOutcome = (question: string) => (sent: string) => {
+  const about = `“${clipped(question, LINE)}”`;
+  switch (sent) {
+    case "answered":
+      return "Sent the answer";
+    case "closed":
+      return `Aristotle had stopped waiting for the answer to ${about}`;
+    case "unsure":
+      return `Aristotle may not have got the answer to ${about}`;
+    case "unsent":
+      return `Aristotle couldn't be sent the answer to ${about}`;
+    default:
+      return `Not sent, as it held text shaped like a secret: the answer to ${about}`;
+  }
+};
+
+/** How a run that didn't simply complete ended, by its status. */
+const EARLY: Readonly<Record<string, readonly [string, string]>> = {
+  COMPLETE_WITH_ERRORS: [
+    "Aristotle finished with errors",
+    "Aristotle finished with errors, so what it left open may be for that.",
+  ],
+  OUT_OF_BUDGET: [
+    "Aristotle ran out of its budget",
+    "It stopped early: the run's budget or your credits ran out.",
+  ],
+  FAILED: ["Aristotle's run failed", "It stopped early: the run failed on Aristotle's side."],
+  CANCELED: ["The run was cancelled", "It stopped early: someone cancelled the run on Aristotle."],
+  PAUSED: [
+    "Aristotle paused the run",
+    "It stopped early: the run is paused on Aristotle, where only you can continue it.",
+  ],
+};
+/** Aristotle's names for why a property has no result, as `aristotlelib` has them, in words. */
+const UNRESOLVED: Readonly<Record<string, string>> = {
+  OUT_OF_BUDGET: "the budget ran out first",
+  SYSTEM_ERROR: "an error on Aristotle's side",
+  PROOF_CHECK_FAILED: "its proof didn't hold up when Aristotle checked it",
+  INCOMPLETE: "it was still open when the run ended",
+  CANCELED: "the run was cancelled first",
+  STATEMENT_CHECK_FAILED: "Aristotle couldn't state it in a form that checks",
+  UNKNOWN: "",
+};
+const whyOf = (property: Property) => UNRESOLVED[property.why] ?? property.why;
+
+/** `names` in one point, as many as it holds, and how many more. */
+const named = (lead: string, names: ReadonlyArray<string>) => {
+  let line = `${lead}: `;
+  for (const [index, name] of names.entries()) {
+    const next = `${index === 0 ? "" : ", "}${name}`;
+    if (line.length + next.length > POINT - 40) {
+      return `${line} and ${names.length - index} more, on Aristotle`;
+    }
+    line += next;
+  }
+  return line;
+};
+
+/** Each of the properties with its status in at most `room` points: refuted, unresolved, proved. */
+const propertyPoints = (result: Result, room: number) => {
+  const refuted = ofOutcome(result, "refuted");
+  const proved = ofOutcome(result, "proved");
+  const open = result.properties.filter(
+    (property) => property.outcome !== "proved" && property.outcome !== "refuted",
+  );
+  const refutedPoint = (property: Property) =>
+    `Refuted: ${property.name}${property.why === "" ? "" : `. Aristotle found: ${property.why}`}`;
+  if (result.properties.length <= room) {
+    return [
+      ...refuted.map(refutedPoint),
+      ...open.map((property) => {
+        const why = whyOf(property);
+        return `Unresolved: ${property.name}${why === "" ? "" : `. Why: ${why}`}`;
+      }),
+      ...proved.map((property) => `Proved: ${property.name}`),
+    ];
+  }
+  // Three of the points hold the rest of each kind, by name alone.
+  const group = (lead: string, properties: ReadonlyArray<Property>) =>
+    properties.length === 0
+      ? []
+      : [
+          named(
+            lead,
+            properties.map((property) => property.name),
+          ),
+        ];
+  return [
+    ...refuted.slice(0, room - 3).map(refutedPoint),
+    ...group("Also refuted", refuted.slice(room - 3)),
+    ...group("Unresolved", open),
+    ...group("Proved", proved),
+  ];
+};
+
+/**
+ * How a run ended, as its step reads: the counts, then why it stopped early and whether it may
+ * have used credits, each property with its status, and Aristotle's own summary.
+ */
+export const resultOutcome = (result: View) => {
+  const total = result.properties.length;
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const early = EARLY[result.status];
+  const earlier = result.earlier ?? [];
+  const counts =
+    total === 0
+      ? "no property of this proof"
+      : `${proved} of ${count(total, "property", "properties")} proved, ${refuted} refuted, ${total - proved - refuted} unresolved`;
+  const before = early === undefined ? [] : [`${early[1]} It may have used credits.`];
+  const after = [
+    ...(earlier.length === 0
+      ? []
+      : [
+          named(
+            "Not checked again, so maybe on an earlier version of the code",
+            earlier.map(
+              (property) =>
+                `${property.name} (${property.outcome === "proved" || property.outcome === "refuted" ? property.outcome : "unresolved"})`,
+            ),
+          ),
+        ]),
+    ...(result.summary.trim() === ""
+      ? []
+      : [`Aristotle's summary, with the assumptions its proofs rest on: ${result.summary}`]),
+  ];
+  return {
+    text: `${early?.[0] ?? "Aristotle finished"}: ${counts}`,
+    points: [...before, ...propertyPoints(result, POINTS - before.length - after.length), ...after],
+  };
+};

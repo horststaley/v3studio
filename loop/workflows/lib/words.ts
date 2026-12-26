@@ -93,6 +93,11 @@ export const reviewTask = (pr: number, head: string, round: number) =>
 /** What a round's reviews, which run at once, are called together. */
 export const reviewsTogether = (reviews: number) => count(reviews, "review", "reviews");
 
+/** Who a refuted property's point is from, as the builder reads it. */
+export const ARISTOTLE = "Aristotle";
+const refutations = (why: SendBack) =>
+  why.kind === "review" && why.findings.every((finding) => finding.reviewer === ARISTOTLE);
+
 /** What a builder sent back was asked to fix: the reviewers' points, by who made each. */
 export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
   why.kind === "ci"
@@ -100,7 +105,9 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
     : why.kind === "conflict"
       ? `Merge ${why.base} into the branch and resolve the conflict`
       : {
-          text: `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
+          text: refutations(why)
+            ? `Fix what Aristotle refuted (${count(why.findings.length, "property", "properties")})`
+            : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
           points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
         };
 
@@ -127,8 +134,9 @@ export const fixOutcome =
         `${who(finding.reviewer)}: “${point(finding)}” ${answerWords(answers[index])}`,
     );
     const more = points.length - (POINTS_SHOWN - 1);
+    const answered = answers.filter((answer) => answer !== undefined).length;
     return {
-      text: `${pushed} and answered ${count(answers.filter((answer) => answer !== undefined).length, "point", "points")}`,
+      text: `${pushed} and answered ${refutations(why) ? count(answered, "refuted property", "refuted properties") : count(answered, "point", "points")}`,
       points:
         points.length <= POINTS_SHOWN
           ? points

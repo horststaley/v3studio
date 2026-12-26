@@ -2,19 +2,28 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
+import { ENDED } from "../lib/aristotle.ts";
 import {
+  answerOutcome,
   contentProblems,
   mergeLine,
+  ownerOutcome,
   pathProblems,
+  progressOf,
   provable,
   proofPrompt,
+  proveTask,
   refutedPoints,
+  replyOutcome,
   resultComment,
   resultLine,
+  resultOutcome,
   scrub,
   secretsIn,
   sendable,
   since,
+  waitingTask,
+  waitingTitle,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -269,5 +278,142 @@ describe("how a result reads", () => {
     const points = refutedPoints({ ...result, properties: many });
     expect(points).toHaveLength(26);
     expect(points.at(-1)).toEqual({ summary: "Aristotle refuted 5 more properties, on Aristotle" });
+  });
+});
+
+describe("how a proof reads in the Workflows tab", () => {
+  const AT = "2026-12-20T14:10:00.000Z";
+  const standing = (id: string, outcome: "proved" | "refuted" | "unresolved" | "unknown") => ({
+    id,
+    mark: outcome,
+    outcome,
+    updated: `2026-12-20T1${id}:05:00.000Z`,
+  });
+
+  it("names what is to be proved: each property in full, then the files", () => {
+    const offered = {
+      files: ["src/a.c", "src/b.c"],
+      context: ["src/a.h"],
+      properties: ["one"],
+      why: "",
+    };
+    expect(proveTask(offered)).toEqual({
+      text: "Prove 1 property of src/a.c and src/b.c",
+      points: ["one", "The files: src/a.c, src/b.c", "Sent with them, unchanged: src/a.h"],
+    });
+    // The server keeps twelve points; what doesn't fit is counted, never dropped in silence.
+    const many = proveTask({
+      ...offered,
+      files: Array.from({ length: 40 }, (_, n) => `src/some/long/folder/file-${n}.c`),
+      properties: Array.from({ length: 20 }, (_, n) => `property ${n}`),
+    });
+    expect(many.points).toHaveLength(12);
+    expect(many.points[9]).toBe("11 more properties, all in the question that asked you");
+    expect(many.text).toMatch(/^Prove 20 properties of src.* and \d+ more files$/);
+    expect(many.text.length).toBeLessThan(200);
+  });
+
+  it("says how far it is, when that last changed and how long it has taken", () => {
+    const listed = [
+      standing("0", "proved"),
+      standing("1", "refuted"),
+      standing("2", "unresolved"),
+      standing("3", "unknown"),
+    ];
+    const progress = progressOf(listed, [], AT);
+    expect(waitingTitle(progress)).toBe(
+      "Aristotle is at work: 1 proved, 1 refuted, 1 unresolved and 1 still open",
+    );
+    expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
+      "At 14:10 UTC, of 4 properties: 1 proved, 1 refuted, 1 unresolved and 1 still open.",
+      "That last changed at 13:05 UTC.",
+      "The run had taken 2 days 4 hours by then.",
+    ]);
+    // An earlier proof's result, unchanged since, is never this one's.
+    const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
+    expect([continued.proved, continued.earlier]).toEqual([0, 1]);
+    // Before Aristotle lists anything, no number is made up.
+    expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
+    expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
+      "At 14:10 UTC, Aristotle listed no property of this proof yet.",
+    ]);
+  });
+
+  it("says who answered each question, or that no one did", () => {
+    const question = `Is ${"x".repeat(300)} ever freed?`;
+    const builder = answerOutcome(
+      "The builder",
+      question,
+    )({
+      decision: "answer",
+      answer: "Never.",
+      why: "",
+    }) as { text: string; points: ReadonlyArray<string> };
+    expect(builder.text).toMatch(/^The builder answered Aristotle: “Is x+…”$/);
+    expect(builder.text.length).toBeLessThan(200);
+    expect(builder.points).toEqual([
+      `Aristotle asked: ${question}`,
+      "The builder answered: Never.",
+    ]);
+    expect(ownerOutcome("Why?", "Because.").text).toBe("You answered Aristotle: “Why?”");
+    expect(ownerOutcome("Why?", undefined)).toEqual({
+      text: "No one answered Aristotle: “Why?”",
+      points: ["Aristotle asked: Why?", expect.stringContaining("may leave what depends on it")],
+    });
+    // An answer that didn't get there says so.
+    expect(["closed", "unsure", "unsent", "secret"].map(replyOutcome("Why?"))).toEqual([
+      "Aristotle had stopped waiting for the answer to “Why?”",
+      "Aristotle may not have got the answer to “Why?”",
+      "Aristotle couldn't be sent the answer to “Why?”",
+      "Not sent, as it held text shaped like a secret: the answer to “Why?”",
+    ]);
+  });
+
+  it("gives the counts, each property with its status, and the summary", () => {
+    expect(resultOutcome(result)).toEqual({
+      text: "Aristotle finished: 1 of 3 properties proved, 1 refuted, 1 unresolved",
+      points: [
+        "Refuted: no_overflow. Aristotle found: n = 2^31 - 1 overflows",
+        "Unresolved: terminates. Why: the budget ran out first",
+        "Proved: in_bounds",
+        "Aristotle's summary, with the assumptions its proofs rest on: Assumes n < 8.",
+      ],
+    });
+    // However many there are, twelve points name each kind apart.
+    const of = (outcome: "proved" | "refuted" | "unresolved", length: number) =>
+      Array.from({ length }, (_, n) => ({
+        ...result.properties[0]!,
+        id: `${outcome}${n}`,
+        name: `${outcome}_${n}`,
+        outcome,
+      }));
+    const many = resultOutcome({
+      ...result,
+      status: "FAILED",
+      properties: [...of("proved", 400), ...of("unresolved", 5), ...of("refuted", 30)],
+      earlier: of("refuted", 1),
+    });
+    expect(many.points).toHaveLength(12);
+    expect(many.points.every((point) => point.length <= 2_000)).toBe(true);
+    expect(many.points.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(6);
+    expect(many.points[7]).toMatch(/^Also refuted: refuted_6, .*refuted_29$/);
+    expect(many.points[8]).toBe(
+      "Unresolved: unresolved_0, unresolved_1, unresolved_2, unresolved_3, unresolved_4",
+    );
+    expect(many.points[9]).toMatch(/^Proved: proved_0, .* and \d+ more, on Aristotle$/);
+    expect(many.points[10]).toContain(
+      "maybe on an earlier version of the code: refuted_0 (refuted)",
+    );
+  });
+
+  it("says why each run that stopped early did, and that it may have used credits", () => {
+    const early = [...ENDED].filter((status) => status !== "COMPLETE");
+    expect(early.length).toBeGreaterThan(3);
+    for (const status of early) {
+      const { text, points } = resultOutcome({ ...result, status });
+      expect(text).not.toMatch(/^Aristotle finished:/);
+      expect(text).not.toContain(status);
+      expect(points[0]).toMatch(/ It may have used credits\.$/);
+    }
   });
 });

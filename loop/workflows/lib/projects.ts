@@ -562,7 +562,7 @@ export const LOOP = {
     prove_watch: {
       kind: "span",
       title: "One watch",
-      help: "How long one watch of a proof lasts; none is 20 minutes",
+      help: "How long one watch of a proof lasts; none is 5 minutes. The run reads how far the proof is after each",
       optional: true,
       group: PROVING,
     },
