@@ -383,7 +383,8 @@ question the proof asks, the reviewers' points when reviews don't settle) are in
 and the phone shows the same text without the block. The loop's own words around them stay outside the block.
 In the block, in a card's title and in a proof question's choices, a character no app draws, or
 one that reorders the text beside it, is spelled out, as `<U+202E>`. One that writing or emoji
-need stays: a joiner between two letters or emoji, or a variation selector right after one. A
+need stays: a joiner within an emoji or a script such as Persian, or a variation selector right
+after what it changes. A
 proof takes no file whose name the cards couldn't show.
 
 ## Setting it up

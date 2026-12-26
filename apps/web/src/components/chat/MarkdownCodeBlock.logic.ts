@@ -16,7 +16,8 @@ export function extractFenceLanguage(className: string | undefined): string {
  * color. A text block gets no colors, so what it says is there at once, as a question's card needs.
  */
 export function hiddenUntilHighlighted(language: string, isStreaming: boolean): boolean {
-  return isStreaming || language !== "text";
+  // The names index.css takes for plain text.
+  return isStreaming || !/^(?:text|txt|plain|plaintext)$/i.test(language);
 }
 
 export function highlighterLanguageOf(language: string): string {

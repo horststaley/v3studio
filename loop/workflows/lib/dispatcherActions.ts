@@ -201,7 +201,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       asks: PROPOSAL_ASKS,
     },
     Effect.fn(function* (proposal) {
-      yield* T3.title(`Proposal: ${cut(proposal.title, 120)}`);
+      yield* T3.title(`Proposal: ${cut(spelled(proposal.title), 120)}`);
       const who = yield* acting(proposal);
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");

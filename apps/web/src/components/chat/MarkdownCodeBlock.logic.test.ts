@@ -78,7 +78,9 @@ describe("extractFenceTitle", () => {
 
 describe("hiddenUntilHighlighted", () => {
   it("shows a text block's words at once, and hides what the highlighter will color or fade in", () => {
-    expect(hiddenUntilHighlighted("text", false)).toBe(false);
+    for (const plain of ["text", "Text", "txt", "plain", "plaintext"]) {
+      expect(hiddenUntilHighlighted(plain, false)).toBe(false);
+    }
     expect(hiddenUntilHighlighted("ts", false)).toBe(true);
     expect(hiddenUntilHighlighted("text", true)).toBe(true);
   });
