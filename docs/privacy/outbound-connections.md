@@ -953,7 +953,7 @@ its destination; entries don't repeat that.
   permission and fetches a device token only when the user turns that switch on, and again
   after turning it off, to have each server forget it. Since GEN-202, iPhone and iPad builds
   without Connect list that switch's page in Settings and open the `settings/notifications` link;
-  Android still does neither.
+  Android and Personal Team builds, which get no pushes, do neither.
 
 #### C4. Model providers
 
