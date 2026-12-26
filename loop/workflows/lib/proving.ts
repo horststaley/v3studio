@@ -482,8 +482,9 @@ const prove = Effect.fn("prove")(function* (
   if (!files.cut && !proof.provable(files.changed)) return { kind: "none" } satisfies Proven;
 
   const offered = yield* agent(name("offer"), {
-    // The builder's model, without the builder's rights: it reads, and changes nothing.
-    role: "reviewer",
+    // The builder's model with the planner's rights, which only read. Not a reviewer's: a role's
+    // image decides where its models come from, and the reviewers' may not serve the builder's.
+    role: "dispatch",
     project: p.project,
     ...(p.environment === undefined ? {} : { environment: p.environment }),
     model: p.builder,
@@ -731,7 +732,8 @@ const prove = Effect.fn("prove")(function* (
         handled.add(open.id);
         const n = ++asked;
         const replied = yield* agent(name(`answer/${n}`), {
-          role: "reviewer",
+          // As the offer's.
+          role: "dispatch",
           project: p.project,
           ...(p.environment === undefined ? {} : { environment: p.environment }),
           model: p.builder,

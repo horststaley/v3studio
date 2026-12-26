@@ -110,6 +110,11 @@ owner says "Prove it" or "Skip" before anything is sent. `lib/proving.ts` has th
 `lib/proof.ts` what may be sent and how results read, and `lib/aristotle.ts` the CLI calls. What a
 maintainer could get wrong:
 
+- The proof agents run the builder's model in the `dispatch` role: the planner's, whose GitHub token
+  only reads the code. A box's model route is built into its role's image, so a role's image
+  decides which provider its models come from, whatever model a step names. In the `reviewer` role
+  the builder's model would be asked for at the reviewers' provider, so a project that proves
+  needs a `dispatch` image whose route serves the builder's model too.
 - The key never reaches the workflow. The CLI reads it from its own login folder, which the run
   passes as `XDG_CONFIG_HOME` with an environment built from nothing, so neither the key nor the
   server's environment reaches the CLI's arguments, a step's result or a box.
