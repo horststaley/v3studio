@@ -110,6 +110,7 @@ const propose = Effect.fn("dispatch.propose")(function* (
   input: ActInput,
 ) {
   if (input.title === undefined) return yield* invalid("propose needs `title`.");
+  const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-propose",
@@ -119,7 +120,20 @@ const propose = Effect.fn("dispatch.propose")(function* (
         body: input.body ?? "",
         ...(input.ticket === undefined ? {} : { ticket: input.ticket }),
       },
-      { idempotencyKey: yield* newKey(proposalsKey(projectId)) },
+      {
+        idempotencyKey: yield* newKey(proposalsKey(projectId)),
+        // About the dispatcher's thread, which shows its card and names its project.
+        ...(threadId === undefined
+          ? {}
+          : {
+              subject: {
+                kind: WorkflowReferenceKind.thread,
+                key: threadId,
+                address: { threadId },
+                title: "",
+              },
+            }),
+      },
     )
     .pipe(Effect.mapError(refused));
   // It asks the owner at once, unless it finds it isn't the dispatcher's to propose.

@@ -11,6 +11,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   readWorkflowQuestion,
   workflowReferenceIssue,
+  workflowReferenceThreadId,
   workflowReferenceLabel,
   workflowReferencePullRequest,
 } from "../workflows.ts";
@@ -75,7 +76,10 @@ function runSubject(run: WorkflowRun | null): {
   readonly projectId: ProjectId | null;
 } {
   const reference = run?.subject;
-  if (reference === undefined) return { subject: null, projectId: null };
+  // A thread is no chip of its own: it only says whose project the run is.
+  if (reference === undefined || workflowReferenceThreadId(reference) !== null) {
+    return { subject: null, projectId: null };
+  }
   const address = workflowReferenceIssue(reference) ?? workflowReferencePullRequest(reference);
   return {
     subject: {
@@ -110,8 +114,17 @@ export function needsYouQuestionItem(
 ): NeedsYouQuestion {
   const { subject, projectId } = runSubject(run);
   const threadEnvironmentId = (question.thread?.environmentId ?? environmentId) as EnvironmentId;
+  // A run about a thread, as a dispatcher's proposal is about its own, is that thread's project's.
+  const subjectThreadId =
+    question.thread === null && run?.subject !== undefined
+      ? workflowReferenceThreadId(run.subject)
+      : null;
   const thread =
-    question.thread === null ? undefined : threadOf(threadEnvironmentId, question.thread.threadId);
+    question.thread !== null
+      ? threadOf(threadEnvironmentId, question.thread.threadId)
+      : subjectThreadId === null
+        ? undefined
+        : threadOf(environmentId, subjectThreadId);
   return {
     kind: "question",
     key: needsYouQuestionKey(environmentId, question),

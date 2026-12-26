@@ -385,14 +385,18 @@ it.effect("doesn't count a retry the day's spending limit refuses, and says why"
 
 it.effect("proposes and starts for its own project, for its own project", () =>
   Effect.gen(function* () {
-    const started: Array<{ workflow: string; input: unknown; key: string }> = [];
+    const started: Array<{ workflow: string; input: unknown; key: string; subject?: unknown }> = [];
     const cancelled: Array<string> = [];
     const runs = new Map<string, WorkflowRun>();
     const workflows = {
-      start: (workflow: string, input: unknown, options: { readonly idempotencyKey: string }) =>
+      start: (
+        workflow: string,
+        input: unknown,
+        options: { readonly idempotencyKey: string; readonly subject?: unknown },
+      ) =>
         Effect.sync(() => {
           const runId = `action-${started.length + 1}`;
-          started.push({ workflow, input, key: options.idempotencyKey });
+          started.push({ workflow, input, key: options.idempotencyKey, subject: options.subject });
           const asks = workflow === "loop-dispatcher-propose";
           // The second start finds its step failed.
           const paused = started.length === 3;
@@ -434,6 +438,11 @@ it.effect("proposes and starts for its own project, for its own project", () =>
       { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
     ]);
     expect(started[0]!.key.startsWith(proposalsKey(OWN))).toBe(true);
+    // The proposal is about the dispatcher's thread, which shows its card.
+    expect(started[0]!.subject).toMatchObject({
+      kind: "thread",
+      address: { threadId: "thread-dispatcher" },
+    });
     // Each call its own run: two starts are two checks.
     expect(new Set(started.map((one) => one.key)).size).toBe(3);
   }),

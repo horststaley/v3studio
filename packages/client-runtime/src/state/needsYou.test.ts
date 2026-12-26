@@ -158,6 +158,31 @@ describe("needsYouItems", () => {
     expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: laptop, subject: null });
   });
 
+  it("names a proposal's project from the dispatcher thread it is about, with no chip", () => {
+    const [item] = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [
+              run("run-3", {
+                kind: "thread",
+                key: "dispatcher",
+                address: { threadId: "dispatcher" },
+                title: "",
+                url: null,
+              }),
+            ],
+            questions: [question("run-3")],
+          },
+        },
+      ],
+      threads: [shell("dispatcher", { projectId: quill })],
+    });
+    expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: studio, subject: null });
+  });
+
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {
     const items = needsYouItems({
       workflows: [],
