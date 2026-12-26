@@ -37,7 +37,10 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
-import { WorkflowPushCoordinator } from "./features/needs-you/WorkflowPushCoordinator";
+import {
+  WorkflowPushCoordinator,
+  workflowPushSupported,
+} from "./features/needs-you/WorkflowPushCoordinator";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -152,7 +155,8 @@ const appLinking = {
     DEFAULT_HOSTED_APP_URL,
   ],
   config: { initialRouteName: "Home" },
-  filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
+  filter: (url: string) =>
+    shouldHandleAppLink(url, hasCloudPublicConfig(), workflowPushSupported()),
   getInitialURL: async () =>
     (await consumeInitialAppURL({
       getInitialURL: () => Linking.getInitialURL(),

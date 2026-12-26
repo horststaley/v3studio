@@ -38,6 +38,8 @@ import {
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { openSettings } from "./settings-navigation";
 import { filterSettingsSections } from "./settings-search";
+import { settingsConnections } from "./SettingsRouteScreen.logic";
+import { workflowPushSupported } from "../needs-you/WorkflowPushCoordinator";
 import { useWorkflowSettingsOpener } from "../workflows/useWorkflowSettingsOpener";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
@@ -122,55 +124,52 @@ function ConfiguredSettingsRouteScreen() {
   const navigation = useNavigation();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
-  const { savedConnectionsById } = useSavedRemoteConnections();
   const accountLabel = !isLoaded
     ? gt`Checking`
     : !isSignedIn
       ? gt`Sign in`
       : (user?.primaryEmailAddress?.emailAddress ?? gt`Signed in`);
+  const connections = useConnectionRows({
+    id: "account",
+    icon: "person.crop.circle",
+    label: gt`T3 Account`,
+    value: accountLabel,
+    disabled: !isLoaded,
+    onPress: () => navigation.navigate("SettingsAuth"),
+  });
 
-  return (
-    <SettingsList
-      connections={[
-        {
-          id: "account",
-          icon: "person.crop.circle",
-          label: gt`T3 Account`,
-          value: accountLabel,
-          disabled: !isLoaded,
-          onPress: () => navigation.navigate("SettingsAuth"),
-        },
-        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt`Notifications`,
-          target: "SettingsNotifications",
-        },
-      ]}
-    />
-  );
+  return <SettingsList connections={connections} />;
 }
 
 function LocalSettingsRouteScreen() {
-  const gt = useGT();
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  return (
-    <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
-    />
-  );
+  return <SettingsList connections={useConnectionRows()} />;
 }
 
-function environmentsRow(label: string, count: number): SettingsListRow {
-  return {
-    id: "SettingsEnvironments",
-    icon: "desktopcomputer",
-    label,
-    value: `${count}`,
-    valuePosition: "trailing",
-    target: "SettingsEnvironments",
-  };
+/** `account` is T3 Connect's own row, so only a build with it configured passes one. */
+function useConnectionRows(account?: SettingsListRow): SettingsListRow[] {
+  const gt = useGT();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const rows = {
+    account,
+    SettingsEnvironments: {
+      id: "SettingsEnvironments",
+      icon: "desktopcomputer",
+      label: gt`Environments`,
+      value: `${Object.keys(savedConnectionsById).length}`,
+      valuePosition: "trailing",
+      target: "SettingsEnvironments",
+    },
+    SettingsNotifications: {
+      id: "SettingsNotifications",
+      icon: "bell.badge",
+      label: gt`Notifications`,
+      target: "SettingsNotifications",
+    },
+  } satisfies Record<string, SettingsListRow | undefined>;
+  return settingsConnections({
+    cloudConfigured: account !== undefined,
+    workflowPush: workflowPushSupported(),
+  }).flatMap((id) => rows[id] ?? []);
 }
 
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {

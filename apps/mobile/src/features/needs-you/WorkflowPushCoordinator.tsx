@@ -13,7 +13,7 @@ import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needs-you";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
-import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+import { buildHasIosPush } from "../agent-awareness/iosPushEntitlement";
 import { resolveApsEnvironment } from "../agent-awareness/registrationPayload";
 
 /** Each server this phone gave its token to, and whether that server has a push key to send with. */
@@ -23,7 +23,8 @@ export const workflowPushReadyAtom = Atom.make<ReadonlyMap<EnvironmentId, boolea
 );
 
 /** Only an iPhone build that can hold the push entitlement; Android gets no pushes. */
-export const workflowPushSupported = () => Platform.OS === "ios" && supportsAgentAwarenessPush();
+export const workflowPushSupported = () =>
+  buildHasIosPush(Platform.OS, Constants.expoConfig?.extra);
 
 /** What a server needs to reach this phone through Apple: the token, the app and its service. */
 async function workflowPushTarget(): Promise<PushRegisterInput | null> {
