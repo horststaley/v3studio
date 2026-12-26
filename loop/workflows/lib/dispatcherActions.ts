@@ -2,6 +2,7 @@
 // or no to on a card, and it starts the run of a ticket the owner said yes to, within the owner's
 // number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
 // V3 Studio project, which is how each finds the project entry it acts for.
+import { spelled, written } from "./briefs.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
 import { GOING, going, ofAnotherProject } from "./wakes.ts";
@@ -93,9 +94,9 @@ export const approvedNow = (name: string, issue: Issue, read: Reads) =>
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-/** The ticket's text as the card shows it, and as the approval keeps it. */
+/** The ticket's text as the card shows it: its title, then its body, as they are filed. */
 const shown = (text: { readonly title: string; readonly body: string }) =>
-  text.body.trim() === "" ? `# ${text.title}` : `# ${text.title}\n\n${text.body}`;
+  written(text.body.trim() === "" ? text.title : `${text.title}\n\n${text.body}`);
 
 /**
  * Whether a ticket is the project's own: resolved to it, writable, and in one of its own tracker
@@ -200,7 +201,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       asks: PROPOSAL_ASKS,
     },
     Effect.fn(function* (proposal) {
-      yield* T3.title(`Proposal: ${cut(proposal.title, 120)}`);
+      yield* T3.title(`Proposal: ${cut(spelled(proposal.title), 120)}`);
       const who = yield* acting(proposal);
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");
@@ -239,7 +240,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         kind: "proposal",
         title: cut(
           before === null
-            ? `File this ticket? ${proposal.title}`
+            ? `File this ticket? ${spelled(text.title)}`
             : `Change ${before.displayKey} to read like this?`,
           200,
         ),

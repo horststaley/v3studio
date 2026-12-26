@@ -16,7 +16,8 @@ import { Button } from "../../components/ui/Button";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Card, plain, reportFailure } from "./WorkflowStepCard";
+import { plain } from "./plainText.logic";
+import { Card, reportFailure } from "./WorkflowStepCard";
 import { WorkflowQuestionPictures } from "./WorkflowStepPictures";
 
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.

@@ -16,12 +16,34 @@ export interface Templates {
   readonly reviewer: string;
 }
 
-/** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
-export const quoted = (text: string) => {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
+// Characters no app draws, or that reorder the ones beside them. Not one that shapes the writing
+// it stands in: a joiner between two letters or emoji, or the variation selector right after one.
+const UNSEEN =
+  /(?![\t\n\r]|(?<=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]\p{VS}?)[\u200c\u200d](?=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb])|(?<=[^\p{ASCII}\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]|[0-9#*])\p{VS})[\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]/gu;
+
+/** `text` with each character that wouldn't show spelled out, as `<U+202E>`. */
+export const spelled = (text: string) =>
+  text.replace(
+    UNSEEN,
+    (found) => `<U+${found.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
+
+/** `text` in a fenced block no line of it can close. */
+export const fenced = (text: string, language = "") => {
+  let longest = 2;
+  for (const [run] of text.matchAll(/`+/g)) longest = Math.max(longest, run.length);
   const fence = "`".repeat(longest + 1);
-  return `${fence}text\n${text}\n${fence}`;
+  return `${fence}${language}\n${text}\n${fence}`;
 };
+
+/**
+ * An agent's words on a card, as it wrote them: the web shows a fenced block's text as it is, and
+ * the phone drops the fence.
+ */
+export const written = (text: string) => fenced(spelled(text));
+
+/** Text someone else wrote, fenced so nothing in it reads as the brief's own words. */
+export const quoted = (text: string) => fenced(text, "text");
 
 /**
  * `template` with each `{{name}}` replaced by `values[name]`, in one pass: a value that holds
