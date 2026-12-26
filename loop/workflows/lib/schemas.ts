@@ -186,6 +186,9 @@ export const ProofStarted = Schema.Union([
     state: Schema.Literal("started"),
     project: Schema.String,
     task: Schema.NullOr(Schema.String),
+    /** The project's page on Aristotle, and when it started; absent from an older start. */
+    url: Schema.optional(Schema.NullOr(Schema.String)),
+    at: Schema.optional(Schema.String),
     files: Schema.Union([
       Schema.Struct({ kind: Schema.Literals(["sent", "unsure"]) }),
       Schema.Struct({ kind: Schema.Literal("older"), why: Schema.String }),
@@ -194,6 +197,28 @@ export const ProofStarted = Schema.Union([
   Schema.Struct({ state: Schema.Literal("unknown") }),
   Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
 ]);
+
+/** How far a proof was when a watch looked: how many of its properties stood where. */
+export const ProofProgress = Schema.Struct({
+  proved: Schema.Number,
+  refuted: Schema.Number,
+  unresolved: Schema.Number,
+  /** With no result yet. */
+  open: Schema.Number,
+  /** The project's others, which read as they did before this proof. */
+  earlier: Schema.Number,
+  /** How many of those are refuted; absent from a watch before it was kept. */
+  earlierRefuted: Schema.optional(Schema.Number),
+  /** When one of this proof's last changed, and when it looked, as ISO times. */
+  changed: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+export type ProofProgress = typeof ProofProgress.Type;
+
+/** What every watch keeps: how long it waited, and, since watches kept it, how long it might. */
+const watchedFor = { waited: Schema.Number, given: Schema.optional(Schema.Number) };
+/** How far the proof was after a watch that didn't end it, when Aristotle said. */
+const progress = Schema.optional(ProofProgress);
 
 /** One watch of a proof: questions waiting, the run ended, or still going after so long. */
 export const ProofWatched = Schema.Union([
@@ -206,10 +231,16 @@ export const ProofWatched = Schema.Union([
         suggestions: Schema.Array(Schema.String),
       }),
     ),
-    waited: Schema.Number,
+    ...watchedFor,
+    progress,
   }),
-  Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, waited: Schema.Number }),
-  Schema.Struct({ state: Schema.Literal("running"), waited: Schema.Number }),
+  Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
+  Schema.Struct({
+    state: Schema.Literal("running"),
+    url: Schema.optional(Schema.String),
+    ...watchedFor,
+    progress,
+  }),
 ]);
 
 /** What the run checked before asking to prove: the files it may send, or why none can go. */

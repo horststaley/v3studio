@@ -9,6 +9,8 @@ export type StepOutcome =
   | { readonly text: string; readonly points?: ReadonlyArray<string> }
   | undefined;
 
+type Bookkeeping<A> = boolean | ((value: A) => boolean);
+
 /**
  * How a step reads to a person. None of it is journaled, so adding or changing it never disturbs
  * a replay; a step keeps the words it had when it ran.
@@ -25,8 +27,11 @@ export interface StepLabel<A = unknown> {
   readonly task?: string | { readonly text: string; readonly points?: ReadonlyArray<string> };
   /** What steps under the same words that run at once are called together: "2 reviews". */
   readonly together?: string;
-  /** Bookkeeping a person need not follow, or what decides it from the step's value. */
-  readonly bookkeeping?: boolean | ((value: A) => boolean);
+  /**
+   * Bookkeeping a person need not follow, or what decides it from the step's value. As
+   * `{ onceDone }` the step shows while it runs, and is bookkeeping only from its end.
+   */
+  readonly bookkeeping?: Bookkeeping<A> | { readonly onceDone: Bookkeeping<A> };
   /** What it came to, from its value: "Kimi approved". */
   readonly outcome?: (value: A) => StepOutcome;
 }
@@ -85,12 +90,17 @@ export const checkLabel = (what: string, label: unknown) => {
       );
     }
   }
-  if (
-    bookkeeping !== undefined &&
-    typeof bookkeeping !== "boolean" &&
-    typeof bookkeeping !== "function"
-  ) {
-    throw new Error(`${what}'s label \`bookkeeping\` must be true, false or a function.`);
+  const shownFirst = typeof bookkeeping === "object" && bookkeeping !== null;
+  if (shownFirst) checkOptions(`${what}'s label \`bookkeeping\``, bookkeeping, ["onceDone"]);
+  const decides = shownFirst
+    ? (bookkeeping as { readonly onceDone?: unknown }).onceDone
+    : bookkeeping === undefined
+      ? false
+      : bookkeeping;
+  if (typeof decides !== "boolean" && typeof decides !== "function") {
+    throw new Error(
+      `${what}'s label \`bookkeeping\` must be true, false or a function, or { onceDone } with one of them.`,
+    );
   }
   if (outcome !== undefined && typeof outcome !== "function") {
     throw new Error(`${what}'s label \`outcome\` must be a function of the step's value.`);
@@ -111,7 +121,10 @@ const lineAndPoints = (given: StepOutcome) => {
   return { text, points };
 };
 
-/** A label as its step starts: one decided by the step's value counts as bookkeeping till then. */
+/**
+ * A label as its step starts: one decided by the step's value counts as bookkeeping till then,
+ * unless it's `onceDone`.
+ */
 export const labelStart = (label: StepLabel<never> | undefined): LabelStart | undefined => {
   if (label === undefined) return undefined;
   const task = lineAndPoints(label.task);
@@ -121,7 +134,7 @@ export const labelStart = (label: StepLabel<never> | undefined): LabelStart | un
     task: task.text,
     taskPoints: task.points,
     together: label.together ?? null,
-    bookkeeping: label.bookkeeping !== undefined && label.bookkeeping !== false,
+    bookkeeping: label.bookkeeping === true || typeof label.bookkeeping === "function",
   };
 };
 
@@ -133,14 +146,14 @@ export const labelEnd = <A>(
   label: StepLabel<A> | undefined,
   value: A,
 ): Effect.Effect<LabelEnd | undefined> =>
-  label === undefined || (label.outcome === undefined && typeof label.bookkeeping !== "function")
+  label === undefined ||
+  (label.outcome === undefined && typeof (label.bookkeeping ?? false) === "boolean")
     ? Effect.undefined
     : Effect.sync(() => {
         const { text, points } = lineAndPoints(attempt(() => label.outcome?.(value)));
-        const decided =
-          typeof label.bookkeeping === "function"
-            ? attempt(() => (label.bookkeeping as (value: A) => boolean)(value))
-            : label.bookkeeping;
+        const decides =
+          typeof label.bookkeeping === "object" ? label.bookkeeping.onceDone : label.bookkeeping;
+        const decided = typeof decides === "function" ? attempt(() => decides(value)) : decides;
         return { outcome: text, points, bookkeeping: decided === true };
       });
 

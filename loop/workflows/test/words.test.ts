@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { refutedPoints } from "../lib/proof.ts";
 import {
+  ARISTOTLE,
   fixOutcome,
+  fixTask,
   gateOutcome,
   gateRefusal,
   knownLimits,
@@ -83,6 +86,44 @@ describe("a fix step's outcome", () => {
     expect(points).toHaveLength(12);
     expect(points[10]).toBe("KIMI: “Point 11.” Fixed. Done.");
     expect(points[11]).toBe("3 more points: the next round's reviewers get each with its answer");
+  });
+
+  it("counts what Aristotle refuted, and never by a list that leaves some out", () => {
+    const refuted = (number: number) => ({
+      kind: "review" as const,
+      findings: refutedPoints({
+        status: "COMPLETE",
+        updated: null,
+        properties: Array.from({ length: number }, (_, index) => ({
+          id: `${index}`,
+          name: `p${index}`,
+          mark: "",
+          outcome: "refuted" as const,
+          why: "",
+        })),
+        summary: "",
+        url: null,
+      }).map((point) => ({ reviewer: ARISTOTLE, ...point })),
+    });
+    const said = (number: number) => {
+      const why = refuted(number);
+      const answers = why.findings.map((_, index) => ({
+        finding: index + 1,
+        answer: "fixed" as const,
+        reason: "Done.",
+      }));
+      const fixed = fixOutcome("Opus", why, BEFORE, who)({ pr: 7, head: AFTER, answers });
+      return [fixTask(why, who), fixed].map((one) => (typeof one === "string" ? one : one.text));
+    };
+    expect(said(1)).toEqual([
+      "Fix what Aristotle refuted (1 property)",
+      "Opus pushed a fix and answered 1 refuted property",
+    ]);
+    expect(said(25)[0]).toBe("Fix what Aristotle refuted (25 properties)");
+    expect(said(30)).toEqual([
+      "Fix what Aristotle refuted (more than 25 properties)",
+      "Opus pushed a fix and answered 26 points",
+    ]);
   });
 
   it("says when the builder pushed nothing, and gives no points for a result without answers", () => {

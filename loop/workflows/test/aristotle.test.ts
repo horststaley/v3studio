@@ -46,6 +46,30 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("cuts nothing Aristotle wrote in the middle of an emoji", () =>
+    Effect.gen(function* () {
+      const long = (max: number) => `${"a".repeat(max - 2)}😀tail`;
+      const run = yield* started([
+        {
+          result: {
+            status: "COMPLETE",
+            summary: long(6000),
+            properties: [{ name: long(200), outcome: "refuted", evidence_message: long(1000) }],
+          },
+        },
+      ]);
+      const ended = yield* aristotle.watch(run.config, run.project, run.task, 5000);
+      if (ended.state !== "ended") return yield* Effect.die(`It didn't end: ${ended.state}`);
+      const { summary, properties: read } = ended.result;
+      const texts = [summary, read[0]!.name, read[0]!.why];
+      expect(texts.map((text) => [text.isWellFormed(), text.endsWith("…")])).toEqual([
+        [true, true],
+        [true, true],
+        [true, true],
+      ]);
+    }),
+  );
+
   it.live("marks a property alike from `properties` and from `show`", () =>
     Effect.gen(function* () {
       const run = yield* started([
