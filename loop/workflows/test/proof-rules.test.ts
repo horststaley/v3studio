@@ -9,6 +9,7 @@ import {
   mergeLine,
   ownerOutcome,
   pathProblems,
+  offerOutcome,
   progressOf,
   provable,
   proofPrompt,
@@ -308,9 +309,26 @@ describe("how a proof reads in the Workflows tab", () => {
       properties: Array.from({ length: 20 }, (_, n) => `property ${n}`),
     });
     expect(many.points).toHaveLength(12);
-    expect(many.points[9]).toBe("11 more properties, all in the question that asked you");
+    expect(many.points[9]).toBe("11 more properties, listed in the question that asked you");
     expect(many.text).toMatch(/^Prove 20 properties of src.* and \d+ more files$/);
     expect(many.text.length).toBeLessThan(200);
+    // One longer than the server keeps of a point goes on in the next.
+    const long = `${"every index stays below the size ".repeat(80)}at the end`;
+    const { points } = proveTask({
+      ...offered,
+      context: [],
+      files: ["src/a.c"],
+      properties: [long],
+    });
+    expect(points).toHaveLength(2);
+    expect(points.every((point) => point.length <= 2000)).toBe(true);
+    expect(points.map((point) => point.replace("…", "")).join(" ")).toBe(long);
+    const offer = offerOutcome("The builder")({ ...offered, worth: true, properties: [long] });
+    expect(offer).toMatchObject({ points });
+    // Twelve long ones don't fit whole, so those left out are counted.
+    const longs = proveTask({ ...offered, properties: Array.from({ length: 12 }, () => long) });
+    expect(longs.points).toHaveLength(11);
+    expect(longs.points[8]).toBe("8 more properties, listed in the question that asked you");
   });
 
   it("says how far it is, when that last changed and how long it has taken", () => {
@@ -332,6 +350,14 @@ describe("how a proof reads in the Workflows tab", () => {
     // An earlier proof's result, unchanged since, is never this one's.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
     expect([continued.proved, continued.earlier]).toEqual([0, 1]);
+    // One it refuted still shows on the row, also before this proof has a number of its own.
+    const stands = progressOf(listed.slice(0, 2), [{ id: "1", mark: "refuted" }], AT);
+    expect(waitingTitle(stands)).toBe("Aristotle is at work: 1 refuted earlier, 1 proved");
+    const alone = progressOf([listed[1]!], [{ id: "1", mark: "refuted" }], AT);
+    expect(waitingTitle(alone)).toBe("Aristotle is at work: 1 refuted earlier");
+    expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
+      "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
+    );
     // Before Aristotle lists anything, no number is made up.
     expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([

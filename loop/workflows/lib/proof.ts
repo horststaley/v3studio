@@ -156,24 +156,25 @@ const ofOutcome = (result: Result, outcome: Property["outcome"]) =>
 
 /**
  * How properties stand, as every line with counts says it: what is refuted first, since a row cuts
- * a long line, and no zeros. `earlier` are those this proof hasn't checked again.
+ * a long line, and no zeros. `before` are those an earlier proof refuted and `unchecked` its others,
+ * which this proof hasn't checked again.
  */
 export const counted = (stand: {
   readonly refuted: number;
   readonly unresolved: number;
   readonly proved: number;
   readonly open?: number;
-  readonly earlier?: ReadonlyArray<Property>;
+  readonly before?: number;
+  readonly unchecked?: number;
 }) => {
-  const { refuted, unresolved, proved, open = 0, earlier = [] } = stand;
-  const before = earlier.filter((property) => property.outcome === "refuted").length;
+  const { refuted, unresolved, proved, open = 0, before = 0, unchecked = 0 } = stand;
   return [
     [refuted, "refuted"],
     [before, "refuted earlier"],
     [unresolved, "unresolved"],
     [proved, "proved"],
     [open, "still open"],
-    [earlier.length - before, "not checked again"],
+    [unchecked, "not checked again"],
   ]
     .flatMap(([number, how]) => (number === 0 ? [] : [`${number} ${how}`]))
     .join(", ");
@@ -184,7 +185,10 @@ const countedResult = (result: View) => {
   const proved = ofOutcome(result, "proved").length;
   const refuted = ofOutcome(result, "refuted").length;
   const unresolved = result.properties.length - proved - refuted;
-  const said = counted({ refuted, unresolved, proved, earlier: result.earlier ?? [] });
+  const earlier = result.earlier ?? [];
+  const before = earlier.filter((property) => property.outcome === "refuted").length;
+  const unchecked = earlier.length - before;
+  const said = counted({ refuted, unresolved, proved, before, unchecked });
   return said === "" ? "no property has a result" : said;
 };
 
@@ -397,7 +401,7 @@ export const offerOutcome =
     offer.worth
       ? {
           text: `${who} offered ${count(offer.properties.length, "property", "properties")} of ${offer.files.join(", ")} to prove`,
-          points: offer.properties,
+          points: inFull(offer.properties, POINTS, "asks"),
         }
       : `${who} found nothing worth proving: ${offer.why}`;
 
@@ -425,18 +429,12 @@ const filesLine = (files: ReadonlyArray<string>) => {
 export const proveTask = (offered: Offered) => {
   const { files, context, properties } = offered;
   const about = [
-    ...(files.length > 1 ? [`The files: ${files.join(", ")}`] : []),
-    ...(context.length > 0 ? [`Sent with them, unchanged: ${context.join(", ")}`] : []),
+    ...(files.length > 1 ? inPoints(`The files: ${files.join(", ")}`, 2) : []),
+    ...(context.length > 0 ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, 2) : []),
   ];
-  const room = POINTS - about.length;
-  const more = properties.length - room;
   return {
     text: `Prove ${count(properties.length, "property", "properties")} of ${filesLine(files)}`,
-    points: [
-      ...(more > 0 ? properties.slice(0, room - 1) : properties),
-      ...(more > 0 ? [`${more + 1} more properties, all in the question that asked you`] : []),
-      ...about,
-    ],
+    points: [...inFull(properties, POINTS - about.length, "asked"), ...about],
   };
 };
 
@@ -479,8 +477,9 @@ export const progressOf = (
   const own = listed.filter(
     (property) => property.id === "" || marks.get(property.id) !== property.mark,
   );
-  const stand = (outcome: Property["outcome"]) =>
-    own.filter((property) => property.outcome === outcome).length;
+  const standing = (of: ReadonlyArray<Standing>, outcome: Property["outcome"]) =>
+    of.filter((property) => property.outcome === outcome).length;
+  const stand = (outcome: Property["outcome"]) => standing(own, outcome);
   const [proved, refuted, unresolved] = [stand("proved"), stand("refuted"), stand("unresolved")];
   return {
     proved,
@@ -488,6 +487,7 @@ export const progressOf = (
     unresolved,
     open: own.length - proved - refuted - unresolved,
     earlier: listed.length - own.length,
+    earlierRefuted: standing(listed, "refuted") - refuted,
     changed: own.reduce<string | null>(
       (last, { updated }) =>
         updated !== null && (last === null || updated > last) ? updated : last,
@@ -523,8 +523,8 @@ const lasting = (ms: number) => {
 /** The wait's row while it runs: how far the proof was when the run last looked. */
 export const waitingTitle = (progress: ProofProgress | undefined) => {
   if (progress === undefined) return "Waiting for Aristotle";
-  // The sheet says what an earlier proof left, which isn't this one's.
-  const said = counted({ ...progress, earlier: [] });
+  // Its sheet says what else an earlier proof left. A refutation still standing is never left out.
+  const said = counted({ ...progress, before: progress.earlierRefuted ?? 0 });
   return said === "" ? "Waiting for Aristotle" : `Aristotle is at work: ${said}`;
 };
 
@@ -539,7 +539,7 @@ export const waitingTask = (
 ) => {
   const text = `Wait for Aristotle's proof of ${filesLine(files)}`;
   if (progress === undefined) return { text, points: ["No numbers from Aristotle yet."] };
-  const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
+  const { proved, refuted, unresolved, open, earlier, earlierRefuted = 0, changed, at } = progress;
   const total = proved + refuted + unresolved + open;
   const ran = began === undefined ? NaN : Date.parse(at) - Date.parse(began);
   return {
@@ -553,7 +553,7 @@ export const waitingTask = (
       ...(earlier === 0
         ? []
         : [
-            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier proof left ${earlier === 1 ? "it" : "them"}.`,
+            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier proof left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
           ]),
     ],
   };
@@ -584,6 +584,17 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
     rest = rest.slice(end).trimStart();
   }
   return points;
+};
+
+/** Each property whole, in at most `room` points: if they don't fit, the last says how many more. */
+const inFull = (properties: ReadonlyArray<string>, room: number, asks: "asks" | "asked") => {
+  const each = properties.map((property) => inPoints(property, 4));
+  if (each.flat().length <= room) return each.flat();
+  const shown: Array<string> = [];
+  let whole = 0;
+  for (; shown.length + each[whole]!.length < room; whole++) shown.push(...each[whole]!);
+  const more = count(properties.length - whole, "more property", "more properties");
+  return [...shown, `${more}, listed in the question that ${asks} you`];
 };
 
 /** A question and its answer as one entry. Who answered comes first, as a row cuts a long line. */

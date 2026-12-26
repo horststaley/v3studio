@@ -207,6 +207,8 @@ export const ProofProgress = Schema.Struct({
   open: Schema.Number,
   /** The project's others, which read as they did before this proof. */
   earlier: Schema.Number,
+  /** How many of those are refuted; absent from a watch before it was kept. */
+  earlierRefuted: Schema.optional(Schema.Number),
   /** When one of this proof's last changed, and when it looked, as ISO times. */
   changed: Schema.NullOr(Schema.String),
   at: Schema.String,

@@ -1509,7 +1509,8 @@ describe("what the Workflows tab shows of a proof", () => {
     expect(asked.outcome).toBe("No one answered Aristotle: “Is data ever freed?”");
     expect(asked.points![0]).toBe("Aristotle asked: Is data ever freed?");
     expect(asked.points![1]).toMatch(/^No one answered, so Aristotle goes on without one/);
-    expect(commands(ended.world)).not.toContain("answer");
+    // Nothing went to Aristotle in the owner's name: `questions` is the command that answers.
+    expect(commands(ended.world)).not.toContain("questions");
     expect(ended.run.status).toBe("completed");
   });
 
