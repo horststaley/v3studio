@@ -698,6 +698,10 @@ but for the last, which may be cut short. What's lost is the lines the proxy onl
 refusal's, a session's end, and the `usage` line of a model request already under way. Its charge
 isn't lost, as the ledger is the warden's log, on the machine's own disk.
 
+Known limit: `fstrim --all`, or the weekly `fstrim.timer` where `/etc/fstab` is empty, gives the
+image's unused room back to the disk. The log still can't pass 4 GiB, but once the disk is full too,
+its newest lines can be lost with no error to the proxy. So don't run `fstrim --all` on the machine.
+
 The proxy never empties its log, so look at its room now and then
 (`df -h /var/lib/loop-proxy/log`). To make room, once no box runs:
 
