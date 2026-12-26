@@ -159,6 +159,13 @@ describe("cloud-only deep links", () => {
   it.each(["v3studio://settings"])("still handles %s without cloud config", (url) => {
     expect(shouldHandleAppLink(url, false)).toBe(true);
   });
+
+  it("opens notification settings without cloud config only where workflows can notify", () => {
+    const url = "v3studio://settings/notifications";
+    expect(shouldHandleAppLink(url, false, true)).toBe(true);
+    expect(shouldHandleAppLink(url, false, false)).toBe(false);
+    expect(shouldHandleAppLink("v3studio://settings/auth", false, true)).toBe(false);
+  });
 });
 
 describe("draft deep links", () => {
