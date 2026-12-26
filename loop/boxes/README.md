@@ -703,7 +703,7 @@ The proxy never empties its log, so look at its room now and then
 
 ```sh
 sudo systemctl stop loop-proxy
-sudo mv /var/lib/loop-proxy/log/hosts.log SOMEWHERE   # or remove it
+sudo mv /var/lib/loop-proxy/log/hosts.log ELSEWHERE   # not in that folder; or remove it
 sudo systemctl start loop-proxy
 ```
 

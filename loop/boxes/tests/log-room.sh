@@ -25,7 +25,7 @@ echo '{"earlier":true}' >"$state/log.before/hosts.log"
 printf '[Service]\nType=oneshot\nExecStart=/bin/sleep 300\n' >/etc/systemd/system/loop-proxy.service
 systemctl daemon-reload
 systemctl start --no-block loop-proxy
-until [[ $(systemctl show --property ActiveState --value loop-proxy) == activating ]]; do sleep 0.1; done
+timeout 30 bash -c 'until systemctl show --property ActiveState loop-proxy | grep -q =activating; do sleep 0.1; done'
 "$proxy/log-room.sh" && fail "it moved the log of a proxy that was starting"
 grep -q before "$state/log/hosts.log" || fail "it moved the log before it refused"
 systemctl stop loop-proxy
