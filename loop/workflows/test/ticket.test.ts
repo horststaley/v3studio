@@ -478,30 +478,44 @@ describe("the ticket run", () => {
     );
   });
 
-  it("asks the gate again when the merge step is tried again", async () => {
-    let forbidden = false;
-    const ended = await runTicket(
-      scenario({
-        warden: {
-          gate: () =>
-            forbidden
-              ? { allow: false, reasons: ["forbid quiet"] }
-              : { allow: true, reasons: ["round 1's 2 reviews approve it"] },
-          // The first try can't read the holds, and by the next the policies forbid the merge.
-          afterGate: (_, world) =>
-            void Object.defineProperty(world.warden, "holds", {
-              get: () => (forbidden ? [] : void (forbidden = true)),
-            }),
-        },
-        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
-      }),
-    );
-    expect(merges(ended.world)).toEqual([]);
-    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["refused/1/1"]);
-    expect(ended.steps.find((step) => step.name === "land/1/1")?.outcome).toBe(
-      "Not merged: forbid quiet",
-    );
-  });
+  it.each(["the PR", "the holds"])(
+    "gates again when the merge step can't read %s",
+    async (what) => {
+      let forbidden = false;
+      const ended = await runTicket(
+        scenario({
+          warden: {
+            gate: () =>
+              forbidden
+                ? { allow: false, reasons: ["forbid quiet"] }
+                : { allow: true, reasons: ["round 1's 2 reviews approve it"] },
+            // The first try fails at that read, and by the next the policies forbid the merge.
+            afterGate: (_, world) => {
+              if (what === "the holds") {
+                return void Object.defineProperty(world.warden, "holds", {
+                  get: () => (forbidden ? [] : void (forbidden = true)),
+                });
+              }
+              const { pulls } = world.github;
+              const get = pulls.get.bind(pulls);
+              pulls.get = (number) => (forbidden ? get(number) : void (forbidden = true));
+            },
+          },
+          answer: (name) =>
+            name.startsWith("merge/") ? "Merge" : name === "refused/1/2" ? "Stop" : undefined,
+        }),
+      );
+      expect(merges(ended.world)).toEqual([]);
+      // As after any refused gate, the owner is asked about the merge first, once for the head.
+      expect(ended.world.answered.map((answered) => answered.name)).toEqual([
+        expect.stringMatching(/^merge\//),
+        "refused/1/2",
+      ]);
+      expect(ended.steps.find((step) => step.name === "land/1/1")?.outcome).toBe(
+        "Not merged: forbid quiet",
+      );
+    },
+  );
 
   it("sends checks that fail once it left draft back to the builder in the same round", async () => {
     const drafted = drafts(agents());

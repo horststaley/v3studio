@@ -114,6 +114,7 @@ describe("land", () => {
       expect(yield* landed(github, noHolds, refused)).toEqual({
         outcome: "refused",
         why: "forbid quiet",
+        gate: true,
       });
       expect(github.state.merges).toEqual([]);
     }),

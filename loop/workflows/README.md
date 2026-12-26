@@ -75,9 +75,10 @@ head the warden gated.
    base, that the owner holds nothing on it, and that the head's newest `loop/gate` status is
    from the warden's App, names this PR, this base and this run, and carries this gate's
    record. An allowed gate counts for the merge step's first try alone: tried again after a
-   failure, or resumed, the step asks the gate again and merges only on that answer. It reads the
-   holds and the PR once more, then merges with GitHub's `sha` set to that head. A conflict with the base goes back to the builder. Anything else gates again, or
-   asks the owner.
+   failure, or resumed, the step asks the gate again and merges only on that answer, unless it
+   finds its own merge already done, which it reports. It reads the holds and the PR once more,
+   then merges with GitHub's `sha` set to that head. A conflict with the base goes back to the
+   builder. Anything else gates again, or asks the owner.
 
    A PR still a draft leaves draft only then, after every one of those checks, as the loop's
    App, with GraphQL's `markPullRequestReadyForReview` (GitHub's REST API can't do it). The
