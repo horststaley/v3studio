@@ -68,6 +68,7 @@ import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
+  type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
@@ -2111,6 +2112,16 @@ export const layerWsRpc = (
             : { sessionId: currentSessionId }),
         })),
       );
+      // Who sends a message or a queued edit, only into a dispatcher's thread: there alone it
+      // matters that the owner's app sent it, and other threads don't read the sessions per send.
+      const ownerMaySend = (command: OrchestrationV2Command) =>
+        command.type === "message.dispatch" || command.type === "queued-run.edit"
+          ? threadManagement.getThreadShell(command.threadId).pipe(
+              Effect.map((shell) => shell?.workflowRun?.role === "dispatcher"),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((dispatcher) => (dispatcher ? signedInAs : Effect.succeed({}))),
+            )
+          : Effect.succeed({});
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -2659,7 +2670,7 @@ export const layerWsRpc = (
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
-            Effect.andThen(signedInAs),
+            Effect.andThen(ownerMaySend(command)),
             Effect.flatMap((sentBy) =>
               startup
                 .enqueueCommand(
