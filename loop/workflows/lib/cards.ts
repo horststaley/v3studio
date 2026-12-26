@@ -22,8 +22,8 @@ export const ASKS = {
 /** The name the warden reads a run's merge question for `head` under. */
 export const mergeQuestion = (head: string) => `merge/${head}`;
 
-// The web app renders a body as Markdown and the phone drops `**`, `__` and backticks, so the
-// warden takes a merge body only of these, with `_` only between two letters or digits.
+// The web app renders a body as Markdown and an older phone app drops `**`, `__` and backticks, so
+// the warden takes a merge body only of these, with `_` only between two letters or digits.
 const showable = (text: string) =>
   /^[A-Za-z0-9 ./#_-]+$/.test(text) && !/(^|[^A-Za-z0-9])_|_([^A-Za-z0-9]|$)/.test(text);
 
@@ -74,9 +74,12 @@ const cut = (text: string, max: number) =>
  */
 export const written = (text: string) => fenced(spelled(text));
 
-/** Paths in a sentence of a card's body. `pathProblems` lets through no name with a backtick. */
+/**
+ * Paths in a sentence of a card's body, as inline code. `pathProblems` lets through no name with a
+ * backtick or an unseen character, but a run under way may hold one it checked before that rule.
+ */
 export const paths = (names: ReadonlyArray<string>) =>
-  names.map((name) => `\`${name}\``).join(", ");
+  names.map((name) => `\`${spelled(name).replaceAll("`", "<U+0060>")}\``).join(", ");
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
@@ -338,7 +341,7 @@ export const prove = (
       ...(label === undefined ? {} : { label }),
       // Credits first: the title is cut at 200 characters, and the body names every file.
       title: cut(
-        `Use Aristotle credits to prove ${asked.files.length === 1 ? asked.files[0] : `${asked.files.length} files`} for ${asked.ticket}?`,
+        `Use Aristotle credits to prove ${asked.files.length === 1 ? spelled(asked.files[0]!) : `${asked.files.length} files`} for ${asked.ticket}?`,
         200,
       ),
       choices: [

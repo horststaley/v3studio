@@ -6,6 +6,7 @@ import {
   mergeBody,
   mergeQuestion,
   mergeWords,
+  paths,
   permitBody,
   pickupPolicy,
   written,
@@ -76,6 +77,11 @@ describe("an agent's words on a card", () => {
     expect(written("a\u202eb\u200bc\u{e0041}d")).toBe("```\na<U+202E>b<U+200B>c<U+E0041>d\n```");
     expect(spelled("p\u200ddf a\u034fb \u3164 x\ufe01 é\ufe00\ufe01 a\u2028b")).toBe(
       "p<U+200D>df a<U+034F>b <U+3164> x<U+FE01> é\ufe00<U+FE01> a<U+2028>b",
+    );
+  });
+  it("show a file name of a run under way that the rule for names would refuse now", () => {
+    expect(paths(["src/a.c", "src/\u202ea.c", "src/`b`.c"])).toBe(
+      "`src/a.c`, `src/<U+202E>a.c`, `src/<U+0060>b<U+0060>.c`",
     );
   });
   it("keep tabs, line ends, emoji and the joiners and selectors writing needs", () => {
