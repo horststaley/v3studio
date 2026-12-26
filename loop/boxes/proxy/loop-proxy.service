@@ -2,6 +2,9 @@
 [Unit]
 Description=Loop egress proxy: each box's only way out, by its project's allowlist
 After=loop-warden.service
+# The log's own filesystem (log-room.sh): with none there, nothing starts.
+RequiresMountsFor=/var/lib/loop-proxy/log
+AssertPathIsMountPoint=/var/lib/loop-proxy/log
 
 [Service]
 Type=simple
