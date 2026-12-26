@@ -21,6 +21,7 @@ import {
 import {
   EnvironmentId,
   type ProjectId,
+  resolveEnvironmentMachineKind,
   type WorkflowSettingsField,
   type WorkflowSettingsGroup,
   type WorkflowSettingsOutside,
@@ -33,6 +34,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  ENVIRONMENT_MACHINE_SYMBOLS,
+  EnvironmentMachineSymbol,
+} from "../../../components/EnvironmentMachineSymbol";
 import { RelativeTime } from "../../../components/RelativeTime";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -42,12 +47,14 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
+import { useEnvironments } from "../../../state/environments";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
+import { useRememberWorkflowSettingsServer } from "../useWorkflowSettingsOpener";
 import { FieldControl, type FieldTarget } from "./WorkflowSettingsFields";
 import {
   basisOf,
@@ -56,6 +63,7 @@ import {
   useSettingsDraft,
   useSettingsLeaving,
 } from "./settingsDraft";
+import { workflowSettingsServers } from "./workflowSettingsServer.logic";
 
 export type WorkflowSettingsParams = { readonly environmentId: string };
 
@@ -76,7 +84,8 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
   const leaving = useSettingsLeaving(environmentId, groups);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the forms' drafts go with the screen, so the next visit starts from the server's values
   useEffect(() => () => forgetSettingsDrafts(environmentId), [environmentId]);
-  usePreventRemove(leaving !== null, ({ data }) => {
+  const confirmLeaving = (leave: () => void) => {
+    if (leaving === null) return leave();
     if (leaving === "saving") {
       Dialog.alert(gt`Saving settings`, gt`Wait for the settings to finish saving before leaving.`);
       return;
@@ -88,13 +97,67 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
         style: "destructive",
         onPress: () => {
           forgetSettingsDrafts(environmentId);
-          navigation.dispatch(data.action);
+          leave();
         },
       },
     ]);
-  });
+  };
+  usePreventRemove(leaving !== null, ({ data }) =>
+    confirmLeaving(() => navigation.dispatch(data.action)),
+  );
+  const { environments } = useEnvironments();
+  const servers = workflowSettingsServers(environments);
+  const server = environments.find((entry) => entry.environmentId === environmentId);
+  const remember = useRememberWorkflowSettingsServer();
+  const switchTo = (next: EnvironmentId) =>
+    confirmLeaving(() => {
+      remember(next);
+      navigation.setParams({ environmentId: next });
+    });
+  const canSwitch = servers.some((entry) => entry.environmentId !== environmentId);
+  const serverName =
+    environments.length > 1 && server ? (
+      <View className="flex-row items-center gap-2 px-1">
+        <EnvironmentMachineSymbol
+          kind={resolveEnvironmentMachineKind(server.serverConfig)}
+          size={18}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <Text className="min-w-0 flex-1 text-base text-foreground-muted" numberOfLines={1}>
+          {server.label}
+        </Text>
+      </View>
+    ) : null;
   return (
-    <SettingsScreen title={gt`Workflow settings`} guardBack={leaving !== null}>
+    <SettingsScreen
+      title={gt`Workflow settings`}
+      guardBack={leaving !== null}
+      menus={
+        canSwitch
+          ? [
+              {
+                title: gt`Environment`,
+                icon: "line.3.horizontal.decrease",
+                items: servers.map((entry) => ({
+                  id: entry.environmentId,
+                  title: entry.label,
+                  icon: ENVIRONMENT_MACHINE_SYMBOLS[
+                    resolveEnvironmentMachineKind(entry.serverConfig)
+                  ],
+                  subtitle: entry.displayUrl ?? undefined,
+                  selected: entry.environmentId === environmentId,
+                  onPress: () => {
+                    if (entry.environmentId !== environmentId) switchTo(entry.environmentId);
+                  },
+                })),
+              },
+            ]
+          : undefined
+      }
+    >
+      {serverName !== null && !groups?.length ? (
+        <View className="px-5 pt-4">{serverName}</View>
+      ) : null}
       {groups === null ? (
         query.error === null ? (
           <Text className="p-5 text-base text-foreground-muted">
@@ -123,10 +186,11 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
           contentContainerClassName="gap-8 px-5 pt-4"
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
+          {serverName}
           {groups.map((group) => (
             // New values on the server, a version or what the files give, start the form again.
             <GroupForm
-              key={`${group.declaration.name}@${basisOf(group)}`}
+              key={`${environmentId}/${group.declaration.name}@${basisOf(group)}`}
               environmentId={environmentId}
               group={group}
             />

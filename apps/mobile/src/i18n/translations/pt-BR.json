@@ -3701,7 +3701,6 @@
   "ae256243ff39801c": "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um no seu computador, em Workflows e depois Definições.",
   "4a5656545d7afcc7": "Todos os tipos",
   "4ac409f8bf70ce6e": "Outras",
-  "e9d379e782a2a9a5": "Configurações do fluxo de trabalho de qual servidor?",
   "3abbdc3094b1008f": "Guia de revisão",
   "05b8028688fb47d5": "Reconecte ou peça a alguém com acesso de escrita para tentar novamente.",
   "3fecff5649026a6e": "Escrever um guia exige conexão e acesso de escrita.",
@@ -12763,6 +12762,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
+  "369cba381b0f0245": "Filtrar configurações por ambiente",
+  "b0f41e2bcd24d382": "Filtrar configurações por projeto",
   "2cc08647bf57a097": [
     [
       "count",

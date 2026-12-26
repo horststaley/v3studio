@@ -3665,7 +3665,6 @@
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
   "4a5656545d7afcc7": "Alla typer",
   "4ac409f8bf70ce6e": "Övrigt",
-  "e9d379e782a2a9a5": "Arbetsflödesinställningar på vilken server?",
   "3abbdc3094b1008f": "Granskningsguide",
   "05b8028688fb47d5": "Återanslut eller be någon med skrivåtkomst att försöka igen.",
   "3fecff5649026a6e": "Att skriva en guide kräver en anslutning och skrivåtkomst.",
@@ -12648,6 +12647,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Ändra ordning på ", ["item"]],
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
+  "369cba381b0f0245": "Filtrera inställningar efter miljö",
+  "b0f41e2bcd24d382": "Filtrera inställningar efter projekt",
   "2cc08647bf57a097": [
     [
       "count",

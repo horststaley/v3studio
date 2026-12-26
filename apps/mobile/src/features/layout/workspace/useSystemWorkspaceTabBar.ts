@@ -4,7 +4,13 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useDeviceType, useNativeLayoutMetrics } from "../../../native/native-layout-metrics";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
+import { workspaceMenusInPage } from "./workspace-header-buttons";
 import { workspaceUsesColumns } from "./workspace-tabs-state";
+
+/** Whether a workspace list draws the menus of its header in its page. */
+export function useWorkspaceMenusInPage() {
+  return workspaceMenusInPage(useDeviceType());
+}
 
 function useWorkspacePage() {
   const settingsOpen = useWorkspaceTabControls()?.settingsOpen ?? false;
