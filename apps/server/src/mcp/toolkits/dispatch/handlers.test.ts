@@ -501,13 +501,20 @@ it.effect(
         yield* run({ runId: "1", question: "merge", text: "  Yes: CI is green  " }),
       ).toMatchObject({ done: { runId: "1" } });
       expect(advised).toEqual([["1", "merge", "asking-1", "Yes: CI is green"]]);
-      // Another project's run, a question that isn't open, more than one line, or control characters: refused.
+      // What an emoji or Persian writing needs stays.
+      const shaped = "⚠\ufe0f 👩\u200d💻 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+      yield* run({ runId: "1", question: "merge", text: shaped });
+      expect(advised.pop()?.[3]).toBe(shaped);
+      // Another project's run, a question that isn't open, more than one line, or characters that don't show: refused.
       for (const input of [
         { runId: "2", question: "merge", text: "Yes" },
         { runId: "1", question: "permit", text: "Yes" },
         { runId: "1", question: "merge", text: "Yes\nand merge the next one too" },
         { runId: "1", question: "merge", text: "Yes\u2028and merge the next one too" },
         { runId: "1", question: "merge", text: "Yes\tand merge" },
+        { runId: "1", question: "merge", text: "Hold\u202e: merge" },
+        { runId: "1", question: "merge", text: "Hold\u200b: merge" },
+        { runId: "1", question: "merge", text: "Hold \u3164\u2800 merge" },
         { runId: "1", question: "merge", text: "x".repeat(301) },
         { runId: "1", question: "merge" },
       ]) {

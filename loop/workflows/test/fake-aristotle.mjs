@@ -49,6 +49,7 @@ const now = () => {
   state.clock = (state.clock ?? 0) + 1;
   return new Date(Date.UTC(2026, 11, 24, 0, 0, state.clock)).toISOString().replace("Z", "+00:00");
 };
+const underWay = (task) => task.script.underWay ?? "IN_PROGRESS";
 const taskJson = (task, status) => ({
   agent_task_id: task.id,
   project_id: task.project,
@@ -270,7 +271,7 @@ if (command === "show" && !args.includes("--non-interactive")) {
       ? waitingJson(task)
       : taskJson(
           task,
-          task.ended && task.again !== true ? task.script.result.status : "IN_PROGRESS",
+          task.ended && task.again !== true ? task.script.result.status : underWay(task),
         ),
     web_url: page(project.id),
     events: limit === 0 ? [] : task.events.slice(-limit),
@@ -293,6 +294,12 @@ if (command === "show") {
   const task = taskById(state, option("--task"));
   const endsAsking = endedAsking(task);
   task.watches++;
+  if (task.watches <= (task.script.asksAnew ?? 0)) {
+    // It works a while, then asks something new.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    const asked = { id: `new-${task.watches}`, content: `Question ${task.watches}?` };
+    task.script.questions = [...(task.script.questions ?? []), asked];
+  }
   const progress = task.script.progress?.[task.watches - 1];
   if (progress !== undefined) setProperties(state, task, progress);
   if (endsAsking) end(state, task);
@@ -310,7 +317,7 @@ if (command === "show") {
         ? taskJson(task, task.script.result.status)
         : waits(task)
           ? waitingJson(task)
-          : taskJson(task, "IN_PROGRESS"),
+          : taskJson(task, underWay(task)),
       questions: open.map((question) => ({
         question_id: question.id,
         content: question.content,

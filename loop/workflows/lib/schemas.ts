@@ -242,9 +242,10 @@ export const ProofWatched = Schema.Union([
     ),
     /**
      * Marks a watch by the version that looks at the proof again before it asks whether to wait
-     * on, so a run in flight that asked after an older watch does so on its replay too.
+     * on, so a run in flight that asked after an older watch does so on its replay too. "once" is a
+     * look once a wait; true, the version before, was one after every question.
      */
-    looks: Schema.optional(Schema.Literal(true)),
+    looks: Schema.optional(Schema.Literals([true, "once"])),
     ...watchedFor,
     progress,
   }),

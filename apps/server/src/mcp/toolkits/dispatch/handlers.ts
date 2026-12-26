@@ -255,6 +255,11 @@ const retry = Effect.fn("dispatch.retry")(function* (
   };
 });
 
+// Line ends, tabs and what no app draws or what reorders the text beside it, but not a joiner or a
+// selector that writing or an emoji needs: `UNSEEN` in `loop/workflows/lib/briefs.ts`.
+const NOT_SHOWN =
+  /(?!(?<=[^\p{ASCII}\p{DI}]\p{VS}?)[\u200c\u200d](?=[^\p{ASCII}\p{DI}])|(?<=[^\p{ASCII}\p{DI}]|[0-9#*])\p{VS})[\p{Cc}\p{DI}\u2028\u2029\u2800\ufff9-\ufffb]/u;
+
 /** One line under an open question of a run of the project, as the dispatcher's own advice. */
 const advise = Effect.fn("dispatch.advise")(function* (
   workflows: Workflows.Workflows["Service"],
@@ -265,8 +270,10 @@ const advise = Effect.fn("dispatch.advise")(function* (
     return yield* invalid("advise needs `runId`, `question` and `text`.");
   }
   const text = input.text.trim();
-  if (text.length === 0 || text.length > ADVICE_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(text)) {
-    return yield* invalid(`Advice is one line of at most ${ADVICE_LIMIT} characters.`);
+  if (text.length === 0 || text.length > ADVICE_LIMIT || NOT_SHOWN.test(text)) {
+    return yield* invalid(
+      `Advice is one line of at most ${ADVICE_LIMIT} characters, none of them invisible.`,
+    );
   }
   const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));
   if (!aboutProject(found.run, projectId)) {

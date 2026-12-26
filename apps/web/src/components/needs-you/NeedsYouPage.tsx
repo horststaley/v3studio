@@ -15,7 +15,6 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
 import { needsYou } from "../../state/needsYou";
-import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
@@ -26,21 +25,15 @@ import { Evidence } from "../workflows/WorkflowInbox";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
 import { NeedsYouList } from "./NeedsYouList";
 import { NeedsYouThreadCard } from "./NeedsYouThreadCard";
+import { useNeedsYouProjectTitle } from "./useNeedsYouProjectTitle";
 
 export interface NeedsYouSearch {
   /** The open card's item; the first one when it names none or one no longer waiting. */
   readonly item?: string | undefined;
 }
 
-function useProjectTitle(item: NeedsYouItem): string | null {
-  const index = useAtomValue(
-    environmentProjects.environmentProjectIndexAtom(item.projectEnvironmentId),
-  );
-  return item.projectId === null ? null : (index.get(item.projectId)?.title ?? null);
-}
-
 function ProjectTitle({ item }: { readonly item: NeedsYouItem }) {
-  return useProjectTitle(item);
+  return useNeedsYouProjectTitle(item);
 }
 
 const projectOf = (item: NeedsYouItem) => <ProjectTitle item={item} />;
@@ -54,7 +47,7 @@ function QuestionPane({
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
   readonly onOpenRun: () => void;
 }) {
-  const projectTitle = useProjectTitle(item);
+  const projectTitle = useNeedsYouProjectTitle(item);
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({
       environmentId: item.environmentId,
@@ -115,7 +108,7 @@ function ThreadPane({
   readonly item: NeedsYouThread;
   readonly onOpenThread: () => void;
 }) {
-  const projectTitle = useProjectTitle(item);
+  const projectTitle = useNeedsYouProjectTitle(item);
   return (
     <>
       <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">

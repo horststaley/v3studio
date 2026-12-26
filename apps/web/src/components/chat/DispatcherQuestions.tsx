@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { needsYou } from "../../state/needsYou";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useNeedsYouProjectTitle } from "../needs-you/useNeedsYouProjectTitle";
 import { RelativeLabel, WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
 import { isComposerEditorElement, subscribeToDocumentFocus } from "./ComposerPendingUserInputPanel";
 
@@ -95,10 +96,37 @@ function useTypingOnPhone(): boolean {
   return phone && focused;
 }
 
+/** One question's card, under the name of the project it's for, as on Needs you. */
+function AskedQuestion({ item }: { readonly item: NeedsYouQuestion }) {
+  const navigate = useNavigate();
+  const projectTitle = useNeedsYouProjectTitle(item);
+  return (
+    <WorkflowQuestionCard
+      environmentId={item.environmentId}
+      question={item.question}
+      stepTitle={item.run?.title ?? null}
+      pictured={null}
+      context={
+        projectTitle === null ? null : (
+          <p className="mb-1.5 text-xs font-medium break-words text-foreground">{projectTitle}</p>
+        )
+      }
+      onOpenThread={(target) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: {
+            environmentId: target.environmentId ?? item.environmentId,
+            threadId: target.threadId,
+          },
+        })
+      }
+    />
+  );
+}
+
 /** The cards behind one line that folds them, so a phone keeps room for the conversation. */
 function QuestionsFold({ asked }: { readonly asked: ReadonlyArray<NeedsYouQuestion> }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const typing = useTypingOnPhone();
   const keys = asked.map((item) => item.key);
   const [fold, setFold] = useState(() => dispatcherQuestionsFold(keys));
@@ -133,21 +161,7 @@ function QuestionsFold({ asked }: { readonly asked: ReadonlyArray<NeedsYouQuesti
         <div className="mt-1 flex max-h-96 flex-col gap-2 overflow-y-auto">
           {asked.map((item) => (
             <section key={item.key} className="rounded-lg border border-border bg-background p-3">
-              <WorkflowQuestionCard
-                environmentId={item.environmentId}
-                question={item.question}
-                stepTitle={item.run?.title ?? null}
-                pictured={null}
-                onOpenThread={(target) =>
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: {
-                      environmentId: target.environmentId ?? item.environmentId,
-                      threadId: target.threadId,
-                    },
-                  })
-                }
-              />
+              <AskedQuestion item={item} />
             </section>
           ))}
         </div>

@@ -94,6 +94,9 @@ export const ENDED = new Set([
   "PAUSED",
 ]);
 
+/** The statuses of a task under way. The CLI reads one it doesn't know as `UNKNOWN`. */
+const WORKING = new Set(["QUEUED", "IN_PROGRESS"]);
+
 // Long enough for any upload's reply, which the CLI itself waits up to 10 minutes for.
 const CALL_MS = 15 * 60_000;
 // A look at how far a run is: the run goes on without one that takes longer.
@@ -603,8 +606,8 @@ const look = async (
 const standOf = (reply: Record<string, unknown> | undefined) => {
   const task = field(reply, "task");
   const status = text(field(task, "status"));
-  if (status === "" || status === "UNKNOWN") return "unknown";
-  if (!ENDED.has(status)) return "working";
+  if (WORKING.has(status)) return "working";
+  if (!ENDED.has(status)) return "unknown";
   if (status !== "COMPLETE" || field(task, "agent_task_id") !== field(reply, "project_id")) {
     return "ended";
   }
@@ -694,7 +697,8 @@ export const watch = (
             .map((each) => cut(scrub(each), 500)),
         }))
         .filter((question) => question.id !== "");
-      if (!ENDED.has(status)) return { state: "asked", questions };
+      if (WORKING.has(status)) return { state: "asked", questions };
+      if (!ENDED.has(status)) return { state: "running" };
       // Its questions come without its properties, so those take a look of their own.
       const now = await look(config, project, task, signal);
       const stands = standOf(now);
