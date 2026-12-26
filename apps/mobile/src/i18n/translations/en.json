@@ -3654,7 +3654,6 @@
   "ae256243ff39801c": "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
   "4a5656545d7afcc7": "All kinds",
   "4ac409f8bf70ce6e": "Other",
-  "e9d379e782a2a9a5": "Workflow settings on which server?",
   "3abbdc3094b1008f": "Review guide",
   "05b8028688fb47d5": "Reconnect or ask someone with write access to retry.",
   "3fecff5649026a6e": "Writing a guide requires a connection and write access.",
@@ -12567,6 +12566,8 @@
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reorder ", ["item"]],
   "cad1b4daa85f3b10": "Filter settings environments and projects",
+  "369cba381b0f0245": "Filter settings by environment",
+  "b0f41e2bcd24d382": "Filter settings by project",
   "2cc08647bf57a097": [
     [
       "count",

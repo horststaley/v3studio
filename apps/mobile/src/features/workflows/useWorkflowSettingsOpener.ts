@@ -1,32 +1,31 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { AsyncResult } from "effect/reactivity";
 
-import * as Dialog from "../../components/ui/Dialog";
-import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useSettingsSelectedEnvironmentIds } from "../settings/settings-environment-filter";
+import {
+  pickWorkflowSettingsServer,
+  workflowSettingsServers,
+} from "./settings/workflowSettingsServer.logic";
 
 /**
- * Opens the workflow settings of the one server that has workflows on, or asks which when several
- * do. Null when none does.
+ * Opens the workflow settings of one server; the page switches between them. Null when none has
+ * workflows on, and until the phone's preferences say which one was used last.
  */
 export function useWorkflowSettingsOpener(
   open: (environmentId: EnvironmentId) => void,
 ): (() => void) | null {
-  const gt = useGT();
   const { environments } = useEnvironments();
-  const configs = useServerConfigs();
-  const servers = environments.filter(
-    ({ environmentId }) => configs.get(environmentId)?.settings.workflowsEnabled === true,
+  const chosen = useSettingsSelectedEnvironmentIds();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences)) return null;
+  const environmentId = pickWorkflowSettingsServer(
+    workflowSettingsServers(environments),
+    chosen,
+    preferences.value.workflowSettingsEnvironmentId,
   );
-  const [first, ...others] = servers;
-  if (first === undefined) return null;
-  if (others.length === 0) return () => open(first.environmentId);
-  return () =>
-    Dialog.choose(
-      gt`Workflow settings on which server?`,
-      servers.map(({ environmentId, label }) => ({
-        text: label,
-        onPress: () => open(environmentId),
-      })),
-    );
+  if (environmentId === undefined) return null;
+  return () => open(environmentId);
 }
