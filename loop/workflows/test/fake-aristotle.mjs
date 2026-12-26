@@ -80,21 +80,23 @@ const newTask = (s, project, prompt) => {
   project.tasks.push(task);
   return task;
 };
+const page = (project) => `https://aristotle.test/${project}`;
 const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6 };
 /**
- * A run that ends sets its script's properties in its project, which holds every run's, as
- * Aristotle's does: by name, a new one getting an id. Each change is an event of the run.
+ * Sets `properties` in the task's project, which holds every run's, as Aristotle's does: by name,
+ * a new one getting an id. Each change is an event of the run.
  */
-const end = (s, task) => {
-  if (task.ended) return;
-  task.ended = true;
-  task.updated = now();
+const setProperties = (s, task, properties) => {
   const project = s.projects.find((each) => each.id === task.project);
   project.properties ??= [];
-  for (const set of task.script.result.properties) {
+  for (const set of properties) {
     let held = project.properties.find((each) => each.name === set.name);
     if (held === undefined) {
-      held = { declaration_id: `d-${(s.declared = (s.declared ?? 0) + 1)}`, name: set.name };
+      held = {
+        declaration_id: `d-${(s.declared = (s.declared ?? 0) + 1)}`,
+        name: set.name,
+        last_updated: now(),
+      };
       project.properties.push(held);
       task.events.push({
         agent_task_id: task.id,
@@ -105,6 +107,7 @@ const end = (s, task) => {
       // Status changed, or touched and left reading as it did (modified).
       const moved =
         held.outcome !== set.outcome || held.evidence_message !== (set.evidence_message ?? "");
+      if (moved) held.last_updated = now();
       task.events.push({
         agent_task_id: task.id,
         event_type: moved ? 21 : 20,
@@ -120,6 +123,14 @@ const end = (s, task) => {
       failure_message: set.outcome === "unresolved" ? "unknown identifier 'ring'" : null,
     });
   }
+};
+
+/** A run that ends leaves its result's properties in its project. */
+const end = (s, task) => {
+  if (task.ended) return;
+  task.ended = true;
+  task.updated = now();
+  setProperties(s, task, task.script.result.properties);
 };
 
 const [command] = args;
@@ -152,7 +163,7 @@ if (command === "submit") {
   print({
     project: { project_id: project.id },
     task: taskJson(task, "QUEUED"),
-    web_url: `https://aristotle.test/${project.id}`,
+    web_url: page(project.id),
   });
   process.exit(0);
 }
@@ -188,6 +199,7 @@ if (command === "continue") {
     project_id: project.id,
     task: taskJson(task, "QUEUED"),
     files_applied: project.conversation ? null : Object.keys(sent).length,
+    web_url: page(project.id),
   });
   process.exit(0);
 }
@@ -213,6 +225,7 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
     project_id: project.id,
     project: { project_id: project.id },
     task: taskJson(project.tasks.at(-1), "IN_PROGRESS"),
+    web_url: page(project.id),
   });
   process.exit(0);
 }
@@ -233,15 +246,27 @@ if (command === "show" && !args.includes("--non-interactive")) {
   process.exit(0);
 }
 if (command === "properties") {
+  // Rate limited, with nothing on stdout.
+  if (state.propertiesLimitedFrom <= state.calls.filter(([name]) => name === command).length) {
+    process.exit(6);
+  }
   const project = state.projects.find((each) => each.id === args[1]);
-  print({ project_id: project.id, declarations: project.properties ?? [], pagination_key: null });
+  // A declaration has its status as a number, and no `outcome`, which only `show` gives.
+  const declarations = (project.properties ?? []).map(({ outcome: _, ...held }) => held);
+  print({ project_id: project.id, declarations, pagination_key: null });
   process.exit(0);
 }
 if (command === "show") {
   const task = taskById(state, option("--task"));
   task.watches++;
+  const progress = task.script.progress?.[task.watches - 1];
+  if (progress !== undefined) setProperties(state, task, progress);
   write(state);
-  const open = (task.script.questions ?? []).filter((question) => !(question.id in task.answers));
+  const open = (task.script.questions ?? []).filter(
+    (question) =>
+      !(question.id in task.answers) &&
+      !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
+  );
   if (open.length > 0) {
     print({
       project_id: task.project,
@@ -261,7 +286,12 @@ if (command === "show") {
   if (holding) {
     // Runs until the wait's time ends it, as the CLI's --non-interactive wait does.
     process.on("SIGTERM", () => {
-      print({ project_id: task.project, task: taskJson(task, "IN_PROGRESS"), properties: null });
+      print({
+        project_id: task.project,
+        task: taskJson(task, "IN_PROGRESS"),
+        web_url: page(task.project),
+        properties: null,
+      });
       process.exit(130);
     });
     setInterval(() => {}, 1000);
@@ -294,7 +324,7 @@ if (command === "show") {
       project_id: task.project,
       project: { project_id: task.project },
       task: taskJson(shown, result.status),
-      web_url: `https://aristotle.test/${task.project}`,
+      web_url: page(task.project),
       properties: (project.properties ?? []).map(({ failure_message: _, ...shown }) => shown),
     });
     process.exit(result.status === "COMPLETE" ? 0 : 1);

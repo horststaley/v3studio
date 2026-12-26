@@ -24,22 +24,34 @@ import { type Project, span } from "./projects.ts";
 import {
   Offer,
   ProofChecked,
+  type ProofProgress,
   ProofReply,
   ProofStarted,
   ProofWatched,
   ProofBefore,
   Pull,
 } from "./schemas.ts";
-import { kept, saved } from "./words.ts";
+import { ARISTOTLE, kept, saved } from "./words.ts";
 
 const { step, agent, sleep, store } = T3;
 
 const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
-/** A watch lasts this long unless the project says otherwise. */
-const WATCH = "20 minutes";
-/** Who a refuted property's point is from, as the builder reads it. */
-const ARISTOTLE = "Aristotle";
+/** A watch lasts this long unless the project says otherwise: how often the tab's numbers move. */
+const WATCH = "5 minutes";
+/** What it lasted before watches kept how long they might, for replaying those. */
+const WATCH_BEFORE = "20 minutes";
+/**
+ * Whether the server has `link`, and labels that show a step only while it runs, which came with
+ * it. One without them, as before its update, runs the proof all the same and shows less.
+ */
+const SHOWS = typeof T3.link === "function";
+/** The link to a proof's page on Aristotle, on the run, its steps and the merge question. */
+const PAGE = "The proof on Aristotle";
+/** Links the running step to the proof's page, if its address is known. */
+const onPage = (url: string | null | undefined) =>
+  SHOWS && typeof url === "string" ? T3.link(url, PAGE) : Effect.void;
+const nowIso = Effect.map(Effect.sync(Date.now), (now) => new Date(now).toISOString());
 /**
  * How long the run waits before the next watch when one came back early without news: only
  * questions already handled, or an error reading the task.
@@ -126,6 +138,7 @@ interface Proving {
   readonly config: aristotle.AristotleConfig;
   readonly wait: string;
   readonly watch: string;
+  readonly watchBefore: string;
   readonly runId: string;
   readonly number: number;
   readonly pr: string;
@@ -146,6 +159,8 @@ interface Sent {
   readonly paths: ReadonlyArray<string>;
   /** When its task last changed, as its result read: a conversation project keeps its task id. */
   readonly updated: string | null;
+  /** The project's page on Aristotle; null while the run doesn't know it. */
+  readonly url: string | null;
 }
 
 /**
@@ -177,7 +192,12 @@ type Proven =
   | { readonly kind: "failed"; readonly why: string }
   | { readonly kind: "lost"; readonly why: string }
   /** `fresh` for a new project, which has no older files: its files didn't read back. */
-  | { readonly kind: "older"; readonly why: string; readonly fresh: boolean }
+  | {
+      readonly kind: "older";
+      readonly why: string;
+      readonly fresh: boolean;
+      readonly url: string | null;
+    }
   | { readonly kind: "left"; readonly sent: Sent }
   | {
       readonly kind: "ended";
@@ -210,6 +230,16 @@ const provenLine = (proven: Proven) => {
       return proof.mergeLine(proven.result);
   }
 };
+
+const pageSeen = (sent: Sent, url: string): Sent => ({ ...sent, url });
+
+/** The page of the proof Aristotle started for a head; null when none did, or it isn't known. */
+const pageOf = (proven: Proven) =>
+  proven.kind === "ended" || proven.kind === "left"
+    ? proven.sent.url
+    : proven.kind === "older"
+      ? proven.url
+      : null;
 
 const Changed = Schema.Struct({
   moved: Schema.Boolean,
@@ -304,6 +334,7 @@ const lookFor = Effect.fn("lookFor")(function* (ctx: Proving, name: string, plan
         project: plan.earlier.project,
         task,
         files: { kind: "unsure" },
+        url: plan.earlier.url,
       } as const);
 });
 
@@ -434,21 +465,36 @@ const confirm = Effect.fn("confirm")(function* (
   return yield* aristotle.holds(ctx.config, project, gathered.read);
 });
 
-const startedOutcome = (started: typeof ProofStarted.Type) =>
-  started.state === "started"
-    ? started.files.kind === "older"
-      ? { text: "Aristotle started it without this head's files", points: [started.files.why] }
-      : "Aristotle started the proof"
-    : started.state === "refused"
-      ? { text: "Aristotle didn't start it", points: [started.why] }
-      : "Aristotle doesn't show whether it started";
+/** A start as its step keeps it: with when it started, and its page linked. */
+const begun = Effect.fn("begun")(function* <E, R>(start: Effect.Effect<aristotle.Started, E, R>) {
+  const started = yield* start;
+  if (started.state !== "started") return started;
+  yield* onPage(started.url);
+  return { ...started, at: yield* nowIso };
+});
 
-/** One watch, and how long it took, so the run counts its wait from what it journaled. */
-const timed = (ctx: Proving, sent: Sent, ms: number) =>
-  Effect.map(
-    Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms)),
-    ([took, watched]) => ({ ...watched, waited: Duration.toMillis(took) }),
+/**
+ * One watch, and how long it took, so the run counts its wait from what it journaled. Unless the
+ * run ended, it then reads how far the proof is, which starts and bills nothing on Aristotle.
+ */
+const timed = Effect.fn("timed")(function* (
+  ctx: Proving,
+  sent: Sent,
+  before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  ms: number,
+) {
+  yield* onPage(sent.url);
+  const [took, watched] = yield* Effect.timed(
+    aristotle.watch(ctx.config, sent.project, sent.task, ms),
   );
+  const read = { ...watched, waited: Duration.toMillis(took), given: ms };
+  if (read.state === "ended") return read;
+  if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
+  const listed = yield* aristotle.standing(ctx.config, sent.project);
+  return listed === null
+    ? read
+    : { ...read, progress: proof.progressOf(listed, before, yield* nowIso) };
+});
 
 /**
  * Proves part of `head`, approved in `round`, if the builder offers something worth proving and
@@ -516,10 +562,7 @@ const prove = Effect.fn("prove")(function* (
       label: {
         title: "Checking what would go to Aristotle",
         group,
-        outcome: (read) =>
-          read.state === "refused"
-            ? { text: "Some files can't go to Aristotle", points: read.problems }
-            : "Nothing among them that can't go",
+        outcome: proof.checkedOutcome,
         bookkeeping: (read) => read.state === "ok",
       },
     },
@@ -556,15 +599,20 @@ const prove = Effect.fn("prove")(function* (
   /** A wait of at most `most`, and never longer than a watch, as the project sets it. */
   const pause = (most: string) => Duration.millis(Math.min(Duration.toMillis(span(most)), watchMs));
 
+  const asks = {
+    group,
+    task: proof.proveTask(offer),
+    outcome: proof.startedOutcome(offer.files),
+  };
   /** Sends it, and if Aristotle doesn't show whether it started, looks again for some minutes. */
   const startStep = Effect.fn("startStep")(function* (stepName: string, to: Plan) {
     let started = yield* step(
       stepName,
       {
         returns: ProofStarted,
-        label: { title: "Sending it to Aristotle", group, outcome: startedOutcome },
+        label: { title: "Sending it to Aristotle", ...asks },
       },
-      send(ctx, stepName, head, offer, files.changed, to),
+      begun(send(ctx, stepName, head, offer, files.changed, to)),
     );
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
     for (let look = 1; look <= LOOKS && started.state === "unknown"; look++) {
@@ -575,9 +623,9 @@ const prove = Effect.fn("prove")(function* (
         `${stepName}/look/${look}`,
         {
           returns: ProofStarted,
-          label: { title: "Looking for it on Aristotle", group, outcome: startedOutcome },
+          label: { title: "Looking for it on Aristotle", ...asks },
         },
-        lookFor(ctx, stepName, to),
+        begun(lookFor(ctx, stepName, to)),
       );
     }
     return started;
@@ -635,37 +683,66 @@ const prove = Effect.fn("prove")(function* (
       confirm(ctx, head, offer, files.changed, started.project),
     );
   }
+  let sent: Sent = {
+    project: started.project,
+    task: started.task,
+    paths,
+    updated: null,
+    url: started.url ?? (to.kind === "continue" ? to.earlier.url : null),
+  };
   if (missing !== null) {
-    return yield* older(ctx, name("older"), head, offer, missing, to.kind === "fresh", group);
+    return yield* older(
+      ctx,
+      name("older"),
+      head,
+      offer,
+      missing,
+      to.kind === "fresh",
+      sent.url,
+      group,
+    );
   }
-  const sent: Sent = { project: started.project, task: started.task, paths, updated: null };
   // A conversation project's one task keeps its id from run to run.
   const reused =
     to.kind === "continue" && sent.task !== null && to.before.tasks.includes(sent.task);
 
   const waitMs = Duration.toMillis(span(ctx.wait));
+  const beforeMs = Duration.toMillis(span(ctx.watchBefore));
+  const before = to.kind === "continue" ? to.before.properties : [];
+  let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
   let asked = 0;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = { label: { title: "Waiting for Aristotle", group, ...kept } };
   for (let watch = 1; ; watch++) {
-    const chunk = Math.max(1000, Math.min(watchMs, waitMs - waited));
+    const most = (ms: number) => Math.max(1000, Math.min(ms, waitMs - waited));
     const watched = yield* step(
       name(`watch/${watch}`),
       {
         returns: ProofWatched,
         label: {
-          title: "Waiting for Aristotle",
+          title: proof.waitingTitle(progress),
+          task: proof.waitingTask(offer.files, progress, started.at),
           group,
           outcome: proof.watchOutcome,
-          bookkeeping: (read) => read.state === "running",
+          // The question or the result has its own entry, so a watch shows only while it runs.
+          bookkeeping: SHOWS ? { onceDone: true } : true,
         },
       },
-      timed(ctx, sent, chunk),
+      timed(ctx, sent, before, most(watchMs)),
     );
+    const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
-    if (watched.state === "running" && watched.waited < chunk / 2) {
+    if (watched.state !== "ended") progress = watched.progress ?? progress;
+    const page =
+      watched.state === "ended"
+        ? watched.result.url
+        : watched.state === "running"
+          ? watched.url
+          : null;
+    if (typeof page === "string") sent = pageSeen(sent, page);
+    if (watched.state === "running" && watched.waited < given / 2) {
       // Back early with no news, as after an error reading the task: don't ask again at once.
       yield* sleep(name(`watch/${watch}/wait`), pause(QUIET), quiet);
       waited += quietMs;
@@ -716,7 +793,15 @@ const prove = Effect.fn("prove")(function* (
       // A proof can take hours: send its refutations back only if the PR still stands at `head`.
       const now = yield* step(
         name("after"),
-        { returns: Pull, label: { title: "Reading the pull request again", group, ...kept } },
+        {
+          returns: Pull,
+          label: {
+            title: "Reading the pull request again",
+            group,
+            outcome: (read) => proof.refutedLater(read, head),
+            bookkeeping: (read) => proof.refutedLater(read, head) === undefined,
+          },
+        },
         github.readPull(p.github, p.repo, ctx.number),
       );
       return now.state === "open" && now.head === head ? done : { ...done, moved: true };
@@ -745,7 +830,11 @@ const prove = Effect.fn("prove")(function* (
             title: proof.answerTitle(ctx.builder),
             task: { text: "Answer Aristotle's question", points: [open.content] },
             group,
-            outcome: proof.answerOutcome(ctx.builder),
+            outcome: proof.answerOutcome(ctx.builder, open.content),
+            // The owner's answer is then the question's entry.
+            ...(SHOWS
+              ? { bookkeeping: { onceDone: (reply: ProofReply) => !proof.answers(reply) } }
+              : {}),
           },
         });
         yield* step(
@@ -755,31 +844,39 @@ const prove = Effect.fn("prove")(function* (
         );
         // As each would go: an empty answer is none, and the owner is asked instead.
         const recommended = proof.sendable(replied.value.answer);
-        const text =
-          replied.value.decision === "answer" && recommended.trim() !== ""
-            ? recommended
-            : yield* cards.proofQuestion(
-                name(`owner/${n}`),
-                {
-                  ticket: ctx.ticket.displayKey,
-                  question: open.content,
-                  // Only choices that send something.
-                  suggestions: open.suggestions
-                    .map(proof.sendable)
-                    .filter((suggestion) => suggestion.trim() !== ""),
-                  recommendation: recommended,
-                  why: replied.value.why,
-                  timeout: question,
-                },
-                { title: "Asks you to answer Aristotle", group },
-              );
+        const text = proof.answers(replied.value)
+          ? recommended
+          : yield* cards.proofQuestion(
+              name(`owner/${n}`),
+              {
+                ticket: ctx.ticket.displayKey,
+                question: open.content,
+                // Only choices that send something.
+                suggestions: open.suggestions
+                  .map(proof.sendable)
+                  .filter((suggestion) => suggestion.trim() !== ""),
+                recommendation: recommended,
+                why: replied.value.why,
+                timeout: question,
+              },
+              {
+                title: "Asks you to answer Aristotle",
+                group,
+                outcome: (given) => proof.ownerOutcome(open.content, given),
+              },
+            );
         const reply = text === undefined ? "" : proof.sendable(text);
         if (reply.trim() === "") continue;
         yield* step(
           name(`reply/${n}`),
           {
             returns: Schema.Literals(["answered", "closed", "unsure", "unsent", "refused"]),
-            label: { title: "Sending the answer to Aristotle", group, outcome: proof.replyOutcome },
+            label: {
+              title: "Sending the answer to Aristotle",
+              group,
+              outcome: proof.replyOutcome(open.content),
+              bookkeeping: (went) => went === "answered",
+            },
           },
           proof.secretsIn(reply).length > 0
             ? Effect.succeed("refused" as const)
@@ -816,6 +913,7 @@ const older = Effect.fn("older")(function* (
   offer: proof.Offered,
   why: string,
   fresh: boolean,
+  url: string | null,
   group: string,
 ) {
   yield* step(
@@ -833,15 +931,18 @@ const older = Effect.fn("older")(function* (
         }),
       },
     },
-    github.comment(
-      ctx.p.github,
-      ctx.p.repo,
-      ctx.number,
-      proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, fresh),
-      keys.commentMarker(ctx.runId, stepName),
+    Effect.andThen(
+      onPage(url),
+      github.comment(
+        ctx.p.github,
+        ctx.p.repo,
+        ctx.number,
+        proof.olderComment({ head, files: offer.files, ticket: ctx.ticket.displayKey }, why, fresh),
+        keys.commentMarker(ctx.runId, stepName),
+      ),
     ),
   );
-  return { kind: "older", why, fresh } satisfies Proven;
+  return { kind: "older", why, fresh, url } satisfies Proven;
 });
 
 /** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
@@ -865,18 +966,18 @@ const ended = Effect.fn("ended")(function* (
       label: {
         title: "Putting the result on the pull request",
         group,
-        outcome: () => ({
-          text: proof.resultLine(result),
-          points: proof.refutedPoints(result).map((point) => point.summary),
-        }),
+        outcome: () => proof.resultOutcome(result),
       },
     },
-    github.comment(
-      ctx.p.github,
-      ctx.p.repo,
-      ctx.number,
-      proof.resultComment({ head, files: offer.files }, result),
-      keys.commentMarker(ctx.runId, stepName),
+    Effect.andThen(
+      onPage(sent.url),
+      github.comment(
+        ctx.p.github,
+        ctx.p.repo,
+        ctx.number,
+        proof.resultComment({ head, files: offer.files }, result),
+        keys.commentMarker(ctx.runId, stepName),
+      ),
     ),
   );
   return { kind: "ended", sent, result } satisfies Proven;
@@ -897,7 +998,7 @@ export interface Proofs {
    */
   readonly unsent: Set<string>;
   /** What the merge question says of each head's proof, as a PR may come back to a head. */
-  said: Map<string, string>;
+  said: Map<string, { readonly line: string; readonly url: string | null }>;
 }
 
 /**
@@ -906,7 +1007,7 @@ export interface Proofs {
  */
 export const proofsOf = (
   p: Project,
-  run: Omit<Proving, "p" | "config" | "wait" | "watch">,
+  run: Omit<Proving, "p" | "config" | "wait" | "watch" | "watchBefore">,
 ): Proofs | undefined =>
   p.prove === undefined || p.aristotle === undefined
     ? undefined
@@ -917,6 +1018,7 @@ export const proofsOf = (
           config: p.aristotle,
           wait: p.prove.wait,
           watch: p.prove.watch ?? WATCH,
+          watchBefore: p.prove.watch ?? WATCH_BEFORE,
         },
         skipped: false,
         last: undefined,
@@ -969,7 +1071,7 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
   if (typeof proofs.last === "string") proofs.unsent.clear();
   if (moved) return { kind: "moved" } as const;
   const line = provenLine(proven);
-  if (line !== undefined) proofs.said.set(head, line);
+  if (line !== undefined) proofs.said.set(head, { line, url: pageOf(proven) });
   const refuted = proven.kind === "ended" ? proof.refutedPoints(proven.result, carried) : [];
   return refuted.length === 0
     ? ({ kind: "gate" } as const)
@@ -980,5 +1082,13 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
 });
 
 /** What the merge question for `head` says of its proof, after its own words. */
-export const mergeWhy = (proofs: Proofs | undefined, head: string, why: string) =>
-  proofs?.said.has(head) === true ? `${why} ${proofs.said.get(head)}` : why;
+export const mergeWhy = (proofs: Proofs | undefined, head: string, why: string) => {
+  const said = proofs?.said.get(head);
+  return said === undefined ? why : `${why} ${said.line}`;
+};
+
+/** The merge question's link to `head`'s proof on Aristotle, if one started. */
+export const mergeLinks = (proofs: Proofs | undefined, head: string) => {
+  const url = proofs?.said.get(head)?.url ?? null;
+  return url === null ? [] : [{ label: PAGE, url }];
+};

@@ -566,6 +566,7 @@ export const ticket = workflow(
           ticket: facts.displayKey,
           why,
           note: words.smallPoints(small),
+          links: proving.mergeLinks(proofs, head),
           timeout: span(p.timeouts.question),
         },
         { title: "Asks you whether to merge", group: words.round(round) },
