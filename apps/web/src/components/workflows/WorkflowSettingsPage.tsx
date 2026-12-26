@@ -1867,6 +1867,7 @@ function History({
   readonly onUndo: (version: number) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const fields = new Map(
     [...group.declaration.shared, ...group.declaration.fields].map((field) => [field.key, field]),
   );
@@ -1914,7 +1915,7 @@ function History({
             <div className="min-w-0 space-y-0.5">
               <p className="text-xs text-muted-foreground">
                 <T>
-                  <Var>{formatRelativeTimeLabel(version.savedAt)}</Var> ·{" "}
+                  <Var>{formatRelativeTimeLabel(version.savedAt, undefined, m)}</Var> ·{" "}
                   <Var>{version.savedBy}</Var>
                 </T>
                 {version.note ? ` · ${version.note}` : null}
