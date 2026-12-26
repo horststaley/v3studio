@@ -12,4 +12,6 @@ it("keeps what stands in a code block or in inline code as it is", () => {
     plain(`To prove, in \`src/__a__.c\`:\n\`\`\`\`\n${written}\n\`\`\`\`\n\nThen **go**`),
   ).toBe(`To prove, in src/__a__.c:\n${written}\n\nThen go`);
   expect(plain("```cedar\npermit (principal);\n```")).toBe("permit (principal);");
+  expect(plain("Use ``a`**b`` and `c``d`, **not** `e")).toBe("Use a`**b and c``d, not e");
+  expect(plain("```\n**x**\n````\nThen **go**")).toBe("**x**\nThen go");
 });
