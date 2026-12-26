@@ -31,6 +31,7 @@ const PICTURE_SLOT_TTL = Duration.minutes(10);
 /** How long pictures are kept after their run ends. */
 const PICTURES_KEPT = Duration.days(30);
 export const PICTURE_UPLOAD_PATH = "/mcp/pictures";
+export const RUN_ELSEWHERE = "This step's run isn't on this machine.";
 const SWEEP_EVERY = Duration.hours(1);
 
 export type PictureRefusal =
@@ -40,6 +41,7 @@ export type PictureRefusal =
   | "dimensions"
   | "step-limit"
   | "run-limit"
+  | "step-ended"
   | "used"
   | "expired"
   | "unfinished";
@@ -184,6 +186,8 @@ const refusalWords = (reason: PictureRefusal, rows: ReadonlyArray<RefusalRow>): 
       return `past the ${PICTURES_A_STEP} a step may keep`;
     case "run-limit":
       return `past the ${PICTURES_A_RUN} a run may keep`;
+    case "step-ended":
+      return "sent after the step ended";
     case "used":
       return "sent to an address already used";
     case "expired":
@@ -200,10 +204,14 @@ const REASON_ORDER: ReadonlyArray<PictureRefusal> = [
   "broken",
   "step-limit",
   "run-limit",
+  "step-ended",
   "used",
   "expired",
   "unfinished",
 ];
+
+/** The refusals that are about the address, not the picture. */
+const GONE: ReadonlySet<PictureRefusal> = new Set(["step-ended", "used", "expired"]);
 
 /** "2 pictures refused: one too big (6.1 MB, the limit is 4 MB), one past the 24 a step may keep". */
 const refusedLine = (rows: ReadonlyArray<RefusalRow>): string | undefined => {
@@ -300,6 +308,14 @@ export const make = Effect.gen(function* () {
       Effect.map(([row]) => ({ step: Number(row?.step ?? 0), run: Number(row?.run ?? 0) })),
       Effect.orDie,
     );
+  const running = (runId: string, step: string) =>
+    sql`
+      SELECT 1 FROM workflow_steps
+      WHERE run_id = ${runId} AND name = ${step} AND status = 'running'
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orDie,
+    );
   const pathOf = (attachmentId: string) =>
     resolveAttachmentRelativePath({ attachmentsDir, relativePath: `${attachmentId}.png` });
 
@@ -309,7 +325,13 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => []),
     );
     if (run.length === 0) {
-      return { ok: false, why: "This step's run isn't on this machine." } satisfies PictureSlots;
+      return { ok: false, why: RUN_ELSEWHERE } satisfies PictureSlots;
+    }
+    if (!(yield* running(input.runId, input.step))) {
+      return {
+        ok: false,
+        why: "This step has ended, so it keeps no more pictures.",
+      } satisfies PictureSlots;
     }
     const kept = yield* counts(input.runId, input.step);
     const asked = input.pictures.length;
@@ -367,7 +389,7 @@ export const make = Effect.gen(function* () {
       },
     ]);
     return {
-      status: reason === "size" ? 413 : reason === "used" || reason === "expired" ? 410 : 422,
+      status: reason === "size" ? 413 : GONE.has(reason) ? 410 : 422,
       text: `Refused: ${words}.\n`,
     } satisfies PictureUploadResult;
   });
@@ -387,8 +409,10 @@ export const make = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
     yield* fileSystem.writeFile(path, checked.png, { flag: "wx" });
     const takenAt = yield* now;
-    // Counted again with the row written, so pictures sent at once never pass a limit together.
+    // Checked again with the row written: pictures sent at once never pass a limit together, and
+    // an address is good only while its step runs.
     const over = yield* Effect.gen(function* () {
+      if (!(yield* running(slot.run_id, slot.step))) return "step-ended" as const;
       const kept = yield* counts(slot.run_id, slot.step);
       if (kept.step >= PICTURES_A_STEP) return "step-limit" as const;
       if (kept.run >= PICTURES_A_RUN) return "run-limit" as const;

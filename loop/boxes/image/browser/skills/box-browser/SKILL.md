@@ -26,7 +26,8 @@ proxy's.
   with your Read tool before you say what it shows. A picture over 4 MB isn't kept: take a
   smaller one. If the scheme doesn't change, the app reads it only at load: open the page again.
 - **Show them to the owner:** call `t3_picture_slots` with a caption and view for each picture
-  to keep; it gives one address each, used once, within 10 minutes. Send each file to its own:
+  to keep; it gives one address each, used once, within 10 minutes and before your step ends.
+  Send each file to its own:
   `curl -sS --fail-with-body --data-binary @$HOME/pictures/<file>.png '<url>'`. It answers
   what it kept, or why it refused it (not a whole PNG, over 4 MB or 4,096 by 16,384 px, past the
   24 a step or 120 a run keeps); say in your result which didn't go. The owner sees them on your

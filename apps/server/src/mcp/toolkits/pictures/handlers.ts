@@ -19,11 +19,17 @@ const notAStep = () =>
     message: "Only a workflow step's agent takes and views a run's pictures.",
   });
 
-/** The run and step the calling thread is an agent of. */
+/** The run and step the calling thread is an agent of. Another machine keeps its own runs' pictures. */
 const callerStep = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const run = scope.thread?.workflowRun;
   if (scope.thread === undefined || run === undefined) return yield* notAStep();
+  if (run.environmentId !== scope.environmentId) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: WorkflowPictures.RUN_ELSEWHERE,
+    });
+  }
   return { thread: scope.thread, run, origin: scope.origin };
 });
 

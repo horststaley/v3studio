@@ -38,7 +38,7 @@ const ShownPicture = Schema.Struct({
 });
 
 const PictureSlotsTool = Tool.make("t3_picture_slots", {
-  description: `Upload addresses for pictures this workflow step took, one for each, used once, within 10 minutes. Send each PNG with \`curl -sS --fail-with-body --data-binary @FILE URL\`; it answers what it kept or refused. A step keeps ${WorkflowPictures.PICTURES_A_STEP}, a run ${WorkflowPictures.PICTURES_A_RUN}.`,
+  description: `Upload addresses for pictures this workflow step took, one for each, used once, within 10 minutes and while the step runs. Send each PNG with \`curl -sS --fail-with-body --data-binary @FILE URL\`; it answers what it kept or refused. A step keeps ${WorkflowPictures.PICTURES_A_STEP}, a run ${WorkflowPictures.PICTURES_A_RUN}.`,
   parameters: Schema.Struct({
     pictures: Schema.Array(Picture).check(
       Schema.isMinLength(1),

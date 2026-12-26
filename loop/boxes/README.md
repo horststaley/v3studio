@@ -497,7 +497,8 @@ podman build --build-arg BOX=loop-box:builder -f image/browser/Containerfile \
   picture over 4 MB isn't written, and a whole page is cut at 4,096 px wide and 16,384 px tall,
   which is what a run will keep. The agent asks `t3_picture_slots` for one-time upload addresses
   under the MCP endpoint's path (`/mcp/pictures/<token>`), which the proxy already passes, and
-  posts each PNG to one with `curl`. V3 Studio checks each by its bytes (a whole PNG, every
+  posts each PNG to one with `curl`. An address is good once, for 10 minutes and only while its
+  step runs, and both picture tools answer only a step of a run on this machine. V3 Studio checks each by its bytes (a whole PNG, every
   chunk's CRC, its image data inflated in full, the limits above, 24 a step and 120 a run),
   keeps only the image's own chunks, and shows it on the step with who took it, the commit the
   step's checkout started at and when; it refuses the rest and says so on the step. It keeps

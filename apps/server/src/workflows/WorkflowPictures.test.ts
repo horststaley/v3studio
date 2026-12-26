@@ -41,12 +41,18 @@ const withPictures = <A, E>(
     const directory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-workflow-pictures-",
     });
-    // Only what the pictures read of the workflow store's runs.
+    // Only what the pictures read of the workflow store's runs and steps.
     const runs = Layer.effectDiscard(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, ended_at TEXT)`;
         yield* sql`INSERT INTO workflow_runs VALUES ('run-1', NULL), ('run-2', NULL)`;
+        yield* sql`CREATE TABLE workflow_steps (run_id TEXT, name TEXT, status TEXT)`;
+        yield* sql`
+          INSERT INTO workflow_steps VALUES ('run-1', 'build', 'running'),
+            ('run-2', 'build', 'running'), ('run-1', 'review/9', 'running'),
+            ('run-1', 'review/1/kimi', 'running')
+        `;
       }),
     );
     return yield* Effect.provide(
@@ -269,6 +275,38 @@ it.effect("gives no addresses for a run this machine doesn't keep", () =>
           pictures: [{ caption: "a", view: "b" }],
         }),
         { ok: false, why: "This step's run isn't on this machine." },
+      );
+    }),
+  ),
+);
+
+it.effect("keeps a picture only while its step runs, and gives no address after", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const pictures = yield* WorkflowPictures.WorkflowPictures;
+      const sql = yield* SqlClient.SqlClient;
+      const early = yield* slot();
+      const slow = yield* slot();
+      const end = sql`UPDATE workflow_steps SET status = 'completed' WHERE name = 'build'`;
+      // The step ends while its picture is still arriving.
+      assert.deepStrictEqual(
+        yield* pictures.upload(slow, undefined, Effect.as(end, makePng(1, 1))),
+        { status: 410, text: "Refused: sent after the step ended.\n" },
+      );
+      assert.strictEqual((yield* send(early, makePng(1, 1))).status, 410);
+      assert.deepStrictEqual(yield* stepOf("run-1", "build"), {
+        pictures: [],
+        refused: "2 pictures refused: 2 sent after the step ended",
+      });
+      assert.deepStrictEqual(
+        yield* pictures.slots({ ...step, pictures: [{ caption: "a", view: "b" }] }),
+        { ok: false, why: "This step has ended, so it keeps no more pictures." },
+      );
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const files = yield* (yield* FileSystem.FileSystem).readDirectory(attachmentsDir);
+      assert.deepStrictEqual(
+        files.filter((name) => name.endsWith(".png")),
+        [],
       );
     }),
   ),
