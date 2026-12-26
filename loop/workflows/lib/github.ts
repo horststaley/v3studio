@@ -13,7 +13,8 @@ import {
   type GateStatus,
   prName,
 } from "./decide.ts";
-import type { Ci, Landed, Pull } from "./schemas.ts";
+import type { Ci, Gate, Landed, Pull } from "./schemas.ts";
+import { gateRefusal } from "./words.ts";
 
 export interface GitHubConfig {
   /** GitHub's REST API. Plain `http://` only to this machine, for tests. */
@@ -488,10 +489,10 @@ const markReady = async (config: GitHubConfig, token: string, json: PullJson) =>
 const WAITING_ON_CHECKS = /required status checks?\b/i;
 
 /**
- * Merges the PR at exactly the head the warden gated in this run, and only while that still
- * holds: open at that head on that base, the head's newest `loop/gate` this run's naming this PR,
- * and no hold. A draft leaves draft only after those checks, which then read the holds and the
- * PR again. A merge already done at that head, by this step run before, is reported merged again.
+ * Merges the PR at exactly the gated head, only while it's open there on that base, `gate` allows
+ * it, the head's newest `loop/gate` is this run's for this PR, and nothing holds it. A draft leaves
+ * draft only after those checks; then the holds and the PR are read again. A merge this step already
+ * did is reported again, with no gate asked.
  */
 export const land = Effect.fn("land")(function* (
   config: GitHubConfig,
@@ -501,9 +502,9 @@ export const land = Effect.fn("land")(function* (
     readonly head: string;
     readonly base: string;
     readonly run: string;
-    readonly seq: number;
     readonly method: "merge" | "squash" | "rebase";
   },
+  gate: Effect.Effect<Gate, Error>,
   holds: (pr: string) => Effect.Effect<number, Error>,
 ) {
   const pr = prName(gated.repo, gated.number);
@@ -519,6 +520,11 @@ export const land = Effect.fn("land")(function* (
   });
   const first = unready(yield* read(), gated, pr);
   if (first !== undefined) return first;
+  const said = yield* gate;
+  if (!said.allow || said.seq === null) {
+    return { outcome: "refused", why: gateRefusal(said) } satisfies Landed;
+  }
+  const { seq } = said;
   const statuses = (yield* attempt(() =>
     ok(call, `/commits/${gated.head}/statuses?per_page=100`),
   )) as ReadonlyArray<{
@@ -534,7 +540,7 @@ export const land = Effect.fn("land")(function* (
       description: status.description,
       creator: status.creator?.login ?? null,
     })),
-    { seq: gated.seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
+    { seq, pr, base: gated.base, run: gated.run, app: config.gate_app },
   );
   if (problem !== undefined) return { outcome: "refused", why: problem } satisfies Landed;
   const held = yield* notHeld();

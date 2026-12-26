@@ -478,6 +478,31 @@ describe("the ticket run", () => {
     );
   });
 
+  it("asks the gate again when the merge step is tried again", async () => {
+    let forbidden = false;
+    const ended = await runTicket(
+      scenario({
+        warden: {
+          gate: () =>
+            forbidden
+              ? { allow: false, reasons: ["forbid quiet"] }
+              : { allow: true, reasons: ["round 1's 2 reviews approve it"] },
+          // The first try can't read the holds, and by the next the policies forbid the merge.
+          afterGate: (_, world) =>
+            void Object.defineProperty(world.warden, "holds", {
+              get: () => (forbidden ? [] : void (forbidden = true)),
+            }),
+        },
+        answer: (name) => (name === "refused/1/1" ? "Stop" : undefined),
+      }),
+    );
+    expect(merges(ended.world)).toEqual([]);
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["refused/1/1"]);
+    expect(ended.steps.find((step) => step.name === "land/1/1")?.outcome).toBe(
+      "Not merged: forbid quiet",
+    );
+  });
+
   it("sends checks that fail once it left draft back to the builder in the same round", async () => {
     const drafted = drafts(agents());
     const ended = await runTicket(
@@ -915,6 +940,25 @@ describe("the ticket run", () => {
     );
     expect(ended.run.status).toBe("completed");
     expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
+  it("asks when the text the run read isn't what the owner said yes to, though it is by then", async () => {
+    const base = agents();
+    const body = "Please add the thing, with a test.";
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body },
+        agent: (turn, world) => {
+          if (turn.step === "dispatch") world.ticketBody = body;
+          return base(turn, world);
+        },
+        answer: (name) => (name === "pickup" ? "Decline" : undefined),
+      }),
+    );
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+    expect(ended.world.turns.map((turn) => turn.step)).toEqual(["dispatch"]);
   });
 
   it("stops without building when the owner declines the pickup", async () => {

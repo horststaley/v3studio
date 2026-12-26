@@ -75,12 +75,12 @@ const approvedAsItReads = (
   );
 
 /**
- * Whether the owner approved the ticket as it reads now. Read afresh only when there is an
- * approval: a run that read the ticket before planning may hold text edited since.
+ * Whether the owner approved the ticket both as the run read it, `read`, which its agents work
+ * from, and as it reads now. Read afresh only when `read` is what the owner approved.
  */
-export const approvedNow = (name: string, issue: Issue) =>
+export const approvedNow = (name: string, issue: Issue, read: Reads) =>
   Effect.flatMap(approvalOf(name, issue).get, (approval) =>
-    Option.isNone(approval)
+    Option.isNone(approval) || !matches(approval.value, read)
       ? Effect.succeed(false)
       : // A ticket that can't be read now isn't known to read as approved: a permit, or the
         // owner, decides instead.

@@ -304,9 +304,10 @@ export const ticket = workflow(
       return yield* stop(`declined: ${dispatch.value.reason}`);
     }
 
-    // Your Yes to the ticket as it reads, given to its dispatcher's proposal while that dispatcher
-    // is on, or a permit for the workflow on the repo picks the ticket up; without either, you do.
-    // With the dispatcher off, the loop asks as it did before it had one.
+    // Your Yes to the ticket as the run read it and as it still reads, given to its dispatcher's
+    // proposal while that dispatcher is on, or a permit for the workflow on the repo picks the
+    // ticket up; without either, you do. With the dispatcher off, the loop asks as it did before
+    // it had one.
     const permitted = yield* step(
       "pickup/check",
       {
@@ -326,7 +327,7 @@ export const ticket = workflow(
           return false;
         }
       }).pipe(
-        Effect.flatMap((on) => (on ? approvedNow(name, issue) : Effect.succeed(false))),
+        Effect.flatMap((on) => (on ? approvedNow(name, issue, facts) : Effect.succeed(false))),
         Effect.flatMap((approved) =>
           approved
             ? Effect.succeed(true)
@@ -665,6 +666,10 @@ export const ticket = workflow(
         yield* askMerge(round, head, proving.mergeWhy(proofs, head, held), small);
       }
       for (let attempt = 1; ; attempt++) {
+        const askGate = warden.gate(p.warden, { run: run.id, pr, head });
+        // What the gate just said, for the merge step's first try alone. A later one, after a
+        // failure or a resume, finds none and asks again.
+        let fresh: Gate | undefined;
         const gated = yield* step(
           `gate/${round}/${attempt}`,
           {
@@ -676,12 +681,11 @@ export const ticket = workflow(
               outcome: words.gateOutcome(askedHeads.has(head), p.reviewers.length),
             },
           },
-          warden.gate(p.warden, { run: run.id, pr, head }),
+          Effect.tap(askGate, (said) => Effect.sync(() => void (fresh = said))),
         );
         // The warden's own lines stay in the step's result, behind "Show details".
         let why = words.gateRefusal(gated);
         if (gated.allow && gated.seq !== null) {
-          const seq = gated.seq;
           const landed = yield* step(
             `land/${round}/${attempt}`,
             {
@@ -701,9 +705,13 @@ export const ticket = workflow(
                 head,
                 base: p.base,
                 run: run.id,
-                seq,
                 method: p.merge_method,
               },
+              Effect.suspend(() => {
+                const said = fresh;
+                fresh = undefined;
+                return said === undefined ? askGate : Effect.succeed(said);
+              }),
               (name) => warden.holdsOn(p.warden, name),
             ),
           );
