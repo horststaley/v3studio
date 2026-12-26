@@ -23,7 +23,7 @@ import { expect } from "vite-plus/test";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
-import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
+import { cancel, link, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
   type InRun,
   invoke,
@@ -5083,6 +5083,99 @@ it.effect("a step's words are kept beside it, and a workflow's own bug in them f
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a step can show only while it runs, and link to the page it's about", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const PAGE = "https://proofs.example/p-1";
+    const watching = workflow(
+      "watching",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.Void },
+      () =>
+        Effect.gen(function* () {
+          const look = (name: string, onceDone: boolean | ((value: number) => boolean)) =>
+            step(
+              name,
+              { returns: Schema.Number, label: { title: name, bookkeeping: { onceDone } } },
+              link(PAGE, "The proof").pipe(
+                Effect.andThen(Deferred.succeed(reached, undefined)),
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(2),
+              ),
+            );
+          yield* look("always", true);
+          yield* look("small", (value) => value < 3);
+          yield* look("large", (value) => value > 3);
+        }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("watching", {}, { idempotencyKey: "w1" });
+        yield* Deferred.await(reached);
+        const running = yield* workflows.get(runId);
+        assert.deepStrictEqual(
+          running.steps.map((one) => [one.name, one.status, one.bookkeeping]),
+          [["always", "running", undefined]],
+        );
+        // The page opens while its step still runs.
+        assert.deepStrictEqual(
+          running.references.map(({ kind, title, url, steps }) => ({ kind, title, url, steps })),
+          [{ kind: "url", title: "The proof", url: PAGE, steps: ["always"] }],
+        );
+        yield* Deferred.succeed(release, undefined);
+        yield* workflows.waitFor(runId, status("completed"));
+        const done = yield* workflows.get(runId);
+        assert.deepStrictEqual(
+          done.steps.map((one) => [one.name, one.bookkeeping]),
+          [
+            ["always", true],
+            ["small", true],
+            ["large", undefined],
+          ],
+        );
+        assert.deepStrictEqual(
+          done.references.map(({ steps }) => steps),
+          [["always", "small", "large"]],
+        );
+      }),
+      [watching],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a link to anything but a web page, or without a title, is refused, saying so", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const linking = workflow(
+      "linking",
+      {
+        version: 1,
+        payload: Schema.Struct({ url: Schema.String, title: Schema.optional(Schema.String) }),
+        returns: Schema.Void,
+      },
+      ({ url, title }) =>
+        step("open", { returns: Schema.Void, ...once }, link(url, title as string)),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        for (const [payload, given] of [
+          [{ url: "ftp://proofs.example", title: "Proof" }, '"ftp://proofs.example" and "Proof"'],
+          [{ url: "https://proofs.example" }, '"https://proofs.example" and "undefined"'],
+        ] as const) {
+          const { runId } = yield* workflows.start("linking", payload, { idempotencyKey: given });
+          const paused = yield* workflows.waitFor(runId, status("paused"));
+          assert.include(paused.detail ?? "", "link takes a web address and a title");
+          assert.include(paused.detail ?? "", `it was given ${given}`);
+        }
+      }),
+      [linking],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it("a step's or a workflow's words that a file got wrong are refused, saying what is wrong", () => {
   const labelled = (label: unknown) => () =>
     step("x", { returns: Schema.Number, label: label as never }, Effect.succeed(1));
@@ -5090,6 +5183,10 @@ it("a step's or a workflow's words that a file got wrong are refused, saying wha
   expect(labelled("Reads the ticket")).toThrow(/must be an object/);
   expect(labelled({ title: 3 })).toThrow(/`title` must be a string/);
   expect(labelled({ bookkeeping: "yes" })).toThrow(/`bookkeeping` must be/);
+  expect(labelled({ bookkeeping: null })).toThrow(/`bookkeeping` must be/);
+  expect(labelled({ bookkeeping: {} })).toThrow(/`bookkeeping` must be/);
+  expect(labelled({ bookkeeping: { onceDone: "yes" } })).toThrow(/`bookkeeping` must be/);
+  expect(labelled({ bookkeeping: { oncedone: true } })).toThrow(/does not take `oncedone`/);
   expect(labelled({ outcome: "Merged" })).toThrow(/`outcome` must be a function/);
   expect(labelled({ together: 2 })).toThrow(/`together` must be a string/);
   expect(labelled({ task: 3 })).toThrow(/`task` must be a string, or \{ text, points \}/);

@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 
 import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { IssueDetail } from "@t3tools/contracts";
+import type { IssueDetail, WorkflowRunReference } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -211,9 +211,13 @@ export interface Scenario {
   readonly pictures?: (world: World) => PicturesSeen;
   /**
    * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
-   * run is doing. It's checked each time the fake's state changes.
+   * run is doing. It's checked each time the fake's state changes. With `from`, it ran that
+   * workflow file until then, as before an update.
    */
-  readonly restart?: { readonly when: (fake: FakeAristotle) => boolean };
+  readonly restart?: {
+    readonly when: (fake: FakeAristotle) => boolean;
+    readonly from?: string;
+  };
   /** Sets GitHub up before the run starts. */
   readonly github?: (state: GitHubState) => void;
   /** What the fake Aristotle does with each task, in the order they're made. */
@@ -244,6 +248,8 @@ export interface Scenario {
     readonly staleFirstWatch?: boolean;
     /** ...or shows its last run at every watch, its time never moving. */
     readonly staleAlways?: boolean;
+    /** `properties` is rate limited from this call of it on (exit 6). */
+    readonly propertiesLimitedFrom?: number;
   };
 }
 
@@ -254,6 +260,8 @@ export interface FakeTask {
     readonly content: string;
     readonly suggestions?: ReadonlyArray<string>;
   }>;
+  /** After this many watches it goes on without the answers it still waits for. */
+  readonly goesOnAfter?: number;
   /** Its questions take no answer any more. */
   readonly closed?: boolean;
   /**
@@ -277,15 +285,19 @@ export interface FakeTask {
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
+  /** The properties its project holds from each watch on, the first watch's first. */
+  readonly progress?: ReadonlyArray<ReadonlyArray<FakeProperty>>;
   readonly result?: {
     readonly status: string;
     readonly summary: string;
-    readonly properties: ReadonlyArray<{
-      readonly name: string;
-      readonly outcome: string;
-      readonly evidence_message?: string;
-    }>;
+    readonly properties: ReadonlyArray<FakeProperty>;
   };
+}
+
+interface FakeProperty {
+  readonly name: string;
+  readonly outcome: string;
+  readonly evidence_message?: string;
 }
 
 /** The fake Aristotle's state: what was sent to it, and every call. */
@@ -688,6 +700,8 @@ export interface Ended {
     readonly together?: string;
     readonly bookkeeping?: boolean;
   }>;
+  /** What the run touched, and which steps did. */
+  readonly references: ReadonlyArray<WorkflowRunReference>;
 }
 
 export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
@@ -983,7 +997,9 @@ export const runTicket = async (scenario: Scenario) => {
           )
           .pipe(Effect.timeout("60 seconds"));
         const read = yield* workflows.get(runId);
-        if (ENDED.includes(run.status)) return { run, steps: read.steps } as Ended;
+        if (ENDED.includes(run.status)) {
+          return { run, steps: read.steps, references: read.references } as Ended;
+        }
         const name = run.detail!;
         if (name === until) return undefined;
         asked.add(name);
@@ -1058,7 +1074,7 @@ export const runTicket = async (scenario: Scenario) => {
                 }
                 return started;
               }),
-              yield* serve(TICKET),
+              yield* serve(restart.from ?? TICKET),
             ),
           )
         : upgrade === undefined

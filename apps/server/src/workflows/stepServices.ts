@@ -13,7 +13,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { IssueWriterRef } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { checkOptions } from "./options.ts";
-import { type StepReferences, stepReferences } from "./runReferences.ts";
+import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
@@ -320,6 +320,26 @@ export const forStep = (
     ),
   );
 };
+
+/**
+ * Keep a web page the running step is about, which the step and its run then link to as `title`.
+ * Only for a person to read, so one that can't be kept never fails the step; an address that isn't
+ * a web page's, or no title, is the workflow file's own mistake, and does.
+ */
+export const link = (url: string, title: string): Effect.Effect<void, never, InStep> =>
+  Effect.suspend(() => {
+    if (
+      typeof url !== "string" ||
+      !/^https?:$/.test(URL.parse(url)?.protocol ?? "") ||
+      typeof title !== "string" ||
+      title.trim() === ""
+    ) {
+      throw new Error(
+        `link takes a web address and a title, such as link("https://ci.example/7", "The build"); it was given "${String(url)}" and "${String(title)}".`,
+      );
+    }
+    return noteReference({ ...subjectReference("link", url), title });
+  });
 
 export const layerKeyValues = Layer.effect(
   KeyValues,

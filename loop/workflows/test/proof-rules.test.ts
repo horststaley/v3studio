@@ -2,19 +2,31 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
+import { ENDED } from "../lib/aristotle.ts";
 import {
+  answerOutcome,
+  checkedOutcome,
   contentProblems,
   mergeLine,
+  ownerOutcome,
   pathProblems,
+  offerOutcome,
+  progressOf,
   provable,
   proofPrompt,
+  proveTask,
+  refutedLater,
   refutedPoints,
+  replyOutcome,
   resultComment,
   resultLine,
+  resultOutcome,
   scrub,
   secretsIn,
   sendable,
   since,
+  waitingTask,
+  waitingTitle,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -228,7 +240,7 @@ describe("how a result reads", () => {
     );
     // The merge question's title, which is cut at 200 characters, says how the run ended first.
     expect(mergeLine({ ...view, status: "OUT_OF_BUDGET" })).toBe(
-      "Aristotle: run ended out of budget; 0 proved, 1 refuted, 1 unresolved; 1 more maybe on an earlier version.",
+      "Aristotle: run ended out of budget; 1 refuted, 1 unresolved, 1 not checked again.",
     );
     // Even with long counts and a long ending, the whole line fits the title after its words.
     const of = (outcome: "proved" | "refuted" | "unresolved") =>
@@ -243,7 +255,7 @@ describe("how a result reads", () => {
       `Merge GEN-12345's PR? The gate needs your answer. ${longest}`.length,
     ).toBeLessThanOrEqual(200);
     expect(longest).toMatch(
-      /^Aristotle: run ended complete with errors; .*, 999 of them refuted\.$/,
+      /^Aristotle: run ended complete with errors; 999 refuted, 999 refuted earlier, .*\.$/,
     );
     const comment = resultComment({ head: "b".repeat(40), files: ["src/a.c"] }, view);
     expect(comment).toContain("This proof continued the Aristotle project of an earlier one");
@@ -269,5 +281,299 @@ describe("how a result reads", () => {
     const points = refutedPoints({ ...result, properties: many });
     expect(points).toHaveLength(26);
     expect(points.at(-1)).toEqual({ summary: "Aristotle refuted 5 more properties, on Aristotle" });
+  });
+});
+
+describe("how a proof reads in the Workflows tab", () => {
+  const AT = "2026-12-20T14:10:00.000Z";
+  const standing = (id: string, outcome: "proved" | "refuted" | "unresolved" | "unknown") => ({
+    id,
+    mark: outcome,
+    outcome,
+    updated: `2026-12-20T1${id}:05:00.000Z`,
+  });
+
+  it("names what is to be proved: each property in full, then the files", () => {
+    const offered = {
+      files: ["src/a.c", "src/b.c"],
+      context: ["src/a.h"],
+      properties: ["one"],
+      why: "",
+    };
+    expect(proveTask(offered)).toEqual({
+      text: "Prove 1 property of src/a.c and src/b.c",
+      points: ["one", "The files: src/a.c, src/b.c", "Sent with them, unchanged: src/a.h"],
+    });
+    // The server keeps twelve points: the last properties share one, and none is left out.
+    const many = proveTask({
+      ...offered,
+      files: Array.from({ length: 40 }, (_, n) => `src/some/long/folder/file-${n}.c`),
+      properties: Array.from({ length: 20 }, (_, n) => `property ${n}`),
+    });
+    expect(many.points).toHaveLength(12);
+    expect(many.points[8]).toBe("property 8");
+    expect(many.points[9]).toBe(
+      `Also: ${Array.from({ length: 11 }, (_, n) => `property ${n + 9}`).join("; ")}`,
+    );
+    expect(many.text).toMatch(/^Prove 20 properties of src.* and \d+ more files$/);
+    expect(many.text.length).toBeLessThan(200);
+    // One longer than the server keeps of a point goes on in the next.
+    const long = `${"every index stays below the size ".repeat(80)}at the end`;
+    const { points } = proveTask({
+      ...offered,
+      context: [],
+      files: ["src/a.c"],
+      properties: [long],
+    });
+    expect(points).toHaveLength(2);
+    expect(points.every((point) => point.length <= 2000)).toBe(true);
+    expect(points.map((point) => point.replace("…", "")).join(" ")).toBe(long);
+    const offer = offerOutcome("The builder")({ ...offered, worth: true, properties: [long] });
+    expect(offer).toMatchObject({ points });
+    // Six long ones still fit whole; far more text than twelve points hold says it was cut.
+    const all = (properties: ReadonlyArray<string>) => proveTask({ ...offered, properties }).points;
+    const numbered = Array.from({ length: 6 }, (_, n) => `${n}: ${long.slice(0, 2400)} end-${n}`);
+    const kept = all(numbered);
+    expect(kept.length).toBeLessThanOrEqual(12);
+    const said = kept.join(" ");
+    expect(numbered.every((_, n) => said.includes(`end-${n}`))).toBe(true);
+    // They share points from the first where even it has none to itself, and then nothing is before.
+    const none = all(Array.from({ length: 3 }, () => long.slice(0, 2400).repeat(3)));
+    expect([none.length <= 12, none[0]!.startsWith("every index")]).toEqual([true, true]);
+    // Nothing is cut in the middle of an emoji, in a point or on the row.
+    for (const before of [1_997, 1_998, 1_999]) {
+      const cut = all([`${"a".repeat(before)}😀tail`]);
+      expect(cut.map((point) => point.replace("…", "")).join("")).toContain("😀tail");
+      expect(cut.every((point) => point.isWellFormed())).toBe(true);
+    }
+    for (const before of [107, 108, 109]) {
+      const row = answerOutcome(
+        "Opus",
+        `${"a".repeat(before)}😀tail`,
+      )({
+        decision: "answer",
+        answer: "Yes.",
+        why: "",
+      });
+      expect(typeof row === "string" || row.text.isWellFormed()).toBe(true);
+    }
+    // The one row cuts a long path, so its sheet has it whole.
+    const path = `src/${"deep/".repeat(30)}ring.c`;
+    expect(proveTask({ ...offered, files: [path], context: [] }).points).toEqual([
+      "one",
+      `The file: ${path}`,
+    ]);
+    // So do long lists of files, which give way only to the properties.
+    const files = Array.from({ length: 50 }, (_, n) => `src/${"deep/".repeat(18)}file-${n}.c`);
+    const listed = proveTask({ ...offered, files, context: files, properties: ["one"] }).points;
+    expect(listed.length).toBeLessThanOrEqual(12);
+    for (const list of ["The files", "Sent with them, unchanged"]) {
+      const from = listed.findIndex((point) => point.startsWith(list));
+      const said = listed.slice(from, from + 3).join(" ");
+      expect(files.every((file) => said.includes(file))).toBe(true);
+    }
+    const cut = all(Array.from({ length: 40 }, () => long));
+    expect([cut.length, cut[9]!.endsWith("…")]).toEqual([12, true]);
+  });
+
+  it("never shows what the builder offered with text shaped like a secret in it", () => {
+    const token = `ghp_${"a1B2".repeat(10)}`;
+    const path = `src/${token}.c`;
+    const offer = { files: [path], properties: [`${token} never leaks`], why: `Has ${token}` };
+    for (const worth of [true, false]) {
+      const said = JSON.stringify(offerOutcome("The builder")({ ...offer, worth }));
+      expect(said).toContain("[removed]");
+      expect(said).not.toContain(token);
+    }
+    // The check that then refuses it names the path.
+    const problems = pathProblems([path, `${token}.txt`], [], [path]);
+    const said = JSON.stringify(checkedOutcome({ state: "refused", problems }));
+    expect(said).toContain("[removed]");
+    expect(said).not.toContain(token);
+  });
+
+  it("says why what it refuted didn't go back to the builder", () => {
+    const [head, next] = ["a".repeat(40), "b".repeat(40)];
+    expect(refutedLater({ state: "open", head }, head)).toBeUndefined();
+    expect(refutedLater({ state: "open", head: next }, head)).toMatch(
+      /^The pull request moved on,/,
+    );
+    expect(refutedLater({ state: "merged", head }, head)).toMatch(/^The pull request was merged /);
+    expect(refutedLater({ state: "closed", head: next }, head)).toMatch(/ was closed meanwhile,/);
+  });
+
+  it("says how far it is, when that last changed and how long it has taken", () => {
+    const listed = [
+      standing("0", "proved"),
+      standing("1", "refuted"),
+      standing("2", "unresolved"),
+      standing("3", "unknown"),
+    ];
+    const progress = progressOf(listed, [], AT);
+    expect(waitingTitle(progress)).toBe(
+      "Aristotle is at work: 1 refuted, 1 unresolved, 1 proved, 1 still open",
+    );
+    expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
+      "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
+      "By then the run had taken 2 days 4 hours.",
+      "The numbers last changed at 13:05 UTC.",
+    ]);
+    // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
+    const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
+    expect(waitingTitle(continued)).toBe(
+      "Aristotle is at work: 1 refuted, 1 unresolved, 1 still open, 1 not checked again",
+    );
+    expect([continued.proved, continued.earlier]).toEqual([0, 1]);
+    // One it refuted still shows on the row, also before this proof has a number of its own.
+    const stands = progressOf(listed.slice(0, 2), [{ id: "1", mark: "refuted" }], AT);
+    expect(waitingTitle(stands)).toBe("Aristotle is at work: 1 refuted earlier, 1 proved");
+    const alone = progressOf([listed[1]!], [{ id: "1", mark: "refuted" }], AT);
+    expect(waitingTitle(alone)).toBe("Aristotle is at work: 1 refuted earlier");
+    expect(waitingTask(["src/a.c"], alone, undefined).points).toContain(
+      "Not counted: 1 other property of the project, as an earlier proof left it, 1 refuted.",
+    );
+    // Before Aristotle lists anything, no number is made up.
+    expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
+    expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
+      "At 14:10 UTC, Aristotle listed no property of this proof yet.",
+    ]);
+  });
+
+  it("says who answered each question, or that no one did", () => {
+    const question = `Is ${"x".repeat(300)} ever freed?`;
+    const builder = answerOutcome(
+      "The builder",
+      question,
+    )({
+      decision: "answer",
+      answer: "Never.",
+      why: "",
+    }) as { text: string; points: ReadonlyArray<string> };
+    expect(builder.text).toMatch(/^The builder answered Aristotle: “Is x+…”$/);
+    expect(builder.text.length).toBeLessThan(200);
+    expect(builder.points).toEqual([
+      `Aristotle asked: ${question}`,
+      "The builder answered: Never.",
+    ]);
+    expect(ownerOutcome("Why?", "Because.").text).toBe("You answered Aristotle: “Why?”");
+    expect(ownerOutcome("Why?", undefined)).toEqual({
+      text: "No one answered Aristotle: “Why?”",
+      points: ["Aristotle asked: Why?", expect.stringContaining("may go on without an answer")],
+    });
+    // One longer than a point goes on in the next ones, and loses nothing: here 4,000 and 9,000.
+    const long = ownerOutcome("why ".repeat(1_000), "so ".repeat(3_000)).points;
+    expect(long.every((point) => point.length <= 2_000)).toBe(true);
+    expect(long.join(" ").match(/why/g)).toHaveLength(1_000);
+    expect(long.join(" ").match(/\bso\b/g)).toHaveLength(3_000);
+    // The longest there can be still leaves its reason a place, and says it was cut.
+    const longest = answerOutcome(
+      "Opus",
+      "q".repeat(4_000),
+    )({
+      decision: "answer",
+      answer: "a".repeat(20_000),
+      why: "The ticket says so.",
+    }) as { points: ReadonlyArray<string> };
+    expect(longest.points.length).toBeLessThanOrEqual(12);
+    expect(longest.points.at(-1)).toBe("Why: The ticket says so.");
+    expect(longest.points.at(-2)).toMatch(/a…$/);
+    // An answer that didn't get there says so.
+    expect(["closed", "unsure", "unsent", "secret"].map(replyOutcome("Why?"))).toEqual([
+      "Aristotle had stopped waiting for the answer to “Why?”",
+      "Aristotle may not have got the answer to “Why?”",
+      "Aristotle couldn't be sent the answer to “Why?”",
+      "Not sent, as it held text shaped like a secret: the answer to “Why?”",
+    ]);
+  });
+
+  it("gives the counts, each property with its status, and the summary", () => {
+    expect(resultOutcome(result)).toEqual({
+      text: "Aristotle: 1 refuted, 1 unresolved, 1 proved",
+      points: [
+        "Refuted: no_overflow. Aristotle found: n = 2^31 - 1 overflows",
+        "Unresolved: terminates. Why: the budget ran out first",
+        "Proved: in_bounds",
+        "Aristotle's summary, with the assumptions its proofs rest on: Assumes n < 8.",
+      ],
+    });
+    // A reason that isn't one of Aristotle's names reads as it is, whatever it is.
+    const odd = { ...result.properties[2]!, outcome: "unresolved" as const, why: "constructor" };
+    expect(resultOutcome({ ...result, properties: [odd] })).toMatchObject({
+      points: [`Unresolved: ${odd.name}. Why: constructor`, expect.any(String)],
+    });
+    // The longest summary the run keeps is shown to its end, where the assumptions may be.
+    const summary = `${"It holds. ".repeat(590)}Assumes n < 8.`;
+    const { points } = resultOutcome({ ...result, summary });
+    expect(points.every((point) => point.length <= 2_000)).toBe(true);
+    expect(
+      points
+        .join(" ")
+        .replaceAll(" …", " ")
+        .match(/It holds\./g),
+    ).toHaveLength(590);
+    expect(points.at(-1)).toMatch(/^….*Assumes n < 8\.$/);
+    // A refuted one that came without a reason says that, not nothing.
+    expect(
+      resultOutcome({ ...result, properties: [{ ...result.properties[1]!, why: "" }] }).points[0],
+    ).toBe("Refuted: no_overflow. Aristotle didn't say what it found; its page may.");
+    // What an earlier proof left counts apart, and its refutations still come before what's proved.
+    const [holds, fails] = [result.properties[0]!, result.properties[1]!];
+    expect(resultOutcome({ ...result, properties: [holds], earlier: [holds, fails] }).text).toBe(
+      "Aristotle: 1 refuted earlier, 1 proved, 1 not checked again",
+    );
+    expect(resultOutcome({ ...result, properties: [] }).text).toBe(
+      "Aristotle: no property has a result",
+    );
+    // However many there are, each is named with its status while twelve points hold the names.
+    const of = (outcome: "proved" | "refuted" | "unresolved", length: number, long = "") =>
+      Array.from({ length }, (_, n) => ({
+        ...result.properties[0]!,
+        id: `${outcome}${n}`,
+        name: `${outcome}_${n}${long}`,
+        outcome,
+      }));
+    const pointsOf = (parts: Partial<Parameters<typeof resultOutcome>[0]>) => {
+      const { points } = resultOutcome({ ...result, summary: "", ...parts });
+      expect(points.length).toBeLessThanOrEqual(12);
+      expect(points.every((point) => point.length <= 2_000)).toBe(true);
+      return points;
+    };
+    const many = pointsOf({
+      status: "FAILED",
+      properties: [...of("proved", 40), ...of("unresolved", 5), ...of("refuted", 30)],
+      earlier: of("refuted", 1),
+    });
+    expect(many.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(7);
+    expect(many.slice(8)).toEqual([
+      expect.stringMatching(/^Also refuted: refuted_7, .*refuted_29$/),
+      "Unresolved: unresolved_0, unresolved_1, unresolved_2, unresolved_3, unresolved_4",
+      expect.stringMatching(/^Proved: proved_0, .*proved_39$/),
+      "Not checked again, so maybe on an earlier version of the code: refuted_0 (refuted)",
+    ]);
+    // Long names go on in the next points rather than being cut while there is room.
+    const long = "_x".repeat(100);
+    for (const parts of [
+      { properties: of("proved", 20, long) },
+      { properties: of("proved", 1), earlier: of("proved", 20, long) },
+    ]) {
+      const said = pointsOf(parts).join(" ");
+      for (let n = 0; n < 20; n++) expect(said).toContain(`proved_${n}${long}`);
+      expect(said).not.toContain("more, on Aristotle");
+    }
+    // Past that the names left out are counted, and what was found stays.
+    const past = pointsOf({ properties: [...of("proved", 3_000), ...of("refuted", 30)] });
+    expect(past.filter((point) => point.startsWith("Refuted: refuted_"))).toHaveLength(9);
+    expect(past.at(-1)).toMatch(/ and \d+ more, on Aristotle$/);
+  });
+
+  it("says why each run that stopped early did, and that it may have used credits", () => {
+    const early = [...ENDED].filter((status) => status !== "COMPLETE");
+    expect(early.length).toBeGreaterThan(3);
+    for (const status of early) {
+      const { text, points } = resultOutcome({ ...result, status });
+      expect(text).toMatch(/^(Stopped early|Ended with errors): 1 refuted, 1 unresolved, 1 proved/);
+      expect(text).not.toContain(status);
+      expect(points[0]).toMatch(/ It may have used credits\.$/);
+    }
   });
 });

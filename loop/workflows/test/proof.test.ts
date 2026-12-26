@@ -241,7 +241,7 @@ describe("proving a PR with Aristotle", () => {
     expect(comment).toContain("**Refuted**:\nNone.");
     const merge = ended.world.answered.find((answered) => answered.name === `merge/${H1}`)!
       .request as { title: string };
-    expect(merge.title).toContain("Aristotle: 1 proved, 0 refuted, 0 unresolved.");
+    expect(merge.title).toContain("Aristotle: 1 proved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     keyNowhere(ended);
   });
@@ -416,7 +416,7 @@ describe("proving a PR with Aristotle", () => {
       "proof/1/late/2",
     ]);
     // Nothing cancelled it, and nothing went on the PR as its result.
-    expect(commands(ended.world)).toEqual(["submit", "show", "show"]);
+    expect(commands(ended.world)).toEqual(["submit", "show", "properties", "show", "properties"]);
     expect(prComments(ended.world).some((body) => body.startsWith("Aristotle checked"))).toBe(
       false,
     );
@@ -550,7 +550,7 @@ describe("proving a PR with Aristotle", () => {
     // refutation isn't sent back again.
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/2");
     expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle: 1 proved, 0 refuted, 0 unresolved; 2 more maybe on an earlier version, 1 of them refuted.",
+      "Aristotle: 1 refuted earlier, 1 proved, 1 not checked again.",
     );
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
@@ -801,9 +801,7 @@ describe("proving a PR with Aristotle", () => {
       "proof/1/ask",
       `merge/${H1}`,
     ]);
-    expect(asked(ended.world, `merge/${H1}`).title).toContain(
-      "Aristotle: 0 proved, 1 refuted, 0 unresolved.",
-    );
+    expect(asked(ended.world, `merge/${H1}`).title).toContain("Aristotle: 1 refuted.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
   });
 
@@ -870,9 +868,7 @@ describe("proving a PR with Aristotle", () => {
     expect(fix.prompt).toContain(
       "Aristotle first refuted it at an earlier head the pull request moved past",
     );
-    expect(asked(ended.world, `merge/${H2}`).title).toContain(
-      "Aristotle: 1 proved, 1 refuted, 0 unresolved.",
-    );
+    expect(asked(ended.world, `merge/${H2}`).title).toContain("Aristotle: 1 refuted, 1 proved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
   });
 
@@ -927,7 +923,7 @@ describe("proving a PR with Aristotle", () => {
     // H2's proof of round 1's refutation, untouched at H3, reads as maybe earlier; H2's own
     // refutation, never sent back, counts at H3 and reaches the builder.
     expect(asked(ended.world, `merge/${H3}`).title).toContain(
-      "Aristotle: 1 proved, 1 refuted, 0 unresolved; 1 more maybe on an earlier version.",
+      "Aristotle: 1 refuted, 1 proved, 1 not checked again.",
     );
     const fix = ended.world.turns.find((turn) => turn.step.startsWith("fix/"))!;
     expect(fix.prompt).toContain("The property ring_pop_in_bounds doesn't hold");
@@ -1079,6 +1075,7 @@ const withoutProofs = () => {
     [/\n {4}const proofs = proving\.proofsOf\([\s\S]*?\n {4}\}\);\n/, "\n"],
     [/proving\.mergeWhy\(proofs, head, ("The gate needs your answer\.")\)/, "$1"],
     [/proving\.mergeWhy\(proofs, head, held\)/, "held"],
+    [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
     [
       /\n {6}if \(proofs !== undefined\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,
       "\n",
@@ -1255,6 +1252,449 @@ describe("runs in flight when the proof steps land", () => {
       expect(ended.world.agentStarts).toEqual(ended.world.turns.map((turn) => turn.step));
       expect(steps(ended).some((name) => name.startsWith("proof/"))).toBe(false);
       expect(commands(ended.world)).toEqual([]);
+      expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});
+
+/** The ticket workflow as it was before its proof steps kept a page, a time or how far a run is. */
+const withoutProgress = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+  const path = NodePath.join(folder, "lib", "proving.ts");
+  const cuts: ReadonlyArray<readonly [string, string]> = [
+    ['const SHOWS = typeof T3.link === "function";', "const SHOWS = false;"],
+    [
+      "return { ...started, at: yield* nowIso };",
+      "const { url: _, ...old } = started; return old;",
+    ],
+    [
+      "const read = { ...watched, waited: Duration.toMillis(took), given: ms };",
+      "const { url: _, ...old } = { url: null, ...watched }; const read = { ...old, waited: Duration.toMillis(took) };",
+    ],
+    ["const listed = yield* aristotle.standing(ctx.config, sent.project);", "const listed = null;"],
+  ];
+  const before = cuts.reduce(
+    (source, [now, then]) => {
+      if (!source.includes(now)) throw new Error(`proving.ts no longer has ${now}`);
+      return source.replace(now, then);
+    },
+    NodeFS.readFileSync(path, "utf8"),
+  );
+  NodeFS.writeFileSync(path, before);
+  return folder;
+};
+
+describe("what the Workflows tab shows of a proof", () => {
+  const PAGE = "https://aristotle.test/p-1";
+  const named = (ended: Awaited<ReturnType<typeof runTicket>>, name: string) => {
+    const found = ended.steps.find((step) => step.name === name);
+    if (found === undefined) throw new Error(`The run has no step ${name}.`);
+    return found;
+  };
+  /** The proof's rows as a finished run reads, without "Show all steps". */
+  const rows = (ended: Awaited<ReturnType<typeof runTicket>>, round = 1) =>
+    ended.steps
+      .filter((step) => step.name.startsWith(`proof/${round}/`) && step.bookkeeping !== true)
+      .map((step) => step.outcome ?? step.title);
+  /** Its page, and the steps that link to it. */
+  const page = (ended: Awaited<ReturnType<typeof runTicket>>) =>
+    ended.references.find((reference) => reference.url === PAGE);
+  const open = (name: string) => ({ name, outcome: "in_progress" });
+  const done = (name: string) => ({ name, outcome: "proved" });
+  const TOKEN = `ghp_${"a1B2".repeat(10)}`;
+
+  it("a run with a question, a long wait and a refuted property reads from start to finish", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            questions: [{ id: "q-1", content: `May head start at 8? ${TOKEN}` }],
+            hold: true,
+            endOnWatch: 4,
+            progress: [
+              [open("push_in_bounds"), open("pop_in_bounds")],
+              [done("pop_in_bounds"), open("push_in_bounds"), open("terminates")],
+            ],
+            result: {
+              status: "COMPLETE",
+              summary: `Assumes head starts below 8. ${TOKEN}`,
+              properties: [
+                done("pop_in_bounds"),
+                {
+                  name: "push_in_bounds",
+                  outcome: "refuted",
+                  evidence_message: `head = 8 writes data[8] ${TOKEN}`,
+                },
+                { name: "terminates", outcome: "unresolved" },
+              ],
+            },
+          },
+          proved("push_in_bounds"),
+        ],
+        prove: { watch: "1 second" },
+        agent: (turn, world) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "answer", answer: "No: head starts at 0.", why: "The ticket says so." }
+            : fixing(turn, world),
+        answer: (name) =>
+          /^proof\/\d+\/ask$/.test(name)
+            ? "Prove it"
+            : name === `merge/${H2}`
+              ? "Merge"
+              : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    // One entry for the question, none for a wait that's over.
+    expect(rows(ended)).toEqual([
+      expect.stringContaining("offered 1 property of src/ring.c to prove"),
+      "Asks you whether to prove it",
+      "Aristotle started the proof of src/ring.c",
+      "Opus answered Aristotle: “May head start at 8? [removed]”",
+      "Aristotle: 1 refuted, 1 unresolved, 1 proved",
+    ]);
+    const start = named(ended, "proof/1/start");
+    expect(start.task).toBe("Prove 1 property of src/ring.c");
+    expect(start.taskPoints).toEqual([
+      "ring_push never writes past the end of data.",
+      "Sent with them, unchanged: src/ring.h",
+    ]);
+    expect(named(ended, "proof/1/answer/1").points).toEqual([
+      "Aristotle asked: May head start at 8? [removed]",
+      "Opus, the builder, answered: No: head starts at 0.",
+      "Why: The ticket says so.",
+    ]);
+    // What each wait said while it ran: the numbers the look before it read.
+    const waits = ended.steps.filter((step) => /^proof\/1\/watch\/\d+$/.test(step.name));
+    expect(waits.map((step) => step.title)).toEqual([
+      "Waiting for Aristotle",
+      "Aristotle is at work: 2 still open",
+      "Aristotle is at work: 1 proved, 2 still open",
+      "Aristotle is at work: 1 proved, 2 still open",
+    ]);
+    expect(waits.every((step) => step.bookkeeping === true)).toBe(true);
+    expect(waits[0]!.taskPoints).toEqual(["No numbers from Aristotle yet."]);
+    expect(waits[2]!.taskPoints).toEqual([
+      expect.stringMatching(/^At \d\d:\d\d UTC, of 3 properties: 1 proved, 2 still open\.$/),
+      expect.stringMatching(/^By then the run had taken .+\.$/),
+      expect.stringMatching(/^The numbers last changed at .*\d\d:\d\d UTC\.$/),
+    ]);
+    expect(named(ended, "proof/1/result").points).toEqual([
+      "Refuted: push_in_bounds. Aristotle found: head = 8 writes data[8] [removed]",
+      "Unresolved: terminates",
+      "Proved: pop_in_bounds",
+      "Aristotle's summary, with the assumptions its proofs rest on: Assumes head starts below 8. [removed]",
+    ]);
+    // What the builder did about the refuted one is the next entry.
+    const fix = named(ended, "fix/1");
+    expect(fix.task).toBe("Fix what Aristotle refuted (1 property)");
+    // The page, from the start on, on the run, each wait and the merge question.
+    expect(page(ended)?.title).toBe("The proof on Aristotle");
+    expect(page(ended)?.steps.filter((step) => step.startsWith("proof/1/"))).toEqual([
+      "proof/1/start",
+      "proof/1/watch/1",
+      "proof/1/watch/2",
+      "proof/1/watch/3",
+      "proof/1/watch/4",
+      "proof/1/result",
+    ]);
+    const merge = ended.world.answered.find((answered) => answered.name === `merge/${H2}`)!;
+    expect(merge.request).toMatchObject({
+      links: [{ label: "The proof on Aristotle", url: PAGE }],
+    });
+    // Looking starts, continues and answers nothing.
+    expect(commands(ended.world)).toEqual([
+      "submit",
+      "show",
+      "properties",
+      "questions",
+      "show",
+      "properties",
+      "show",
+      "properties",
+      "show",
+      "tasks",
+      "properties",
+      "continue",
+      "show",
+      "show",
+    ]);
+    expect(JSON.stringify([ended.steps, ended.world.answered])).not.toContain(TOKEN);
+    keyNowhere(ended);
+  });
+
+  it("a question the owner answered is one entry too", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            ...proved(),
+            questions: [
+              { id: "q-1", content: "On a full ring, overwrite or refuse?" },
+              { id: "q-2", content: "Is data ever freed?" },
+            ],
+          },
+        ],
+        agent: (turn) =>
+          turn.step.startsWith("proof/1/answer/")
+            ? { decision: "owner", answer: "Refuse the push.", why: "The ticket doesn't say." }
+            : undefined,
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : name === "proof/1/owner/1"
+              ? { choice: "Answer", reason: "Overwrite the oldest." }
+              : name === "proof/1/owner/2"
+                ? "Recommended"
+                : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(rows(ended).slice(3)).toEqual([
+      "You answered Aristotle: “On a full ring, overwrite or refuse?”",
+      "You answered Aristotle: “Is data ever freed?”",
+      "Aristotle: 1 proved",
+    ]);
+    expect(named(ended, "proof/1/owner/1").points).toEqual([
+      "Aristotle asked: On a full ring, overwrite or refuse?",
+      "You, the owner, answered: Overwrite the oldest.",
+    ]);
+    // A choice reads as the text it stands for.
+    expect(named(ended, "proof/1/owner/2").points![1]).toBe(
+      "You, the owner, answered: Refuse the push.",
+    );
+  });
+
+  it("a question no one answers in time is one entry that says so", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            ...proved(),
+            questions: [{ id: "q-1", content: "Is data ever freed?" }],
+            goesOnAfter: 1,
+          },
+        ],
+        project: {
+          prove: { wait: "1 hour", watch: "1 second" },
+          timeouts: {
+            dispatch: "1 hour",
+            build: "1 hour",
+            review: "1 hour",
+            question: "5 seconds",
+          },
+        },
+        agent: (turn) =>
+          turn.step === "proof/1/answer/1"
+            ? { decision: "owner", answer: "Never.", why: "The ticket doesn't say." }
+            : undefined,
+        answer: (name) =>
+          name === "proof/1/ask" ? "Prove it" : name === "proof/1/owner/1" ? null : undefined,
+      }),
+    );
+    const asked = named(ended, "proof/1/owner/1");
+    expect(asked.outcome).toBe("No one answered Aristotle: “Is data ever freed?”");
+    expect(asked.points![0]).toBe("Aristotle asked: Is data ever freed?");
+    expect(asked.points![1]).toMatch(
+      /^No one answered here\. Aristotle may go on without an answer/,
+    );
+    // Nothing went to Aristotle in the owner's name: `questions` is the command that answers.
+    expect(commands(ended.world)).not.toContain("questions");
+    expect(ended.run.status).toBe("completed");
+  });
+
+  it("keeps the last numbers with their time while Aristotle doesn't answer, and goes on", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: {
+          script: [{ ...proved(), hold: true, endOnWatch: 4, progress: [[open("a"), done("b")]] }],
+          propertiesLimitedFrom: 2,
+        },
+        prove: { watch: "1 second" },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const [first, ...later] = ended.steps
+      .filter((step) => /^proof\/1\/watch\/[234]$/.test(step.name))
+      .map(({ title, taskPoints }) => ({ title, taskPoints }));
+    expect(first!.title).toBe("Aristotle is at work: 1 proved, 1 still open");
+    expect(later).toEqual([first, first]);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+  });
+
+  it("counts a continued project's earlier results apart while the new proof runs", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            result: {
+              status: "COMPLETE",
+              summary: "",
+              properties: [done("init_zeroes"), { ...open("push_in_bounds"), outcome: "refuted" }],
+            },
+          },
+          {
+            ...proved("push_in_bounds"),
+            hold: true,
+            endOnWatch: 2,
+            progress: [[open("push_in_bounds")]],
+          },
+        ],
+        prove: { watch: "1 second" },
+        agent: fixing,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const wait = named(ended, "proof/2/watch/2");
+    // The proof of init_zeroes is the first run's, which this one hasn't checked again.
+    expect(wait.title).toBe("Aristotle is at work: 1 still open, 1 not checked again");
+    expect(wait.taskPoints).toContain(
+      "Not counted: 1 other property of the project, as an earlier proof left it.",
+    );
+    expect(named(ended, "proof/2/result").outcome).toBe("Aristotle: 1 proved, 1 not checked again");
+    expect(named(ended, "proof/2/result").points).toEqual([
+      "Proved: push_in_bounds",
+      "Not checked again, so maybe on an earlier version of the code: init_zeroes (proved)",
+      expect.stringContaining("Aristotle's summary"),
+    ]);
+  });
+
+  it("says why a run stopped early, and that it may have used credits", async () => {
+    const ended = await runTicket(
+      proving({
+        script: [
+          {
+            result: {
+              status: "OUT_OF_BUDGET",
+              summary: "",
+              properties: [done("a"), { name: "b", outcome: "unresolved" }],
+            },
+          },
+        ],
+      }),
+    );
+    const result = named(ended, "proof/1/result");
+    expect(result.outcome).toBe("Stopped early: 1 unresolved, 1 proved (out of budget)");
+    expect(result.points![0]).toBe(
+      "It stopped early: the run's budget or your credits ran out. It may have used credits.",
+    );
+  });
+
+  it("says a proof the owner went on without keeps running, and links it on the merge", async () => {
+    let gates = 0;
+    const ended = await runTicket(
+      proving({
+        script: [{ hold: true }],
+        prove: { wait: "1 second", watch: "1 second" },
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : name === "proof/1/late/1"
+              ? "Go on without it"
+              : name === `merge/${H1}`
+                ? "Merge"
+                : undefined,
+        warden: {
+          gate: () =>
+            ++gates === 1
+              ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+              : { allow: true, reasons: ["the owner answered merge"] },
+        },
+      }),
+    );
+    expect(rows(ended).at(-1)).toBe(
+      "Went on without the proof, which keeps running and may use more credits",
+    );
+    const merge = ended.world.answered.find((answered) => answered.name === `merge/${H1}`)!;
+    expect(merge.request).toMatchObject({ links: [{ url: PAGE }] });
+  });
+
+  it("a proof under way when this lands goes on, with its page and result shown from there", async () => {
+    const before = withoutProgress();
+    try {
+      const ended = await runTicket(
+        proving({
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/1/owner/1" },
+          script: [
+            {
+              ...proved(),
+              questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+              hold: true,
+              endOnWatch: 3,
+              progress: [[open("ring_push_in_bounds")]],
+            },
+          ],
+          prove: { watch: "1 second" },
+          agent: (turn) =>
+            turn.step === "proof/1/answer/1"
+              ? { decision: "owner", answer: "Refuse.", why: "The ticket doesn't say." }
+              : undefined,
+          answer: (name) =>
+            name === "proof/1/ask"
+              ? "Prove it"
+              : name === "proof/1/owner/1"
+                ? "Recommended"
+                : undefined,
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      const kept = named(ended, "proof/1/start").result as Record<string, unknown>;
+      expect(Object.keys(kept)).not.toContain("url");
+      // Nothing was sent or asked twice, and no step that was done ran again.
+      expect(ended.world.aristotle()!.projects.map((project) => project.tasks.length)).toEqual([1]);
+      expect(ended.world.turns.filter((turn) => turn.step.startsWith("proof/"))).toHaveLength(2);
+      expect(page(ended)?.steps).toEqual(["proof/1/watch/2", "proof/1/watch/3", "proof/1/result"]);
+      // It doesn't know when the run began, so it doesn't say how long it has taken.
+      const points = named(ended, "proof/1/watch/3").taskPoints!;
+      expect(points[0]).toMatch(/^At \d\d:\d\d UTC, of 1 property: 1 still open\.$/);
+      expect(points.join(" ")).not.toContain("had taken");
+      expect(named(ended, "proof/1/result").points).toContain("Proved: ring_push_in_bounds");
+      expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  it("an update that lands during a wait goes on with the same run, and shows its numbers", async () => {
+    const before = withoutProgress();
+    try {
+      const ended = await runTicket(
+        proving({
+          script: [
+            {
+              ...proved(),
+              hold: true,
+              endOnWatch: 4,
+              progress: [[open("ring_push_in_bounds")]],
+            },
+          ],
+          prove: { watch: "1 second" },
+          restart: {
+            from: NodePath.join(before, "ticket.ts"),
+            when: (fake) => (fake.projects[0]?.tasks[0]?.watches ?? 0) >= 2,
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.aristotle()!.projects.map((project) => project.tasks.length)).toEqual([1]);
+      expect(commands(ended.world).filter((command) => command === "submit")).toHaveLength(1);
+      // The wait it stopped may end under the old code, so the numbers show from the one after.
+      const waits = ended.steps.filter((step) => /^proof\/1\/watch\/\d+$/.test(step.name));
+      expect(waits.at(-1)!.title).toBe("Aristotle is at work: 1 still open");
+      expect(page(ended)?.steps).toContain("proof/1/result");
+      expect(named(ended, "proof/1/result").points).toContain("Proved: ring_push_in_bounds");
       expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });

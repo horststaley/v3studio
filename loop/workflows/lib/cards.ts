@@ -3,6 +3,8 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import { startOf } from "./proof.ts";
+
 /** The kinds of question, as a workflow's `asks` lists them. */
 export const ASKS = {
   pickup: "Pick up a ticket",
@@ -62,7 +64,7 @@ export interface AskLabel {
 }
 
 const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /** Whether to pick a ticket up: `build`, `always` (and ask for the permit), or `decline`. */
 export const pickup = (
@@ -129,6 +131,29 @@ export const permit = (
 };
 
 /**
+ * The merge question's title, and what its yes approves, which gives `why` whole when the title
+ * has no room for all of it: the proof's counts come last there.
+ */
+export const mergeWords = (asked: {
+  readonly ticket: string;
+  readonly why: string;
+  readonly note?: string;
+}) => {
+  const whole = `Merge ${asked.ticket}'s PR? ${asked.why}`;
+  const title = cut(whole, 200);
+  return {
+    title,
+    approves: [
+      "CI passed and both reviewers approved this head. Merge it once the gate passes.",
+      asked.note ?? "",
+      title === whole ? "" : asked.why,
+    ]
+      .filter((part) => part !== "")
+      .join(" "),
+  };
+};
+
+/**
  * The merge question for one head, under the name the warden reads. `merge` for the owner's
  * `Merge`, `hold` otherwise, `unaskable` when no body the warden takes can name the PR. The apps
  * show the run's pictures on it, each marked when taken at a commit other than `head`.
@@ -142,22 +167,22 @@ export const merge = (
     readonly why: string;
     /** More on what was approved, which the title, cut short, could lose. */
     readonly note?: string;
+    /** Pages to look at first, such as the proof's. */
+    readonly links?: ReadonlyArray<{ readonly label: string; readonly url: string }>;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
 ) => {
   const body = mergeBody(asked.pr, asked.base, asked.head);
   if (body === undefined) return Effect.succeed("unaskable" as const);
+  const words = mergeWords(asked);
   return Effect.map(
     T3.ask(mergeQuestion(asked.head), {
       kind: "merge",
       ...(label === undefined ? {} : { label }),
-      title: cut(`Merge ${asked.ticket}'s PR? ${asked.why}`, 200),
+      title: words.title,
       choices: [
-        {
-          value: "Merge",
-          description: `CI passed and both reviewers approved this head. Merge it once the gate passes.${asked.note === undefined || asked.note === "" ? "" : ` ${asked.note}`}`,
-        },
+        { value: "Merge", description: words.approves },
         { value: "Hold", description: "Don't merge it; the run stops." },
       ],
       data: {
@@ -167,6 +192,7 @@ export const merge = (
         body,
         pictures: { at: asked.head },
       },
+      links: asked.links ?? [],
       timeout: asked.timeout,
     }),
     (answer) => (chosen(answer) === "Merge" ? ("merge" as const) : ("hold" as const)),
@@ -345,7 +371,13 @@ export const proofQuestion = (
     readonly why: string;
     readonly timeout: Duration.Input;
   },
-  label?: AskLabel,
+  label?: AskLabel & {
+    /** What it came to, from the text that answers it, or undefined when no one did. */
+    readonly outcome?: (answer: string | undefined) => {
+      readonly text: string;
+      readonly points: ReadonlyArray<string>;
+    };
+  },
 ) => {
   const offered = [
     ...(asked.recommendation.trim() === "" ? [] : [asked.recommendation]),
@@ -354,10 +386,26 @@ export const proofQuestion = (
   const values = offered.map((_, index) =>
     index === 0 && asked.recommendation.trim() !== "" ? "Recommended" : `Choice ${index + 1}`,
   );
+  const saying = (
+    answer: Option.Option<{
+      readonly choice: string;
+      readonly reason?: string;
+      readonly asking?: string;
+    }>,
+  ) => {
+    const choice = chosen(answer);
+    if (choice === undefined || Option.isNone(answer)) return undefined;
+    if (choice === "Answer") return answer.value.reason;
+    return offered[values.indexOf(choice)];
+  };
+  const outcome = label?.outcome;
   return Effect.map(
     T3.ask(name, {
       kind: "proofQuestion",
-      ...(label === undefined ? {} : { label }),
+      label: {
+        ...label,
+        outcome: outcome === undefined ? () => undefined : (answer) => outcome(saying(answer)),
+      },
       title: cut(
         `Aristotle asks about ${asked.ticket}: ${asked.question.replace(/\s+/g, " ")}`,
         200,
@@ -372,12 +420,7 @@ export const proofQuestion = (
       },
       timeout: asked.timeout,
     }),
-    (answer) => {
-      const choice = chosen(answer);
-      if (choice === undefined || Option.isNone(answer)) return undefined;
-      if (choice === "Answer") return answer.value.reason;
-      return offered[values.indexOf(choice)];
-    },
+    saying,
   );
 };
 
@@ -394,7 +437,13 @@ export const proofLate = (
   Effect.map(
     T3.ask(name, {
       kind: "proofLate",
-      ...(label === undefined ? {} : { label }),
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Wait on"
+            ? `Waiting up to ${asked.waited} more for the proof`
+            : "Went on without the proof, which keeps running and may use more credits",
+      },
       title: cut(
         `Aristotle hasn't finished ${asked.ticket}'s proof in ${asked.waited}. Wait on?`,
         200,
