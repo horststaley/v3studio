@@ -264,7 +264,13 @@ const tally = (properties: ReadonlyArray<Property>) => {
   ]);
 };
 
-/** How a run ended, in a line: what the merge question and the step's outcome say. */
+/** What a proof asked and got no answer to, by number, after how it ended. */
+const unanswered = (result: View) => {
+  const left = result.left?.length ?? 0;
+  return left === 0 ? "" : ` It asked ${count(left, "question", "questions")} nobody answered.`;
+};
+
+/** How a run ended, in a line: what the PR's comment opens with. */
 export const resultLine = (result: View) => {
   const proved = ofOutcome(result, "proved").length;
   const refuted = ofOutcome(result, "refuted").length;
@@ -276,7 +282,7 @@ export const resultLine = (result: View) => {
     result.status === "COMPLETE"
       ? ""
       : ` The run ended ${result.status.toLowerCase().replaceAll("_", " ")}.`;
-  return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${before}${ended}`;
+  return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${before}${ended}${unanswered(result)}`;
 };
 
 /** Each list on the PR's comment keeps to this many properties, and each why to this long. */
@@ -324,7 +330,7 @@ export const mergeLine = (result: View) => {
     result.status === "COMPLETE"
       ? ""
       : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
-  return `Aristotle: ${ended}${countedResult(result)}.`;
+  return `Aristotle: ${ended}${countedResult(result)}.${unanswered(result)}`;
 };
 
 /** The PR's comment on a run's result: what was proved, refuted and left open, and on what terms. */

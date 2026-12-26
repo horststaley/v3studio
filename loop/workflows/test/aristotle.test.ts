@@ -141,6 +141,24 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("answers only a proof it knows is under way, and looks again at any other", () =>
+    Effect.gen(function* () {
+      for (const [underWay, state, went] of [
+        ["QUEUED", "asked", "answered"],
+        ["UNKNOWN", "running", "unsent"],
+        ["ARCHIVING", "running", "unsent"],
+      ] as const) {
+        const run = yield* started([
+          { ...proved, questions: [{ id: "q-1", content: "Why?" }], underWay },
+        ]);
+        const { config, project, task } = run;
+        const watched = yield* aristotle.watch(config, project, task, 5000);
+        const sent = yield* aristotle.answerWorking(config, project, task, "q-1", "So.");
+        expect([underWay, watched.state, sent]).toEqual([underWay, state, went]);
+      }
+    }),
+  );
+
   it.live("cuts nothing Aristotle wrote in the middle of an emoji", () =>
     Effect.gen(function* () {
       const long = (max: number) => `${"a".repeat(max - 2)}😀tail`;

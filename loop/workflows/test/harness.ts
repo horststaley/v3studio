@@ -268,6 +268,10 @@ export interface FakeTask {
   readonly endsAsking?: number;
   /** Its first watch gives its questions only as the watch's time runs out. */
   readonly asksLate?: boolean;
+  /** Its first this many watches each find one more question, after a moment. */
+  readonly asksAnew?: number;
+  /** The status it has while under way, `IN_PROGRESS` unless given. */
+  readonly underWay?: string;
   /** A conversation project's proof that stops halfway to wait for its answers. */
   readonly stopsToWait?: boolean;
   /** Its questions take no answer any more. */

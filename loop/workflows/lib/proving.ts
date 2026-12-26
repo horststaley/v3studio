@@ -733,6 +733,8 @@ const prove = Effect.fn("prove")(function* (
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;
+  // Whether this wait already ran past its time once for a look after a question.
+  let looked = false;
   let asked = 0;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
@@ -927,9 +929,11 @@ const prove = Effect.fn("prove")(function* (
           break;
         }
       }
-      if (watched.looks === true && fresh.length > 0) {
-        // It may have ended meanwhile, so the next watch looks before the owner is asked.
-        waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+      if (watched.looks === true && fresh.length > 0 && waited >= waitMs && !looked) {
+        // It may have ended meanwhile, so the next watch looks before the owner is asked: once a
+        // wait, or a proof that goes on asking would never reach them.
+        waited = Math.max(0, waitMs - quietMs);
+        looked = true;
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.
@@ -942,6 +946,7 @@ const prove = Effect.fn("prove")(function* (
       // Going on leaves the proof running: the loop never stops an Aristotle run.
       if (!on) return { kind: "left", sent } satisfies Proven;
       waited = 0;
+      looked = false;
     }
   }
 });

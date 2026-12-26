@@ -461,7 +461,7 @@ describe("proving a PR with Aristotle", () => {
     NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
     const path = NodePath.join(folder, "lib", "aristotle.ts");
     const source = NodeFS.readFileSync(path, "utf8");
-    const now = 'if (!ENDED.has(status)) return { state: "asked", questions };';
+    const now = 'if (WORKING.has(status)) return { state: "asked", questions };';
     if (!source.includes(now)) throw new Error(`aristotle.ts no longer has ${now}`);
     NodeFS.writeFileSync(path, source.replace(now, 'return { state: "asked", questions };'));
     // Nor did its watches say that the next one looks before the owner is asked to wait on.
@@ -558,6 +558,32 @@ describe("proving a PR with Aristotle", () => {
     expect(leftAlone(ended, OPEN.slice(0, 1))).toBe("Aristotle: 1 proved, 1 question unanswered");
     expect(steps(ended)).not.toContain("proof/1/late/1");
     expect(steps(ended)).not.toContain("proof/1/reply/1");
+  });
+
+  it("asks whether to wait on once a wait has run out, also of a proof that keeps asking", async () => {
+    const late: Array<string> = [];
+    const ended = await runTicket(
+      proving({
+        aristotle: { script: [{ ...proved(), asksAnew: 60 }] },
+        prove: { wait: "1 second", watch: "1 second" },
+        agent: (turn) =>
+          turn.step.startsWith("proof/1/answer/")
+            ? { decision: "answer", answer: "No.", why: "The ticket says so." }
+            : undefined,
+        answer: (name) => {
+          if (name === "proof/1/ask") return "Prove it";
+          if (!name.startsWith("proof/1/late/")) return undefined;
+          late.push(name);
+          // The first time it waits on, for another whole wait.
+          return late.length === 1 ? "Wait on" : "Go on without it";
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(late).toHaveLength(2);
+    const answers = ended.world.turns.filter((turn) => turn.step.startsWith("proof/1/answer/"));
+    expect(answers.length).toBeGreaterThan(2);
+    expect(answers.length).toBeLessThan(60);
   });
 
   it("goes on with a run that an older version asked whether to wait on", async () => {

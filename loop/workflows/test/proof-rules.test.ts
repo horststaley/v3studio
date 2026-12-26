@@ -577,9 +577,17 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(resultOutcome({ ...result, properties: [], left: ["a?", "b?"] }).text).toBe(
       "Aristotle: no property has a result, 2 questions unanswered",
     );
-    // The merge question's line and the pull request's comment stay as they were.
+    // The merge question's line and the pull request's comment say how many, and no more.
     const left = { ...result, left: ["May I fix it?"] };
-    expect(mergeLine(left)).toBe(mergeLine(result));
+    expect(mergeLine(left)).toBe(`${mergeLine(result)} It asked 1 question nobody answered.`);
+    const comment = resultComment(
+      { head: "b".repeat(40), files: ["src/a.c"] },
+      { ...left, left: ["May I fix it?", "Why?"], status: "OUT_OF_BUDGET" },
+    );
+    expect(comment).toContain(
+      "of 3 properties. The run ended out of budget. It asked 2 questions nobody answered.\n",
+    );
+    expect(comment).not.toContain("May I fix it?");
     // With no room to spare, each is still there, and so is what the first refuted one came to.
     const full = resultOutcome({
       ...left,
