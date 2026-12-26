@@ -5116,23 +5116,31 @@ it.effect("a step can show only while it runs, and link to the page it's about",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a link to anything but a web page is refused, saying what is wrong", () =>
+it.effect("a link to anything but a web page, or without a title, is refused, saying so", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
     const linking = workflow(
       "linking",
-      { version: 1, payload: Schema.Struct({}), returns: Schema.Void },
-      () => step("open", { returns: Schema.Void, ...once }, link("ftp://proofs.example", "Proof")),
+      {
+        version: 1,
+        payload: Schema.Struct({ url: Schema.String, title: Schema.optional(Schema.String) }),
+        returns: Schema.Void,
+      },
+      ({ url, title }) =>
+        step("open", { returns: Schema.Void, ...once }, link(url, title as string)),
     );
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const { runId } = yield* workflows.start("linking", {}, { idempotencyKey: "l1" });
-        const paused = yield* workflows.waitFor(runId, status("paused"));
-        assert.match(
-          paused.detail ?? "",
-          /link takes .*"ftp:\/\/proofs.example" is not a web address/,
-        );
+        for (const [payload, given] of [
+          [{ url: "ftp://proofs.example", title: "Proof" }, '"ftp://proofs.example" and "Proof"'],
+          [{ url: "https://proofs.example" }, '"https://proofs.example" and "undefined"'],
+        ] as const) {
+          const { runId } = yield* workflows.start("linking", payload, { idempotencyKey: given });
+          const paused = yield* workflows.waitFor(runId, status("paused"));
+          assert.include(paused.detail ?? "", "link takes a web address and a title");
+          assert.include(paused.detail ?? "", `it was given ${given}`);
+        }
       }),
       [linking],
     );

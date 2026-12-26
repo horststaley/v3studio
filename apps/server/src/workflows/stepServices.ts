@@ -324,10 +324,22 @@ export const forStep = (
 /**
  * Keep a web page the running step is about, which the step and its run then link to as `title`.
  * Only for a person to read, so one that can't be kept never fails the step; an address that isn't
- * a web page's is the workflow file's own mistake, and does.
+ * a web page's, or no title, is the workflow file's own mistake, and does.
  */
 export const link = (url: string, title: string): Effect.Effect<void, never, InStep> =>
-  Effect.suspend(() => noteReference({ ...subjectReference("link", url), title }));
+  Effect.suspend(() => {
+    if (
+      typeof url !== "string" ||
+      !/^https?:$/.test(URL.parse(url)?.protocol ?? "") ||
+      typeof title !== "string" ||
+      title.trim() === ""
+    ) {
+      throw new Error(
+        `link takes a web address and a title, such as link("https://ci.example/7", "The build"); it was given "${String(url)}" and "${String(title)}".`,
+      );
+    }
+    return noteReference({ ...subjectReference("link", url), title });
+  });
 
 export const layerKeyValues = Layer.effect(
   KeyValues,

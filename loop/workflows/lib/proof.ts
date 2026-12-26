@@ -401,9 +401,10 @@ export const offerOutcome =
     offer.worth
       ? {
           text: `${who} offered ${count(offer.properties.length, "property", "properties")} of ${offer.files.join(", ")} to prove`,
-          points: inFull(offer.properties, POINTS),
+          // The builder's own words, before the check of what would go to Aristotle.
+          points: inFull(offer.properties.map(scrub), POINTS),
         }
-      : `${who} found nothing worth proving: ${offer.why}`;
+      : `${who} found nothing worth proving: ${scrub(offer.why)}`;
 
 // The points the server keeps under a line, and the characters of each.
 const POINTS = 12;
@@ -429,7 +430,10 @@ const filesLine = (files: ReadonlyArray<string>) => {
 export const proveTask = (offered: Offered) => {
   const { files, context, properties } = offered;
   const lists = (most: number) => [
-    ...(files.length > 1 ? inPoints(`The files: ${files.join(", ")}`, most) : []),
+    // One short path is on the row already.
+    ...(files.join().length > LINE || files.length > 1
+      ? inPoints(`${files.length > 1 ? "The files" : "The file"}: ${files.join(", ")}`, most)
+      : []),
     ...(context.length > 0
       ? inPoints(`Sent with them, unchanged: ${context.join(", ")}`, most)
       : []),
@@ -602,7 +606,8 @@ const wholeIn = (
   room: number,
 ): ReadonlyArray<string> | undefined => {
   for (let own = Math.min(properties.length, room); own >= 0; own--) {
-    const shared = own === properties.length ? "" : `Also: ${properties.slice(own).join("; ")}`;
+    const rest = properties.slice(own).join("; ");
+    const shared = own === 0 || rest === "" ? rest : `Also: ${rest}`;
     const points = [...properties.slice(0, own), shared].flatMap((text) =>
       inPoints(text, room + 1),
     );
@@ -647,6 +652,17 @@ export const ownerOutcome = (question: string, answer: string | undefined) =>
         "No one answered, so Aristotle goes on without one and may leave what depends on it unresolved.",
       ])
     : asking(question, "You", [`You, the owner, answered: ${answer}`]);
+
+/** Why what Aristotle refuted at `head` didn't go back to the builder, if the PR changed since. */
+export const refutedLater = (
+  pull: { readonly state: "open" | "closed" | "merged"; readonly head: string },
+  head: string,
+) =>
+  pull.state !== "open"
+    ? `The pull request was ${pull.state} meanwhile, so what Aristotle refuted didn't go back to the builder`
+    : pull.head !== head
+      ? "The pull request moved on, so what Aristotle refuted didn't go back to the builder"
+      : undefined;
 
 /** How sending an answer went; `answered` needs no line of its own. */
 export const replyOutcome = (question: string) => (sent: string) => {

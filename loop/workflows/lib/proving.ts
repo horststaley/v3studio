@@ -801,11 +801,8 @@ const prove = Effect.fn("prove")(function* (
           label: {
             title: "Reading the pull request again",
             group,
-            outcome: (read) =>
-              read.state === "open" && read.head === head
-                ? undefined
-                : "The pull request moved on, so what Aristotle refuted didn't go back to the builder",
-            bookkeeping: (read) => read.state === "open" && read.head === head,
+            outcome: (read) => proof.refutedLater(read, head),
+            bookkeeping: (read) => proof.refutedLater(read, head) === undefined,
           },
         },
         github.readPull(p.github, p.repo, ctx.number),

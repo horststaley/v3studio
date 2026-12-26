@@ -14,6 +14,7 @@ import {
   provable,
   proofPrompt,
   proveTask,
+  refutedLater,
   refutedPoints,
   replyOutcome,
   resultComment,
@@ -335,6 +336,15 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(kept.length).toBeLessThanOrEqual(12);
     const said = kept.join(" ");
     expect(numbered.every((_, n) => said.includes(`end-${n}`))).toBe(true);
+    // They share points from the first where even it has none to itself, and then nothing is before.
+    const none = all(Array.from({ length: 3 }, () => long.slice(0, 2400).repeat(3)));
+    expect([none.length <= 12, none[0]!.startsWith("every index")]).toEqual([true, true]);
+    // The one row cuts a long path, so its sheet has it whole.
+    const path = `src/${"deep/".repeat(30)}ring.c`;
+    expect(proveTask({ ...offered, files: [path], context: [] }).points).toEqual([
+      "one",
+      `The file: ${path}`,
+    ]);
     // So do long lists of files, which give way only to the properties.
     const files = Array.from({ length: 50 }, (_, n) => `src/${"deep/".repeat(18)}file-${n}.c`);
     const listed = proveTask({ ...offered, files, context: files, properties: ["one"] }).points;
@@ -346,6 +356,26 @@ describe("how a proof reads in the Workflows tab", () => {
     }
     const cut = all(Array.from({ length: 40 }, () => long));
     expect([cut.length, cut[9]!.endsWith("…")]).toEqual([12, true]);
+  });
+
+  it("never shows what the builder offered with text shaped like a secret in it", () => {
+    const token = `ghp_${"a1B2".repeat(10)}`;
+    const offer = { files: ["src/a.c"], properties: [`${token} never leaks`], why: `Has ${token}` };
+    for (const worth of [true, false]) {
+      const said = JSON.stringify(offerOutcome("The builder")({ ...offer, worth }));
+      expect(said).toContain("[removed]");
+      expect(said).not.toContain(token);
+    }
+  });
+
+  it("says why what it refuted didn't go back to the builder", () => {
+    const [head, next] = ["a".repeat(40), "b".repeat(40)];
+    expect(refutedLater({ state: "open", head }, head)).toBeUndefined();
+    expect(refutedLater({ state: "open", head: next }, head)).toMatch(
+      /^The pull request moved on,/,
+    );
+    expect(refutedLater({ state: "merged", head }, head)).toMatch(/^The pull request was merged /);
+    expect(refutedLater({ state: "closed", head: next }, head)).toMatch(/ was closed meanwhile,/);
   });
 
   it("says how far it is, when that last changed and how long it has taken", () => {
