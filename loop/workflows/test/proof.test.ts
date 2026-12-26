@@ -1438,6 +1438,23 @@ describe("proving a PR with Aristotle", () => {
         "That proof had ended by the last look.",
       ],
       [
+        "ended with no property",
+        { second: { result: { ...proved().result!, properties: [] }, endsAsking: 0 } },
+        "That proof had ended by the last look.",
+      ],
+      [
+        // It reads COMPLETE, over the first proof's settled properties.
+        "stopped for an answer",
+        {
+          second: {
+            ...proved(),
+            stopsToWait: true,
+            questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+          },
+        },
+        "Aristotle didn't say whether that proof is still working.",
+      ],
+      [
         "Aristotle says nothing of",
         { looks: "limited" },
         "Aristotle didn't say whether that proof is still working.",

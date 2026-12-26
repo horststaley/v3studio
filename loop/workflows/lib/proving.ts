@@ -489,6 +489,7 @@ const confirm = Effect.fn("confirm")(function* (
   changed: ReadonlyArray<string>,
   sent: Sent,
   since: { readonly updated: string | null } | undefined,
+  earlier: ReadonlyArray<string> | null,
 ) {
   const gathered = yield* gather(ctx, head, offer, changed);
   if (gathered.state === "refused") return gathered.problems.join("; ");
@@ -504,7 +505,7 @@ const confirm = Effect.fn("confirm")(function* (
     // Read before the files, so a proof that ended has them looked at once more after its end.
     const end =
       waited >= most
-        ? yield* aristotle.standsNow(ctx.config, sent.project, sent.task, since)
+        ? yield* aristotle.standsNow(ctx.config, sent.project, sent.task, since, earlier)
         : undefined;
     const [took, held] = yield* Effect.timed(
       aristotle.holds(ctx.config, sent.project, gathered.read),
@@ -734,6 +735,7 @@ const prove = Effect.fn("prove")(function* (
   // A conversation project's one task keeps its id from run to run.
   const reused =
     to.kind === "continue" && sent.task !== null && to.before.tasks.includes(sent.task);
+  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
   if (started.files.kind === "unsure") {
     missing = yield* step(
       name("confirm"),
@@ -754,6 +756,7 @@ const prove = Effect.fn("prove")(function* (
         files.changed,
         sent,
         reused && to.kind === "continue" ? to.earlier : undefined,
+        earlier,
       ),
     );
   }
@@ -764,7 +767,6 @@ const prove = Effect.fn("prove")(function* (
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const before = to.kind === "continue" ? to.before.properties : [];
-  const earlier = to.kind === "continue" ? (to.before.questions ?? null) : [];
   let progress: ProofProgress | undefined;
   const handled = new Set<string>();
   let waited = 0;

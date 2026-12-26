@@ -644,26 +644,36 @@ const standOf = (reply: Record<string, unknown> | undefined): Stands => {
 
 /**
  * Whether the task works or has ended, with its page, waiting for nothing. `since` is when a
- * conversation project's one task last changed before this proof: one that hasn't moved past it
- * still shows its last run, so it's `unknown`, as when the CLI doesn't answer.
+ * conversation project's one task last changed before this proof, and `earlier` the questions it
+ * had open then, null if unknown.
  */
 export const standsNow = (
   config: AristotleConfig,
   project: string,
   task: string | null,
   since: { readonly updated: string | null } | undefined,
+  earlier: ReadonlyArray<string> | null,
 ) =>
   attempt(async (signal): Promise<{ readonly stands: Stands; readonly url: string | null }> => {
     const reply = await look(config, project, task, signal);
+    const url = reply === undefined ? null : pageOf(reply);
+    const status = text(field(field(reply, "task"), "status"));
+    if (WORKING.has(status)) return { stands: "working", url };
     const updated = text(field(field(reply, "task"), "last_updated_at")) || null;
-    const stands = standOf(reply);
-    return {
-      stands:
-        stands === "ended" && since !== undefined && !newer(updated, since.updated)
-          ? "unknown"
-          : stands,
-      url: reply === undefined ? null : pageOf(reply),
-    };
+    // One that hasn't moved past `since` still shows its last run.
+    if (!ENDED.has(status) || (since !== undefined && !newer(updated, since.updated))) {
+      return { stands: "unknown", url };
+    }
+    // The CLI also says a conversation project's task completed when it stopped for an answer. Its
+    // properties, by which `standOf` tells, are the earlier proofs' too, so an open question decides.
+    const conversation =
+      field(field(reply, "task"), "agent_task_id") === field(reply, "project_id");
+    if (!conversation || !["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status)) {
+      return { stands: "ended", url };
+    }
+    const open = await openQuestions(config, project, task, signal);
+    const answered = open?.every(({ id }) => earlier?.includes(id) === true) === true;
+    return { stands: answered ? "ended" : "unknown", url };
   }).pipe(Effect.orElseSucceed(() => ({ stands: "unknown" as const, url: null })));
 
 /** The questions of the task with no answer, or null when the CLI doesn't list them. */
