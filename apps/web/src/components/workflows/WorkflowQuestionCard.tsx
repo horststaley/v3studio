@@ -292,6 +292,14 @@ export function WorkflowQuestionCard({
           ))}
         </div>
       )}
+      {question.advice === undefined ? null : (
+        <p className="mt-2 rounded-md border border-dashed border-border px-2 py-1.5 text-xs break-words text-muted-foreground">
+          <span className="font-medium text-foreground">
+            <T>The project's dispatcher advises:</T>
+          </span>{" "}
+          {question.advice.text}
+        </p>
+      )}
       <div className="mt-2.5 flex flex-wrap items-start gap-2">
         {view.choices.map((choice, index) => (
           <div key={choice.value} className="flex flex-col items-start gap-1">

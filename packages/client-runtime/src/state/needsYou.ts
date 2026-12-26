@@ -11,6 +11,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   readWorkflowQuestion,
   workflowReferenceIssue,
+  workflowReferenceThreadId,
   workflowReferenceLabel,
   workflowReferencePullRequest,
 } from "../workflows.ts";
@@ -76,6 +77,14 @@ function runSubject(run: WorkflowRun | null): {
 } {
   const reference = run?.subject;
   if (reference === undefined) return { subject: null, projectId: null };
+  // A dispatcher's proposal is about its thread and names the project it was made for, which
+  // stays when the thread moves; its thread is no chip of its own. Other thread subjects keep theirs.
+  if (workflowReferenceThreadId(reference) !== null) {
+    const address = reference.address as { readonly projectId?: unknown };
+    if (typeof address.projectId === "string") {
+      return { subject: null, projectId: address.projectId as ProjectId };
+    }
+  }
   const address = workflowReferenceIssue(reference) ?? workflowReferencePullRequest(reference);
   return {
     subject: {
@@ -239,4 +248,61 @@ export function createNeedsYouAtoms(input: {
     get(workflowsAtom).some((workflows) => workflows.snapshot === undefined),
   ).pipe(Atom.withLabel("needs-you:pending"));
   return { itemsAtom, unlistedAtom, countAtom, pendingAtom };
+}
+
+/**
+ * How a dispatcher thread's list of its project's questions folds: open at first, then as the
+ * reader leaves it while the thread is open. Nothing about it is saved.
+ */
+export interface DispatcherQuestionsFold {
+  readonly open: boolean;
+  /** The keys of the questions open when the fold last looked. */
+  readonly seen: ReadonlyArray<string>;
+}
+
+export const dispatcherQuestionsFold = (keys: ReadonlyArray<string>): DispatcherQuestionsFold => ({
+  open: true,
+  seen: keys,
+});
+
+/**
+ * The fold once the open questions are `keys`: a question it hasn't seen opens it again, and one
+ * that comes while the owner types waits unseen until they stop. Returns `fold` while nothing changed.
+ */
+export function dispatcherQuestionsFoldWith(
+  fold: DispatcherQuestionsFold,
+  keys: ReadonlyArray<string>,
+  typing: boolean,
+): DispatcherQuestionsFold {
+  const fresh = keys.some((key) => !fold.seen.includes(key));
+  if (fresh && !typing) return { open: true, seen: keys };
+  const seen = fold.seen.filter((key) => keys.includes(key));
+  return seen.length === fold.seen.length ? fold : { open: fold.open, seen };
+}
+
+/** Whether the cards show: the fold is open and the owner isn't typing on a phone. */
+export const dispatcherQuestionsShown = (fold: DispatcherQuestionsFold, typing: boolean) =>
+  fold.open && !typing;
+
+/**
+ * The questions a dispatcher thread shows: its project's, and those of runs about the thread
+ * itself, such as its proposals after the thread moved to another project.
+ */
+export function dispatcherThreadQuestions(
+  items: ReadonlyArray<NeedsYouItem>,
+  thread: {
+    readonly id: string;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+  },
+): ReadonlyArray<NeedsYouQuestion> {
+  return items.filter(
+    (item): item is NeedsYouQuestion =>
+      item.kind === "question" &&
+      ((item.projectId === thread.projectId &&
+        item.projectEnvironmentId === thread.environmentId) ||
+        (item.environmentId === thread.environmentId &&
+          item.run?.subject !== undefined &&
+          workflowReferenceThreadId(item.run.subject) === thread.id)),
+  );
 }

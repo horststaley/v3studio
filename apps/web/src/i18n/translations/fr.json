@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question a besoin de vous"],
+        "other": [["count"], " questions ont besoin de vous"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution s'est terminée ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Le désactiver puis le réactiver dans les réglages de la boucle lance une nouvelle exécution."
+  ],
+  "d25bd9212e0711c1": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution a été mise en pause ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Reprenez l'exécution depuis sa page, ou désactivez puis réactivez le répartiteur dans les réglages de la boucle pour en lancer une nouvelle."
+  ],
+  "2d5d62ad8e224d1b": "Questions que les exécutions de ce projet vous posent",
+  "bc7fe2453e1828ba": "Le répartiteur du projet conseille :",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",

@@ -110,6 +110,16 @@ export function WorkflowQuestionCard(props: {
           onPress={() => void tryOpenExternalUrl(link.url)}
         />
       ))}
+      {question.advice === undefined ? null : (
+        <View className="rounded-lg border border-dashed border-border px-3 py-2">
+          <Text className="text-xs text-foreground-muted">
+            <Text className="font-t3-medium text-xs text-foreground">
+              <T>The project's dispatcher advises:</T>
+            </Text>{" "}
+            {question.advice.text}
+          </Text>
+        </View>
+      )}
       <View className="gap-2 pt-1">
         {view.choices.map((choice, index) => (
           <View key={choice.value} className="gap-1">

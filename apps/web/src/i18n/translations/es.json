@@ -1,4 +1,32 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pregunta te necesita"],
+        "other": [["count"], " preguntas te necesitan"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "El despachador de este proyecto está activado pero no se ejecuta: su ejecución terminó ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Desactivarlo y activarlo en los ajustes del loop inicia una nueva ejecución."
+  ],
+  "d25bd9212e0711c1": [
+    "El despachador de este proyecto está activado pero no se ejecuta: su ejecución se pausó ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Reanuda la ejecución desde su página, o desactiva y activa el despachador en los ajustes del loop para iniciar una nueva."
+  ],
+  "2d5d62ad8e224d1b": "Preguntas que te hacen las ejecuciones de este proyecto",
+  "bc7fe2453e1828ba": "El despachador del proyecto aconseja:",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",

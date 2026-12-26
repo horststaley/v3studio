@@ -330,6 +330,11 @@ export const WorkflowQuestion = Schema.Struct({
   thread: Schema.NullOr(
     Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
   ),
+  /**
+   * One line a project's dispatcher added under this asking, shown as its own and never as an
+   * answer. Absent when it added none.
+   */
+  advice: Schema.optional(Schema.Struct({ text: Schema.String, at: Schema.String })),
 });
 export type WorkflowQuestion = typeof WorkflowQuestion.Type;
 

@@ -143,6 +143,16 @@ export class Workflows extends Context.Service<
       name: string,
       options: { readonly by: string; readonly reason?: string | undefined },
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
+    /**
+     * Put one line under a run's open question, as a dispatcher's advice: lists show it under the
+     * question until it closes, and it answers nothing. `not_open` when that asking isn't open.
+     */
+    readonly advise: (
+      runId: string,
+      name: string,
+      asking: string,
+      text: string,
+    ) => Effect.Effect<"advised" | "not_open", WorkflowError>;
     readonly get: (runId: string) => Effect.Effect<
       {
         readonly run: WorkflowStore.WorkflowRun;
@@ -246,6 +256,7 @@ export const disabled = Workflows.of({
   resume: refuse,
   cancel: refuse,
   withdraw: refuse,
+  advise: refuse,
   get: Effect.fn("Workflows.get")(function* (runId) {
     return yield* new WorkflowRunNotFoundError({ runId });
   }),
@@ -328,6 +339,7 @@ export const off = Workflows.of({
   resume: refuseOff,
   cancel: refuseOff,
   withdraw: refuseOff,
+  advise: refuseOff,
   get: refuseOff,
   list: refuseOff,
   about: refuseOff,

@@ -6,6 +6,7 @@ import type {
   WorkflowSettingsGroup,
   WorkflowSettingsProblem,
   WorkflowSettingsValues,
+  WorkflowRun,
 } from "@t3tools/contracts";
 
 export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
@@ -354,3 +355,54 @@ export const startingValues = (
     entries,
   };
 };
+
+/** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
+const LOOP_SETTINGS = "loop";
+/** How long a dispatcher's ended run may go without a next one before it reads as stopped. */
+const DISPATCHER_NEXT_RUN_WITHIN_MS = 3 * 60_000;
+
+/** The workflow of a project's dispatcher runs, which `loop/workflows` declares. */
+const DISPATCHER_WORKFLOW = "loop-dispatcher";
+/** How `loop/workflows` titles a dispatcher run: by the loop's entry for its project. */
+const DISPATCHER_TITLE = /^(.*)'s dispatcher$/;
+
+/**
+ * Whether `projectId`'s dispatcher is on and not running: its thread's `run` isn't going and no
+ * other of its `runs` is (one waiting for the thread, or one in a newer thread). Says since when,
+ * whether it paused, and from when (epoch ms) to say so: an ended run's next one is a minute away.
+ */
+export function dispatcherStopped(
+  groups: ReadonlyArray<WorkflowSettingsGroup>,
+  projectId: string,
+  run: Pick<WorkflowRun, "status" | "endedAt" | "updatedAt" | "title">,
+  runs: ReadonlyArray<Pick<WorkflowRun, "workflow" | "status" | "title">>,
+): { readonly paused: boolean; readonly since: string; readonly fromMs: number } | null {
+  const loop = groups.find((group) => group.declaration.name === LOOP_SETTINGS);
+  const names = Object.entries(loop?.values.entries ?? {}).flatMap(([name, entry]) =>
+    entry.on && entry.values.dispatcher === true && entry.values.project === projectId
+      ? [name]
+      : [],
+  );
+  // One not titled yet may be this project's.
+  const ours = (one: Pick<WorkflowRun, "title">) => {
+    const entry = DISPATCHER_TITLE.exec(one.title)?.[1];
+    return entry === undefined || names.includes(entry);
+  };
+  // A thread moved from another project still names that project's run.
+  if (names.length === 0 || !ours(run) || run.status === "running" || run.status === "waiting") {
+    return null;
+  }
+  const another = runs.some(
+    (one) =>
+      one.workflow === DISPATCHER_WORKFLOW &&
+      (one.status === "running" || one.status === "waiting") &&
+      ours(one),
+  );
+  if (another) return null;
+  const since = run.endedAt ?? run.updatedAt;
+  return {
+    paused: run.status === "paused",
+    since,
+    fromMs: run.status === "completed" ? Date.parse(since) + DISPATCHER_NEXT_RUN_WITHIN_MS : 0,
+  };
+}

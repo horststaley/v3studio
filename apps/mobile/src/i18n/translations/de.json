@@ -1,4 +1,31 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Frage braucht dich"],
+        "other": [["count"], " Fragen brauchen dich"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf endete ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Aus- und wieder Einschalten in den Loop-Einstellungen startet einen neuen Lauf."
+  ],
+  "d25bd9212e0711c1": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf wurde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " angehalten. Setze den Lauf auf seiner Seite fort oder schalte den Dispatcher in den Loop-Einstellungen aus und wieder an, um einen neuen zu starten."
+  ],
+  "bc7fe2453e1828ba": "Der Dispatcher des Projekts rät:",
   "50b334d6f70f8d11": "Originalaudio",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",

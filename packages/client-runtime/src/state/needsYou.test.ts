@@ -9,6 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
+  dispatcherQuestionsFold,
+  dispatcherQuestionsFoldWith,
+  dispatcherQuestionsShown,
+  dispatcherThreadQuestions,
   needsYouItems,
   needsYouQuestionKey,
   needsYouThreadKey,
@@ -158,6 +162,60 @@ describe("needsYouItems", () => {
     expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: laptop, subject: null });
   });
 
+  it("names a proposal's project as it was made, with no chip, even after its thread moved", () => {
+    const [item] = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [
+              run("run-3", {
+                kind: "thread",
+                key: "dispatcher",
+                address: { threadId: "dispatcher", projectId: lumen },
+                title: "",
+                url: null,
+              }),
+            ],
+            questions: [question("run-3")],
+          },
+        },
+      ],
+      // Its thread now in another project.
+      threads: [shell("dispatcher", { projectId: quill })],
+    });
+    expect(item).toMatchObject({ projectId: lumen, projectEnvironmentId: studio, subject: null });
+  });
+
+  it("keeps an ordinary thread subject as it was, with no project", () => {
+    const [item] = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [
+              run("run-4", {
+                kind: "thread",
+                key: "elsewhere",
+                address: { threadId: "elsewhere" },
+                title: "",
+                url: null,
+              }),
+            ],
+            questions: [question("run-4")],
+          },
+        },
+      ],
+      threads: [shell("elsewhere", { projectId: quill })],
+    });
+    expect(item).toMatchObject({
+      projectId: null,
+      subject: { label: "thread", title: "", url: null },
+    });
+  });
+
   it("leaves out archived threads, and a child's request rolled up on its parent", () => {
     const items = needsYouItems({
       workflows: [],
@@ -189,5 +247,84 @@ describe("needsYouUnlisted", () => {
         { environmentId: laptop, snapshot: undefined },
       ]),
     ).toBe(3);
+  });
+});
+
+describe("dispatcherQuestionsFold", () => {
+  const folded = (seen: ReadonlyArray<string>) => ({ open: false, seen });
+
+  it("starts open and stays as the reader leaves it while the questions stay the same", () => {
+    const fold = dispatcherQuestionsFold(["a", "b"]);
+    expect(fold.open).toBe(true);
+    expect(dispatcherQuestionsFoldWith(fold, ["b", "a"], false)).toBe(fold);
+    const closed = folded(["a", "b"]);
+    expect(dispatcherQuestionsFoldWith(closed, ["a", "b"], false)).toBe(closed);
+  });
+
+  it("opens again for a new question, but not while the owner types", () => {
+    expect(dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], false)).toEqual({
+      open: true,
+      seen: ["a", "b"],
+    });
+    // One that comes while the owner types waits unseen, and opens the list once they stop.
+    const typed = dispatcherQuestionsFoldWith(folded(["a"]), ["a", "b"], true);
+    expect(typed).toEqual({ open: false, seen: ["a"] });
+    expect(dispatcherQuestionsFoldWith(typed, ["a", "b"], true)).toBe(typed);
+    expect(dispatcherQuestionsFoldWith(typed, ["a", "b"], false)).toEqual({
+      open: true,
+      seen: ["a", "b"],
+    });
+  });
+
+  it("stays folded when a question closes, typing or not", () => {
+    for (const typing of [false, true]) {
+      expect(dispatcherQuestionsFoldWith(folded(["a", "b"]), ["a"], typing)).toEqual({
+        open: false,
+        seen: ["a"],
+      });
+    }
+  });
+
+  it("hides the cards while the owner types, and shows them again after", () => {
+    const fold = dispatcherQuestionsFold(["a"]);
+    expect(dispatcherQuestionsShown(fold, true)).toBe(false);
+    expect(dispatcherQuestionsShown(fold, false)).toBe(true);
+    expect(dispatcherQuestionsShown(folded(["a"]), false)).toBe(false);
+  });
+});
+
+describe("dispatcherThreadQuestions", () => {
+  const proposal = run("run-p", {
+    kind: "thread",
+    key: "dispatcher",
+    address: { threadId: "dispatcher", projectId: lumen },
+    title: "",
+    url: null,
+  });
+  const items = needsYouItems({
+    workflows: [
+      {
+        environmentId: studio,
+        snapshot: {
+          workflows: [],
+          runs: [run("run-1", issueSubject), proposal, run("run-q")],
+          questions: [question("run-1"), question("run-p"), question("run-q")],
+        },
+      },
+    ],
+    threads: [shell("waiting", { projectId: quill, hasPendingApprovals: true })],
+  });
+
+  it("shows its project's questions, and its own proposals wherever its thread now is", () => {
+    const shown = (id: string, projectId: ProjectId, environmentId = studio) =>
+      dispatcherThreadQuestions(items, { id, environmentId, projectId }).map(
+        (item) => item.question.runId,
+      );
+    expect(shown("dispatcher", lumen)).toEqual(["run-1", "run-p"]);
+    // Moved to another project, it still shows the proposal it made, but not the old project's.
+    expect(shown("dispatcher", quill)).toEqual(["run-p"]);
+    // Another dispatcher thread of the first project shows its questions; no thread's request.
+    expect(shown("other", lumen)).toEqual(["run-1", "run-p"]);
+    expect(shown("dispatcher", lumen, laptop)).toEqual([]);
   });
 });

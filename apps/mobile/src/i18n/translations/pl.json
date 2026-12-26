@@ -1,4 +1,33 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pytania czekają na ciebie"],
+        "many": [["count"], " pytań czeka na ciebie"],
+        "one": [["count"], " pytanie czeka na ciebie"],
+        "other": [["count"], " pytania czeka na ciebie"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg zakończył się ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wyłączenie i włączenie go w ustawieniach pętli uruchamia nowy przebieg."
+  ],
+  "d25bd9212e0711c1": [
+    "Dyspozytor tego projektu jest włączony, ale nie działa: jego przebieg wstrzymano ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wznów przebieg na jego stronie albo wyłącz i włącz dyspozytora w ustawieniach pętli, aby uruchomić nowy."
+  ],
+  "bc7fe2453e1828ba": "Dyspozytor projektu radzi:",
   "50b334d6f70f8d11": "Oryginalne audio",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",

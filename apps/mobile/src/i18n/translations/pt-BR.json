@@ -1,4 +1,31 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pergunta precisa de você"],
+        "other": [["count"], " perguntas precisam de você"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução terminou ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
+  ],
+  "d25bd9212e0711c1": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução foi pausada ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Retome a execução na página dela, ou desative e ative o despachante nas configurações do loop para iniciar uma nova."
+  ],
+  "bc7fe2453e1828ba": "O despachante do projeto aconselha:",
   "50b334d6f70f8d11": "Áudio original",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",

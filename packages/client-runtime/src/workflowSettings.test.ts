@@ -1,8 +1,13 @@
-import type { WorkflowSettingsDeclaration, WorkflowSettingsField } from "@t3tools/contracts";
+import type {
+  WorkflowSettingsDeclaration,
+  WorkflowSettingsField,
+  WorkflowSettingsGroup,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   changedCount,
+  dispatcherStopped,
   fieldGroups,
   firstLine,
   formKey,
@@ -335,5 +340,92 @@ describe("adding an entry", () => {
         { ...draft, entries: { ...draft.entries, old: saved.entries.old } },
       ),
     ]).toEqual(["web", "old"]);
+  });
+});
+
+describe("dispatcherStopped", () => {
+  const loop = (entries: WorkflowSettingsGroup["values"]["entries"]) =>
+    [
+      { declaration: { name: "loop" }, values: { shared: {}, entries } },
+    ] as never as ReadonlyArray<WorkflowSettingsGroup>;
+  const on = loop({ acme: { on: true, values: { project: "project-acme", dispatcher: true } } });
+  const ended = "2026-03-01T10:00:00.000Z";
+  const run = (status: "running" | "waiting" | "paused" | "completed" | "cancelled") => ({
+    status,
+    endedAt: status === "paused" || status === "waiting" || status === "running" ? null : ended,
+    updatedAt: "2026-03-01T09:00:00.000Z",
+    title: "acme's dispatcher",
+  });
+
+  it("says nothing while the dispatcher runs or waits for news", () => {
+    expect(dispatcherStopped(on, "project-acme", run("running"), [])).toBeNull();
+    expect(dispatcherStopped(on, "project-acme", run("waiting"), [])).toBeNull();
+  });
+
+  it("says nothing for a thread moved here whose run is another project's dispatcher's", () => {
+    const moved = { ...run("cancelled"), title: "quill's dispatcher" };
+    expect(dispatcherStopped(on, "project-acme", moved, [])).toBeNull();
+    // A run not titled yet may be this project's.
+    const untitled = { ...run("cancelled"), title: "Project dispatcher" };
+    expect(dispatcherStopped(on, "project-acme", untitled, [])).not.toBeNull();
+  });
+
+  it("says nothing for a dispatcher that is off, or another project's", () => {
+    const off = loop({
+      acme: { on: false, values: { project: "project-acme", dispatcher: true } },
+    });
+    const loopOnly = loop({ acme: { on: true, values: { project: "project-acme" } } });
+    expect(dispatcherStopped(off, "project-acme", run("cancelled"), [])).toBeNull();
+    expect(dispatcherStopped(loopOnly, "project-acme", run("cancelled"), [])).toBeNull();
+    expect(dispatcherStopped(on, "project-other", run("cancelled"), [])).toBeNull();
+    expect(dispatcherStopped([], "project-acme", run("cancelled"), [])).toBeNull();
+  });
+
+  it("names a paused run from when it paused, and a cancelled one at once", () => {
+    expect(dispatcherStopped(on, "project-acme", run("paused"), [])).toEqual({
+      paused: true,
+      since: "2026-03-01T09:00:00.000Z",
+      fromMs: 0,
+    });
+    expect(dispatcherStopped(on, "project-acme", run("cancelled"), [])).toEqual({
+      paused: false,
+      since: ended,
+      fromMs: 0,
+    });
+  });
+
+  it("says nothing while another of its runs goes: waiting for the thread, or in a newer one", () => {
+    const next = (status: "running" | "waiting" | "paused", title: string) => ({
+      workflow: "loop-dispatcher",
+      status,
+      title,
+    });
+    const done = run("completed");
+    expect(
+      dispatcherStopped(on, "project-acme", done, [next("waiting", "acme's dispatcher")]),
+    ).toBeNull();
+    expect(
+      dispatcherStopped(on, "project-acme", done, [next("running", "acme's dispatcher")]),
+    ).toBeNull();
+    // Not titled yet: it may be this project's.
+    expect(
+      dispatcherStopped(on, "project-acme", done, [next("running", "Project dispatcher")]),
+    ).toBeNull();
+    // Another project's dispatcher, a paused one, or another workflow's run doesn't count.
+    for (const other of [
+      next("running", "quill's dispatcher"),
+      next("paused", "acme's dispatcher"),
+      { workflow: "ticket", status: "running" as const, title: "acme's dispatcher" },
+    ]) {
+      expect(dispatcherStopped(on, "project-acme", run("cancelled"), [other])).not.toBeNull();
+    }
+  });
+
+  it("gives an ended run three minutes for its next one before it reads as stopped", () => {
+    expect(dispatcherStopped(on, "project-acme", run("completed"), [])).toEqual({
+      paused: false,
+      since: ended,
+      fromMs: Date.parse(ended) + 3 * 60_000,
+    });
   });
 });

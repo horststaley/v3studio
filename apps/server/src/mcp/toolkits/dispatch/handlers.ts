@@ -22,6 +22,7 @@ import {
   notesHistoryKey,
   notesKey,
   proposalsKey,
+  ADVICE_LIMIT,
   RETRIES,
   retriesKey,
 } from "./tools.ts";
@@ -109,6 +110,7 @@ const propose = Effect.fn("dispatch.propose")(function* (
   input: ActInput,
 ) {
   if (input.title === undefined) return yield* invalid("propose needs `title`.");
+  const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-propose",
@@ -118,7 +120,21 @@ const propose = Effect.fn("dispatch.propose")(function* (
         body: input.body ?? "",
         ...(input.ticket === undefined ? {} : { ticket: input.ticket }),
       },
-      { idempotencyKey: yield* newKey(proposalsKey(projectId)) },
+      {
+        idempotencyKey: yield* newKey(proposalsKey(projectId)),
+        // About the dispatcher's thread, which shows its card. It names the project it is for,
+        // which stays when the thread moves; the loop reads that as this project's run.
+        ...(threadId === undefined
+          ? {}
+          : {
+              subject: {
+                kind: WorkflowReferenceKind.thread,
+                key: threadId,
+                address: { threadId, projectId },
+                title: "",
+              },
+            }),
+      },
     )
     .pipe(Effect.mapError(refused));
   // It asks the owner at once, unless it finds it isn't the dispatcher's to propose.
@@ -239,6 +255,40 @@ const retry = Effect.fn("dispatch.retry")(function* (
   };
 });
 
+/** One line under an open question of a run of the project, as the dispatcher's own advice. */
+const advise = Effect.fn("dispatch.advise")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput & { readonly question?: string | undefined; readonly text?: string | undefined },
+) {
+  if (input.runId === undefined || input.question === undefined || input.text === undefined) {
+    return yield* invalid("advise needs `runId`, `question` and `text`.");
+  }
+  const text = input.text.trim();
+  if (text.length === 0 || text.length > ADVICE_LIMIT || /[\p{Cc}\u2028\u2029]/u.test(text)) {
+    return yield* invalid(`Advice is one line of at most ${ADVICE_LIMIT} characters.`);
+  }
+  const found = yield* workflows.get(input.runId).pipe(Effect.mapError(refused));
+  if (!aboutProject(found.run, projectId)) {
+    return yield* invalid(`Run ${input.runId} is not about a ticket of your project.`);
+  }
+  const open = found.questions.find((question) => question.name === input.question);
+  const advised =
+    open?.asking === undefined
+      ? "not_open"
+      : yield* workflows
+          .advise(input.runId, open.name, open.asking, text)
+          .pipe(Effect.mapError(refused));
+  if (advised === "not_open") {
+    return yield* invalid(`Run ${input.runId} has no open question "${input.question}".`);
+  }
+  return {
+    runId: input.runId,
+    status: found.run.status,
+    text: `Your advice shows under "${input.question}". The owner still answers it.`,
+  };
+});
+
 export const layer = McpToolAccess.toLayer(DispatchToolkit, {
   t3_dispatch: McpToolAccess.either(
     (input) => input.action === "runs" || input.action === "run" || input.action === "notes",
@@ -296,6 +346,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
         if (input.action === "retry") {
           return { done: yield* retrying.withPermits(1)(retry(workflows, projectId, input)) };
         }
+        if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
         if (input.text === undefined) return yield* invalid("notes_set needs `text`.");
         const before = yield* storedValue(workflows, notesKey(projectId));
         const earlier = yield* storedValue(workflows, notesHistoryKey(projectId));

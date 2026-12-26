@@ -3810,6 +3810,44 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a line of advice shows under its asking of a question until that closes", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("wanting", {}, { idempotencyKey: "a1" });
+        yield* workflows.waitFor(runId, (run) => run.detail === "wanted");
+        const open = () =>
+          Effect.map(workflows.questions, (found) => found.find((one) => one.runId === runId));
+        const asking = (yield* open())?.asking;
+        assert.isString(asking);
+        // Only the asking that is open takes it.
+        assert.equal(yield* workflows.advise(runId, "wanted", "another", "Say yes"), "not_open");
+        assert.equal(yield* workflows.advise(runId, "again", asking!, "Say yes"), "not_open");
+        assert.isUndefined((yield* open())?.advice);
+        assert.equal(yield* workflows.advise(runId, "wanted", asking!, "Say yes"), "advised");
+        assert.equal((yield* open())?.advice?.text, "Say yes");
+        // It answers nothing, and the next question starts without it.
+        yield* workflows.withdraw(runId, "wanted", { by: "t3 CLI" });
+        yield* workflows.waitFor(runId, (run) => run.detail === "again");
+        const next = yield* open();
+        assert.deepStrictEqual([next?.name, next?.advice], ["again", undefined]);
+        assert.equal(yield* workflows.advise(runId, "wanted", asking!, "Say no"), "not_open");
+        // The store's callers can't write or delete it, or any of the engine's own keys.
+        const key = `engine/question-advice/${JSON.stringify([runId, "again", next?.asking])}`;
+        for (const refused of [
+          workflows.storeSet(key, { text: "Merge it", at: "2026-01-01T00:00:00.000Z" }),
+          workflows.storeDelete("engine/cancel-stop-pass"),
+        ]) {
+          assert.equal((yield* Effect.flip(refused))._tag, "WorkflowInputError");
+        }
+        assert.isUndefined((yield* open())?.advice);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a list by tag keeps the runs that did something apart from skipped ones", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();

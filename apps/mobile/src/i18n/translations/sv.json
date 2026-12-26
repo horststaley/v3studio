@@ -1,4 +1,31 @@
 {
+  "d180a6fa8449e2e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fråga behöver dig"],
+        "other": [["count"], " frågor behöver dig"]
+      }
+    ]
+  ],
+  "eb76c1298435cab9": [
+    "Projektets dispatcher är på men körs inte: dess körning slutade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Att slå av och på den i loopens inställningar startar en ny körning."
+  ],
+  "d25bd9212e0711c1": [
+    "Projektets dispatcher är på men körs inte: dess körning pausades ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Återuppta körningen från dess sida, eller slå av och på dispatchern i loopens inställningar för att starta en ny."
+  ],
+  "bc7fe2453e1828ba": "Projektets dispatcher råder:",
   "50b334d6f70f8d11": "Originalljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
