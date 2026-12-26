@@ -276,8 +276,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   an edit made while it waited isn't overwritten. The Yes is kept under
   `loop/dispatcher/<project>/approved/` with the ticket's address and its exact title and body.
   The watcher tells the dispatcher when a proposal ends or pauses (they run under
-  `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look,
-  however many, and one still waiting is looked up by its key).
+  `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
+  and every one still going, however many or old, and one that was going is looked up by its
+  key once it ends).
 - starts a ticket's run, as a `loop-dispatcher-start` run, one at a time, checking in the same
   step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
   its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open

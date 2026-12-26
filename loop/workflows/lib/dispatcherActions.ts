@@ -260,7 +260,9 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
       const session = answer.value.answeredBySession;
       if (answer.value.choice !== "Yes") return { text: "The owner said no" };
       if (typeof session !== "string" || session === "") {
-        return { text: "Not filed: the Yes came from no app the owner signed in to" };
+        return {
+          text: `Not ${changing === undefined ? "filed" : "changed"}: the Yes came from no app the owner signed in to`,
+        };
       }
       // A new ticket is filed in a step of its own, so a later step's failure never files twice.
       // Each acts for the dispatcher as it is when the owner answers, not as it was days before.

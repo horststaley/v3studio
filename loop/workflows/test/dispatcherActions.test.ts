@@ -335,6 +335,37 @@ describe("a project's dispatcher proposing and starting", () => {
     expect(told).toContain('The run "Proposal: Add a header" ended. It said: "The owner said no".');
   });
 
+  it("tells how a proposal ended that was waiting past the newest when the watcher first looked", async () => {
+    const w = world({ runs: 2, wakes: 6 }, { newest: 1 });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* dispatcherOf(w);
+            const proposing = (title: string) =>
+              act(workflows, PROPOSALS, { ...mine, title, body: "" });
+            const first = yield* proposing("Add a footer");
+            yield* proposing("Add a header");
+            // The watcher forgets what it saw, as when its entry came to this project: its next
+            // look is a first one, with the older proposal past the newest it reads.
+            yield* workflows.storeDelete(keys.dispatcherWatched("example"));
+            yield* w.watch;
+            yield* answer(workflows, first.runId, "No");
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    expect(
+      wakes(w.turns)
+        .map((turn) => turn.prompt)
+        .join("\n"),
+    ).toContain('The run "Proposal: Add a footer" ended. It said: "The owner said no".');
+  });
+
   it("changes nothing the card waited on if the ticket was closed meanwhile", async () => {
     const w = world({ runs: 2, wakes: 6 });
     let told: string | null = null;

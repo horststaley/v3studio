@@ -318,11 +318,16 @@ export const ticket = workflow(
           ...kept,
         },
       },
-      Effect.flatMap(
-        Effect.suspend(() =>
-          dispatchersOf(loop)[name]?.on === true ? approvedNow(name, issue) : Effect.succeed(false),
-        ),
-        (approved) =>
+      // Settings that can't be read now count as off: the loop asks, as it would without one.
+      Effect.sync(() => {
+        try {
+          return dispatchersOf(loop)[name]?.on === true;
+        } catch {
+          return false;
+        }
+      }).pipe(
+        Effect.flatMap((on) => (on ? approvedNow(name, issue) : Effect.succeed(false))),
+        Effect.flatMap((approved) =>
           approved
             ? Effect.succeed(true)
             : warden.allows(p.warden, {
@@ -331,6 +336,7 @@ export const ticket = workflow(
                 action: "run_workflow",
                 repo: p.repo,
               }),
+        ),
       ),
     );
     if (!permitted) {

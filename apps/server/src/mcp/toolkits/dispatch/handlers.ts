@@ -163,7 +163,7 @@ const start = Effect.fn("dispatch.start")(function* (
     return {
       runId,
       status: "running" as const,
-      text: "Still checking, behind another start or waiting for the tracker: look at runs in a minute.",
+      text: "Still checking, behind another start or waiting for the tracker. If the ticket's run isn't among your runs in a few minutes, start it again: a start that ends says why it didn't.",
     };
   }
   if (run.value.status === "paused") {

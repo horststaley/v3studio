@@ -150,8 +150,8 @@ const readyEvent = (number: number, runs: number, ready: number, count: number):
 
 /**
  * The watcher's pass, begun at `now`: what `state` becomes after seeing `runs`, and how many
- * events it queued. On its first pass it only notes the runs as they are, so turning the
- * dispatcher on tells it of nothing that happened before. `idle` is undefined when the tracker
+ * events it queued. On its first pass it notes the runs as they are, telling no run's past
+ * events, only whether ready tickets wait or none is left. `idle` is undefined when the tracker
  * wasn't read this pass; its `ready` are the open tickets of the project's labels with no run.
  */
 export const watch = (

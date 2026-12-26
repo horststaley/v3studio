@@ -92,14 +92,14 @@ export const dispatcherWorkflow = (
   /** How often, at most, the tracker is read for ready tickets; more often in tests. */
   trackerEvery = TRACKER_EVERY,
 ) => {
-  /** Every going run of entry `name`, in one read paged by start, so none moves off its page. */
-  const allGoing = Effect.fn("allGoing")(function* (name: string) {
+  /** Every going run under `keyPrefix`, in one read paged by start, so none moves off its page. */
+  const allGoing = Effect.fn("allGoing")(function* (workflow: string, keyPrefix: string) {
     const found: Array<Listed> = [];
     let before: string | undefined;
     for (;;) {
       const page: ReadonlyArray<Listed> = yield* T3.runs({
-        workflow: ticketWorkflow,
-        keyPrefix: keys.ticketRuns(name),
+        workflow,
+        keyPrefix,
         status: GOING,
         limit: newest,
         ...(before === undefined ? {} : { before }),
@@ -110,8 +110,8 @@ export const dispatcherWorkflow = (
     }
   });
   /**
-   * A project's proposals: the newest, and every one started since the last look at `since`,
-   * however many, so one that began and ended between looks is never pushed out unseen.
+   * A project's proposals started since the last look at `since`, however many, or the newest
+   * on a first look: so one that began and ended between looks is never pushed out unseen.
    */
   const proposalsSince = Effect.fn("proposalsSince")(function* (
     keyPrefix: string,
@@ -142,7 +142,7 @@ export const dispatcherWorkflow = (
       Effect.all(
         [
           T3.runs({ workflow: ticketWorkflow, keyPrefix: keys.ticketRuns(name), limit: newest }),
-          allGoing(name),
+          allGoing(ticketWorkflow, keys.ticketRuns(name)),
         ],
         { concurrency: "unbounded" },
       ),
@@ -496,7 +496,15 @@ export const dispatcherWorkflow = (
             const now = yield* Effect.sync(Date.now);
             const listedNow = yield* ticketRunsOf(name, entry.project);
             const proposalsAt = keys.dispatcherProposals(entry.project);
-            const proposalsNow = yield* proposalsSince(proposalsAt, before?.looked);
+            // And every one going, however old: a first look remembers each, so its end is told.
+            const proposalsNow = [
+              ...new Map(
+                [
+                  ...(yield* proposalsSince(proposalsAt, before?.looked)),
+                  ...(yield* allGoing(PROPOSALS, proposalsAt)),
+                ].map((one) => [one.id, one]),
+              ).values(),
+            ];
             // A run or proposal going at the last look and listed nowhere now has ended out of the
             // newest: read it by its key, so its end is told.
             const seen = new Set([...listedNow, ...proposalsNow].map((one) => one.key));
