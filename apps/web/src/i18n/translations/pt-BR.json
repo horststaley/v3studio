@@ -1,13 +1,13 @@
 {
+  "eb76c1298435cab9": [
+    "O despachante deste projeto está ativado, mas não está em execução: sua execução terminou ",
+    { "i": 1, "v": "v" },
+    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
+  ],
   "d25bd9212e0711c1": [
     "O despachante deste projeto está ativado, mas não está em execução: sua execução foi pausada ",
     { "i": 1, "v": "v" },
     ". Retome a execução na página dela, ou desative e ative o despachante nas configurações do loop para iniciar uma nova."
-  ],
-  "fe1e9b1cce47ad2f": [
-    "O despachante deste projeto está ativado, mas não está em execução desde ",
-    { "i": 1, "v": "v" },
-    ". Desativá-lo e ativá-lo nas configurações do loop inicia uma nova execução."
   ],
   "2d5d62ad8e224d1b": "Perguntas que as execuções deste projeto fazem a você",
   "bc7fe2453e1828ba": "O despachante do projeto aconselha:",

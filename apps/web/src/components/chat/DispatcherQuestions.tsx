@@ -52,7 +52,7 @@ function DispatcherStopped({
         </T>
       ) : (
         <T>
-          This project's dispatcher is on but not running since{" "}
+          This project's dispatcher is on but not running: its run ended{" "}
           <Var>
             <RelativeLabel value={since} />
           </Var>

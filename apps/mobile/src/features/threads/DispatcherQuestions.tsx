@@ -55,7 +55,7 @@ function DispatcherStopped(props: {
           </T>
         ) : (
           <T>
-            This project's dispatcher is on but not running since{" "}
+            This project's dispatcher is on but not running: its run ended{" "}
             <Var>
               <RelativeTime timestamp={since} />
             </Var>

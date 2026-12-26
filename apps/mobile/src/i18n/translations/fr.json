@@ -1,13 +1,13 @@
 {
-  "d25bd9212e0711c1": [
-    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution est en pause depuis ",
-    { "i": 1, "v": "v" },
-    ". Reprenez l'exécution depuis sa page, ou désactivez puis réactivez le répartiteur dans les réglages de la boucle pour en lancer une nouvelle."
-  ],
-  "fe1e9b1cce47ad2f": [
-    "Le répartiteur de ce projet est activé mais ne tourne plus depuis ",
+  "eb76c1298435cab9": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution s'est terminée ",
     { "i": 1, "v": "v" },
     ". Le désactiver puis le réactiver dans les réglages de la boucle lance une nouvelle exécution."
+  ],
+  "d25bd9212e0711c1": [
+    "Le répartiteur de ce projet est activé mais ne tourne pas : son exécution a été mise en pause ",
+    { "i": 1, "v": "v" },
+    ". Reprenez l'exécution depuis sa page, ou désactivez puis réactivez le répartiteur dans les réglages de la boucle pour en lancer une nouvelle."
   ],
   "bc7fe2453e1828ba": "Le répartiteur du projet conseille :",
   "20bcb51b72f81d18": "Charger quand même",

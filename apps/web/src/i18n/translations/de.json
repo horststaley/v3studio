@@ -1,13 +1,13 @@
 {
-  "d25bd9212e0711c1": [
-    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf hält seit ",
+  "eb76c1298435cab9": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf endete ",
     { "i": 1, "v": "v" },
-    ". Setze den Lauf auf seiner Seite fort oder schalte den Dispatcher in den Loop-Einstellungen aus und wieder an, um einen neuen zu starten."
+    ". Aus- und wieder Einschalten in den Loop-Einstellungen startet einen neuen Lauf."
   ],
-  "fe1e9b1cce47ad2f": [
-    "Der Dispatcher dieses Projekts ist an, läuft aber seit ",
+  "d25bd9212e0711c1": [
+    "Der Dispatcher dieses Projekts ist an, läuft aber nicht: Sein Lauf wurde ",
     { "i": 1, "v": "v" },
-    " nicht. Aus- und wieder Einschalten in den Loop-Einstellungen startet einen neuen Lauf."
+    " angehalten. Setze den Lauf auf seiner Seite fort oder schalte den Dispatcher in den Loop-Einstellungen aus und wieder an, um einen neuen zu starten."
   ],
   "2d5d62ad8e224d1b": "Fragen, die dir die Läufe dieses Projekts stellen",
   "bc7fe2453e1828ba": "Der Dispatcher des Projekts rät:",

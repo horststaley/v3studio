@@ -1,15 +1,15 @@
 {
+  "eb76c1298435cab9": [
+    "This project's dispatcher is on but not running: its run ended",
+    " ",
+    { "i": 1, "v": "v" },
+    ". Turning it off and on in the loop's settings starts a new run."
+  ],
   "d25bd9212e0711c1": [
     "This project's dispatcher is on but not running: its run paused",
     " ",
     { "i": 1, "v": "v" },
     ". Resume the run from its page, or turn the dispatcher off and on in the loop's settings to start a new one."
-  ],
-  "fe1e9b1cce47ad2f": [
-    "This project's dispatcher is on but not running since",
-    " ",
-    { "i": 1, "v": "v" },
-    ". Turning it off and on in the loop's settings starts a new run."
   ],
   "2d5d62ad8e224d1b": "Questions this project's runs ask you",
   "bc7fe2453e1828ba": "The project's dispatcher advises:",
