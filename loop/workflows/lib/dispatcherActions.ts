@@ -1,0 +1,481 @@
+// What a project's dispatcher does beyond reading: it proposes a ticket, which the owner says yes
+// or no to on a card, and it starts the run of a ticket the owner said yes to, within the owner's
+// number. The server's `t3_dispatch` starts these runs for the dispatcher's thread, naming its
+// V3 Studio project, which is how each finds the project entry it acts for.
+import * as keys from "./keys.ts";
+import { dispatchersOf, type Loop, readProject } from "./projects.ts";
+import { GOING, going, ofAnotherProject } from "./wakes.ts";
+import * as warden from "./warden.ts";
+
+const { workflow, step, ask, stop, start, store, issues, within } = T3;
+type Issue = typeof T3.Issue.Type;
+/** The ticket workflow, which a start runs. */
+type TicketWorkflow = Parameters<
+  typeof start<{ readonly project: string; readonly issue: Issue }>
+>[0];
+
+const kept = { bookkeeping: true } as const;
+/** A ticket as a run's payload names it, from what reading it gave. */
+const asIssue = Schema.decodeEffect(T3.Issue);
+/** The workflow of a dispatcher's proposals, whose ends the watcher tells it of. */
+export const PROPOSALS = "loop-dispatcher-propose";
+/** How many runs one read of a list gives. */
+const RUNS_PAGE = 500;
+/** How long a proposal's card waits for the owner. */
+const PROPOSAL_WAITS = "7 days";
+/** The kind of question a proposal asks, as a workflow's `asks` lists it. */
+export const PROPOSAL_ASKS = { proposal: "Approve a ticket" } as const;
+
+/** The owner's Yes to a ticket's exact text, from an app they signed in to. */
+export const Approval = Schema.Struct({
+  /** The ticket's web address: a Yes is for this ticket, not another with its key. */
+  url: Schema.String,
+  title: Schema.String,
+  body: Schema.String,
+  sessionId: Schema.String,
+  at: Schema.String,
+});
+
+/** The project entry whose dispatcher acts, with what its actions need. */
+const Acting = Schema.NullOr(
+  Schema.Struct({
+    name: Schema.String,
+    project: Schema.String,
+    labels: Schema.Array(Schema.String),
+    runs: Schema.Number,
+  }),
+);
+
+/** The ticket as the tracker holds it now, as an approval is compared with it. */
+interface Reads {
+  readonly url: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+/**
+ * Whether `now` is the ticket the owner approved, reading exactly as it did. A Yes covers the
+ * ticket and text the owner saw, never what the ticket became after.
+ */
+const matches = (approval: typeof Approval.Type, now: Reads) =>
+  approval.url === now.url && approval.title === now.title && approval.body === now.body;
+
+const approvalOf = (name: string, issue: { readonly scope: string; readonly key: string }) =>
+  store.entry(keys.dispatcherApproval(name, issue), Approval);
+
+/** Whether the ticket, read just now, still reads as the owner approved it. */
+const approvedAsItReads = (
+  name: string,
+  issue: { readonly scope: string; readonly key: string },
+  now: Reads,
+) =>
+  Effect.map(
+    approvalOf(name, issue).get,
+    (approval) => Option.isSome(approval) && matches(approval.value, now),
+  );
+
+/**
+ * Whether the owner approved the ticket as it reads now. Read afresh only when there is an
+ * approval: a run that read the ticket before planning may hold text edited since.
+ */
+export const approvedNow = (name: string, issue: Issue) =>
+  Effect.flatMap(approvalOf(name, issue).get, (approval) =>
+    Option.isNone(approval)
+      ? Effect.succeed(false)
+      : // A ticket that can't be read now isn't known to read as approved: a permit, or the
+        // owner, decides instead.
+        issues.read(issue).pipe(
+          Effect.map((now) => matches(approval.value, now)),
+          Effect.orElseSucceed(() => false),
+        ),
+  );
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/** The ticket's text as the card shows it, and as the approval keeps it. */
+const shown = (text: { readonly title: string; readonly body: string }) =>
+  text.body.trim() === "" ? `# ${text.title}` : `# ${text.title}\n\n${text.body}`;
+
+/**
+ * Whether a ticket is the project's own: resolved to it, writable, and in one of its own tracker
+ * bindings, not merely a team or repository its account can reach.
+ */
+const ownTicket = (
+  who: { readonly project: string },
+  ticket: { readonly project: string; readonly url: string },
+  detail: { readonly projectId: string; readonly writable: boolean },
+) =>
+  detail.projectId !== who.project || !detail.writable
+    ? Effect.succeed(false)
+    : issues.bound(ticket);
+
+export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
+  const ticketWorkflow = ticket.name;
+  /**
+   * Finds the entry whose dispatcher is on for V3 Studio project `projectId` and has a run going;
+   * null if none. A project has one at most (`dispatchersOf`).
+   */
+  const actingNow = Effect.fn("actingNow")(function* (projectId: string) {
+    for (const [name, entry] of Object.entries(dispatchersOf(loop))) {
+      if (!entry.on || entry.project !== projectId) continue;
+      const runs = yield* T3.runs({
+        workflow: "loop-dispatcher",
+        keyPrefix: keys.dispatcherRuns(name),
+        limit: 5,
+      });
+      if (!runs.some(going)) return null;
+      return { name, project: entry.project, labels: entry.labels, runs: entry.runs };
+    }
+    return null;
+  });
+  /** `actingNow` as a step, to stop at once a run no dispatcher asked for. */
+  const acting = (asked: { readonly projectId: string }) =>
+    step(
+      "who",
+      { returns: Acting, label: { title: "Finding the dispatcher's project", ...kept } },
+      actingNow(asked.projectId),
+    );
+  /** Said when the dispatcher was turned off, or its entry moved, since the run began. */
+  const OFF = "your project's dispatcher is off now, or its entry is in another project";
+
+  /**
+   * The project entry's ticket runs going now, read a page at a time, of its V3 project only.
+   * Every going status in one read, paged by when each run started, which never changes: a run
+   * resumed, failed or asking while the pages are read is still on its page.
+   */
+  const goingRuns = Effect.fn("goingRuns")(function* (name: string, project: string) {
+    const found = new Map<string, { readonly key: string }>();
+    let before: string | undefined;
+    for (;;) {
+      const page = yield* T3.runs({
+        workflow: ticketWorkflow,
+        keyPrefix: keys.ticketRuns(name),
+        status: GOING,
+        limit: RUNS_PAGE,
+        ...(before === undefined ? {} : { before }),
+      });
+      for (const one of page) if (!ofAnotherProject(one, project)) found.set(one.id, one);
+      before = page[page.length - 1]?.id;
+      if (page.length < RUNS_PAGE || before === undefined) return [...found.values()];
+    }
+  });
+
+  /**
+   * Why `detail` can't be changed or started for `who`, if it can't: not the project's own, or
+   * closed. Read in the step that acts, so a card that waited days acts on the ticket as it is.
+   */
+  const unfit = (
+    who: { readonly project: string },
+    url: string,
+    detail: Parameters<typeof ownTicket>[2] & {
+      readonly displayKey: string;
+      readonly state: { readonly category: string };
+    },
+  ) =>
+    Effect.map(ownTicket(who, { project: who.project, url }, detail), (own) =>
+      !own
+        ? `${detail.displayKey} isn't one of your project's tickets`
+        : detail.state.category === "closed"
+          ? `${detail.displayKey} is closed`
+          : undefined,
+    );
+
+  workflow(
+    PROPOSALS,
+    {
+      version: 1,
+      title: "A dispatcher's proposal",
+      description:
+        "Asks the owner to approve a ticket a project's dispatcher wrote, then files it.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        /** The V3 Studio project of the dispatcher's thread. */
+        projectId: Schema.String,
+        title: Schema.String,
+        body: Schema.String,
+        /** The ticket to change, by its web address; none files a new one. */
+        ticket: Schema.optional(Schema.String),
+      }),
+      asks: PROPOSAL_ASKS,
+    },
+    Effect.fn(function* (proposal) {
+      yield* T3.title(`Proposal: ${cut(proposal.title, 120)}`);
+      const who = yield* acting(proposal);
+      if (who === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, proposes its tickets");
+      }
+      const changing = proposal.ticket;
+      const before =
+        changing === undefined
+          ? null
+          : yield* step(
+              "before",
+              {
+                returns: Schema.Struct({
+                  displayKey: Schema.String,
+                  unfit: Schema.NullOr(Schema.String),
+                  // What the owner saw it say, so an edit while the card waited isn't overwritten.
+                  // Optional so a proposal journaled before it was kept still replays.
+                  title: Schema.optional(Schema.String),
+                  body: Schema.optional(Schema.String),
+                }),
+                label: { title: "Reading the ticket it would change", ...kept },
+              },
+              Effect.gen(function* () {
+                const detail = yield* issues.read({ project: who.project, url: changing });
+                return {
+                  displayKey: detail.displayKey,
+                  unfit: (yield* unfit(who, changing, detail)) ?? null,
+                  title: detail.title,
+                  body: detail.body,
+                };
+              }),
+            );
+      if (before?.unfit != null) return yield* stop(before.unfit);
+      // Trimmed before the card shows it, as a tracker keeps it: the owner approves what is filed.
+      const text = { title: proposal.title.trim(), body: proposal.body.trim() };
+      const answer = yield* ask("proposal", {
+        kind: "proposal",
+        title: cut(
+          before === null
+            ? `File this ticket? ${proposal.title}`
+            : `Change ${before.displayKey} to read like this?`,
+          200,
+        ),
+        choices: [
+          {
+            value: "Yes",
+            description:
+              before === null
+                ? "File it as written; the dispatcher may then start its run."
+                : "Change it as written; the dispatcher may then start its run.",
+          },
+          { value: "No", description: "Leave it; nothing is filed or changed." },
+        ],
+        data: { body: shown(text) },
+        timeout: PROPOSAL_WAITS,
+      });
+      if (Option.isNone(answer)) {
+        return {
+          text: `The owner didn't answer within ${PROPOSAL_WAITS}, so nothing was ${changing === undefined ? "filed" : "changed"}`,
+        };
+      }
+      // Only an app the owner signed in to records a session: a Yes from the CLI, an MCP client
+      // or a thread is no one's.
+      const session = answer.value.answeredBySession;
+      if (answer.value.choice !== "Yes") return { text: "The owner said no" };
+      if (typeof session !== "string" || session === "") {
+        return {
+          text: `Not ${changing === undefined ? "filed" : "changed"}: the Yes came from no app the owner signed in to`,
+        };
+      }
+      // A new ticket is filed in a step of its own, so a later step's failure never files twice.
+      // Each acts for the dispatcher as it is when the owner answers, not as it was days before.
+      const filed =
+        changing !== undefined
+          ? { url: changing }
+          : yield* step(
+              "file",
+              {
+                returns: Schema.Union([
+                  Schema.Struct({ url: Schema.String }),
+                  Schema.Struct({ refused: Schema.String }),
+                ]),
+                label: { title: "Filing the ticket" },
+              },
+              Effect.gen(function* () {
+                const now = yield* actingNow(proposal.projectId);
+                if (now === null) return { refused: OFF };
+                const created = yield* issues.create({
+                  project: now.project,
+                  title: text.title,
+                  body: text.body,
+                  labels: now.labels,
+                });
+                return { url: created.url };
+              }),
+            );
+      if ("refused" in filed) return { text: `Not filed: ${filed.refused}` };
+      const written = yield* step(
+        "write",
+        {
+          returns: Schema.Union([
+            Schema.Struct({ refused: Schema.String }),
+            Schema.Struct({
+              name: Schema.String,
+              displayKey: Schema.String,
+              scope: Schema.String,
+              key: Schema.String,
+              url: Schema.String,
+              title: Schema.String,
+              body: Schema.String,
+            }),
+          ]),
+          label: {
+            title: changing === undefined ? "Reading what was filed" : "Changing the ticket",
+          },
+        },
+        Effect.gen(function* () {
+          const now = yield* actingNow(proposal.projectId);
+          if (now === null) return { refused: OFF };
+          const ticket = { project: now.project, url: filed.url };
+          if (changing !== undefined) {
+            // The card may have waited days: changed only if it is still the project's and open,
+            // and still reads as it did when asked, or already as approved (this step retried).
+            const current = yield* issues.read(ticket);
+            const refused = yield* unfit(now, filed.url, current);
+            if (refused !== undefined) return { refused };
+            // Exactly, so even a change of spacing counts. Already as proposed: this step changed
+            // it and was retried. A tracker that trimmed the text then refuses, which a new
+            // proposal answers, rather than take an edit to the same words for its own.
+            const unedited = before?.title === current.title && before.body === current.body;
+            const asSent = current.title === text.title && current.body === text.body;
+            if (before?.title !== undefined && !unedited && !asSent) {
+              return {
+                refused: `${current.displayKey} was edited while the card waited: propose it again`,
+              };
+            }
+            yield* issues.update(ticket, text);
+          }
+          // As the tracker keeps it, which is what a start compares with.
+          const detail = yield* issues.read(ticket);
+          return {
+            name: now.name,
+            displayKey: detail.displayKey,
+            scope: detail.scope,
+            key: detail.key,
+            url: detail.url,
+            title: detail.title,
+            body: detail.body,
+          };
+        }),
+      );
+      if ("refused" in written) {
+        return {
+          text: `${changing === undefined ? "Filed, but not approved" : "Not changed"}: ${written.refused}`,
+        };
+      }
+      // Exactly as the owner saw it: a tracker that changed the text, even trimming it, holds text
+      // the Yes wasn't for, so a start then needs a permit or the owner's answer.
+      const asApproved = written.title === text.title && written.body === text.body;
+      yield* step(
+        "approved",
+        { returns: Schema.Void, label: kept },
+        asApproved
+          ? Effect.flatMap(Effect.sync(Date.now), (now) =>
+              approvalOf(written.name, written).set({
+                url: written.url,
+                title: written.title,
+                body: written.body,
+                sessionId: session,
+                at: new Date(now).toISOString(),
+              }),
+            )
+          : Effect.void,
+      );
+      const did = before === null ? "Filed" : "Changed";
+      return {
+        text: asApproved
+          ? `${did} ${written.displayKey}, approved`
+          : `${did} ${written.displayKey}, but the tracker keeps its text otherwise than the owner saw it, so it isn't approved`,
+      };
+    }),
+  );
+
+  workflow(
+    "loop-dispatcher-start",
+    {
+      version: 1,
+      title: "A dispatcher's start",
+      description: "Starts a ticket's run for a project's dispatcher, if the owner allows it.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        projectId: Schema.String,
+        /** The ticket, by its web address. */
+        ticket: Schema.String,
+      }),
+    },
+    Effect.fn(function* (asked, run) {
+      if ((yield* acting(asked)) === null) {
+        return yield* stop("Only a project's dispatcher, while it is on, starts its runs");
+      }
+      // Checked and started in one step: run again after a restart, it checks again. One of the
+      // project's at a time, so two never both find a place under the owner's number. A start
+      // that pauses gives its place back, so it holds up no later one, and checks again on resume.
+      const done = yield* within(
+        `loop-dispatcher-start/${asked.projectId}`,
+        { limit: 1 },
+        step(
+          "start",
+          {
+            returns: Schema.Union([
+              Schema.Struct({ started: Schema.String }),
+              Schema.Struct({ refused: Schema.String }),
+            ]),
+            label: { title: "Checking the owner allows it, and starting the ticket's run" },
+          },
+          Effect.gen(function* () {
+            // The owner's settings as they are now: a start resumed later checks them again.
+            const who = yield* actingNow(asked.projectId);
+            if (who === null) return { refused: OFF };
+            const detail = yield* issues.read({ project: who.project, url: asked.ticket });
+            const issue: Issue = yield* asIssue(detail);
+            const refused = yield* unfit(who, asked.ticket, detail);
+            if (refused !== undefined) return { refused };
+            // With the loop's labels the owner set.
+            const labels = new Set(detail.labels.map((label) => label.name));
+            if (!who.labels.every((label) => labels.has(label))) {
+              return {
+                refused: `${detail.displayKey} lacks your project's loop labels: ${who.labels.join(", ")}`,
+              };
+            }
+            const p = yield* readProject(loop, who.name);
+            const approved = yield* approvedAsItReads(who.name, issue, detail);
+            const permitted =
+              approved ||
+              (yield* (
+                warden
+                  .allows(p.warden, {
+                    run: run.id,
+                    principal: ticketWorkflow,
+                    action: "run_workflow",
+                    repo: p.repo,
+                  })
+                  // A warden that can't be asked permits nothing.
+                  .pipe(Effect.orElseSucceed(() => false))
+              ));
+            if (!permitted) {
+              return {
+                refused: `The owner hasn't said yes to ${detail.displayKey} as it reads now, and no permit lets the loop pick up ${p.repo}'s tickets: propose it first`,
+              };
+            }
+            const key = keys.ticketRun(who.name, issue);
+            const goingNow = yield* goingRuns(who.name, who.project);
+            if (goingNow.some((one) => one.key === key)) {
+              return { refused: `${detail.displayKey}'s run is already going` };
+            }
+            if (goingNow.length >= who.runs) {
+              return {
+                refused: `${goingNow.length} runs are going, the owner's number is ${who.runs}: wait for one to end`,
+              };
+            }
+            const started = yield* start(
+              ticket,
+              { project: who.name, issue },
+              { key, subject: issue },
+            );
+            // Its key's run ended before: a ticket's run starts once.
+            if (!started.created) {
+              return { refused: `${detail.displayKey}'s run has already run and ended` };
+            }
+            return { started: issue.displayKey };
+          }),
+        ),
+      );
+      return "refused" in done
+        ? { text: `Not started: ${done.refused}` }
+        : { text: `Started ${done.started}` };
+    }),
+  );
+};

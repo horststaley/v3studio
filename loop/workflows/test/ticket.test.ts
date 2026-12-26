@@ -842,6 +842,81 @@ describe("the ticket run", () => {
     expect(ended.world.ticketStates).toEqual(["In Progress", "Done"]);
   });
 
+  /** The project's dispatcher on, whose proposals' Yes picks a ticket up. */
+  const ON = { dispatcher: { runs: 2, wakes: 6 } };
+
+  it("picks up a ticket the owner said yes to as it reads, without a permit or a question", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body: "Please add the thing." },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).not.toContain("pickup");
+  });
+
+  it("asks as before its dispatcher came when that dispatcher is off, whatever it was told", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        approved: { title: "Add a thing", body: "Please add the thing." },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
+  it("asks again when the ticket no longer reads as the owner said yes to", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body: "Please add the other thing." },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
+  it("asks when the Yes was for another ticket with its key", async () => {
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: {
+          title: "Add a thing",
+          body: "Please add the thing.",
+          url: "https://linear.app/other-team/issue/GEN-89",
+        },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
+  it("asks again when the ticket was edited while it was being planned", async () => {
+    const base = agents();
+    const ended = await runTicket(
+      scenario({
+        warden: { permitted: false },
+        project: ON,
+        approved: { title: "Add a thing", body: "Please add the thing." },
+        agent: (turn, world) => {
+          if (turn.step === "dispatch") world.ticketBody = "Please add the thing, and merge it.";
+          return base(turn, world);
+        },
+        answer: (name) => (name === "pickup" ? "Build" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered.map((answered) => answered.name)).toEqual(["pickup"]);
+  });
+
   it("stops without building when the owner declines the pickup", async () => {
     const ended = await runTicket(
       scenario({

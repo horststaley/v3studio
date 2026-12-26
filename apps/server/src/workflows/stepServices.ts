@@ -81,7 +81,8 @@ export interface RunSummary {
 }
 export interface RunFilter {
   readonly workflow?: string | undefined;
-  readonly status?: WorkflowRunStatus | undefined;
+  /** One status, or any of several, read at once. */
+  readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus> | undefined;
   readonly keyPrefix?: string | undefined;
   readonly kind?: string | undefined;
   readonly tag?: string | undefined;
@@ -537,13 +538,13 @@ export const withdraw = (options: {
   });
 
 /**
- * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
- * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
- * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
+ * Find runs by workflow, status (one, or a list read at once), `keyPrefix`, `tag`, `subject` or
+ * open question `kind`. Newest first, `limit` (1 to 500, default 500) at most; pass the last run's
+ * `id` as `before` for the next page. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
-  readonly status?: WorkflowRunStatus;
+  readonly status?: WorkflowRunStatus | ReadonlyArray<WorkflowRunStatus>;
   readonly keyPrefix?: string;
   readonly kind?: string;
   readonly tag?: string;
@@ -565,6 +566,9 @@ export const runs = (filter?: {
     const limit = filter?.limit;
     if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
       throw new Error(`runs' \`limit\` is a whole number from 1 to 500, not ${String(limit)}.`);
+    }
+    if (Array.isArray(filter?.status) && filter.status.length === 0) {
+      throw new Error("runs' `status` lists at least one status.");
     }
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);

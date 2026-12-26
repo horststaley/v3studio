@@ -271,20 +271,64 @@ Its tools are its own project's tickets (`list_issues`, `read_issue`) and `t3_di
 the project's ticket runs and keeps its project file, under `dispatcher/<project id>/notes` in the
 store. Each new thread starts from that file.
 
+With the dispatcher on, only it starts the project's ticket runs: `loop-intake` and `loop-sweep`
+leave the project's tickets to it. Through `t3_dispatch` it:
+
+- proposes a ticket, new or a change to one of the project's own, as a `loop-dispatcher-propose`
+  run that asks the owner on a card. Only a Yes from an app the owner signed in to files or
+  changes it, with the project's labels; a change is made only if the ticket is still the
+  project's and open when the owner answers, and still reads as it did when the card asked, so
+  an edit made while it waited isn't overwritten. The card shows the text trimmed, as it is
+  filed. The Yes is kept under `loop/dispatcher/<project>/approved/` with the ticket's address
+  and its exact title and body, and only if the tracker keeps exactly the text the owner saw.
+  The watcher tells the dispatcher when a proposal ends or pauses (they run under
+  `loop/dispatcher-proposals/<project id>/`; it reads every one started since its last look
+  and every one still going, however many or old, and one that was going is looked up by its
+  key once it ends).
+- starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
+  start that pauses gives its place back, and checks again when it resumes), checking in the same
+  step that starts it: that the ticket is the project's (resolved to it, writable, and in one of
+  its own tracker bindings, as `issues.bound` says, not just a team its account reaches), open
+  and with its labels; that the owner said yes to it as it reads now, or a warden permit lets the
+  loop pick up the repo's tickets; and that fewer of the project's runs are going than "Runs at a
+  time" (paused ones count; running, waiting and paused runs are read at once, a page at a time
+  by when each started, so a run resumed or paused while they are read is still counted). A
+  ticket's run starts once: one that ended isn't started again. A run started so skips the
+  pickup question only while the ticket still reads as approved when the run reaches it, read
+  afresh then, and while the project's dispatcher is on; an edit after the Yes asks again, and
+  with the dispatcher off the loop asks as it did before it had one.
+- runs a paused run's failed steps again, at most twice a step (every failed step a resume runs
+  again counts, reviewers side by side included), one retry at a time (counted under
+  `dispatcher/<project id>/retries/<run id>`); then the owner decides. A step the warden refused
+  for the project's daily spending limit isn't retried and doesn't use one: the server knows it by
+  the warden's own words in `warden.rs`, which a test pins.
+
+Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
+with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved
+otherwise before that rule, only the first entry by name with a dispatcher has it on, and no entry
+in that project starts runs through intake or sweep. A proposal files or changes, and a start
+starts, for the dispatcher as it is when it acts, read again then: one turned off or moved since
+acts for no one.
+
 `loop-dispatch-watch` looks every minute while any project has its dispatcher on, and has no
 timer otherwise, so a server that uses none runs nothing new. It reads a project's newest ticket
 runs and every one still going, however old. It tells the dispatcher once when a ticket's run ends,
 pauses on a failed step (each pause again is another event), asks the owner a question, or its
 review doesn't settle (`unsettled/<round>`), and once each time fewer runs than "Runs at a time"
-are going and no open ticket of the project's labels is left without a run (the tracker is read
-for that at most every five minutes). Its first look at a project only notes the runs as they are.
+are going and no open ticket of the project's labels is left without a run. While fewer are going
+and such tickets wait, it tells the dispatcher how many: once when that becomes true, and again
+only when a run ends or a ticket it wasn't told of becomes ready (the tickets told are kept in the
+same store key). The tracker is read for that at most every five minutes, and at once after a run
+ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
+neither. Its first look at a project only notes the runs as they are, telling none of their events,
+though it tells whether ready tickets wait or none is left.
 What a maintainer could get wrong:
 
 - Exactly once: the watcher keeps the ids it told and the queued events in one store key, changed
   in one transaction; the dispatcher's run takes a batch in a step, which notes in that key which
   batch took which events, so a batch run again after a restart sends the same ones, and journals
   the message. Never move that bookkeeping into memory.
-- One message a batch, at most "Wakes an hour" in any hour: past it the run sleeps until the
+- One message a batch, at most "Messages an hour" in any hour: past it the run sleeps until the
   oldest of the hour's wakes is an hour old, and events wait in the queue. When the wakes went is
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
   or background work is tried again each minute, for a day; a thread that took no wake by then ends

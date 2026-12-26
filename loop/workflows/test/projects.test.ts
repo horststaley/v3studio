@@ -9,7 +9,14 @@ import { afterEach } from "vite-plus/test";
 import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
-import { dispatchersOf, LOOP, projectsOn, readDispatching, readProject } from "../lib/projects.ts";
+import {
+  dispatchersOf,
+  LOOP,
+  loopStarts,
+  projectsOn,
+  readDispatching,
+  readProject,
+} from "../lib/projects.ts";
 
 const example = JSON.parse(
   NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", "projects.example.json"), "utf8"),
@@ -150,6 +157,72 @@ describe("the loop's settings", () => {
       }),
     );
   });
+  it("leaves every entry's runs in a V3 Studio project to the dispatcher on in it", () => {
+    settingsWith({});
+    const loop = declared();
+    const now = loop.now();
+    const values = now.entries["example"]?.values ?? {};
+    const saved = (project: string) =>
+      ({
+        ...loop,
+        now: () => ({
+          ...now,
+          version: 2,
+          entries: {
+            example: { on: true, values: { ...values, dispatcher: true } },
+            web: { on: true, values: { ...values, project, repo: "owner/web", dispatcher: false } },
+          },
+        }),
+      }) as typeof loop;
+    expect(loopStarts(saved(values["project"] as string), "web")).toBe(false);
+    expect(loopStarts(saved("another"), "web")).toBe(true);
+  });
+  it("keeps one dispatcher on in a V3 Studio project whose settings were saved with two", () => {
+    settingsWith({});
+    const loop = declared();
+    const now = loop.now();
+    const values = { ...now.entries["example"]?.values, dispatcher: true };
+    const saved = {
+      ...loop,
+      now: () => ({
+        ...now,
+        version: 2,
+        entries: {
+          web: { on: true, values: { ...values, repo: "owner/web" } },
+          example: { on: true, values },
+        },
+      }),
+    } as typeof loop;
+    const on = Object.entries(dispatchersOf(saved)).map(([name, entry]) => [name, entry.on]);
+    expect(Object.fromEntries(on)).toEqual({ example: true, web: false });
+  });
+  it("keeps a V3 Studio project with a dispatcher on to one entry", () => {
+    settingsWith({});
+    const saved = declared().now();
+    const values = saved.entries["example"]!.values;
+    const two = (dispatcher: boolean, project: string, first = true) => ({
+      ...saved,
+      entries: {
+        example: { on: true, values: { ...values, dispatcher: first } },
+        web: { on: true, values: { ...values, project, repo: "owner/web", dispatcher } },
+      },
+    });
+    const refusals = (settings: ReturnType<typeof two>) =>
+      (LOOP.check?.(settings) ?? []).filter(
+        (problem) => typeof problem !== "string" && problem.field === "dispatcher",
+      );
+    expect(refusals(two(true, values["project"] as string))).toEqual([
+      expect.objectContaining({
+        entry: "example",
+        message: expect.stringContaining("example and web"),
+      }),
+      expect.objectContaining({ entry: "web" }),
+    ]);
+    // Another entry in it, even with no dispatcher of its own, would start runs beside it.
+    expect(refusals(two(false, values["project"] as string))).toHaveLength(2);
+    expect(refusals(two(false, values["project"] as string, false))).toEqual([]);
+    expect(refusals(two(true, "another"))).toEqual([]);
+  });
   it("leaves a value the app holds now be in the file, but checks it as the first settings", () => {
     settingsWith({});
     const saved = declared().now();
@@ -211,6 +284,35 @@ describe("readProject", () => {
         expect(dispatchersOf(saved)["example"]?.on).toBe(true);
       }),
   );
+  it("leaves starting a project's runs to its dispatcher while it is on", () => {
+    settingsWith({});
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: false })),
+        "example",
+      ),
+    ).toBe(true);
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true })),
+        "example",
+      ),
+    ).toBe(false);
+    // Turned off as a project, or in a linked environment, the loop starts its runs again.
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true }), false),
+        "example",
+      ),
+    ).toBe(true);
+    settingsWith({ environment: "env-1" });
+    expect(
+      loopStarts(
+        savedAs((values) => ({ ...values, dispatcher: true })),
+        "example",
+      ),
+    ).toBe(true);
+  });
   it("starts nothing once the machine file is gone, whatever is saved", () => {
     settingsWith({});
     const saved = savedAs((values) => values);

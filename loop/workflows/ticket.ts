@@ -27,6 +27,7 @@ import {
   prName,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
+import { approvedNow, dispatcherActions } from "./lib/dispatcherActions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
@@ -36,6 +37,8 @@ import {
   loadMachine,
   type Project,
   Project as ProjectSchema,
+  dispatchersOf,
+  loopStarts,
   projectsOn,
   readProject,
   span,
@@ -301,24 +304,40 @@ export const ticket = workflow(
       return yield* stop(`declined: ${dispatch.value.reason}`);
     }
 
-    // A permit for the workflow on the repo picks the ticket up; without one, the owner does.
+    // Your Yes to the ticket as it reads, given to its dispatcher's proposal while that dispatcher
+    // is on, or a permit for the workflow on the repo picks the ticket up; without either, you do.
+    // With the dispatcher off, the loop asks as it did before it had one.
     const permitted = yield* step(
       "pickup/check",
       {
         returns: Schema.Boolean,
         label: {
-          title: "Looking for a permit to pick it up",
+          title: "Looking for your Yes or a permit to pick it up",
           outcome: (allowed) =>
-            allowed ? "A permit lets the loop pick it up" : "No permit, so it asks you",
+            allowed ? "Your Yes or a permit lets the loop pick it up" : "No permit, so it asks you",
           ...kept,
         },
       },
-      warden.allows(p.warden, {
-        run: run.id,
-        principal: WORKFLOW,
-        action: "run_workflow",
-        repo: p.repo,
-      }),
+      // Settings that can't be read now count as off: the loop asks, as it would without one.
+      Effect.sync(() => {
+        try {
+          return dispatchersOf(loop)[name]?.on === true;
+        } catch {
+          return false;
+        }
+      }).pipe(
+        Effect.flatMap((on) => (on ? approvedNow(name, issue) : Effect.succeed(false))),
+        Effect.flatMap((approved) =>
+          approved
+            ? Effect.succeed(true)
+            : warden.allows(p.warden, {
+                run: run.id,
+                principal: WORKFLOW,
+                action: "run_workflow",
+                repo: p.repo,
+              }),
+        ),
+      ),
     );
     if (!permitted) {
       const pickup = yield* cards.pickup(
@@ -1043,12 +1062,19 @@ workflow(
         returns: Schema.NullOr(Schema.String),
         label: {
           title: "Starting the ticket's run",
-          outcome: (runId) => (runId === null ? undefined : "Started the ticket's run"),
+          outcome: (runId) =>
+            runId === null
+              ? undefined
+              : runId === "dispatcher"
+                ? "Left it to the project's dispatcher"
+                : "Started the ticket's run",
         },
       },
       Effect.gen(function* () {
         const name = entryFor(projectsOn(loop), issue);
         if (name === undefined) return null;
+        // With its dispatcher on, only the dispatcher starts the project's runs.
+        if (!loopStarts(loop, name)) return "dispatcher";
         const { runId } = yield* start(
           ticket,
           { project: name, issue },
@@ -1058,6 +1084,9 @@ workflow(
       }),
     );
     if (started === null) return yield* skip(`${issue.displayKey} is no project's loop ticket`);
+    if (started === "dispatcher") {
+      return yield* skip(`${issue.displayKey}'s project has a dispatcher, which picks its tickets`);
+    }
     yield* title(`Picked up ${issue.displayKey}`);
     return started;
   }),
@@ -1119,6 +1148,7 @@ workflow(
         const found = new Map<string, string>();
         const projects = projectsOn(loop);
         for (const [name, entry] of Object.entries(projects)) {
+          if (!loopStarts(loop, name)) continue;
           const open = yield* issues.list({
             project: entry.project,
             labels: entry.labels,
@@ -1173,5 +1203,7 @@ workflow(
 // The Archimedes experiment reads the loop's projects, so it is registered where they're declared.
 experimentWorkflow(loop);
 
-// A project's dispatcher reads its ticket runs, so it is registered where they are.
+// A project's dispatcher reads its ticket runs, so it is registered where they are, beside what
+// it proposes and starts.
 dispatcherWorkflow(loop, WORKFLOW);
+dispatcherActions(loop, ticket);

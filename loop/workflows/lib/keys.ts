@@ -41,5 +41,20 @@ export const dispatcherThread = (project: string, projectId: string) =>
 /** Where a project's dispatcher keeps its project file; the server's `t3_dispatch` writes it. */
 export const dispatcherNotes = (projectId: string) => `dispatcher/${projectId}/notes`;
 
+/**
+ * The proposals a dispatcher made in V3 Studio project `projectId`, which the server's
+ * `t3_dispatch` starts: the watcher tells the dispatcher when one ends.
+ */
+export const dispatcherProposals = (projectId: string) => `loop/dispatcher-proposals/${projectId}/`;
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
+
+/**
+ * The owner's Yes to a ticket's exact title and body, which a project's dispatcher proposed: its
+ * run then starts without the pickup question, as long as the ticket still reads so.
+ */
+export const dispatcherApproval = (
+  project: string,
+  issue: { readonly scope: string; readonly key: string },
+) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;

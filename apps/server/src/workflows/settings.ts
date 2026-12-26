@@ -27,6 +27,8 @@ export interface FieldInput {
   readonly group?: string;
   readonly default?: unknown;
   readonly optional?: boolean;
+  /** What leaving an optional field empty means, which the app says for its empty choice. */
+  readonly empty?: string;
   readonly confirm?: boolean;
   /**
    * For model slots: their names, and so how many there are, come from the files (`seed`) as a
@@ -137,6 +139,7 @@ const FIELD_OPTIONS = [
   "group",
   "default",
   "optional",
+  "empty",
   "confirm",
   "fixedNames",
   "min",
@@ -343,7 +346,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (sources.length > 0 && input.options === undefined && input.from === undefined) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
   }
-  for (const text of ["help", "group", "project"] as const) {
+  for (const text of ["help", "group", "project", "empty"] as const) {
     if (input[text] !== undefined && typeof input[text] !== "string") {
       throw new Error(`${at}'s ${text} is text.`);
     }
@@ -358,6 +361,9 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     if (input[flag] !== undefined && typeof input[flag] !== "boolean") {
       throw new Error(`${at}'s ${flag} is true or false.`);
     }
+  }
+  if (input.empty !== undefined && input.optional !== true) {
+    throw new Error(`${at}: only an optional field says what empty means.`);
   }
   if (input.fixedNames === true && input.kind !== "model-slots") {
     throw new Error(`${at}: only model slots have fixedNames.`);
@@ -399,6 +405,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.help === undefined ? {} : { help: input.help }),
     ...(input.group === undefined ? {} : { group: input.group }),
     optional: input.optional === true,
+    ...(input.empty === undefined ? {} : { empty: input.empty }),
     confirm: input.confirm === true,
     ...(input.fixedNames === true ? { fixedNames: true } : {}),
     ...(input.min === undefined ? {} : { min: input.min }),

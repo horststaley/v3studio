@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- reads the warden's source to pin its refusal's words
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -9,10 +13,17 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as DispatchHandlers from "./handlers.ts";
-import { DispatchToolkit, notesHistoryKey, notesKey } from "./tools.ts";
+import { DispatchToolkit, notesHistoryKey, notesKey, proposalsKey, retriesKey } from "./tools.ts";
 
 // The test kit's threads all belong to this project, on this provider.
 const OWN = "project:mcp-test";
+const DISPATCHER_RUN = {
+  environmentId: EnvironmentId.make("environment:dispatch"),
+  runId: "run-dispatcher",
+  workflow: "loop-dispatcher",
+  step: "wake/1/0",
+  role: "dispatcher" as const,
+};
 
 const runOf = (runId: string, projectId: string | undefined): WorkflowRun => ({
   runId,
@@ -60,6 +71,7 @@ const handlersWith = (
             providerInstanceId: ProviderInstanceId.make("codex"),
             subagent: false,
             ...(role === undefined ? {} : { workflowRole: role }),
+            ...(role === "dispatcher" ? { workflowRun: DISPATCHER_RUN } : {}),
           },
           client: undefined,
           capabilities: new Set(["orchestration" as const]),
@@ -151,5 +163,295 @@ it.effect("keeps the project file under its own project, with its earlier versio
     expect(read).toMatchObject({ notes: { text: "Goal: ship the CSV export." } });
     expect(store.get(notesHistoryKey(OWN))).toMatchObject([{ text: "Goal: ship the dark mode." }]);
     expect([...store.keys()].toSorted()).toEqual([notesKey(OWN), notesHistoryKey(OWN)].toSorted());
+  }),
+);
+
+/** A store the test reads back, as `stored` and `storeSet` keep it. */
+const storeOf = (store: Map<string, unknown>) => ({
+  stored: (prefix: string) =>
+    Effect.succeed(
+      [...store]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, value]) => ({ key, value: value as never })),
+    ),
+  storeSet: (key: string, value: unknown) => Effect.sync(() => void store.set(key, value)),
+});
+
+const step = (name: string, status: "completed" | "failed", detail: string | null = null) => ({
+  name,
+  kind: "agent" as const,
+  status,
+  attempts: 1,
+  detail,
+  threadId: null,
+  environmentId: null,
+  result: null,
+});
+
+it.effect("retries a failed step at most twice, then leaves it to the owner", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, unknown>();
+    const resumed: Array<string> = [];
+    let failing = "build";
+    const workflows = {
+      ...storeOf(store),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, runId === "9" ? "project:another" : OWN),
+          steps: [step("plan", "completed"), step(failing, "failed", "npm test exited with 1")],
+          references: [],
+          questions: [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const texts: Array<unknown> = [];
+    for (let n = 0; n < 3; n++) {
+      const result = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+      texts.push((result as { done?: { text: string } }).done?.text ?? result);
+    }
+    expect(texts.slice(0, 2)).toEqual([
+      'Running step "build" again, retry 1 of 2.',
+      'Running step "build" again, retry 2 of 2.',
+    ]);
+    expect(texts[2]).toMatchObject({
+      code: "invalid_request",
+      message:
+        'Not retried: step "build" of run 1 was retried 2 times already, so the owner decides now.',
+    });
+    // Another step of the run has two of its own.
+    failing = "review";
+    const other = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    expect(other).toMatchObject({ done: { text: 'Running step "review" again, retry 1 of 2.' } });
+    expect(resumed).toEqual(["1", "1", "1"]);
+    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 2, review: 1 });
+    // Not another project's.
+    const another = yield* call({ action: "retry", runId: "9" }).pipe(Effect.provide(layer));
+    expect(another).toMatchObject({ code: "invalid_request" });
+    expect(resumed).toHaveLength(3);
+  }),
+);
+
+it.effect("counts every failed step a retry runs again, as reviewers side by side fail", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, unknown>();
+    const resumed: Array<string> = [];
+    let failing = ["review/1/a", "review/1/b"];
+    const workflows = {
+      ...storeOf(store),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, OWN),
+          steps: failing.map((name) => step(name, "failed")),
+          references: [],
+          questions: [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const first = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    expect(first).toMatchObject({
+      done: {
+        text: 'Running steps "review/1/a" (retry 1 of 2) and "review/1/b" (retry 1 of 2) again.',
+      },
+    });
+    // b passes; a fails twice more: its second retry is its last.
+    failing = ["review/1/a"];
+    yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    const third = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    expect(third).toMatchObject({ code: "invalid_request" });
+    expect(resumed).toEqual(["1", "1"]);
+    expect(store.get(retriesKey(OWN, "1"))).toEqual({ "review/1/a": 2, "review/1/b": 1 });
+  }),
+);
+
+it.effect("lets only one of two retries at once take a step's last retry", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, unknown>([[retriesKey(OWN, "1"), { build: 1 }]]);
+    const resumed: Array<string> = [];
+    const kept = storeOf(store);
+    const workflows = {
+      // Each read gives the other call its turn, as a busy database would.
+      stored: (prefix: string) => Effect.andThen(Effect.yieldNow, kept.stored(prefix)),
+      storeSet: (key: string, value: unknown) =>
+        Effect.andThen(Effect.yieldNow, kept.storeSet(key, value)),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, OWN),
+          steps: [step("build", "failed")],
+          references: [],
+          questions: [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const both = yield* Effect.all(
+      [call({ action: "retry", runId: "1" }), call({ action: "retry", runId: "1" })],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.provide(layer));
+    expect(both.filter((one) => (one as { done?: unknown }).done !== undefined)).toHaveLength(1);
+    expect(
+      both.filter((one) => (one as { code?: string }).code === "invalid_request"),
+    ).toHaveLength(1);
+    expect(resumed).toEqual(["1"]);
+    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 2 });
+  }),
+);
+
+it.effect("retries nothing that waits on the owner or isn't paused", () =>
+  Effect.gen(function* () {
+    const resumed: Array<string> = [];
+    const workflows = {
+      ...storeOf(new Map()),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: { ...runOf(runId, OWN), ...(runId === "2" ? { status: "running" } : {}) },
+          steps: [step("build", "failed")],
+          references: [],
+          questions: runId === "1" ? [{ name: "pickup", request: { title: "Pick it up?" } }] : [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    for (const runId of ["1", "2"]) {
+      const refused = yield* call({ action: "retry", runId }).pipe(Effect.provide(layer));
+      expect(refused).toMatchObject({ code: "invalid_request" });
+    }
+    expect(resumed).toEqual([]);
+  }),
+);
+
+/** The warden's refusal for the day's limit, as its own source words it, with made-up sums. */
+const wardenSays = () => {
+  const source = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../../../../../../loop/warden/src/warden.rs"),
+    "utf8",
+  );
+  const formats = [...source.matchAll(/"project \{project:\?\} has spent [^"]*"/g)].map((found) =>
+    found[0].slice(1, -1),
+  );
+  const render = (format: string) =>
+    format
+      .replace("{project:?}", '"example"')
+      .replace(/\{(spent|total)\}/, "4200000")
+      .replace("{floor}", "5000000")
+      .replace("{}", "900000");
+  return {
+    refused: formats.filter((format) => format.includes("more would pass it")).map(render),
+    allowed: formats.filter((format) => !format.includes("more would pass it")).map(render),
+  };
+};
+
+it("knows the warden's refusal for the day's limit by its own words, and only that", () => {
+  const { refused, allowed } = wardenSays();
+  expect(refused).toHaveLength(1);
+  expect(allowed.length).toBeGreaterThan(0);
+  for (const text of refused) expect(DispatchHandlers.SPENDING_REFUSED.test(text)).toBe(true);
+  for (const text of allowed) expect(DispatchHandlers.SPENDING_REFUSED.test(text)).toBe(false);
+});
+
+it.effect("doesn't count a retry the day's spending limit refuses, and says why", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, unknown>();
+    const resumed: Array<string> = [];
+    const [refusal] = wardenSays().refused;
+    let detail = `credential refused: ${refusal}`;
+    const workflows = {
+      ...storeOf(store),
+      get: (runId: string) =>
+        Effect.succeed({
+          run: runOf(runId, OWN),
+          steps: [step("build", "failed", detail)],
+          references: [],
+          questions: [],
+        } as never),
+      resume: (runId: string) => Effect.sync(() => void resumed.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const refused = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    expect(refused).toMatchObject({ code: "invalid_request" });
+    expect((refused as { message: string }).message).toContain(
+      "the project has spent all the owner allows it today",
+    );
+    expect(resumed).toEqual([]);
+    expect(store.size).toBe(0);
+    // Worded otherwise, it fails as any step does, and counts.
+    detail = "the project went over its budget";
+    const counted = yield* call({ action: "retry", runId: "1" }).pipe(Effect.provide(layer));
+    expect(counted).toMatchObject({ done: { text: 'Running step "build" again, retry 1 of 2.' } });
+    expect(store.get(retriesKey(OWN, "1"))).toEqual({ build: 1 });
+  }),
+);
+
+it.effect("proposes and starts for its own project, for its own project", () =>
+  Effect.gen(function* () {
+    const started: Array<{ workflow: string; input: unknown; key: string }> = [];
+    const cancelled: Array<string> = [];
+    const runs = new Map<string, WorkflowRun>();
+    const workflows = {
+      start: (workflow: string, input: unknown, options: { readonly idempotencyKey: string }) =>
+        Effect.sync(() => {
+          const runId = `action-${started.length + 1}`;
+          started.push({ workflow, input, key: options.idempotencyKey });
+          const asks = workflow === "loop-dispatcher-propose";
+          // The second start finds its step failed.
+          const paused = started.length === 3;
+          runs.set(runId, {
+            ...runOf(runId, undefined),
+            status: asks ? "waiting" : paused ? "paused" : "completed",
+            detail: asks ? "proposal" : paused ? "the tracker is down" : "Started GEN-1",
+          });
+          return { runId, created: true };
+        }),
+      waitFor: (runId: string, done: (run: WorkflowRun) => boolean) => {
+        const run = runs.get(runId)!;
+        return done(run) ? Effect.succeed(run) : Effect.never;
+      },
+      cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)),
+    };
+    const layer = handlersWith(workflows, "dispatcher");
+    const proposed = yield* call({
+      action: "propose",
+      title: "Show prices with tax",
+      body: "Prices include tax.",
+    }).pipe(Effect.provide(layer));
+    expect(proposed).toMatchObject({ done: { runId: "action-1", status: "waiting" } });
+    const ticket = "https://linear.app/team/issue/GEN-1";
+    expect(yield* call({ action: "start", ticket }).pipe(Effect.provide(layer))).toMatchObject({
+      done: { status: "completed", text: "Started GEN-1" },
+    });
+    expect(yield* call({ action: "start", ticket }).pipe(Effect.provide(layer))).toMatchObject({
+      done: { status: "cancelled", text: "Not started: the tracker is down" },
+    });
+    expect(cancelled).toEqual(["action-3"]);
+    const mine = { projectId: OWN };
+    expect(started).toMatchObject([
+      {
+        workflow: "loop-dispatcher-propose",
+        input: { ...mine, title: "Show prices with tax", body: "Prices include tax." },
+      },
+      { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
+      { workflow: "loop-dispatcher-start", input: { ...mine, ticket } },
+    ]);
+    expect(started[0]!.key.startsWith(proposalsKey(OWN))).toBe(true);
+    // Each call its own run: two starts are two checks.
+    expect(new Set(started.map((one) => one.key)).size).toBe(3);
+  }),
+);
+
+it.effect("leaves propose, start and retry to a dispatcher", () =>
+  Effect.gen(function* () {
+    const workflows = {
+      start: () => Effect.die("no start"),
+      get: () => Effect.die("no read"),
+    };
+    for (const input of [
+      { action: "propose", title: "X" },
+      { action: "start", ticket: "https://linear.app/team/issue/GEN-1" },
+      { action: "retry", runId: "1" },
+    ]) {
+      const refused = yield* call(input).pipe(Effect.provide(handlersWith(workflows, "reviewer")));
+      expect(refused).toMatchObject({ code: "invalid_request" });
+    }
   }),
 );

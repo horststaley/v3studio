@@ -202,7 +202,7 @@ const MERGING = "Merging";
 const BRIEFS = "Briefs";
 const PROVING = "Proving";
 const DISPATCHER = "Project dispatcher";
-/** A dispatcher's "Runs at a time" and "Wakes an hour" when the settings name none. */
+/** A dispatcher's "Runs at a time" and "Messages an hour" when the settings name none. */
 const DISPATCHER_RUNS = 2;
 const DISPATCHER_WAKES = 6;
 
@@ -304,6 +304,22 @@ const problems = (values: WorkflowSettingsValues) => {
               `${(shared ?? []).map(([name]) => name).join(" and ")} share ${repo}: give each repo one entry`,
             ]
           : [],
+    ),
+    // A V3 Studio project with a dispatcher on has one entry: its dispatcher alone starts the
+    // project's runs, with its labels and number, and is told of its proposals alone.
+    ...Object.entries(
+      Object.groupBy(
+        entries.filter(([, , on]) => on),
+        ([, fields]) => fields.project,
+      ),
+    ).flatMap(([, shared]) =>
+      (shared?.length ?? 0) > 1 && (shared ?? []).some(([, fields]) => fields.dispatcher === true)
+        ? (shared ?? []).map(([entry]) => ({
+            entry,
+            field: "dispatcher",
+            message: `${(shared ?? []).map(([name]) => name).join(" and ")} are in one V3 Studio project, and a project with a dispatcher on has one entry: turn the dispatcher off, or move the others to their own project`,
+          }))
+        : [],
     ),
     ...entries.flatMap(([entry, fields, on]) => {
       // A project added in the app has no reviewers until the file lists it, and stays off.
@@ -553,21 +569,22 @@ export const LOOP = {
     dispatcher: {
       kind: "switch",
       title: "Project dispatcher",
-      help: "A thread of its own, in a loop box, that its runs wake when one ends, fails, pauses or asks you, and when runs are short of tickets",
+      help: "One thread that looks after this project's tickets. It gets a message when a run ends, fails or needs you, and when it's time to pick more tickets.",
       default: false,
       group: DISPATCHER,
     },
     dispatcher_model: {
       kind: "model",
       title: "Its model",
-      help: "None is Opus 5.6 on the builder's provider",
+      help: "Opus 5.6 with the builder's provider, unless you pick another.",
       optional: true,
+      empty: "Opus 5.6 with the builder's provider",
       group: DISPATCHER,
     },
     dispatcher_runs: {
       kind: "number",
       title: "Runs at a time",
-      help: "It is woken when fewer ticket runs than this are going and no ready ticket is left",
+      help: "How many tickets it keeps going. It gets a message when fewer are running, saying how many ready tickets wait.",
       min: 1,
       max: 20,
       default: DISPATCHER_RUNS,
@@ -575,8 +592,8 @@ export const LOOP = {
     },
     dispatcher_wakes: {
       kind: "number",
-      title: "Wakes an hour",
-      help: "The most messages its runs send it in an hour; more wait for the next",
+      title: "Messages an hour",
+      help: "The most messages it gets in an hour. The rest wait.",
       min: 1,
       max: 60,
       default: DISPATCHER_WAKES,
@@ -585,14 +602,14 @@ export const LOOP = {
     dispatcher_thread: {
       kind: "text",
       title: "Its thread",
-      help: "The id of an earlier dispatcher thread of this project to go on in; none goes on in the last one, or starts one",
+      help: "Leave empty to keep its current thread. To go back to an earlier one, paste that thread's id.",
       optional: true,
       group: DISPATCHER,
     },
     brief_dispatcher: {
       kind: "long-text",
       title: "Project dispatcher's brief",
-      help: "Tells the project's own dispatcher thread what to do; empty gives it the default",
+      help: "What you want from it, in your own words. Leave empty for the standard brief.",
       optional: true,
       group: BRIEFS,
     },
@@ -744,27 +761,46 @@ const DISPATCHER_MODEL = "claude-opus-5-6";
  */
 export const dispatchersOf = (loop: Loop) => {
   const machine = loadMachine();
+  /** The V3 Studio projects that already have a dispatcher on, by an entry earlier by name. */
+  const taken = new Set<string>();
   return Object.fromEntries(
-    Object.entries(loop.now().entries).map(([name, entry]) => {
-      const fields = entry.values as unknown as Fields;
-      return [
-        name,
-        {
-          // Off for a project whose agents run in a linked environment: this server's dispatcher
-          // can't reach them, whenever the machine file came to say so.
-          on:
-            machine !== undefined &&
-            machine.projects[name]?.environment === undefined &&
-            entry.on &&
-            fields.dispatcher === true,
-          project: fields.project,
-          labels: fields.labels,
-          runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
-          wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
-        },
-      ];
-    }),
+    Object.entries(loop.now().entries)
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, entry]) => {
+        const fields = entry.values as unknown as Fields;
+        // Off for a project whose agents run in a linked environment: this server's dispatcher
+        // can't reach them, whenever the machine file came to say so. One a project: settings
+        // saved before that rule keep only the first entry's on.
+        const on =
+          machine !== undefined &&
+          machine.projects[name]?.environment === undefined &&
+          entry.on &&
+          fields.dispatcher === true &&
+          !taken.has(fields.project);
+        if (on) taken.add(fields.project);
+        return [
+          name,
+          {
+            on,
+            project: fields.project,
+            labels: fields.labels,
+            runs: fields.dispatcher_runs ?? DISPATCHER_RUNS,
+            wakes: fields.dispatcher_wakes ?? DISPATCHER_WAKES,
+          },
+        ];
+      }),
   );
+};
+
+/**
+ * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while a
+ * dispatcher is on in its V3 Studio project, its own or another entry's (settings saved before
+ * one such project had one entry), which starts them alone, within the owner's number.
+ */
+export const loopStarts = (loop: Loop, name: string) => {
+  const dispatchers = dispatchersOf(loop);
+  const project = dispatchers[name]?.project;
+  return !Object.values(dispatchers).some((one) => one.on && one.project === project);
 };
 
 /** The dispatcher of project entry `name`, read for its run's `dispatcher` step. */

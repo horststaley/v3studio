@@ -14,10 +14,48 @@ import {
   WorkflowAgents,
 } from "../../../apps/server/src/workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../../../apps/server/src/workflows/WorkflowEngine.ts";
-import { unavailable, WorkflowForge } from "../../../apps/server/src/workflows/WorkflowForge.ts";
+import {
+  type IssueDetail,
+  unavailable,
+  WorkflowForge,
+  WorkflowForgeError,
+} from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
-import { MIGRATIONS } from "./harness.ts";
+import { issue as sample, MIGRATIONS } from "./harness.ts";
+
+/** A ticket in the test's tracker. */
+export interface Ticket {
+  readonly key: string;
+  title: string;
+  body: string;
+  closed: boolean;
+  labels: ReadonlyArray<string>;
+  /** Another V3 Studio project's ticket, as its link resolves. */
+  readonly projectId?: string;
+  /** In a team the project's account reaches but no binding of the project names. */
+  readonly unbound?: boolean;
+}
+
+export const urlOf = (key: string) => `https://linear.app/team/issue/${key}`;
+
+const detailOf = (ticket: Ticket) =>
+  ({
+    ...sample,
+    ...(ticket.projectId === undefined ? {} : { projectId: ticket.projectId }),
+    key: ticket.key,
+    displayKey: ticket.key,
+    title: ticket.title,
+    url: urlOf(ticket.key),
+    body: ticket.body,
+    state: ticket.closed
+      ? { category: "closed", name: "Done" }
+      : { category: "open", name: "Todo" },
+    labels: ticket.labels.map((name) => ({ name, color: null })),
+    writable: true,
+    states: [],
+    comments: [],
+  }) as unknown as IssueDetail;
 
 const HERE = import.meta.dirname;
 const MODULE = NodePath.join(HERE, "dispatching.ts");
@@ -42,6 +80,10 @@ export const world = (
     readonly newest?: number;
     /** The most events one message tells. */
     readonly batch?: number;
+    /** How often, at most, the tracker is read for ready tickets, in milliseconds. */
+    readonly trackerEvery?: number;
+    /** How the tracker keeps a body it is given; as given by default. */
+    readonly keeps?: (body: string) => string;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
@@ -88,6 +130,7 @@ export const world = (
   process.env["LOOP_PROJECTS"] = NodePath.join(folder, "projects.json");
   process.env["LOOP_TEST_NEWEST"] = String(options.newest ?? 500);
   process.env["LOOP_TEST_BATCH"] = String(options.batch ?? 50);
+  process.env["LOOP_TEST_TRACKER"] = String(options.trackerEvery ?? 5 * 60_000);
 
   const turns: Array<Turn> = [];
   const threads = new Map<string, string>();
@@ -141,9 +184,56 @@ export const world = (
       return yield* Effect.succeed("ended" as const);
     }),
   });
+  /** Whether the tracker's listing fails for one of the project's scopes. */
+  let unreadable = false;
+  /** The test's tracker, by each ticket's web address. */
+  const tracker = new Map<string, Ticket>();
+  /** Puts a ticket in the tracker, as the owner or another tool would; its web address. */
+  const file = (ticket: Omit<Ticket, "closed" | "labels"> & Partial<Ticket>) => {
+    tracker.set(urlOf(ticket.key), { closed: false, labels: ["loop"], ...ticket });
+    return urlOf(ticket.key);
+  };
+  const found = (address: unknown) => {
+    const url = (address as { readonly url?: string }).url ?? "";
+    const ticket = tracker.get(url);
+    return ticket === undefined
+      ? Effect.fail(new WorkflowForgeError({ reason: `No ticket at ${url}` }))
+      : Effect.succeed(ticket);
+  };
   const forge = WorkflowForge.of({
     ...unavailable,
-    issues: { ...unavailable.issues, list: () => Effect.succeed([]) },
+    issues: {
+      ...unavailable.issues,
+      list: () => Effect.succeed([]),
+      // The open tickets with every label asked for, in one page, as the watcher reads ready ones.
+      listPage: (query) =>
+        Effect.succeed({
+          entries: [...tracker.values()]
+            .filter(
+              (ticket) =>
+                !ticket.closed &&
+                (query.labels ?? []).every((label) => ticket.labels.includes(label)),
+            )
+            .map(detailOf),
+          cursors: undefined,
+          complete: !unreadable,
+        }),
+      read: (address) => Effect.map(found(address), detailOf),
+      bound: (address) => Effect.map(found(address), (ticket) => ticket.unbound !== true),
+      create: (input) =>
+        Effect.sync(() => {
+          const key = `GEN-${1900 + tracker.size + 1}`;
+          const body = (options.keeps ?? String)(input.body ?? "");
+          file({ key, title: input.title, body, labels: input.labels ?? [] });
+          return { key, displayKey: key, url: urlOf(key) } as never;
+        }),
+      update: (address, change) =>
+        Effect.map(found(address), (ticket) => {
+          if (change.title !== undefined) ticket.title = change.title;
+          if (change.body !== undefined) ticket.body = (options.keeps ?? String)(change.body);
+          if (change.labels !== undefined) ticket.labels = change.labels;
+        }),
+    },
   });
   const database = NodeSqliteClient.layer({ filename: NodePath.join(folder, "state.sqlite") });
   const serve = <A, E>(body: Effect.Effect<A, E, Workflows.Workflows>) =>
@@ -213,6 +303,12 @@ export const world = (
       NodeFS.rmSync(folder, { recursive: true, force: true }),
     );
   return {
+    tickets: tracker,
+    /** Makes the listing leave out a scope it couldn't read, or read every one again. */
+    unreadableListing: (now: boolean) => {
+      unreadable = now;
+    },
+    file,
     turns,
     starts,
     serve,

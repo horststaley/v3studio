@@ -43,9 +43,9 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a project's dispatcher may call besides: reads of its own project's tickets and runs, and
- * its project file (the handlers hold it to its thread's project). Nothing that merges, answers,
- * starts or messages.
+ * What a project's dispatcher may call besides: reads of its own project's tickets and runs, its
+ * project file, and its proposals, starts and retries, which the loop holds to the owner's Yes and
+ * number (the handlers hold it to its thread's project). Nothing that merges, answers or messages.
  */
 export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   ...ROLE_TOOLS,

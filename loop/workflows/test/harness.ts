@@ -42,6 +42,7 @@ import {
   WorkflowPictures,
 } from "../../../apps/server/src/workflows/WorkflowPictures.ts";
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
+import * as keys from "../lib/keys.ts";
 import { branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
@@ -185,6 +186,13 @@ export interface Scenario {
    * first's step tried again would be.
    */
   readonly sweep?: boolean | "retried";
+  /** The owner's Yes to the ticket's text, as a dispatcher's proposal keeps it. */
+  readonly approved?: {
+    readonly title: string;
+    readonly body: string;
+    /** The ticket it was given for; the run's own by default. */
+    readonly url?: string;
+  };
   /** More project entries beside `example`, each over the example's fields. */
   readonly projects?: Record<string, Record<string, unknown>>;
   /** Ticket run keys whose ended runs the engine has pruned. */
@@ -321,6 +329,8 @@ export interface World {
   /** Each step an agent was started for, every time, a replay's too. */
   readonly agentStarts: Array<string>;
   readonly ticketComments: Array<string>;
+  /** The ticket's body as the tracker holds it now; a test may edit it mid-run. */
+  ticketBody: string;
   /** The ticket's moves, the run's and any a test makes; it starts in Todo. */
   readonly ticketStates: Array<string>;
   /** Moves the tracker refused. */
@@ -645,7 +655,7 @@ const ticketDetail = (world: World) => {
   return {
     ...issue,
     state: TICKET_STATES.find((state) => state.name === name) ?? { category: "open", name },
-    body: "Please add the thing.",
+    body: world.ticketBody,
     writable: true,
     states: TICKET_STATES,
     comments: world.ticketComments.map((body, index) => ({
@@ -796,6 +806,7 @@ export const runTicket = async (scenario: Scenario) => {
     sweeps: [],
     agentStarts: [],
     ticketComments: [],
+    ticketBody: "Please add the thing.",
     ticketStates: [],
     refusedMoves: [],
     answered: [],
@@ -996,6 +1007,14 @@ export const runTicket = async (scenario: Scenario) => {
     });
     const startRun = Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
+      if (scenario.approved !== undefined) {
+        yield* workflows.storeSet(keys.dispatcherApproval("example", issue), {
+          url: issue.url,
+          ...scenario.approved,
+          sessionId: OWNER_SESSION,
+          at: "2026-12-16T00:00:00.000Z",
+        });
+      }
       return scenario.sweep
         ? yield* sweepTwice(workflows, world, scenario.sweep === "retried")
         : (yield* workflows.start(
